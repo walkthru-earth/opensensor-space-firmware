@@ -17,3 +17,13 @@ CONFIG_OS_PM_DFS_MAX_MHZ=240
 # H3 allocates through the os_h3_ PSRAM hooks in firmware/common/location
 # (src/os_h3_alloc.cpp), which fail the build if this differs.
 CONFIG_EMBEDDED_H3_LOCATION_ALLOC_PREFIX="os_h3_"
+# Brownout detector, pinned at the values ESP-IDF 6.1.1 resolved before #167,
+# so an SDK upgrade cannot move them silently. Level 7 is about 2.44 V on the
+# ESP32-S3. The low battery policy is a separate owner decision (#167).
+CONFIG_ESP_BROWNOUT_DET=y
+CONFIG_ESP_BROWNOUT_DET_LVL_SEL_7=y
+# This line has no effect on its own. In ESP-IDF 6.1.1 the level is an int
+# with no prompt, derived from the LVL_SEL choice above. The same line in
+# board.json tooling.sdkconfig is what guards it, check_idf_target fails a
+# build whose resolved level differs.
+CONFIG_ESP_BROWNOUT_DET_LVL=7

@@ -28,7 +28,7 @@ Descriptors, identity strings and callback contexts must outlive the services.
 | `Hooks::gnss_fix` | Optional newest GNSS `Fix` for moving Things, normally `opensensor::gnss::latest` | Main loop once per row, and the storage worker for GET_CONFIG page 1 `location.gnss_cell`. It must be safe from any task, never from an ISR. A fixed Thing ignores the fix for rows. Must not block. Without it a moving Thing writes location nulls. See [adding GNSS](#adding-gnss) |
 | `start_links(display_detected)` | Actual display capability | Selects the first-boot pairing default. No display requires physical owner access to the per-device PIN |
 | `Config::sync` | Optional `ossync::ServiceConfig` containing BLE/LAN options and command/sample queue depths | Shared defaults own ring/credit sizes, timeouts, link parameters and advertising policy. No board-name conditionals |
-| Board sdkconfig defaults | Flash size, PSRAM mode, console, DFS and hardware-specific deltas | Use the shared SDK/connectivity defaults and pinned target checker. CoreS3 Quad PSRAM and Waveshare OPI PSRAM are different capabilities |
+| Board sdkconfig defaults | Flash size, PSRAM mode, console, DFS, brownout detector and hardware-specific deltas | Use the shared SDK/connectivity defaults and pinned target checker. CoreS3 Quad PSRAM and Waveshare OPI PSRAM are different capabilities. Pin `CONFIG_ESP_BROWNOUT_DET`, its `CONFIG_ESP_BROWNOUT_DET_LVL_SEL_*` choice and `CONFIG_ESP_BROWNOUT_DET_LVL` both here and in board.json `tooling.sdkconfig`, so an SDK upgrade cannot move them (#167). `pixi run boards-test` fails a board that does not |
 
 Mount storage before `begin(config, hooks, sd_mounted)`. Use the shared
 [`archive_mount_config()`](../../firmware/common/src/fat_volume.h) and
