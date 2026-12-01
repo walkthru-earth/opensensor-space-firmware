@@ -102,8 +102,8 @@ struct Stem {
 
 // A sidecar "<stem>.json" passes exactly when "<stem>.parquet" passes
 // finalized_dated, the rule its Parquet is uploaded by.
-std::expected<Stem, NameError> sidecar_stem(std::string_view sidecar,
-                                            std::span<char> out) {
+[[nodiscard]] std::expected<Stem, NameError>
+sidecar_stem(std::string_view sidecar, std::span<char> out) {
   using sync::kParquetSuffix;
   using sync::kSidecarSuffix;
   if (!sidecar.ends_with(kSidecarSuffix) ||
@@ -130,7 +130,7 @@ struct Admitted {
   FileTime time{};
 };
 
-std::expected<Admitted, NameError>
+[[nodiscard]] std::expected<Admitted, NameError>
 admit(std::string_view name, std::string_view own_thing, std::span<char> stem) {
   if (const auto time = finalized_dated(name))
     return Admitted{.kind = ObjectKind::Parquet, .stem_size = 0, .time = *time};

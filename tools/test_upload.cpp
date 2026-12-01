@@ -1350,6 +1350,25 @@ void test_plan() {
     const auto o = plan.next();
     CHECK(o && o->name == p1);
   }
+  // File time decides, not name order. The other Thing's id sorts first, but
+  // its files are newer, so the own Thing's older Parquet goes first, and
+  // only then the other Thing's Parquet and its sidecar.
+  {
+    const std::string own_old = dated(26, 2300);
+    const std::string other_new =
+        replace(dated(28, 100), kThing, "thing=" + std::string(kOtherThingId));
+    const std::string other_side = sidecar_of(other_new);
+    CHECK(other_new < own_old);
+    Planner plan{.files = {{.name = other_new, .bytes = 1},
+                           {.name = other_side, .bytes = 1},
+                           {.name = own_old, .bytes = 1}}};
+    for (const std::string &want : {own_old, other_new, other_side}) {
+      const auto o = plan.next();
+      CHECK(o && o->name == want);
+      plan.record(*o);
+    }
+    CHECK(!plan.next());
+  }
   // A short boot id pair goes like any other, Parquet then sidecar.
   {
     const std::string sp =
