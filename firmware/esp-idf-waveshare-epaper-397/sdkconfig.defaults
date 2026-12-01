@@ -28,4 +28,8 @@ CONFIG_OS_LOGGER_FLASH_FALLBACK=y
 # ESP32-S3. The low battery policy is a separate owner decision (#167).
 CONFIG_ESP_BROWNOUT_DET=y
 CONFIG_ESP_BROWNOUT_DET_LVL_SEL_7=y
+# This line has no effect on its own. In ESP-IDF 6.1.1 the level is an int
+# with no prompt, derived from the LVL_SEL choice above. The same line in
+# board.json tooling.sdkconfig is what guards it, check_idf_target fails a
+# build whose resolved level differs.
 CONFIG_ESP_BROWNOUT_DET_LVL=7

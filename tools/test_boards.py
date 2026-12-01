@@ -359,6 +359,28 @@ def partition_table(board: boards.Board) -> bytes:
     return table + b"\xff" * 32
 
 
+def brownout_findings(sdkconfig: tuple[str, ...] | list[str], defaults: set[str]) -> list[str]:
+    """Problems with a board's brownout pin in board.json tooling.sdkconfig and sdkconfig.defaults (#167).
+
+    The detector, its level choice and its level are each pinned once, the
+    choice names the same level, and sdkconfig.defaults holds every line."""
+    enabled = "CONFIG_ESP_BROWNOUT_DET=y" in sdkconfig
+    findings = []
+    pins = {}
+    for prefix in BROWNOUT_PREFIXES if enabled else ("# CONFIG_ESP_BROWNOUT_DET is not set",):
+        pinned = [line for line in sdkconfig if line.startswith(prefix)]
+        if len(pinned) != 1:
+            findings.append(f"board.json pins {prefix} once, has {pinned}")
+            continue
+        pins[prefix] = pinned[0]
+        if pinned[0] not in defaults:
+            findings.append(f"sdkconfig.defaults lacks {pinned[0]}")
+    choice, level = pins.get(BROWNOUT_PREFIXES[1]), pins.get(BROWNOUT_PREFIXES[2])
+    if choice and level and choice.removeprefix(BROWNOUT_PREFIXES[1]) != f"{level.removeprefix(BROWNOUT_PREFIXES[2])}=y":
+        findings.append(f"{choice} disagrees with {level}")
+    return findings
+
+
 def check_target_rules(directory: Path) -> None:
     """check_idf_target applies the board.json rules, components, sdkconfig, PSRAM mode and backup prefix."""
     def refuses(what: str, action: Callable[[], object], text: str) -> None:
@@ -412,11 +434,15 @@ def check_target_rules(directory: Path) -> None:
     # so the SDK default never decides it (#167).
     for board in every:
         defaults = set((ROOT / board.project / "sdkconfig.defaults").read_text().splitlines())
-        enabled = "CONFIG_ESP_BROWNOUT_DET=y" in board.sdkconfig
-        for prefix in BROWNOUT_PREFIXES if enabled else ("# CONFIG_ESP_BROWNOUT_DET is not set",):
-            pinned = [line for line in board.sdkconfig if line.startswith(prefix)]
-            require(len(pinned) == 1, f"{board.alias} board.json pins {prefix} once, has {pinned}")
-            require(pinned[0] in defaults, f"{board.alias} sdkconfig.defaults lacks {pinned[0]}")
+        findings = brownout_findings(board.sdkconfig, defaults)
+        require(not findings, f"{board.alias} brownout pin, {findings}")
+        # A level choice that disagrees with the level is refused.
+        level = next(line for line in board.sdkconfig if line.startswith("CONFIG_ESP_BROWNOUT_DET_LVL="))
+        other = 6 if level != "CONFIG_ESP_BROWNOUT_DET_LVL=6" else 7
+        mismatched = [f"CONFIG_ESP_BROWNOUT_DET_LVL_SEL_{other}=y" if line.startswith(BROWNOUT_PREFIXES[1]) else line
+                      for line in board.sdkconfig]
+        require(any("disagrees" in finding for finding in brownout_findings(mismatched, set(mismatched))),
+                f"{board.alias} brownout check accepts LVL_SEL_{other} with {level}")
 
     # check_backup takes the first backup prefix only, as flash-idf-board.sh does.
     backups = directory / "target-backups"
