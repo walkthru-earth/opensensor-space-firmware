@@ -11,6 +11,9 @@ namespace telemetry {
 struct PmsSnapshot {
   std::uint16_t values[12]{};
   std::int64_t received_mono_us = 0;
+  // Monotonic time of the last PMS wake (#39). Boot is 0, and a frame after a
+  // silence moves it (contract::pms_wake_after_frame).
+  std::int64_t last_wake_mono_us = 0;
   std::uint32_t frames = 0;
   std::uint32_t checksum_errors = 0;
   std::uint32_t length_errors = 0;
@@ -38,8 +41,15 @@ struct PmsReading {
   std::uint32_t age_ms = 0;
 };
 PmsReading pms_reading(bool present, std::int64_t now_us,
-                       std::int64_t received_mono_us,
+                       std::int64_t received_mono_us, std::int64_t wake_mono_us,
                        std::uint8_t sensor_error);
+// The PMS wake stamp after a checksum-valid frame at `frame_mono_us`
+// (telemetry_contract.h pms_wake_after_frame, #39). `seen` and
+// `previous_mono_us` describe the frame before it.
+[[nodiscard]] std::int64_t pms_wake_after_frame(std::int64_t wake_mono_us,
+                                                bool seen,
+                                                std::int64_t previous_mono_us,
+                                                std::int64_t frame_mono_us);
 // One power reading through the status returning register reads (#199), the
 // same path as the stored power columns. A failed read is nullopt. Main task
 // DIAG line and device page use it, so the PMIC has one reader.

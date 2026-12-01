@@ -193,20 +193,57 @@ bool template_mode(const char *mode) {
 }
 
 // One PMS status rule for the row, the screen and the MEAS line (#165, #169).
-// Warm-up runs from boot. A frame silent for 2^32 ms plus 1 s is stale. The
-// old uint32 ms clock in main.cpp wrapped that age to 1 s, a fresh frame.
+// Warm-up runs from the last wake, boot (0) until a frame ends a silence
+// (#39). A frame silent for 2^32 ms plus 1 s is stale. The old uint32 ms clock
+// in main.cpp wrapped that age to 1 s, a fresh frame.
 constexpr std::int64_t kSilentUs = ((std::int64_t{1} << 32) + 1000) * 1000;
-static_assert(pms_status_of(false, 60000000, 0, 0) == kPmsMissing);
-static_assert(pms_status_of(true, kPmsWarmupUs - 1, kPmsWarmupUs - 2, 0) ==
+static_assert(pms_status_of(false, 60000000, 0, 0, 0) == kPmsMissing);
+static_assert(pms_status_of(true, kPmsWarmupUs - 1, kPmsWarmupUs - 2, 0, 0) ==
               kPmsWarming);
-static_assert(pms_status_of(true, kPmsWarmupUs - 1, 0, 3) == kPmsWarming);
-static_assert(pms_status_of(true, kPmsWarmupUs, kPmsWarmupUs - 100, 0) ==
+static_assert(pms_status_of(true, kPmsWarmupUs - 1, 0, 0, 3) == kPmsWarming);
+static_assert(pms_status_of(true, kPmsWarmupUs, kPmsWarmupUs - 100, 0, 0) ==
               kPmsValid);
-static_assert(pms_status_of(true, 60000000, 55000000, 0) == kPmsValid);
-static_assert(pms_status_of(true, 60000000, 54999000, 0) == kPmsStale);
-static_assert(pms_status_of(true, 60000000, 59000000, 3) == kPmsSensorError);
-static_assert(pms_status_of(true, 5000000 + kSilentUs, 5000000, 0) ==
+static_assert(pms_status_of(true, 60000000, 55000000, 0, 0) == kPmsValid);
+static_assert(pms_status_of(true, 60000000, 54999000, 0, 0) == kPmsStale);
+static_assert(pms_status_of(true, 60000000, 59000000, 0, 3) == kPmsSensorError);
+static_assert(pms_status_of(true, 5000000 + kSilentUs, 5000000, 0, 0) ==
               kPmsStale);
+// A real wake stamp (#39). The window runs from the wake, valid at exactly
+// kPmsWarmupUs after it, and a wake after the row time is warming.
+constexpr std::int64_t kWokeUs = 3600000000LL;
+static_assert(pms_status_of(true, kWokeUs, kWokeUs, kWokeUs, 0) == kPmsWarming);
+static_assert(pms_status_of(true, kWokeUs + kPmsWarmupUs - 1,
+                            kWokeUs + kPmsWarmupUs - 2, kWokeUs,
+                            0) == kPmsWarming);
+static_assert(pms_status_of(true, kWokeUs + kPmsWarmupUs,
+                            kWokeUs + kPmsWarmupUs - 100, kWokeUs,
+                            0) == kPmsValid);
+static_assert(pms_status_of(true, kWokeUs - 1, kWokeUs - 2, kWokeUs, 0) ==
+              kPmsWarming);
+// The board rule main.cpp runs for each frame. A gap of more than
+// kPmsRewakeAfterMs (the stale limit) after an earlier frame is a new wake.
+// The first frame and a gap the row does not call stale keep the wake.
+static_assert(kPmsRewakeAfterMs == kPmsStaleAfterMs);
+static_assert(pms_wake_after_frame(0, false, 0, 40000000) == 0);
+static_assert(pms_wake_after_frame(0, true, 60000000, 65000999) == 0);
+static_assert(pms_wake_after_frame(0, true, 60000000, 65001000) == 65001000);
+static_assert(pms_wake_after_frame(65001000, true, 65001000, 66001000) ==
+              65001000);
+// A sensor that went quiet at 60 s and came back at 70.5 s while the CoreS3
+// kept running. Its fresh frames read warming for 30 s, then valid.
+constexpr std::int64_t kBackUs = 70500000;
+constexpr std::int64_t kRewoke =
+    pms_wake_after_frame(0, true, 60000000, kBackUs);
+static_assert(kRewoke == kBackUs);
+static_assert(pms_status_of(true, 70000000, 60000000, 0, 0) == kPmsStale);
+static_assert(pms_status_of(true, kBackUs + 9500000, kBackUs + 9000000, kRewoke,
+                            0) == kPmsWarming);
+static_assert(pms_status_of(true, kBackUs + kPmsWarmupUs - 1,
+                            kBackUs + kPmsWarmupUs - 500000, kRewoke,
+                            0) == kPmsWarming);
+static_assert(pms_status_of(true, kBackUs + kPmsWarmupUs,
+                            kBackUs + kPmsWarmupUs - 500000, kRewoke,
+                            0) == kPmsValid);
 static_assert(static_cast<std::uint32_t>(kSilentUs / 1000) == 1000);
 static_assert(pms_status_name(kPmsMissing) == "missing" &&
               pms_status_name(kPmsWarming) == "warming" &&

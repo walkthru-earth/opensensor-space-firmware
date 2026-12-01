@@ -58,6 +58,10 @@ constexpr const char *kConfigurationId = "cores3-acquisition-v6";
 // kConfiguration embeds the same numbers.
 constexpr std::int64_t kPmsWarmupUs = 30000000;
 constexpr std::uint32_t kPmsStaleAfterMs = 5000;
+// A frame after more than this silence is a new PMS wake (#39). It equals the
+// stale limit, so rows go stale, then warming, then valid, never stale then
+// valid. kConfiguration already records it as pms_stale_after_ms.
+constexpr std::uint32_t kPmsRewakeAfterMs = kPmsStaleAfterMs;
 constexpr const char *kConfiguration =
     "{\"sample_interval_ms\":10000,\"pms_warmup_us\":30000000,"
     "\"pms_stale_after_ms\":5000,\"pms_uart_rx\":18,\"pms_uart_tx\":17,"
@@ -199,17 +203,30 @@ static_assert(kPmsMissing == int(plantower::Reading::Missing) &&
               kPmsValid == int(plantower::Reading::Valid));
 // The one PMS status rule of this board (#165, #169). collect() writes it to
 // the row, and the screen and the MEAS line show it, so neither calls a value
-// valid that the row nulls. Warm-up runs from boot, the sensor is powered from
-// boot. `received_mono_us` is the last checksum-valid frame.
+// valid that the row nulls. Warm-up runs from the last PMS wake
+// `wake_mono_us` (#39). The sensor is powered from boot, so the first wake is
+// boot (0), and pms_wake_after_frame() moves it when the sensor comes back
+// after a silence. `received_mono_us` is the last checksum-valid frame.
 [[nodiscard]] constexpr PmsStatus pms_status_of(bool present, std::int64_t now,
                                                 std::int64_t received_mono_us,
+                                                std::int64_t wake_mono_us,
                                                 std::uint8_t sensor_error) {
   return static_cast<PmsStatus>(plantower::classify(
       {.present = present,
-       .warming = plantower::warming(now, 0, kPmsWarmupUs),
+       .warming = plantower::warming(now, wake_mono_us, kPmsWarmupUs),
        .age_ms = plantower::frame_age_ms(now, received_mono_us),
        .sensor_error = sensor_error},
       kPmsStaleAfterMs));
+}
+// The wake stamp after a checksum-valid frame at `frame_mono_us`, from the
+// shared rule in pms_status.h. `seen` and `previous_mono_us` describe the
+// frame before it. main.cpp calls it for every accepted frame.
+[[nodiscard]] constexpr std::int64_t
+pms_wake_after_frame(std::int64_t wake_mono_us, bool seen,
+                     std::int64_t previous_mono_us,
+                     std::int64_t frame_mono_us) {
+  return plantower::wake_after_frame(wake_mono_us, seen, previous_mono_us,
+                                     frame_mono_us, kPmsRewakeAfterMs);
 }
 enum LightStatus : std::int32_t {
   kLightUnavailable = 0,

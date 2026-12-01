@@ -80,6 +80,10 @@ PmsFrame latest_pms_frame{};
 bool has_pms_frame = false;
 bool sd_mounted = false;
 std::int64_t latest_pms_mono_us = 0;
+// Last PMS wake (#39). Boot is 0, the sensor is powered from boot. A frame
+// after a silence longer than the stale limit moves it, so a sensor that lost
+// its own power warms up again.
+std::int64_t pms_wake_mono_us = 0;
 std::uint32_t pms_frame_count = 0;
 std::uint32_t last_display_ms = 0;
 std::uint8_t screen_page = 0;
@@ -394,6 +398,17 @@ bool report_sd() {
   return true;
 }
 
+// One accepted PMS frame. The wake moves first, while the previous frame time
+// still describes the silence before this frame (#39).
+void note_pms_frame() {
+  const std::int64_t at = esp_timer_get_time();
+  pms_wake_mono_us = telemetry::pms_wake_after_frame(
+      pms_wake_mono_us, has_pms_frame, latest_pms_mono_us, at);
+  has_pms_frame = true;
+  latest_pms_mono_us = at;
+  ++pms_frame_count;
+}
+
 bool start_pms() {
   uart_config_t uart{};
   uart.baud_rate = 9600;
@@ -426,9 +441,7 @@ bool start_pms() {
       if (value < 0)
         break;
       if (pms_parser.push(static_cast<std::uint8_t>(value), latest_pms_frame)) {
-        has_pms_frame = true;
-        latest_pms_mono_us = esp_timer_get_time();
-        ++pms_frame_count;
+        note_pms_frame();
         received = true;
         break;
       }
@@ -472,9 +485,7 @@ void poll_pms() {
     if (!pms_parser.push(static_cast<std::uint8_t>(value), latest_pms_frame)) {
       continue;
     }
-    has_pms_frame = true;
-    latest_pms_mono_us = esp_timer_get_time();
-    ++pms_frame_count;
+    note_pms_frame();
   }
 }
 
@@ -483,7 +494,7 @@ void poll_pms() {
 constexpr std::int32_t kPmsValid = 4;
 telemetry::PmsReading pms_reading() {
   return telemetry::pms_reading(has_pms_frame, esp_timer_get_time(),
-                                latest_pms_mono_us,
+                                latest_pms_mono_us, pms_wake_mono_us,
                                 latest_pms_frame.sensor_error);
 }
 
@@ -1055,6 +1066,7 @@ static void board_poll() {
   telemetry::PmsSnapshot sample;
   sample.present = has_pms_frame;
   sample.received_mono_us = latest_pms_mono_us;
+  sample.last_wake_mono_us = pms_wake_mono_us;
   sample.frames = pms_frame_count;
   sample.checksum_errors = pms_parser.checksum_failures();
   sample.length_errors = pms_parser.length_failures();
