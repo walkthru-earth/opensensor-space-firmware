@@ -4,7 +4,6 @@
 #include "power_registers.h"
 #include "telemetry_contract.h"
 #include <M5Unified.h>
-#include <array>
 #include <ctime>
 #include <esp_vfs_fat.h>
 #include <os_logger.h>
@@ -16,7 +15,6 @@ namespace {
 using namespace contract;
 Ltr553 light_sensor;
 PmsSnapshot latest;
-std::array<oslogger::Field, field_count> fields;
 
 // Each power register through the status returning read, so a bus fault
 // leaves its column null instead of M5Unified's folded 0 (#166).
@@ -250,14 +248,8 @@ std::optional<oslogger::thing_id::Error> thing_id_fault() {
 }
 
 bool begin_logger(bool sd_mounted, const char *fallback_directory) {
-  for (std::size_t i = 0; i < field_count; ++i) {
-    const auto &field = kFields[i];
-    fields[i] = {field.name,     field.type,     field.procedure,
-                 field.unit,     field.validity, field.property_uri,
-                 field.live_key, field.decimals};
-  }
   logger_config = {
-      .fields = fields.data(),
+      .fields = kFields,
       .column_count = field_count,
       .schema_version = kSchemaVersion,
       .schema_name = kSchemaName,

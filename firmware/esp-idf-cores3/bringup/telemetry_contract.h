@@ -11,6 +11,7 @@
 #include <cstring>
 #include <iterator>
 #include <numeric_sample.h>
+#include <os_logger.h>
 #include <os_logger_live.h>
 #include <pinned_uri.h>
 #include <pms_status.h>
@@ -79,16 +80,9 @@ enum Field : std::size_t {
 #undef FIELD
   field_count
 };
-struct Definition {
-  const char *name = nullptr;
-  PhysicalType type = PhysicalType::Int32;
-  const char *procedure = nullptr;
-  const char *unit = nullptr;
-  const char *validity = nullptr;
-  const char *property_uri = nullptr;
-  const char *live_key = nullptr;
-  std::uint8_t decimals = 0;
-};
+// The logger reads this table in place from flash, so a row is the shared
+// logger field type and no copy is made at start (#17).
+using Definition = oslogger::Field;
 // The dictionary carries each LIVE key, so the digest covers it. "" keeps a
 // field out of the LIVE snapshot. The shared logger emits keys in
 // field-table order.
