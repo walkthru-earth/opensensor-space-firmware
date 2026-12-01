@@ -30,7 +30,7 @@ static_assert(wake_after_frame(0, false, 0, 3600 * kSecond, kRewakeAfterMs) ==
 // 5000.999 ms is still 5000 ms, the same edge as the stale check.
 static_assert(wake_after_frame(0, true, 10 * kSecond, 15 * kSecond + 999,
                                kRewakeAfterMs) == 0);
-// One microsecond more than 5001 ms ends the silence and the frame is a wake.
+// Exactly 5001 ms ends the silence and the frame is a wake.
 static_assert(wake_after_frame(0, true, 10 * kSecond, 15 * kSecond + 1000,
                                kRewakeAfterMs) == 15 * kSecond + 1000);
 // A frame stamped at or before the previous one is no gap.
@@ -132,7 +132,7 @@ void silence_restarts_warmup() {
   assert(board.status(back + kWarmupUs) == Reading::SensorError);
 }
 
-// A few lost frames that never make a row stale do not restart warm-up.
+// A gap of 5000 ms or less, after flooring, does not restart warm-up.
 void short_gap_keeps_wake() {
   Board board;
   board.frames(kSecond, 40 * kSecond);

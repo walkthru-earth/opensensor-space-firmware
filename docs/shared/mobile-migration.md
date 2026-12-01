@@ -21,8 +21,13 @@ wake instead of from boot. Boot is the first wake, so rows after boot read as
 before. A checksum-valid PMS frame that follows more than 5,000 ms without
 one, after an earlier frame, is a new wake. Rows then carry `pms_status` 1
 (warming) with null PM and count values for 30 s from that frame, where
-before they went from 2 (stale) straight back to 4 (valid). The LIVE `pms`
-status key and the PM keys follow the row. On CoreS3 the screen and the
+before they went straight back to 4 (valid). Rows are written every 10 s, so
+a gap of 5 to 10 s can fall between two rows. Then no row reads 2 (stale)
+and rows go from 4 to 1 for 30 s and back to 4. A gap of 5 s or less never
+restarts warm-up. A board task that stalls for more than 5 s looks the same
+as a silent sensor, because frames are stamped when they are parsed, so it
+also starts a 30 s warming window. The LIVE `pms` status key and the PM keys
+follow the row. On CoreS3 the screen and the
 `MEAS` line show warming too, and on Waveshare V2 the LED stays at its not
 ready state for the window.
 
@@ -31,7 +36,8 @@ kept running sent readings from a fan that had just started, and the rows
 called them valid.
 
 **What the app must do.** Nothing. An app that treats `pms_status` 1 as
-"only right after boot" should accept it at any time.
+"only right after boot" should accept it at any time, including right after
+a valid row with no stale row between.
 
 ## ePaper-3.97 battery detection and OS POWER on change (fix/epaper397-battery-detect)
 

@@ -60,8 +60,9 @@ constexpr opensensor::battery::Thresholds kBatteryThresholds{};
 constexpr std::int64_t kPmsWarmupUs = 30000000;
 constexpr std::uint32_t kPmsStaleAfterMs = 5000;
 // A frame after more than this silence is a new PMS wake (#39). It equals the
-// stale limit, so rows go stale, then warming, then valid, never stale then
-// valid. kConfiguration already records it as pms_stale_after_ms.
+// stale limit, so a row that read stale is followed by warming, never by
+// valid. A 5 to 10 s gap can fall between two rows and show no stale row.
+// kConfiguration already records it as pms_stale_after_ms.
 constexpr std::uint32_t kPmsRewakeAfterMs = kPmsStaleAfterMs;
 // The PMS5003T tail gates, the -10 to 60 Cel and 0 to 100 % ranges of
 // telemetry_semantics.inc (#169). They reject decoded values outside those
