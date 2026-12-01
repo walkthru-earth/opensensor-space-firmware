@@ -3,7 +3,7 @@
 #include "os_upload_policy.h"
 #include "os_upload_text.h"
 
-#include <sync_codec.h>
+#include <os_crc32.h>
 
 #include <algorithm>
 
@@ -11,10 +11,8 @@ namespace opensensor::upload {
 namespace {
 
 std::uint32_t crc_of(std::string_view s) {
-  return sync::crc32_update(0xffffffffU,
-                            reinterpret_cast<const std::uint8_t *>(s.data()),
-                            s.size()) ^
-         0xffffffffU;
+  return crc::crc32(
+      {reinterpret_cast<const std::uint8_t *>(s.data()), s.size()});
 }
 
 bool etag_char(char c) { return text::is_alnum(c) || c == '-'; }

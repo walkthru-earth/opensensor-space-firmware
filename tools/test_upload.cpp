@@ -762,6 +762,10 @@ void test_ledger() {
   const std::string text(line.data(), *n);
   CHECK(text.starts_with(name + " 123456 cbf43926 abc-2 "));
   CHECK(text.back() == '\n');
+  // The line CRC is CRC-32/ISO-HDLC over the text before its own space (#17).
+  // Python zlib.crc32 over those bytes gives 12820f13, as main de2df4e wrote.
+  // The round trip below cannot catch a wrong CRC that both sides share.
+  CHECK(text == name + " 123456 cbf43926 abc-2 12820f13\n");
   const auto e = parse_ledger_line(std::string_view(text).substr(0, *n - 1));
   CHECK(e && e->name == name && e->bytes == 123456 && e->crc32 == 0xcbf43926 &&
         e->etag == "abc-2");

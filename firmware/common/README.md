@@ -19,7 +19,8 @@ own peripheral initialization and consume only the required components.
 | `src/numeric_sample.h` | Fixed-size numeric rows with explicit validity/nulls | Board field dictionary and collection |
 | `src/utc_clock.h` | UTC anchor arithmetic, source codes, calendar conversion and supported bounds | Coherent anchor locking, host sync and optional RTC adapter |
 | `src/parquet_writer.*`, `lz4_codec.*` | Bounded Parquet encoding and pinned LZ4 | Columns, provenance, memory, file sink and rotation policy |
-| `src/sync_codec.h` | Little-endian frames, CRC32, safe relative names, structural file completion | Checked buffers, mount roots and reader conformance checks |
+| `src/sync_codec.h` | Little-endian frames, safe relative names, structural file completion | Checked buffers, mount roots and reader conformance checks |
+| `src/os_crc32.h` | The one CRC-32/ISO-HDLC for every stored and wire CRC, constexpr, ROM routine at run time on the device (#17) | Buffers to check |
 | `runtime/src/device_config.*` | NVS pairing/Wi-Fi/LAN/NTP/H3 settings, tokens and paged CONFIG JSON | First-boot display capability; command execution and owner access to pairing PIN |
 | `runtime/src/debug_log.*` | Bounded diagnostic ring and console forwarding | Optional console function/context sink, configured before tasks start |
 | `connectivity/src/ble_sync.*` | Secure GATT pairing, advertising, framing and notifications | Stable identity, nonblocking request-queue handler, status/live snapshots |

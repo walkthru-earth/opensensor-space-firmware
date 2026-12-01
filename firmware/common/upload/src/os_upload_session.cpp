@@ -2,7 +2,7 @@
 
 #include "os_upload_text.h"
 
-#include <sync_codec.h>
+#include <os_crc32.h>
 
 #include <algorithm>
 
@@ -22,19 +22,19 @@ public:
   read(std::uint64_t offset, std::span<std::uint8_t> out) override {
     auto got = archive_.read(name_, offset, out);
     if (got && offset == sent_) {
-      crc_ = sync::crc32_update(crc_, out.data(), *got);
+      crc_ = crc::crc32_update(crc_, out.first(*got));
       sent_ += *got;
     }
     return got;
   }
 
-  [[nodiscard]] std::uint32_t crc() const { return crc_ ^ 0xffffffffU; }
+  [[nodiscard]] std::uint32_t crc() const { return crc::crc32_finish(crc_); }
   [[nodiscard]] std::uint64_t sent() const { return sent_; }
 
 private:
   Archive &archive_;
   std::string_view name_;
-  std::uint32_t crc_ = 0xffffffffU;
+  std::uint32_t crc_ = crc::kCrc32Init;
   std::uint64_t sent_ = 0;
 };
 
@@ -147,17 +147,17 @@ Outcome Session::put(std::string_view name, std::uint64_t bytes,
   // First pass, the payload hash for the signature and the crc for the
   // ledger. The size must match the listing.
   hash_.begin();
-  std::uint32_t crc = 0xffffffffU;
+  std::uint32_t crc = crc::kCrc32Init;
   std::uint64_t offset = 0;
   while (offset < bytes) {
     const auto got = archive_.read(name, offset, chunk_);
     if (!got || *got == 0)
       return Outcome::Transient;
     hash_.update(std::span<const std::uint8_t>(chunk_.data(), *got));
-    crc = sync::crc32_update(crc, chunk_.data(), *got);
+    crc = crc::crc32_update(crc, std::span(chunk_).first(*got));
     offset += *got;
   }
-  crc ^= 0xffffffffU;
+  crc = crc::crc32_finish(crc);
   Digest payload{};
   if (offset != bytes || !hash_.finish(payload))
     return Outcome::Transient;

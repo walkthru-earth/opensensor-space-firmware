@@ -1,5 +1,6 @@
 #include "abort_signal.h"
 #include "archive_sync.h"
+#include "os_crc32.h"
 #include "os_logger_list_job.h"
 #include "os_logger_transfer_gate.h"
 #include "storage_governor.h"
@@ -214,8 +215,7 @@ struct Fixture {
           const std::size_t count =
               std::fread(data.data(), 1, data.size(), file);
           check.size = static_cast<std::uint32_t>(count);
-          check.crc =
-              crc32_update(0xffffffffU, data.data(), count) ^ 0xffffffffU;
+          check.crc = opensensor::crc::crc32({data.data(), count});
           check.cached = f.cache_hit;
           if (f.check_io_error) {
             check.io_error = true;
@@ -349,9 +349,7 @@ std::uint16_t open(Fixture &f, ossync::ArchiveSession &session,
   assert(frame[0] == ble::kFrameOpened &&
          frame.size() == 11 + std::strlen(name));
   assert(get_u32(frame.data() + 3) == f.bytes.size());
-  assert(
-      get_u32(frame.data() + 7) ==
-      (crc_update(0xffffffffU, f.bytes.data(), f.bytes.size()) ^ 0xffffffffU));
+  assert(get_u32(frame.data() + 7) == opensensor::crc::crc32(f.bytes));
   assert(std::memcmp(frame.data() + 11, name, std::strlen(name)) == 0);
   return get_u16(frame.data() + 1);
 }
@@ -1685,7 +1683,7 @@ void sidecar_cases(const std::string &root) {
     std::vector<std::uint8_t> data(kMaxSidecarBytes + 2);
     const std::size_t count = std::fread(data.data(), 1, data.size(), file);
     check.size = static_cast<std::uint32_t>(count);
-    check.crc = crc32_update(0xffffffffU, data.data(), count) ^ 0xffffffffU;
+    check.crc = opensensor::crc::crc32({data.data(), count});
     return count > 0 && sidecar_complete(count, data[0], data[count - 1]);
   };
   ossync::ArchiveSession session(hooks, f.transport());
@@ -1719,9 +1717,7 @@ void sidecar_cases(const std::string &root) {
     const auto &opened = f.frames[0].bytes;
     assert(opened[0] == ble::kFrameOpened &&
            get_u32(opened.data() + 3) == sidecar.size());
-    assert(get_u32(opened.data() + 7) ==
-           (crc_update(0xffffffffU, sidecar.data(), sidecar.size()) ^
-            0xffffffffU));
+    assert(get_u32(opened.data() + 7) == opensensor::crc::crc32(sidecar));
     const auto handle = get_u16(opened.data() + 1);
     f.clear();
     serve(session,

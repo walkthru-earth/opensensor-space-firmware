@@ -1,4 +1,5 @@
 // Compile the real DebugLog: radio diagnostics must never call a blocked sink.
+#include <array>
 #include <cassert>
 #include <cstdlib>
 #include <cstring>
@@ -165,6 +166,39 @@ void copy_to_memory(const void *address, std::size_t bytes) {
   std::memcpy(memory_block + offset, address, bytes);
 }
 
+// The header seal is CRC-32/ISO-HDLC over the 108 bytes before `crc` (#17).
+// Python zlib.crc32 over the expected bytes gives 0xfe3e3df3, and the main
+// de2df4e nibble CRC wrote the same value. Round trips alone cannot catch a
+// seal over the wrong range, because attach checks with the same function.
+void header_seal_golden() {
+  std::vector<std::uint32_t> storage(kBlockBytes / 4 + 1, 0);
+  auto log = std::make_unique<DebugLog>();
+  log->set_output(nullptr, nullptr);
+  assert(!log->attach(storage.data(), kBlockBytes, kLayout, true));
+  write_text(*log, "golden\n");
+  std::uint8_t event[DebugLog::kEventBytes]{};
+  log->record_event(event, 3);
+
+  std::array<std::uint8_t, DebugLog::kHeaderBytes> expected{};
+  const auto put = [&expected](std::size_t at, std::uint32_t value,
+                               std::size_t width) {
+    for (std::size_t i = 0; i < width; ++i)
+      expected[at + i] = static_cast<std::uint8_t>(value >> (8 * i));
+  };
+  put(0, 0x474c5141, 4); // magic "AQLG"
+  put(4, 1, 2);          // version
+  put(6, 1, 2);          // boot_seq
+  put(8, 65536, 4);      // ring_bytes
+  put(12, 64, 4);        // event_slots
+  put(16, 7, 4);         // head
+  put(20, 7, 4);         // retained
+  put(24, 1, 4);         // event_head
+  put(28, 1, 4);         // event_count
+  put(32 + 3 * 2, 1, 2); // counters[3], reserved stays zero
+  put(108, 0xfe3e3df3, 4);
+  assert(std::memcmp(storage.data(), expected.data(), expected.size()) == 0);
+}
+
 void writeback_survives_cache_loss() {
   constexpr DebugLog::Layout small{4096, 8};
   constexpr std::size_t kBytes = DebugLog::persistent_bytes(small);
@@ -247,6 +281,7 @@ void concurrent_slices() {
 
 int main() {
   persistent_ring();
+  header_seal_golden();
   writeback_survives_cache_loss();
   concurrent_slices();
   DebugLog log;

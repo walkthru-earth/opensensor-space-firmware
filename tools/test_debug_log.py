@@ -14,6 +14,7 @@ def main() -> None:
             "clang++", CXX_STD, "-Wall", "-Wextra", "-Werror", "-pthread",
             "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
             "-I", str(root / "tools/host_fakes/config"), "-I", str(runtime),
+            "-I", str(root / "firmware/common/src"),
             str(root / "tools/test_debug_log.cpp"), str(runtime / "debug_log.cpp"),
             str(root / "tools/host_fakes/config/os_console.cpp"),
             "-o", str(executable),
