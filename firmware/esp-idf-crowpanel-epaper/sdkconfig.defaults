@@ -25,3 +25,9 @@ CONFIG_EMBEDDED_H3_LOCATION_ALLOC_PREFIX="os_h3_"
 # Mount the internal flash volume at /flash for cardless logging, decision
 # record 0004. The partition table stays as it is.
 CONFIG_OS_LOGGER_FLASH_FALLBACK=y
+# Brownout detector, pinned at the values ESP-IDF 6.1.1 resolved before #167,
+# so an SDK upgrade cannot move them silently. Level 7 is about 2.44 V on the
+# ESP32-S3. The low battery policy is a separate owner decision (#167).
+CONFIG_ESP_BROWNOUT_DET=y
+CONFIG_ESP_BROWNOUT_DET_LVL_SEL_7=y
+CONFIG_ESP_BROWNOUT_DET_LVL=7

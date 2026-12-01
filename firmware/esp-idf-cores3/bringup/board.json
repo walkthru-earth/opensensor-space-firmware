@@ -126,7 +126,10 @@
     "flash_bytes": 16777216,
     "psram_mode": "QUAD",
     "sdkconfig": [
-      "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y"
+      "CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y",
+      "CONFIG_ESP_BROWNOUT_DET=y",
+      "CONFIG_ESP_BROWNOUT_DET_LVL_SEL_7=y",
+      "CONFIG_ESP_BROWNOUT_DET_LVL=7"
     ],
     "components_required": [
       "m5stack__m5unified",

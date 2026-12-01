@@ -133,7 +133,10 @@
     "sdkconfig": [
       "CONFIG_ESP_CONSOLE_UART_DEFAULT=y",
       "CONFIG_ESP_CONSOLE_UART_NUM=0",
-      "CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200"
+      "CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200",
+      "CONFIG_ESP_BROWNOUT_DET=y",
+      "CONFIG_ESP_BROWNOUT_DET_LVL_SEL_7=y",
+      "CONFIG_ESP_BROWNOUT_DET_LVL=7"
     ],
     "components_required": [],
     "components_forbidden": [
