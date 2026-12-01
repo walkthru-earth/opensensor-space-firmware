@@ -35,6 +35,7 @@ C++ contract tests and cannot prove behavior on a physical board.
 | Bench only `parquet bench-stall` image, parser bounds and default-off guard | `OS_BENCH=stall cores3-build` or `waveshare-build logger`, `logger-bench-stall-test` |
 | DELTA integer switch (#135), default-off guard, both builds through the real writer, bench image for #61 | `logger-encoding-test`, `OS_BENCH=delta cores3-build` or `waveshare-build logger` |
 | Shared sensor drivers on fake buses | `pms-frame-test`, `ltr553-test`, `max17048-test`, `sen6x-test` |
+| Plantower warm-up from the last wake (#39). The shared rule in `pms_status.h` fed frame by frame, the first frame keeps the boot wake, a silence over the stale limit is a new wake, the exact 30 s edge, zero stamps and int64 extremes. The board paths (CoreS3 `pms_status_of`, Waveshare `take_frame` and `indicator_state`) are in the board contract tests | `pms-wake-test`, `telemetry-contract-test`, `waveshare-contract-test` |
 | Battery health states, thresholds, debounce, settling and the boot Low or Critical tie | `battery-health-test` |
 | Uploader SigV4 against the public AWS vectors, STS body and bounded XML parser, upload policy rules, append only ledger and the session on fakes (#81) | `upload-test` |
 | COREDUMP line once per saved core dump, NVS record and its read or write failures | `coredump-report-test` |
