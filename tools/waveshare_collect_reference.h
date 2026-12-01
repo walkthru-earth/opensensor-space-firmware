@@ -13,7 +13,8 @@
 namespace reference {
 using namespace telemetry::contract;
 
-// Warm-up runs from the last PMS wake (pms_warming). Today that is boot.
+// Warm-up runs from the last PMS wake (pms_warming), boot or the first frame
+// after a silence (take_frame, #39).
 // Apply only to a fresh, zeroed row.
 inline void apply_pms(Sample &row, const PmsSnapshot &pms, std::int64_t now,
                       const SensorProfile &sensor = {}) {

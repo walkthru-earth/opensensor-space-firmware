@@ -322,12 +322,8 @@ void poll_board() {
     if (byte < 0)
       break;
     plantower::Frame frame;
-    if (parser.push(static_cast<std::uint8_t>(byte), frame)) {
-      latest.frame = frame;
-      latest.received_mono_us = esp_timer_get_time();
-      ++latest.frames;
-      latest.present = true;
-    }
+    if (parser.push(static_cast<std::uint8_t>(byte), frame))
+      take_frame(latest, frame, esp_timer_get_time());
   }
   latest.checksum_errors = parser.checksum_failures();
   latest.length_errors = parser.length_failures();
@@ -342,12 +338,7 @@ void poll_board() {
     vTaskDelay(ticks ? ticks : 1);
     return;
   }
-  const bool fresh =
-      latest.present && now - latest.received_mono_us <= 5000000LL;
-  const bool warming = pms_warming(now, latest.last_wake_mono_us);
-  const unsigned state = !logging || !storage_mounted                     ? 0
-                         : !fresh || warming || latest.frame.sensor_error ? 1
-                                                                          : 2;
+  const unsigned state = indicator_state(logging, storage_mounted, latest, now);
   static unsigned previous_state = 3;
   if (state != previous_state) {
     board::indicator(state == 2 ? 0 : 8, state == 0 ? 0 : 8, 0);
