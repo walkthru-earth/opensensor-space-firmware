@@ -21,8 +21,6 @@
 
 namespace opensensor::upload {
 
-inline constexpr std::string_view kParquetContentType =
-    "application/vnd.apache.parquet";
 // Credentials closer than this to expiry are refreshed first.
 inline constexpr std::int64_t kRefreshMarginSeconds = 300;
 inline constexpr std::size_t kResponseMax = 4096;

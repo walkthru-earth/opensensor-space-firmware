@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+import re
 import subprocess
 import tempfile
+
+import boards
 from host_cxx import CXX_STD
 
 SOURCES = (
@@ -16,6 +19,23 @@ SOURCES = (
     "os_upload_session.cpp",
 )
 
+# The footer thing.board slug in a board's telemetry_contract.h.
+FOOTER_BOARD = re.compile(r'^constexpr const char \*kBoard = "([^"]*)";$', re.MULTILINE)
+
+
+def footer_slugs(root: Path) -> list[str]:
+    """Each board's footer slug, read from its contract and checked against board.json (#144)."""
+    slugs = []
+    for board in boards.boards(root):
+        contract = root / board.app / "telemetry_contract.h"
+        found = FOOTER_BOARD.findall(contract.read_text())
+        if len(found) != 1:
+            raise SystemExit(f"{contract}: expected one kBoard footer slug, found {len(found)}")
+        if found[0] != board.slug:
+            raise SystemExit(f"{contract}: kBoard {found[0]!r} is not the board.json slug {board.slug!r}")
+        slugs.append(found[0])
+    return slugs
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -23,6 +43,7 @@ def main() -> None:
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     upload = root / "firmware/common/upload/src"
+    slugs = footer_slugs(root)
     with tempfile.TemporaryDirectory(prefix="os-upload-") as directory:
         executable = Path(directory) / "upload-test"
         command = ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror",
@@ -33,9 +54,9 @@ def main() -> None:
         if args.sanitize:
             command += ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
         subprocess.run(command, check=True)
-        subprocess.run([str(executable)], check=True)
-    print("upload SigV4 vectors, STS body and parser, policy, ledger and "
-          "session passed")
+        subprocess.run([str(executable), *slugs], check=True)
+    print("upload SigV4 vectors, STS body and parser, policy, admission, order, "
+          f"ledger and session passed, dev keys for {len(slugs)} footer slugs")
 
 
 if __name__ == "__main__":

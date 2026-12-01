@@ -1,9 +1,11 @@
 #pragma once
 
 // The append only upload ledger (#81). One text line per uploaded archive
-// file, kept on SD under upload/ledger/, outside output/, so sync never
-// lists it. The archive itself is never deleted, renamed or relabelled
-// because of an upload. A re-run reads the ledger and uploads nothing new.
+// file, a Parquet or its STAC sidecar "<stem>.json" (#144), kept on SD under
+// upload/ledger/, outside output/, so sync never lists it. The rewritten
+// Thing Collection is never recorded. The archive itself is never deleted,
+// renamed or relabelled because of an upload. A re-run reads the ledger and
+// uploads nothing new.
 //
 // Line format, one space between fields
 //   <name> <bytes> <crc32 8 hex> <etag or -> <line crc32 8 hex>\n
@@ -51,7 +53,8 @@ format_ledger_line(const LedgerEntry &entry, std::span<char> out);
 parse_ledger_line(std::string_view line);
 
 // "upload/ledger/thing=<id>/year=YYYY/month=MM/day=DD.log" for a dated
-// archive name, so a ledger file stays small and is found by name.
+// archive name or its sidecar, so a ledger file stays small and is found by
+// name.
 [[nodiscard]] std::expected<std::size_t, LedgerError>
 ledger_day_path(std::string_view name, std::span<char> out);
 

@@ -2,6 +2,8 @@
 
 #include "os_upload_text.h"
 
+#include <sync_codec.h>
+
 #include <algorithm>
 
 namespace opensensor::upload {
@@ -54,6 +56,95 @@ bool take_until(std::string_view &rest, char stop, std::size_t max, Pred ok) {
   return true;
 }
 
+bool thing_id_char(char c) {
+  return text::is_lower(c) || text::is_digit(c) || c == '-' || c == '_';
+}
+
+// The id rule of finalized_dated's "thing=<id>/" segment.
+bool thing_id(std::string_view id) {
+  return !id.empty() && id.size() <= 64 &&
+         std::ranges::all_of(id, thing_id_char);
+}
+
+// "thing=<id>/collection.json" with a well formed id, the id returned.
+std::optional<std::string_view> collection_thing(std::string_view name) {
+  std::string_view rest = name;
+  if (!take(rest, "thing=") || !rest.ends_with(kCollectionFile))
+    return std::nullopt;
+  rest.remove_suffix(kCollectionFile.size());
+  if (!rest.ends_with('/'))
+    return std::nullopt;
+  rest.remove_suffix(1);
+  if (!thing_id(rest))
+    return std::nullopt;
+  return rest;
+}
+
+// The sort key of a pending object, its Parquet file time and name.
+struct PlanKey {
+  std::uint32_t order = 0;
+  std::array<char, kMaxArchiveName> parquet{};
+  std::size_t size = 0;
+
+  [[nodiscard]] std::string_view view() const { return {parquet.data(), size}; }
+};
+
+bool before(std::uint32_t order, std::string_view parquet,
+            const PlanKey &best) {
+  return order < best.order || (order == best.order && parquet < best.view());
+}
+
+// The Parquet name behind a sidecar, written to `out`, and its file time.
+struct Stem {
+  std::size_t size = 0;
+  FileTime time{};
+};
+
+// A sidecar "<stem>.json" passes exactly when "<stem>.parquet" passes
+// finalized_dated, the rule its Parquet is uploaded by.
+[[nodiscard]] std::expected<Stem, NameError>
+sidecar_stem(std::string_view sidecar, std::span<char> out) {
+  using sync::kParquetSuffix;
+  using sync::kSidecarSuffix;
+  if (!sidecar.ends_with(kSidecarSuffix) ||
+      sidecar.size() - kSidecarSuffix.size() + kParquetSuffix.size() >
+          kMaxArchiveName)
+    return std::unexpected(NameError::NotAdmitted);
+  text::Writer w(out);
+  w.put(sidecar.substr(0, sidecar.size() - kSidecarSuffix.size()));
+  w.put(kParquetSuffix);
+  if (!w.ok())
+    return std::unexpected(NameError::Overflow);
+  const auto time = finalized_dated(w.view());
+  if (!time)
+    return std::unexpected(NameError::NotAdmitted);
+  return Stem{.size = w.size(), .time = *time};
+}
+
+// What admit_object decides, plus the Parquet stem and file time so
+// plan_next never parses or builds the same name twice. For a Parquet the
+// stem is the name itself and `stem_size` stays 0.
+struct Admitted {
+  ObjectKind kind = ObjectKind::Parquet;
+  std::size_t stem_size = 0;
+  FileTime time{};
+};
+
+[[nodiscard]] std::expected<Admitted, NameError>
+admit(std::string_view name, std::string_view own_thing, std::span<char> stem) {
+  if (const auto time = finalized_dated(name))
+    return Admitted{.kind = ObjectKind::Parquet, .stem_size = 0, .time = *time};
+  if (const auto id = collection_thing(name)) {
+    if (!thing_id(own_thing) || *id != own_thing)
+      return std::unexpected(NameError::OtherThing);
+    return Admitted{.kind = ObjectKind::Collection};
+  }
+  if (const auto s = sidecar_stem(name, stem))
+    return Admitted{
+        .kind = ObjectKind::Sidecar, .stem_size = s->size, .time = s->time};
+  return std::unexpected(NameError::NotAdmitted);
+}
+
 } // namespace
 
 bool safe_archive_name(std::string_view name) {
@@ -73,10 +164,7 @@ std::optional<FileTime> finalized_dated(std::string_view name) {
   if (!safe_archive_name(name))
     return std::nullopt;
   std::string_view rest = name;
-  const auto id_char = [](char c) {
-    return text::is_lower(c) || text::is_digit(c) || c == '-' || c == '_';
-  };
-  if (!take(rest, "thing=") || !take_until(rest, '/', 64, id_char))
+  if (!take(rest, "thing=") || !take_until(rest, '/', 64, thing_id_char))
     return std::nullopt;
   if (!take(rest, "year="))
     return std::nullopt;
@@ -110,6 +198,23 @@ std::optional<FileTime> finalized_dated(std::string_view name) {
                   .minute = static_cast<std::uint8_t>(minute)};
 }
 
+std::expected<std::size_t, NameError> sidecar_parquet(std::string_view sidecar,
+                                                      std::span<char> out) {
+  const auto s = sidecar_stem(sidecar, out);
+  if (!s)
+    return std::unexpected(s.error());
+  return s->size;
+}
+
+std::expected<ObjectKind, NameError> admit_object(std::string_view name,
+                                                  std::string_view own_thing) {
+  std::array<char, kMaxArchiveName> stem{};
+  const auto a = admit(name, own_thing, stem);
+  if (!a)
+    return std::unexpected(a.error());
+  return a->kind;
+}
+
 std::expected<std::size_t, KeyError> object_key(const Destination &dest,
                                                 std::string_view name,
                                                 std::span<char> out) {
@@ -121,7 +226,7 @@ std::expected<std::size_t, KeyError> object_key(const Destination &dest,
     return std::unexpected(KeyError::BadPrefix);
   if (dest.target == Target::Dev && !dest.prod_prefix.empty())
     return std::unexpected(KeyError::BadPrefix);
-  if (!finalized_dated(name))
+  if (!admit_object(name, dest.thing))
     return std::unexpected(KeyError::BadName);
   text::Writer w(out.size() > kMaxObjectKey ? out.first(kMaxObjectKey) : out);
   w.put(dest.product);
@@ -151,9 +256,56 @@ bool key_within_target(const Destination &dest, std::string_view key) {
     return false;
   if (dest.target == Target::Dev)
     return take(rest, kDevPrefix) && take(rest, dest.board) &&
-           take(rest, "/") && finalized_dated(rest).has_value();
+           take(rest, "/") && admit_object(rest, dest.thing).has_value();
   return !rest.starts_with("dev/") && take(rest, dest.prod_prefix) &&
-         finalized_dated(rest).has_value();
+         admit_object(rest, dest.thing).has_value();
+}
+
+std::optional<NextObject> plan_next(const LedgerView &ledger,
+                                    std::span<const Candidate> candidates,
+                                    const PlanInputs &in) {
+  std::optional<NextObject> best;
+  PlanKey key;
+  const Candidate *collection = nullptr;
+  std::array<char, kMaxArchiveName> stem{};
+  for (const Candidate &c : candidates) {
+    const auto a = admit(c.name, in.own_thing, stem);
+    if (!a || c.bytes == 0)
+      continue;
+    const ObjectKind kind = a->kind;
+    if (kind == ObjectKind::Collection) {
+      collection = &c;
+      continue;
+    }
+    const std::string_view stem_parquet =
+        kind == ObjectKind::Sidecar
+            ? std::string_view(stem.data(), a->stem_size)
+            : c.name;
+    const std::uint32_t order = a->time.order();
+    // Same file, same key. Only one of the pair can be pending at a time.
+    if (best && !before(order, stem_parquet, key))
+      continue;
+    // The ledger is asked only about a better candidate.
+    if (ledger.contains(c.name))
+      continue;
+    if (kind == ObjectKind::Sidecar && !ledger.contains(stem_parquet))
+      continue;
+    best = NextObject{.name = c.name,
+                      .bytes = c.bytes,
+                      .kind = kind,
+                      .if_none_match = create_only(kind),
+                      .content_type = content_type_of(kind)};
+    key.order = order;
+    std::ranges::copy(stem_parquet, key.parquet.begin());
+    key.size = stem_parquet.size();
+  }
+  if (best || !in.collection_due || collection == nullptr)
+    return best;
+  return NextObject{.name = collection->name,
+                    .bytes = collection->bytes,
+                    .kind = ObjectKind::Collection,
+                    .if_none_match = create_only(ObjectKind::Collection),
+                    .content_type = content_type_of(ObjectKind::Collection)};
 }
 
 void NextFile::offer(std::string_view candidate, std::uint64_t file_bytes) {

@@ -11,6 +11,10 @@
 //   4. A 401 or 403 stops the uploader until the key changes, so a revoked
 //      key never loops.
 //   5. The `Dev` target can never write outside the dev prefix.
+//   6. Three object kinds only (#144). A finalized dated Parquet, its STAC
+//      File Item sidecar "<stem>.json", and the caller's own Thing
+//      Collection "thing=<id>/collection.json". The sidecar goes only after
+//      its Parquet is in the ledger, and the Collection goes last.
 
 #include "utc_clock.h"
 
@@ -29,17 +33,68 @@ inline constexpr std::string_view kDevPrefix = "dev/opensensor-space-firmware/";
 inline constexpr std::size_t kMaxArchiveName = 384;
 inline constexpr std::size_t kMaxObjectKey = 512;
 
+inline constexpr std::string_view kParquetContentType =
+    "application/vnd.apache.parquet";
+inline constexpr std::string_view kJsonContentType = "application/json";
+// The Thing Collection file name under "thing=<id>/" (decision 0001, #145).
+inline constexpr std::string_view kCollectionFile = "collection.json";
+
 enum class Target : std::uint8_t { Dev, Prod };
 
 struct Destination {
   Target target = Target::Dev;
   // The source.coop product, the first key segment, like "opensensor-space".
   std::string_view product;
-  // Lowercase [a-z0-9-], like "cores3" or "waveshare-sim7670g".
+  // The footer thing.board slug, lowercase [a-z0-9-], like "m5stack-cores3"
+  // or "waveshare-esp32-s3-sim7670g". tools/test_upload.py checks every
+  // board's footer slug builds a dev key.
   std::string_view board;
   // Prod only. Ends in '/', never starts with "dev/". Waits on the owner.
   std::string_view prod_prefix;
+  // The caller's own Thing id, the lowercase UUID after "thing=". Only the
+  // Collection of this Thing is admitted. Empty admits no Collection.
+  std::string_view thing = {};
 };
+
+// What an admitted archive name is.
+enum class ObjectKind : std::uint8_t { Parquet, Sidecar, Collection };
+
+[[nodiscard]] constexpr std::string_view content_type_of(ObjectKind kind) {
+  return kind == ObjectKind::Parquet ? kParquetContentType : kJsonContentType;
+}
+
+// Parquet and sidecar are created once and never rewritten, so a retry
+// sends If-None-Match * and a 412 means already there. The Collection is
+// the one object the board rewrites, so it is a plain put.
+[[nodiscard]] constexpr bool create_only(ObjectKind kind) {
+  return kind != ObjectKind::Collection;
+}
+
+enum class [[nodiscard]] NameError : std::uint8_t {
+  // Not a finalized dated Parquet, its sidecar or a Thing Collection.
+  NotAdmitted,
+  // A well formed Collection name for a Thing other than the caller's.
+  OtherThing,
+  // The output buffer is too small.
+  Overflow,
+};
+
+// Admits an SD relative archive name for upload. A Parquet must pass
+// finalized_dated. "<stem>.json" passes exactly when "<stem>.parquet" passes
+// finalized_dated, so a sidecar follows its Parquet. For every name the
+// logger writes this is also the BLE and LAN sidecar rule,
+// sync::sidecar_parquet_name, which further wants a 32 hex boot id and a NUL
+// terminated name. "thing=<own_thing>/collection.json" passes only for the
+// caller's own Thing. Everything else, including traversal, absolute paths,
+// double slashes and any upper case, is refused. Parquet and sidecar names
+// of any Thing pass here.
+[[nodiscard]] std::expected<ObjectKind, NameError>
+admit_object(std::string_view name, std::string_view own_thing);
+
+// Writes "<stem>.parquet" for an admitted sidecar "<stem>.json" into `out`,
+// not NUL terminated, and returns its length. Any other name is refused.
+[[nodiscard]] std::expected<std::size_t, NameError>
+sidecar_parquet(std::string_view sidecar, std::span<char> out);
 
 enum class KeyError : std::uint8_t {
   BadProduct,
@@ -52,7 +107,8 @@ enum class KeyError : std::uint8_t {
 
 // "<product>/dev/opensensor-space-firmware/<board>/<name>" for Dev and
 // "<product>/<prod_prefix><name>" for Prod. `name` is the SD relative
-// archive name, used verbatim (decision 16). Not NUL terminated.
+// archive name, used verbatim (decision 16), and must pass admit_object
+// with `dest.thing`. Not NUL terminated.
 [[nodiscard]] std::expected<std::size_t, KeyError>
 object_key(const Destination &dest, std::string_view name, std::span<char> out);
 
@@ -113,6 +169,44 @@ private:
   std::uint64_t bytes_ = 0;
   std::uint32_t order_ = 0;
 };
+
+// One file of an archive listing, for plan_next.
+struct Candidate {
+  std::string_view name;
+  std::uint64_t bytes = 0;
+};
+
+struct PlanInputs {
+  // The caller's own Thing id, as Destination::thing.
+  std::string_view own_thing;
+  // Set by the caller when a file was put in this batch or the Collection
+  // changed on SD, cleared after the Collection put. The Collection is
+  // rewritten, so the ledger never records it.
+  bool collection_due = false;
+};
+
+struct NextObject {
+  // Points into the candidate list.
+  std::string_view name;
+  std::uint64_t bytes = 0;
+  ObjectKind kind = ObjectKind::Parquet;
+  bool if_none_match = true;
+  std::string_view content_type;
+};
+
+// The next object to put from one archive listing, or nullopt when nothing
+// is pending. Oldest first by the Parquet file time, ties by Parquet name.
+// A Parquet is pending until the ledger records it. Its sidecar is pending
+// only once the ledger records the Parquet and not yet the sidecar, so a
+// sidecar never goes before its Parquet, a torn ledger tail included. The
+// Collection is returned only when `collection_due` is set and no Parquet or
+// sidecar in the list is pending. Names admit_object refuses and empty files
+// are skipped. The order of `candidates` does not matter. It does not yet
+// filter Parquet and sidecars to `own_thing`, the wiring step in #144 must,
+// because a key scoped to one Thing would 403 on a card from another.
+[[nodiscard]] std::optional<NextObject>
+plan_next(const LedgerView &ledger, std::span<const Candidate> candidates,
+          const PlanInputs &in);
 
 // Mirrors utc::Source value for value, pinned below.
 enum class ClockSource : std::uint8_t { None, Host, Rtc, Network };

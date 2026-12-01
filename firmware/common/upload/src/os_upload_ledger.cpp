@@ -17,6 +17,15 @@ std::uint32_t crc_of(std::string_view s) {
 
 bool etag_char(char c) { return text::is_alnum(c) || c == '-'; }
 
+// A Parquet name as before, or the sidecar of a finalized dated Parquet
+// (#144). The Collection is rewritten and never recorded.
+bool recordable(std::string_view name) {
+  if (safe_archive_name(name))
+    return true;
+  const auto kind = admit_object(name, {});
+  return kind && *kind == ObjectKind::Sidecar;
+}
+
 // Splits the next space separated field off `rest`.
 std::string_view next_field(std::string_view &rest) {
   const std::size_t at = rest.find(' ');
@@ -41,7 +50,7 @@ std::string_view sanitize_etag(std::string_view raw) {
 
 std::expected<std::size_t, LedgerError>
 format_ledger_line(const LedgerEntry &entry, std::span<char> out) {
-  if (!safe_archive_name(entry.name))
+  if (!recordable(entry.name))
     return std::unexpected(LedgerError::BadName);
   if (entry.etag != "-" && sanitize_etag(entry.etag) != entry.etag)
     return std::unexpected(LedgerError::BadEtag);
@@ -83,7 +92,7 @@ parse_ledger_line(std::string_view line) {
   const std::string_view bytes = next_field(rest);
   const std::string_view crc = next_field(rest);
   entry.etag = next_field(rest);
-  if (!rest.empty() || !safe_archive_name(entry.name))
+  if (!rest.empty() || !recordable(entry.name))
     return std::unexpected(LedgerError::BadLine);
   const std::int64_t size = text::parse_digits(bytes);
   if (size < 0 || !text::parse_hex32(crc, entry.crc32))
@@ -96,9 +105,11 @@ parse_ledger_line(std::string_view line) {
 
 std::expected<std::size_t, LedgerError> ledger_day_path(std::string_view name,
                                                         std::span<char> out) {
-  if (!finalized_dated(name))
+  const auto kind = admit_object(name, {});
+  if (!kind || *kind == ObjectKind::Collection)
     return std::unexpected(LedgerError::BadName);
-  // "thing=<id>/year=YYYY/month=MM/day=DD" is everything before the last '/'.
+  // "thing=<id>/year=YYYY/month=MM/day=DD" is everything before the last '/',
+  // so a sidecar shares its Parquet's day file.
   const std::string_view directory = name.substr(0, name.rfind('/'));
   text::Writer w(out);
   w.put(kLedgerRoot);
