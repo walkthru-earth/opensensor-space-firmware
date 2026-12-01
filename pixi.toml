@@ -96,6 +96,7 @@ board-conditionals-test = "python tools/test_board_conditionals.py"
 # No retired AQ wire, NVS, Kconfig or serial name outside history (#93).
 retired-names-test = "python tools/test_retired_names.py"
 pms-frame-test = "clang++ -std=c++23 -Wall -Wextra -Werror -fsanitize=address,undefined tools/test_pms_frame.cpp firmware/common/sensors/src/pms_frame.cpp -o /tmp/aq-pms-frame-test && /tmp/aq-pms-frame-test"
+pms-wake-test = "clang++ -std=c++23 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all tools/test_pms_wake.cpp -o /tmp/os-pms-wake-test && /tmp/os-pms-wake-test"
 telemetry-contract-test = "python tools/test_telemetry_contract.py"
 
 # --- native ESP-IDF: one pinned SDK, independent board applications ---

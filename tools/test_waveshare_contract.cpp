@@ -294,6 +294,73 @@ void assert_warmup_from_wake() {
   pms_modules(early, pms, wake - 1);
   assert(early.data[pms_status] == kPmsWarming);
 }
+// The board UART path in poll_board (#39). take_frame moves the wake when a
+// frame ends a silence longer than kPmsRewakeAfterMs, and the LED and the row
+// both read it, so a sensor that lost its own power while the ESP32 kept
+// running is warming, not valid, for kPmsWarmupUs after it comes back.
+void assert_frame_gap_rewarms() {
+  static_assert(kPmsRewakeAfterMs == kPmsStaleAfterMs);
+  const auto frame = parsed_snapshot().frame;
+  constexpr std::int64_t second = 1000000;
+  PmsSnapshot pms{};
+  // Logging off or no card is 0 whatever the sensor says.
+  assert(indicator_state(false, true, pms, 0) == 0);
+  assert(indicator_state(true, false, pms, 0) == 0);
+  assert(indicator_state(true, true, pms, 40 * second) == 1); // no frame
+  // Frames from 1 s keep the boot wake, so boot rows and the LED are as before.
+  for (std::int64_t at = second; at <= 60 * second; at += second)
+    take_frame(pms, frame, at);
+  assert(pms.present && pms.frames == 60 && pms.last_wake_mono_us == 0 &&
+         pms.received_mono_us == 60 * second);
+  assert(indicator_state(true, true, pms, kPmsWarmupUs - 1) == 1);
+  assert(indicator_state(true, true, pms, 60 * second) == 2);
+  Sample boot{};
+  pms_modules(boot, board_modules::aged(pms, 60 * second), 60 * second);
+  assert(boot.data[pms_status] == kPmsValid && boot.valid[pm1_cf1_ug_m3]);
+  // The LED keeps its own 5 s freshness edge, now - received <= 5 s.
+  assert(indicator_state(true, true, pms, 65 * second) == 2);
+  assert(indicator_state(true, true, pms, 65 * second + 1) == 1);
+  // Silent from 60 s, back at 70.5 s. The row was stale in between.
+  Sample silent{};
+  pms_modules(silent, board_modules::aged(pms, 70 * second), 70 * second);
+  assert(silent.data[pms_status] == kPmsStale);
+  constexpr std::int64_t back = 70 * second + 500000;
+  take_frame(pms, frame, back);
+  assert(pms.last_wake_mono_us == back && pms.received_mono_us == back &&
+         pms.frames == 61);
+  for (std::int64_t at = back + second; at <= back + 40 * second; at += second)
+    take_frame(pms, frame, at);
+  assert(pms.last_wake_mono_us == back);
+  // Fresh frames read warming until exactly 30 s after the new wake.
+  for (const auto now : {back, 80 * second, back + kPmsWarmupUs - 1}) {
+    Sample row{};
+    pms_modules(row, board_modules::aged(pms, now), now);
+    assert(row.data[pms_status] == kPmsWarming && !row.valid[pm1_cf1_ug_m3] &&
+           !row.valid[ambient_temperature_c]);
+    assert(indicator_state(true, true, pms, now) == 1);
+  }
+  Sample ready{};
+  pms_modules(ready, board_modules::aged(pms, back + kPmsWarmupUs),
+              back + kPmsWarmupUs);
+  assert(ready.data[pms_status] == kPmsValid && ready.valid[pm1_cf1_ug_m3]);
+  assert(indicator_state(true, true, pms, back + kPmsWarmupUs) == 2);
+  // A gap at the stale edge keeps the wake, one more millisecond moves it.
+  PmsSnapshot edge = pms;
+  take_frame(edge, frame, edge.received_mono_us + 5000999);
+  assert(edge.last_wake_mono_us == back);
+  const auto moved = edge.received_mono_us + 5001000;
+  take_frame(edge, frame, moved);
+  assert(edge.last_wake_mono_us == moved);
+  // After warm-up a nonzero sensor error byte keeps the LED off green.
+  auto error_frame = frame;
+  error_frame.sensor_error = 4;
+  for (auto at = moved + second; at <= moved + kPmsWarmupUs; at += second)
+    take_frame(edge, error_frame, at);
+  assert(edge.last_wake_mono_us == moved);
+  assert(indicator_state(true, true, edge, moved + kPmsWarmupUs) == 1);
+  edge.frame.sensor_error = 0;
+  assert(indicator_state(true, true, edge, moved + kPmsWarmupUs) == 2);
+}
 // Row equality fixture (#17 step 5). The module table and the pre-module
 // collect in waveshare_collect_reference.h see the same board reads and
 // must give byte identical rows. The fakes stand in for the UART snapshot,
@@ -613,6 +680,7 @@ void assert_silent_and_tail_gates() {
 void assert_gates() {
   assert_identity_rules();
   assert_warmup_from_wake();
+  assert_frame_gap_rewarms();
   auto pms = parsed_snapshot();
   Sample warm{}, ready{}, stale{}, bad_model{}, bad_gauge{}, installed{};
   pms_modules(warm, pms, kPmsWarmupUs - 1);

@@ -1,10 +1,11 @@
 #pragma once
 
 // The Plantower row status rule that every PMS board shares (#169, #165).
-// Pure. Host tested by tools/test_waveshare_contract.cpp and the CoreS3
-// tools/telemetry_contract_fixture.cpp. The board passes its own warm-up and
-// staleness numbers, so policy stays in the board. The codes equal the
-// pms_status classes of the pmsa003 and pms5003t modules. A board that can
+// Pure. Host tested by tools/test_pms_wake.cpp,
+// tools/test_waveshare_contract.cpp and the CoreS3
+// tools/telemetry_contract_fixture.cpp. The board passes its own warm-up,
+// staleness and rewake numbers, so policy stays in the board. The codes equal
+// the pms_status classes of the pmsa003 and pms5003t modules. A board that can
 // tell a model mismatch adds it after Valid.
 
 #include <cstdint>
@@ -41,6 +42,23 @@ enum class Reading : std::int32_t {
 [[nodiscard]] constexpr bool warming(std::int64_t now_us, std::int64_t wake_us,
                                      std::int64_t warmup_us) {
   return now_us < wake_us || now_us - wake_us < warmup_us;
+}
+
+// The wake stamp after a checksum-valid frame that arrives at `frame_us` (#39).
+// A frame that ends a silence of more than `rewake_after_ms` since the
+// previous frame at `previous_us` starts a new wake at `frame_us`. Nothing on
+// the UART tells a sensor that lost and regained its own power while the ESP32
+// kept running, so the silence stands in for it and the sensor warms up again.
+// The board passes its stale limit, so a gap that made rows stale always reads
+// warming next and never jumps straight back to valid. The first frame since
+// boot (`seen` false) keeps the boot wake, so rows at boot do not change. The
+// stamp never moves back. Pure, so the host tests run the board rule itself.
+[[nodiscard]] constexpr std::int64_t
+wake_after_frame(std::int64_t wake_us, bool seen, std::int64_t previous_us,
+                 std::int64_t frame_us, std::uint32_t rewake_after_ms) {
+  const bool rewake =
+      seen && frame_age_ms(frame_us, previous_us) > rewake_after_ms;
+  return rewake && frame_us > wake_us ? frame_us : wake_us;
 }
 
 struct Sighting {

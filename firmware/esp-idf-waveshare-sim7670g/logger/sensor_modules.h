@@ -87,7 +87,8 @@ aged(const contract::PmsSnapshot &latest, std::int64_t now) {
   return snapshot;
 }
 // The shared Plantower rule (pms_status.h), then the model check. Warm-up runs
-// from the last PMS wake (pms_warming). Today that is boot. Status 5 means the
+// from the last PMS wake (pms_warming), boot or the first frame after a
+// silence (take_frame, #39). Status 5 means the
 // parser was built for a model without the PMS5003T tail. The frame itself
 // cannot tell a PMS5003T from a PMSA003, so a wired PMSA003 is not status 5.
 // Its tail words only fail the range gates in write_pms (#169).

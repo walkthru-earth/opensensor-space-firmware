@@ -87,7 +87,7 @@ namespace {
 void collect(oslogger::Row &row, std::int64_t now, std::int64_t, void *) {
   const auto &pms = latest;
   const PmsStatus status = contract::pms_status_of(
-      pms.present, now, pms.received_mono_us, pms.error);
+      pms.present, now, pms.received_mono_us, pms.last_wake_mono_us, pms.error);
   row.integer(pms_status, status);
   if (pms.present) {
     row.counter(pms_age_ms, plantower::frame_age_ms(now, pms.received_mono_us));
@@ -301,14 +301,20 @@ bool begin_logger(bool sd_mounted, const char *fallback_directory) {
   return oslogger::begin(logger_config, hooks, sd_mounted);
 }
 PmsReading pms_reading(bool present, std::int64_t now_us,
-                       std::int64_t received_mono_us,
+                       std::int64_t received_mono_us, std::int64_t wake_mono_us,
                        std::uint8_t sensor_error) {
-  const auto status =
-      contract::pms_status_of(present, now_us, received_mono_us, sensor_error);
+  const auto status = contract::pms_status_of(present, now_us, received_mono_us,
+                                              wake_mono_us, sensor_error);
   // Class names are string literals, so data() is terminated.
   return {.status = status,
           .name = contract::pms_status_name(status).data(),
           .age_ms = plantower::frame_age_ms(now_us, received_mono_us)};
+}
+std::int64_t pms_wake_after_frame(std::int64_t wake_mono_us, bool seen,
+                                  std::int64_t previous_mono_us,
+                                  std::int64_t frame_mono_us) {
+  return contract::pms_wake_after_frame(wake_mono_us, seen, previous_mono_us,
+                                        frame_mono_us);
 }
 void poll_logger(const PmsSnapshot &pms) {
   latest = pms;

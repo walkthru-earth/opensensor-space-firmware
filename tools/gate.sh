@@ -73,6 +73,7 @@ tasks=(
   "pinned-uris-test"
   # Sensor drivers on fake buses
   "pms-frame-test"
+  "pms-wake-test"
   "ltr553-test"
   "max17048-test"
   "sen6x-test"

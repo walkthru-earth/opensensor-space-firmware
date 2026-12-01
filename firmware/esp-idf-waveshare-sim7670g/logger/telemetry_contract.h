@@ -59,6 +59,11 @@ constexpr const char *kConfigurationId = "waveshare-sim7670g-acquisition-v3";
 constexpr opensensor::battery::Thresholds kBatteryThresholds{};
 constexpr std::int64_t kPmsWarmupUs = 30000000;
 constexpr std::uint32_t kPmsStaleAfterMs = 5000;
+// A frame after more than this silence is a new PMS wake (#39). It equals the
+// stale limit, so a row that read stale is followed by warming, never by
+// valid. A 5 to 10 s gap can fall between two rows and show no stale row.
+// kConfiguration already records it as pms_stale_after_ms.
+constexpr std::uint32_t kPmsRewakeAfterMs = kPmsStaleAfterMs;
 // The PMS5003T tail gates, the -10 to 60 Cel and 0 to 100 % ranges of
 // telemetry_semantics.inc (#169). They reject decoded values outside those
 // ranges, nothing more, and a real negative temperature stays valid. A PMSA003
@@ -206,8 +211,9 @@ struct PmsSnapshot {
   std::uint32_t checksum_errors = 0;
   std::uint32_t length_errors = 0;
   // Monotonic time the PMS last woke. esp_timer starts at 0 on boot and the
-  // sensor is powered from boot, so the default is the boot wake. A future
-  // sleep or reset control sets it when the sensor wakes again.
+  // sensor is powered from boot, so the default is the boot wake. take_frame
+  // moves it when a frame ends a silence (#39). A future sleep control sets
+  // it when it wakes the sensor.
   std::int64_t last_wake_mono_us = 0;
   bool present = false;
 };
@@ -217,6 +223,34 @@ struct PmsSnapshot {
 [[nodiscard]] constexpr bool pms_warming(std::int64_t now,
                                          std::int64_t last_wake_mono_us) {
   return plantower::warming(now, last_wake_mono_us, kPmsWarmupUs);
+}
+// One checksum-valid frame that arrived at `at` on the board UART. The wake
+// moves first, from the shared rule in pms_status.h, while the previous frame
+// time still describes the silence before this frame. A sensor that lost its
+// own power while the ESP32 kept running is then warming for kPmsWarmupUs.
+constexpr void take_frame(PmsSnapshot &pms, const plantower::Frame &frame,
+                          std::int64_t at) {
+  pms.last_wake_mono_us =
+      plantower::wake_after_frame(pms.last_wake_mono_us, pms.present,
+                                  pms.received_mono_us, at, kPmsRewakeAfterMs);
+  pms.frame = frame;
+  pms.received_mono_us = at;
+  ++pms.frames;
+  pms.present = true;
+}
+// The board LED state from poll_board in main.cpp. 0 is logging off or no
+// card, 1 is a PMS that is silent for more than 5 s, warming or reporting an
+// error, 2 is logging with a fresh, warm, error free frame. It reads
+// latest.last_wake_mono_us like the row, so a sensor that came back after a
+// silence is not green during its warm-up.
+[[nodiscard]] constexpr unsigned indicator_state(bool logging, bool mounted,
+                                                 const PmsSnapshot &pms,
+                                                 std::int64_t now) {
+  const bool fresh = pms.present && now - pms.received_mono_us <= 5000000LL;
+  const bool warming = pms_warming(now, pms.last_wake_mono_us);
+  return !logging || !mounted                               ? 0
+         : !fresh || warming || pms.frame.sensor_error != 0 ? 1
+                                                            : 2;
 }
 enum PmsStatus : std::int32_t {
   kPmsMissing = 0,
