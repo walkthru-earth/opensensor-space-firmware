@@ -161,16 +161,6 @@ void assert_live_keys(const oslogger::Field *table, std::size_t count) {
   assert(nulls <= ble::kMaxJson);
   assert(nulls == kAllNullLiveBytes);
 }
-struct BoardTable {
-  oslogger::Field fields[field_count];
-  BoardTable() {
-    for (std::size_t i = 0; i < field_count; ++i)
-      fields[i] = {kFields[i].name,      kFields[i].type,
-                   kFields[i].procedure, kFields[i].unit,
-                   kFields[i].validity,  kFields[i].property_uri,
-                   kFields[i].live_key,  kFields[i].decimals};
-  }
-};
 } // namespace
 
 namespace {
@@ -228,12 +218,11 @@ static_assert(pms_status_name(kPmsMissing) == "missing" &&
 
 int main(int argc, char **argv) {
   power_rows::check_int_text();
-  const BoardTable board;
-  assert_live_keys(board.fields, field_count);
+  assert_live_keys(kFields, field_count);
   if (argc == 2 && template_mode(argv[1]))
     return 0;
   if (argc == 2 && std::strcmp(argv[1], "live") == 0) {
-    livesample::print(board.fields, field_count);
+    livesample::print(kFields, field_count);
     return 0;
   }
   if (argc == 2 && std::strcmp(argv[1], "footer") == 0) {
