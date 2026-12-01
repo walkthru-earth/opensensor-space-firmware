@@ -35,8 +35,10 @@ Mount storage before `begin(config, hooks, sd_mounted)`. Use the shared
 [`archive_files.h`](../../firmware/common/src/archive_files.h) descriptor budget,
 including four persistent archive readers. Answer the storage size hooks from
 [`fat_capacity()`](../../firmware/common/src/fat_capacity.h), the shared
-total and free query for a FAT mount path, instead of calling
-`esp_vfs_fat_info` again. Reserve the 4 KiB internal DMA SD
+total and free query for a FAT mount path. A diagnostic line that prints the
+raw `esp_err_t` may still call `esp_vfs_fat_info` itself, as the CoreS3
+bringup `DIAG sd` line does, because the helper does not return that code.
+Reserve the 4 KiB internal DMA SD
 transfer buffer before radios and keep it for the whole boot, also when the
 mount fails, so a card inserted later still mounts. Then call
 `start_links(display_detected)` once and `poll()` on every main-loop pass.
