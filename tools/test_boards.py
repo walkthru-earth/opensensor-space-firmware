@@ -35,6 +35,8 @@ SCHEMA = ROOT / "docs/shared/plugins/v0.1.0/board.json"
 BACKUP_BYTES = 16 * 1024 * 1024
 SMALL_BYTES = 8 * 1024 * 1024
 SMALL_MANIFEST = Path("firmware/esp-idf-example-small-s3/app/board.json")
+# The detector state, the level choice and the level it maps to (#167).
+BROWNOUT_PREFIXES = ("CONFIG_ESP_BROWNOUT_DET=", "CONFIG_ESP_BROWNOUT_DET_LVL_SEL_", "CONFIG_ESP_BROWNOUT_DET_LVL=")
 
 
 def require(condition: bool, message: str) -> None:
@@ -405,6 +407,16 @@ def check_target_rules(directory: Path) -> None:
                     lambda: check_idf_target.check_board_settings(board, False, set(board.sdkconfig) - {line}), line)
     require(any(b.components_forbidden for b in every) and any(b.components_required for b in every) and
             all(b.sdkconfig for b in every), "the real boards exercise every board.json build rule")
+    # Every board pins its brownout detector in board.json, so a build whose
+    # resolved sdkconfig drifts fails, and in its committed sdkconfig.defaults,
+    # so the SDK default never decides it (#167).
+    for board in every:
+        defaults = set((ROOT / board.project / "sdkconfig.defaults").read_text().splitlines())
+        enabled = "CONFIG_ESP_BROWNOUT_DET=y" in board.sdkconfig
+        for prefix in BROWNOUT_PREFIXES if enabled else ("# CONFIG_ESP_BROWNOUT_DET is not set",):
+            pinned = [line for line in board.sdkconfig if line.startswith(prefix)]
+            require(len(pinned) == 1, f"{board.alias} board.json pins {prefix} once, has {pinned}")
+            require(pinned[0] in defaults, f"{board.alias} sdkconfig.defaults lacks {pinned[0]}")
 
     # check_backup takes the first backup prefix only, as flash-idf-board.sh does.
     backups = directory / "target-backups"
