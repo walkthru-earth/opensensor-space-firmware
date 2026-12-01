@@ -55,8 +55,6 @@ sdmmc_card_t *card = nullptr;
 opensensor::storage::SdTransferBuffer sd_transfer_buffer;
 std::atomic<bool> mounted{false};
 std::atomic<std::uint64_t> free_bytes_cache{0};
-std::uint64_t cached_total_bytes = 0;
-std::uint64_t cached_used_bytes = 0;
 
 // AXP2101 register map, which the TG28 follows for these registers.
 namespace pmic_reg {
@@ -120,17 +118,6 @@ namespace rtc_reg {
 constexpr std::uint8_t kControl1 = 0x00; // bit 5 STOP, bit 1 12 hour mode
 constexpr std::uint8_t kSeconds = 0x04;  // bit 7 oscillator stopped
 } // namespace rtc_reg
-
-void refresh_capacity() {
-  std::uint64_t total = 0, free = 0;
-  if (card && esp_vfs_fat_info("/sd", &total, &free) == ESP_OK &&
-      free <= total) {
-    cached_total_bytes = total;
-    cached_used_bytes = total - free;
-  } else {
-    cached_total_bytes = cached_used_bytes = 0;
-  }
-}
 
 i2c_master_bus_handle_t new_bus(i2c_port_num_t port, int sda, int scl) {
   i2c_master_bus_config_t config{};
@@ -608,13 +595,18 @@ std::uint64_t card_bytes() {
                     card->csd.sector_size
               : 0;
 }
+// Each call queries the card afresh. No card or a failed query reports 0.
 std::uint64_t storage_total_bytes() {
-  refresh_capacity();
-  return cached_total_bytes;
+  if (!card)
+    return 0;
+  const auto capacity = opensensor::storage::fat_capacity("/sd");
+  return capacity ? capacity->total_bytes : 0;
 }
 std::uint64_t storage_used_bytes() {
-  refresh_capacity();
-  return cached_used_bytes;
+  if (!card)
+    return 0;
+  const auto capacity = opensensor::storage::fat_capacity("/sd");
+  return capacity ? capacity->used_bytes() : 0;
 }
 
 bool start_keys() {

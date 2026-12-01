@@ -1,4 +1,5 @@
-"""Build and run the internal flash volume format-once policy tests on the host."""
+"""Build and run the internal flash volume format-once policy tests and the
+shared fat_capacity helper tests on the host."""
 
 from __future__ import annotations
 
@@ -24,10 +25,23 @@ def main() -> None:
             command += ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
         subprocess.run(command, check=True)
         subprocess.run([str(executable)], check=True)
+        # The real fat_capacity.h against stub ESP-IDF headers. It is the
+        # query the flash volume space() and the card storage hooks share.
+        capacity = Path(directory) / "fat-capacity-test"
+        command = ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror",
+                   "-I", str(root / "tools/host_fakes/fat_capacity"),
+                   str(root / "tools/test_fat_capacity.cpp"),
+                   "-o", str(capacity)]
+        if args.sanitize:
+            command += ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+        subprocess.run(command, check=True)
+        subprocess.run([str(capacity)], check=True)
     print("flash volume mount without format, transient failure retried, "
           "one format then flag, flag set or "
           "unreadable refuses format, unformattable errors, failed format, "
-          "flag save failure, unknown space and line width passed")
+          "flag save failure, unknown space and line width passed. "
+          "fat_capacity query failure, free above total, empty volume, "
+          "normal volume and mount path passed")
 
 
 if __name__ == "__main__":

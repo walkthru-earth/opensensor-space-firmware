@@ -1,6 +1,7 @@
 #pragma once
 
 #include "archive_files.h"
+#include "fat_capacity.h"
 
 #include <diskio_sdmmc.h>
 #include <esp_vfs_fat.h>
@@ -76,13 +77,13 @@ inline bool card_answers(sdmmc_card_t *card) {
   return card && sdmmc_get_status(card) == ESP_OK;
 }
 
-// Fresh free space of the volume at `base`. FatFs keeps the free cluster
-// count current as files grow; a remount re-reads it after an external edit.
+// Fresh free space of the volume at `base`, from fat_capacity. It leaves
+// `free_bytes` untouched on failure.
 inline bool fat_free_bytes(const char *base, std::uint64_t &free_bytes) {
-  std::uint64_t total = 0, free = 0;
-  if (esp_vfs_fat_info(base, &total, &free) != ESP_OK || free > total)
+  const auto capacity = fat_capacity(base);
+  if (!capacity)
     return false;
-  free_bytes = free;
+  free_bytes = capacity->free_bytes;
   return true;
 }
 
