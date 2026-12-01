@@ -389,9 +389,9 @@ Each row is the row step 3 compares, and the lock has one release whose
 writing anything when any of the four files exists, when the board slug is
 taken, or when a cross rule fails, a LIVE key clash with another board
 included. It takes only a board manifest at
-`firmware/esp-idf-*/*/board.json`, and refuses a `board.json` or one of
-the four files reached through a symlink at any part of its path below the
-repo root, so a planted link cannot send the files outside the board
+`firmware/esp-idf-*/*/board.json`, and refuses a `board.json`, a local
+module manifest it lists or one of the four files reached through a
+symlink at any part of its path below the repo root, so a planted link cannot send the files outside the board
 folder. A link above the root is allowed. Each file opens for exclusive create, so
 a file that appears during the run is never overwritten, and on any failure
 the run removes the files it created, so no partial board is left. Boolean
@@ -668,9 +668,10 @@ path removes an orphan only when it starts with the generated preamble,
 `// clang-format off` then `// GENERATED from`. Any other file with the
 `_module.h` suffix fails the gate and stays, and so does a hand written
 file where a generated header goes. The write path also refuses, before
-it writes or removes anything, a `board.json`, a local module manifest or a
-header reached through a symlink at any part of its path below the repo
-root. The check alone reads through links as before. A module id may not be a name that
+it writes or removes anything, a `board.json`, a common or local module
+manifest or a header reached through a symlink at any part of its path
+below the repo root. It opens each header without following a link and
+refuses one with a second hard link. The check alone reads through links as before. A module id may not be a name that
 `os_sensor_module.h` declares in `ossensor`, such as `detail`, `resolve` or
 `init_error`, nor `ossensor`, `std`, `telemetry` or `oslogger`, because
 `ossensor::<id>` would collide with it. The gate reads that list from the

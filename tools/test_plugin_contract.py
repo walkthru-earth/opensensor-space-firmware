@@ -547,8 +547,43 @@ def main() -> None:
                      "a refused header write changed nothing behind the link")
         gate.require((root / pmsa003_header).read_bytes() == stale, "a refused header write wrote no other header")
         shutil.rmtree(root)
+        # A common module folder or manifest linked outside the repo is
+        # refused by name before any manifest is read.
+        sht20 = gate.COMMON_MODULES / "sht20"
+        for linked, target in ((sht20, outside / "sht20"), (PMSA003, outside / "pmsa003.module.json")):
+            root = scratch_copy(scratch)
+            edit_json(PMSA003, lambda d: d.update(init_errors=["not_found"]))(root)
+            shutil.move(root / linked, target)
+            (root / linked).symlink_to(target, target_is_directory=target.is_dir())
+            before = {p: p.read_bytes() for p in outside.rglob("*") if p.is_file()}
+            stale = (root / pmsa003_header).read_bytes()
+            rejects(lambda: gate.check(root, no_base, write_headers=True),
+                    f"{linked.as_posix()}: a common module manifest is reached through a symlink",
+                    f"a symlinked common {linked.name} under the header write path")
+            gate.require({p: p.read_bytes() for p in outside.rglob("*") if p.is_file()} == before,
+                         "a refused header write changed nothing behind the link")
+            gate.require((root / pmsa003_header).read_bytes() == stale, "a refused header write wrote no header")
+            shutil.rmtree(root)
+        # A header with a second hard link is refused before it is truncated,
+        # and a header that became a link after the check is never followed.
+        root = scratch_copy(scratch)
+        shared = outside / "shared_module.h"
+        shared.write_bytes((root / identity_header).read_bytes() + b"// stale\n")
+        kept = shared.read_bytes()
+        (root / identity_header).unlink()
+        os.link(shared, root / identity_header)
+        rejects(lambda: gate.check(root, no_base, write_headers=True), "with 2 hard links, write mode refuses it",
+                "a hard linked module header under the write path")
+        gate.require(shared.read_bytes() == kept, "a refused header write left the other hard link alone")
+        (root / identity_header).unlink()
+        (root / identity_header).symlink_to(shared)
+        rejects(lambda: gate.write_header(root / identity_header, b"written\n", identity_header.as_posix()),
+                "became a symlink during the run", "a header that became a symlink after the check")
+        gate.require(shared.read_bytes() == kept, "a header write never follows a late link")
+        shutil.rmtree(root)
         shutil.rmtree(outside)
-        print("PASS the header write path refuses a symlinked header or board folder and writes nothing", flush=True)
+        print("PASS the header write path refuses a symlinked header, board folder or common module, a hard "
+              "linked header and a late link, and writes nothing", flush=True)
 
         # The orphan scan covers a header straight under modules/ and a board
         # modules/ folder whose last local module is gone.

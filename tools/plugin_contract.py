@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass, field
+import errno
 import hashlib
 import json
 import math
@@ -396,10 +397,13 @@ def load_module(root: Path, path: Path, checks: dict) -> Module:
     return module
 
 
+def common_module_paths(root: Path) -> list[Path]:
+    return [root / SYSTEM_MODULE, *sorted((root / COMMON_MODULES).glob("*/module.json"))]
+
+
 def common_modules(root: Path, checks: dict) -> dict[str, Module]:
-    paths = [root / SYSTEM_MODULE, *sorted((root / COMMON_MODULES).glob("*/module.json"))]
     out: dict[str, Module] = {}
-    for path in paths:
+    for path in common_module_paths(root):
         module = load_module(root, path, checks)
         require(module.id not in out, f"module id {module.id} repeats")
         if path != root / SYSTEM_MODULE:
@@ -972,6 +976,26 @@ def generated(path: Path) -> bool:
         return handle.read(len(GENERATED_HEAD)) == GENERATED_HEAD
 
 
+def write_header(path: Path, data: bytes, relative: str) -> None:
+    """Write one generated header in place. O_NOFOLLOW refuses a link that
+    appeared after unlinked() checked the path, and a file with a second
+    hard link is refused before it is truncated, so the write never reaches
+    another name for the same file."""
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise AssertionError(f"{relative}: a generated module header became a symlink during the run, "
+                                 f"write mode refuses it") from error
+        raise
+    with os.fdopen(fd, "wb") as handle:
+        links = os.fstat(handle.fileno()).st_nlink
+        require(links == 1, f"{relative}: a generated module header with {links} hard links, write mode refuses "
+                            f"it so the write cannot reach another name for the same file")
+        handle.truncate(0)
+        handle.write(data)
+
+
 def check_headers(root: Path, modules: list[Module], boards: list[Board], write: bool = False) -> list[str]:
     expected = {header_path(m): module_header(root, m) for m in modules}
     found = {p for directory in header_roots(root, modules, boards) if directory.is_dir()
@@ -999,7 +1023,7 @@ def check_headers(root: Path, modules: list[Module], boards: list[Board], write:
             if not path.is_file() or path.read_bytes() != text.encode():
                 require(not path.exists() or generated(path),
                         f"{relative}: hand written file where the generated header goes, nothing overwrites it")
-                path.write_bytes(text.encode())
+                write_header(path, text.encode(), relative)
                 print(f"WROTE {relative}", flush=True)
         else:
             require(path.is_file(), f"{relative}: missing generated module header, run `{HEADER_WRITE}`")
@@ -1023,14 +1047,17 @@ def check(root: Path = ROOT, base_lock: BaseLock | None = None,
     checks = validators(root)
     if base_lock is None:
         base_lock = git_base_lock(root)
-    common = common_modules(root, checks)
-    cap = max_columns(root)
     board_paths = sorted(root.glob(BOARD_GLOB))
     if write_headers:
-        # Write mode reads no board.json or local module through a link. The
-        # check alone keeps its behaviour.
+        # Write mode reads no module manifest or board.json through a link,
+        # and checks them all before reading any. The check alone keeps its
+        # behaviour.
+        for path in common_module_paths(root):
+            unlinked(root, path, "a common module manifest")
         for path in board_paths:
             unlinked_board(root, path, "a board.json")
+    common = common_modules(root, checks)
+    cap = max_columns(root)
     with_fields = {p.parent for p in root.glob(FIELDS_GLOB)}
     require(with_fields == {p.parent for p in board_paths},
             "every board app with telemetry_fields.inc has a board.json and the reverse, "
