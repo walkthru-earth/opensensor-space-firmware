@@ -30,7 +30,10 @@ in `../../docs/boards/m5stack-cores3/` (start at its `README.md`).
 - CoreS3 has no GNSS receiver and passes no `Hooks::gnss_fix`, so a moving
   Thing writes location nulls, `location_source` included. Only a fixed Thing
   gets the configured cell.
-- Sensor collection still lives in `bringup/telemetry_logger.cpp`. Columns come
+- Sensor collection runs the module table in `bringup/sensor_modules.h` (#17
+  step 6), and the M5Unified reads behind it live in `bringup/m5_sources.h`.
+  Keep each read's call order, `telemetry-contract-test` compares rows and bus
+  reads with the old collect in `tools/cores3_collect_reference.h`. Columns come
   from `bringup/board.json` segments, the shared modules and the board-local
   `bringup/modules/` manifests, and the checked-in `telemetry_*.inc` must equal
   their expansion. `shipped.lock` is append only. Never hand edit a generated
