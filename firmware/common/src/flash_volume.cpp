@@ -1,6 +1,7 @@
 #include "flash_volume.h"
 
 #include "archive_files.h"
+#include "fat_capacity.h"
 
 #include <sdkconfig.h>
 
@@ -76,15 +77,14 @@ std::expected<void, FlashFlagError> save_flag(void *) {
   return {};
 }
 
-// Same query and sanity check as fat_free_bytes in fat_volume.h, which this
-// file does not include because that header is for the card volume.
+// The shared fat_capacity query. Either of its errors is Unavailable here,
+// the policy in flash_volume_policy.cpp needs no finer reason.
 std::expected<FlashSpace, FlashSpaceError> space(void *) {
-  FlashSpace bytes{};
-  if (esp_vfs_fat_info(kFlashMountPoint, &bytes.total_bytes,
-                       &bytes.free_bytes) != ESP_OK ||
-      bytes.free_bytes > bytes.total_bytes)
+  const auto capacity = fat_capacity(kFlashMountPoint);
+  if (!capacity)
     return std::unexpected(FlashSpaceError::Unavailable);
-  return bytes;
+  return FlashSpace{.total_bytes = capacity->total_bytes,
+                    .free_bytes = capacity->free_bytes};
 }
 
 const char *error_name(FlashMountCode code) {

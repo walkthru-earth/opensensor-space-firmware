@@ -6,7 +6,7 @@
 #include <M5Unified.h>
 #include <array>
 #include <ctime>
-#include <esp_vfs_fat.h>
+#include <fat_capacity.h>
 #include <os_logger.h>
 #include <os_stac_item.h>
 #include <utc_clock.h>
@@ -230,13 +230,11 @@ std::uint64_t cached_used_bytes = 0;
 void refresh_capacity() {
   // Called only by the archive worker under the shared display/storage mutex.
   // Also after a remount, so a card inserted after boot reports capacity.
-  std::uint64_t total = 0, free = 0;
-  if (esp_vfs_fat_info("/sd", &total, &free) == ESP_OK && free <= total) {
-    cached_total_bytes = total;
-    cached_used_bytes = total - free;
-  } else {
-    cached_total_bytes = cached_used_bytes = 0;
-  }
+  // The card pointer lives in main.cpp, so this asks the "/sd" mount alone.
+  // A failed query reports 0 for both.
+  const auto capacity = opensensor::storage::fat_capacity("/sd");
+  cached_total_bytes = capacity ? capacity->total_bytes : 0;
+  cached_used_bytes = capacity ? capacity->used_bytes() : 0;
 }
 } // namespace
 

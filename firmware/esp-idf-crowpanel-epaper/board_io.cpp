@@ -29,20 +29,7 @@ opensensor::storage::SdTransferBuffer sd_transfer_buffer;
 bool sd_bus_ready = false;
 std::atomic<bool> mounted{false};
 std::atomic<std::uint64_t> free_bytes_cache{0};
-std::uint64_t cached_total_bytes = 0;
-std::uint64_t cached_used_bytes = 0;
 bool led_ready = false;
-
-void refresh_capacity() {
-  std::uint64_t total = 0, free = 0;
-  if (card && esp_vfs_fat_info("/sd", &total, &free) == ESP_OK &&
-      free <= total) {
-    cached_total_bytes = total;
-    cached_used_bytes = total - free;
-  } else {
-    cached_total_bytes = cached_used_bytes = 0;
-  }
-}
 
 // Card supply on, then SPI3 once. The bus stays up across remounts, an
 // unmount only removes the SDSPI device.
@@ -211,13 +198,18 @@ std::uint64_t card_bytes() {
                     card->csd.sector_size
               : 0;
 }
+// Each call queries the card afresh. No card or a failed query reports 0.
 std::uint64_t storage_total_bytes() {
-  refresh_capacity();
-  return cached_total_bytes;
+  if (!card)
+    return 0;
+  const auto capacity = opensensor::storage::fat_capacity("/sd");
+  return capacity ? capacity->total_bytes : 0;
 }
 std::uint64_t storage_used_bytes() {
-  refresh_capacity();
-  return cached_used_bytes;
+  if (!card)
+    return 0;
+  const auto capacity = opensensor::storage::fat_capacity("/sd");
+  return capacity ? capacity->used_bytes() : 0;
 }
 
 bool start_indicator() {
