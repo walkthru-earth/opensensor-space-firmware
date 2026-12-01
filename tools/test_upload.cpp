@@ -26,6 +26,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <optional>
+#include <random>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -563,27 +565,31 @@ struct SetLedger : LedgerView {
 void test_policy() {
   const Destination dev{.target = Target::Dev,
                         .product = "opensensor-space",
-                        .board = "cores3",
+                        .board = "m5stack-cores3",
                         .prod_prefix = ""};
   std::array<char, kMaxObjectKey> key{};
   const std::string name = dated(27, 905);
   auto n = object_key(dev, name, key);
   CHECK(n.has_value());
   const std::string_view k(key.data(), *n);
-  CHECK(k == "opensensor-space/dev/opensensor-space-firmware/cores3/" + name);
+  CHECK(k == "opensensor-space/dev/opensensor-space-firmware/m5stack-cores3/" +
+                 name);
   CHECK(key_within_target(dev, k));
 
   // Dev never writes outside the dev prefix.
   Destination bad = dev;
-  bad.prod_prefix = "cores3/";
+  bad.prod_prefix = "m5stack-cores3/";
   CHECK(object_key(bad, name, key).error() == KeyError::BadPrefix);
   CHECK(!key_within_target(dev, "opensensor-space/" + name));
+  CHECK(
+      !key_within_target(dev, "opensensor-space/dev/opensensor-space-firmware/"
+                              "waveshare-esp32-s3-sim7670g/" +
+                                  name));
   CHECK(!key_within_target(
-      dev, "opensensor-space/dev/opensensor-space-firmware/waveshare/" + name));
+      dev, "opensensor-space/dev/opensensor-space-firmware/m5stack-cores3/../" +
+               name));
   CHECK(!key_within_target(
-      dev, "opensensor-space/dev/opensensor-space-firmware/cores3/../" + name));
-  CHECK(!key_within_target(dev, "other/dev/opensensor-space-firmware/cores3/" +
-                                    name));
+      dev, "other/dev/opensensor-space-firmware/m5stack-cores3/" + name));
   bad = dev;
   bad.board = "Cores3";
   CHECK(object_key(bad, name, key).error() == KeyError::BadBoard);
@@ -596,7 +602,7 @@ void test_policy() {
 
   Destination prod{.target = Target::Prod,
                    .product = "opensensor-space",
-                   .board = "cores3",
+                   .board = "waveshare-esp32-s3-sim7670g",
                    .prod_prefix = "dev/x/"};
   CHECK(object_key(prod, name, key).error() == KeyError::BadPrefix);
   prod.prod_prefix = "";
@@ -834,6 +840,191 @@ void test_ledger() {
   }
 }
 
+constexpr std::string_view kThingId = "8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10";
+constexpr std::string_view kOtherThingId =
+    "3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13";
+
+std::string sidecar_of(const std::string &parquet) {
+  return replace(parquet, ".parquet", ".json");
+}
+
+std::string collection_of(std::string_view id) {
+  return "thing=" + std::string(id) + "/collection.json";
+}
+
+// #144. A sidecar only beside a finalized dated Parquet stem, the Collection
+// only for the caller's own Thing, and nothing else.
+void test_admission() {
+  const std::string parquet = dated(27, 905);
+  const std::string sidecar = sidecar_of(parquet);
+  const std::string own = collection_of(kThingId);
+  CHECK(admit_object(parquet, kThingId) == ObjectKind::Parquet);
+  CHECK(admit_object(sidecar, kThingId) == ObjectKind::Sidecar);
+  CHECK(admit_object(sidecar, {}) == ObjectKind::Sidecar);
+  CHECK(admit_object(own, kThingId) == ObjectKind::Collection);
+  CHECK(content_type_of(ObjectKind::Parquet) ==
+        "application/vnd.apache.parquet");
+  CHECK(content_type_of(ObjectKind::Sidecar) == "application/json");
+  CHECK(content_type_of(ObjectKind::Collection) == "application/json");
+  CHECK(create_only(ObjectKind::Parquet));
+  CHECK(create_only(ObjectKind::Sidecar));
+  CHECK(!create_only(ObjectKind::Collection));
+
+  std::array<char, kMaxArchiveName> out{};
+  const auto n = sidecar_parquet(sidecar, out);
+  CHECK(n && std::string_view(out.data(), *n) == parquet);
+  std::array<char, 20> small{};
+  CHECK(sidecar_parquet(sidecar, small).error() == NameError::Overflow);
+  CHECK(sidecar_parquet(parquet, out).error() == NameError::NotAdmitted);
+  CHECK(sidecar_parquet(own, out).error() == NameError::NotAdmitted);
+
+  // A Collection for another Thing, or with no own Thing, is refused.
+  CHECK(admit_object(collection_of(kOtherThingId), kThingId).error() ==
+        NameError::OtherThing);
+  CHECK(admit_object(own, {}).error() == NameError::OtherThing);
+  CHECK(admit_object(own, "8D5B4F8E-0F6B-4B3E-9C55-2B8D0E7C1A10").error() ==
+        NameError::OtherThing);
+  CHECK(admit_object(own, kOtherThingId).error() == NameError::OtherThing);
+
+  const std::string unsynced =
+      std::string(kThing) + "/unsynced/boot=0123456789abcdef0123456789abcdef/"
+                            "data_unsynced_0123456789abcdef0123456789abcdef_0-"
+                            "3-0.json";
+  for (const std::string &reject : {
+           // No finalized Parquet stem.
+           unsynced,
+           sidecar + ".partial",
+           replace(sidecar, ".json", ".json.tmp"),
+           replace(sidecar, "-0.json", "-0.parquet.json"),
+           replace(sidecar, "data_0905", "data_2460"),
+           replace(sidecar, "month=10", "month=13"),
+           // sync::dated_parquet_shape wants the full 32 hex boot id.
+           replace(sidecar, "_0123456789abcdef0123456789abcdef_", "_ab_"),
+           std::string("quarantine/") + sidecar,
+           std::string("bench/") + sidecar,
+           std::string(kThing) + "/year=2026/month=10/day=27/x.json",
+           std::string(kThing) + "/collection.json.json",
+           std::string(".json"),
+           std::string(),
+           // Traversal, absolute paths and double slashes.
+           "/" + sidecar,
+           "/" + own,
+           "./" + own,
+           "../" + own,
+           replace(sidecar, "year=2026/", "year=2026//"),
+           replace(sidecar, "year=2026", "year=../.."),
+           replace(own, "/collection", "//collection"),
+           replace(own, "/collection", "/../collection"),
+           std::string("thing=../collection.json"),
+           std::string("thing=/collection.json"),
+           "thing=" + std::string(kThingId) + "/x/collection.json",
+           own + "/",
+           own + ".partial",
+           replace(own, "/collection", "\\collection"),
+           // Case tricks.
+           replace(sidecar, ".json", ".JSON"),
+           replace(sidecar, ".json", ".Json"),
+           replace(sidecar, "thing=", "THING="),
+           replace(own, "collection.json", "Collection.json"),
+           replace(own, "collection.json", "collection.JSON"),
+           replace(own, "thing=", "Thing="),
+       }) {
+    CHECK(!admit_object(reject, kThingId));
+    CHECK(!sidecar_parquet(reject, out));
+  }
+  // An embedded NUL never matches.
+  const std::string with_nul = own + std::string(1, '\0');
+  CHECK(!admit_object(with_nul, kThingId));
+  CHECK(!admit_object(sidecar + std::string(1, '\0'), kThingId));
+
+  // object_key admits the same three kinds, the Collection only with the
+  // Destination's own Thing, and key_within_target checks it again.
+  const Destination dev{.target = Target::Dev,
+                        .product = "opensensor-space",
+                        .board = "m5stack-cores3",
+                        .prod_prefix = "",
+                        .thing = kThingId};
+  const std::string base =
+      "opensensor-space/dev/opensensor-space-firmware/m5stack-cores3/";
+  std::array<char, kMaxObjectKey> key{};
+  for (const std::string &name : {parquet, sidecar, own}) {
+    const auto k = object_key(dev, name, key);
+    CHECK(k && std::string_view(key.data(), *k) == base + name);
+    CHECK(key_within_target(dev, base + name));
+  }
+  CHECK(object_key(dev, collection_of(kOtherThingId), key).error() ==
+        KeyError::BadName);
+  CHECK(!key_within_target(dev, base + collection_of(kOtherThingId)));
+  CHECK(!key_within_target(dev, base + sidecar + ".partial"));
+  Destination no_thing = dev;
+  no_thing.thing = {};
+  CHECK(object_key(no_thing, own, key).error() == KeyError::BadName);
+  CHECK(object_key(no_thing, sidecar, key).has_value());
+  // A prod key still needs a prefix. Where prod goes waits on the owner.
+  Destination prod = dev;
+  prod.target = Target::Prod;
+  CHECK(object_key(prod, own, key).error() == KeyError::BadPrefix);
+  prod.prod_prefix = "intake/";
+  const auto pk = object_key(prod, own, key);
+  CHECK(pk &&
+        std::string_view(key.data(), *pk) == "opensensor-space/intake/" + own);
+
+  // The ledger records a sidecar in its Parquet's day file, never the
+  // Collection. The line format is unchanged.
+  std::array<char, kLedgerLineMax> line{};
+  const auto m = format_ledger_line(
+      {.name = sidecar, .bytes = 9, .crc32 = 1, .etag = "-"}, line);
+  CHECK(m.has_value());
+  const auto e =
+      parse_ledger_line(std::string_view(line.data(), *m).substr(0, *m - 1));
+  CHECK(e && e->name == sidecar && e->bytes == 9);
+  CHECK(format_ledger_line({.name = own, .etag = "-"}, line).error() ==
+        LedgerError::BadName);
+  CHECK(format_ledger_line({.name = unsynced, .etag = "-"}, line).error() ==
+        LedgerError::BadName);
+  std::array<char, 256> a{};
+  std::array<char, 256> b{};
+  const auto pa = ledger_day_path(parquet, a);
+  const auto pb = ledger_day_path(sidecar, b);
+  CHECK(pa && pb &&
+        std::string_view(a.data(), *pa) == std::string_view(b.data(), *pb));
+  CHECK(!ledger_day_path(own, a));
+}
+
+// The board key segment is the footer thing.board slug. tools/test_upload.py
+// reads each board's kBoard from its telemetry_contract.h, checks it against
+// board.json and passes the slugs here.
+void test_board_slugs(int argc, char **argv) {
+  CHECK(argc >= 3);
+  bool cores3 = false;
+  bool waveshare = false;
+  const std::string sidecar = sidecar_of(dated(27, 905));
+  for (int i = 1; i < argc; ++i) {
+    const std::string slug = argv[i];
+    cores3 |= slug == "m5stack-cores3";
+    waveshare |= slug == "waveshare-esp32-s3-sim7670g";
+    const Destination dev{.target = Target::Dev,
+                          .product = "opensensor-space",
+                          .board = slug,
+                          .prod_prefix = "",
+                          .thing = kThingId};
+    const std::string prefix =
+        "opensensor-space/dev/opensensor-space-firmware/" + slug +
+        "/thing=" + std::string(kThingId) + "/";
+    std::array<char, kMaxObjectKey> key{};
+    for (const std::string &name :
+         {dated(27, 905), sidecar, collection_of(kThingId)}) {
+      const auto n = object_key(dev, name, key);
+      CHECK(n.has_value());
+      const std::string_view k(key.data(), *n);
+      CHECK(k == "opensensor-space/dev/opensensor-space-firmware/" + slug +
+                     "/" + name);
+      CHECK(k.starts_with(prefix));
+    }
+  }
+  CHECK(cores3 && waveshare);
+}
+
 // ---- Session against fakes ----------------------------------------------
 
 struct FakeArchive final : Archive {
@@ -995,6 +1186,9 @@ struct FakeCloud final : Transport {
   }
 };
 
+// The board segment stays "cores3" here and in FakeCloud above. It is part
+// of the signed path, so the footer slug would move the pinned signatures.
+// test_policy, test_admission and test_board_slugs use the footer slugs.
 const SessionConfig kConfig{
     .host = "data.source.coop",
     .bucket = "walkthru-earth",
@@ -1029,6 +1223,147 @@ FakeArchive sample_archive() {
           "/year=2026/month=10/day=27/data_1000_ab_1-2-ab-00000001.partial"] =
       "p";
   return a;
+}
+
+// #144 upload order, through the real ledger text and LedgerScan.
+struct Planner {
+  std::vector<Candidate> files;
+  FakeLedger ledger{};
+  PlanInputs in{.own_thing = kThingId, .collection_due = true};
+
+  [[nodiscard]] std::optional<NextObject> next() const {
+    return plan_next(ledger, files, in);
+  }
+  // Records the planned object as the session does after a 2xx or a 412.
+  void record(const NextObject &o) {
+    CHECK(ledger.append({.name = o.name, .bytes = o.bytes, .etag = "-"}));
+  }
+};
+
+ObjectKind kind_of(std::string_view name, std::string_view collection) {
+  if (name == collection)
+    return ObjectKind::Collection;
+  return name.ends_with(".json") ? ObjectKind::Sidecar : ObjectKind::Parquet;
+}
+
+void test_plan() {
+  const std::string p1 = dated(26, 2300);
+  const std::string p2 = dated(27, 905);
+  const std::string s1 = sidecar_of(p1);
+  const std::string s2 = sidecar_of(p2);
+  const std::string col = collection_of(kThingId);
+  const std::string other = collection_of(kOtherThingId);
+  const std::string partial = s2 + ".partial";
+  const std::string unsynced = std::string(kThing) +
+                               "/unsynced/boot=ab/data_unsynced_ab_0-3-0."
+                               "parquet";
+
+  // Every order of the listing gives the same sequence. Parquet, record,
+  // sidecar, record, oldest file first, Collection last.
+  std::vector<Candidate> files = {
+      {.name = col, .bytes = 50},     {.name = s2, .bytes = 20},
+      {.name = p2, .bytes = 300},     {.name = other, .bytes = 50},
+      {.name = s1, .bytes = 10},      {.name = partial, .bytes = 5},
+      {.name = unsynced, .bytes = 7}, {.name = p1, .bytes = 200},
+  };
+  const std::array<std::string, 5> expected = {p1, s1, p2, s2, col};
+  // A fixed seed, so a failure repeats.
+  std::mt19937 shuffle_rng(144);
+  for (int orders = 0; orders < 500; ++orders) {
+    std::ranges::shuffle(files, shuffle_rng);
+    Planner plan{.files = files};
+    for (const std::string &want : expected) {
+      const auto o = plan.next();
+      CHECK(o && o->name == want);
+      CHECK(o->kind == kind_of(want, col));
+      CHECK(o->if_none_match == (o->kind != ObjectKind::Collection));
+      CHECK(o->content_type == content_type_of(o->kind));
+      if (o->kind == ObjectKind::Collection)
+        plan.in.collection_due = false;
+      else
+        plan.record(*o);
+    }
+    CHECK(!plan.next());
+  }
+
+  // A sidecar is never returned before its Parquet is recorded, even when
+  // the Parquet is missing from the listing.
+  {
+    Planner plan{
+        .files = {{.name = s1, .bytes = 10}, {.name = col, .bytes = 1}}};
+    const auto o = plan.next();
+    CHECK(o && o->kind == ObjectKind::Collection);
+    plan.in.collection_due = false;
+    CHECK(!plan.next());
+  }
+  // An older sidecar goes before a newer Parquet, and a newer sidecar waits
+  // for its own Parquet.
+  {
+    Planner plan{.files = {{.name = s2, .bytes = 1},
+                           {.name = p2, .bytes = 1},
+                           {.name = s1, .bytes = 1}}};
+    CHECK(plan.ledger.append({.name = p1, .bytes = 1, .etag = "-"}));
+    auto o = plan.next();
+    CHECK(o && o->name == s1);
+    plan.record(*o);
+    o = plan.next();
+    CHECK(o && o->name == p2);
+  }
+  // Empty files and another Thing's Collection are skipped, and no
+  // Collection goes while collection_due is clear.
+  {
+    Planner plan{.files = {{.name = p1, .bytes = 0},
+                           {.name = other, .bytes = 5},
+                           {.name = col, .bytes = 0}}};
+    CHECK(!plan.next());
+    plan.files.push_back({.name = col, .bytes = 5});
+    plan.in.collection_due = false;
+    CHECK(!plan.next());
+    plan.in.collection_due = true;
+    const auto o = plan.next();
+    CHECK(o && o->name == col && !o->if_none_match);
+    // No own Thing admits no Collection.
+    plan.in.own_thing = {};
+    CHECK(!plan.next());
+  }
+
+  // Torn tail. A power cut stopped the Parquet line before its newline. On
+  // reload LedgerScan drops it, so the Parquet goes again (a 412 records it)
+  // and its sidecar still waits.
+  const Planner pair{
+      .files = {{.name = p1, .bytes = 200}, {.name = s1, .bytes = 10}}};
+  std::array<char, kLedgerLineMax> line{};
+  const auto n = format_ledger_line(
+      {.name = p1, .bytes = 200, .crc32 = 0, .etag = "-"}, line);
+  CHECK(n.has_value());
+  for (const std::size_t cut : {*n - 1, *n / 2, std::size_t{1}}) {
+    Planner torn = pair;
+    const std::string bytes(line.data(), cut);
+    torn.ledger.text = bytes;
+    LedgerScan scan(p1);
+    scan.feed(torn.ledger.text);
+    scan.finish();
+    CHECK(scan.torn_tail() && !scan.found());
+    auto o = torn.next();
+    CHECK(o && o->name == p1 && o->if_none_match);
+    torn.record(*o);
+    // The appender starts a new line after the torn bytes.
+    CHECK(torn.ledger.text.starts_with(bytes + "\n"));
+    o = torn.next();
+    CHECK(o && o->name == s1 && o->if_none_match);
+    torn.record(*o);
+    CHECK(!torn.next());
+  }
+  // The sidecar line torn instead. The Parquet stays recorded and only the
+  // sidecar goes again.
+  Planner torn = pair;
+  CHECK(torn.ledger.append({.name = p1, .bytes = 200, .etag = "-"}));
+  const auto m = format_ledger_line(
+      {.name = s1, .bytes = 10, .crc32 = 0, .etag = "-"}, line);
+  CHECK(m.has_value());
+  torn.ledger.text.append(line.data(), *m - 1);
+  const auto o = torn.next();
+  CHECK(o && o->name == s1 && o->if_none_match);
 }
 
 void test_session_happy_and_rerun() {
@@ -1269,7 +1604,7 @@ void test_scratch_wipe() {
   CHECK(scratch_clean(s));
 }
 
-int main() {
+int main(int argc, char **argv) {
   test_scratch_wipe();
   test_sha256_and_hmac();
   test_sigv4_vectors();
@@ -1278,6 +1613,9 @@ int main() {
   test_sts();
   test_policy();
   test_ledger();
+  test_admission();
+  test_board_slugs(argc, argv);
+  test_plan();
   test_session_happy_and_rerun();
   test_session_lost_ledger_records_412();
   test_session_gates();
