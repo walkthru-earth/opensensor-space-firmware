@@ -1,7 +1,7 @@
 #include "debug_log.h"
 
-#include "crc32.h"
 #include "os_console.h"
+#include "os_crc32.h"
 #include <freertos/FreeRTOS.h>
 
 #include <cstdarg>
@@ -15,7 +15,7 @@ portMUX_TYPE ring_mutex = portMUX_INITIALIZER_UNLOCKED;
 constexpr std::uint32_t kMagic = 0x474c5141; // "AQLG"
 constexpr std::uint16_t kVersion = 1;
 
-// The header seal, the shared CRC-32 (crc32.h) over every byte before `crc`.
+// The header seal, the shared CRC-32 (os_crc32.h) over every byte before `crc`.
 // It is sealed on every write.
 template <class Header> std::uint32_t header_crc(const Header &header) {
   return opensensor::crc::crc32(

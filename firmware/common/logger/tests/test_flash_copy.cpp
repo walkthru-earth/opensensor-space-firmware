@@ -1,6 +1,6 @@
 #include "os_logger_flash_copy.h"
 
-#include "crc32.h"
+#include "os_crc32.h"
 #include "sha256_stream.h"
 
 #include <algorithm>

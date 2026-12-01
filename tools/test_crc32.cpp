@@ -1,7 +1,7 @@
-// Host test of the shared CRC-32 (firmware/common/src/crc32.h, #17).
+// Host test of the shared CRC-32 (firmware/common/src/os_crc32.h, #17).
 // tools/test_common.py builds it twice, once with the table loop and once
 // with -DOS_CRC32_ROM against tools/rom_crc_host_fake, the device ROM routine.
-#include <crc32.h>
+#include <os_crc32.h>
 
 #include <array>
 #include <cassert>

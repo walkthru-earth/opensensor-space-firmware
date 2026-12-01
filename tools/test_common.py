@@ -19,7 +19,7 @@ def main() -> None:
     root = Path(__file__).resolve().parent.parent
     # The clock headers compile alone, so they never lean on include order.
     with tempfile.TemporaryDirectory(prefix="aq-common-alone-") as directory:
-        for header in ("utc_clock.h", "time_sync.h", "crc32.h"):
+        for header in ("utc_clock.h", "time_sync.h", "os_crc32.h"):
             alone = Path(directory) / f"{Path(header).stem}_alone.cpp"
             alone.write_text(f'#include "{header}"\n')
             subprocess.run(["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror", "-fsyntax-only",

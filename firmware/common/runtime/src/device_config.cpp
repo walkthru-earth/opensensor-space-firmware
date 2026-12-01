@@ -1,6 +1,6 @@
 #include "device_config.h"
-#include "crc32.h"
 #include "debug_log.h"
+#include "os_crc32.h"
 #include "os_location.h"
 
 #ifdef ESP_PLATFORM
@@ -407,7 +407,7 @@ SetupBlob &start_setup(BlobBuffer &buffer) {
   return *std::construct_at(&buffer.setup);
 }
 
-// The record CRC over a payload's bytes, the shared CRC-32 (crc32.h).
+// The record CRC over a payload's bytes, the shared CRC-32 (os_crc32.h).
 template <class Payload> std::uint32_t payload_crc(const Payload &payload) {
   return opensensor::crc::crc32(
       {reinterpret_cast<const std::uint8_t *>(&payload), sizeof(payload)});

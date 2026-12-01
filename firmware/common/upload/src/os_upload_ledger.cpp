@@ -3,7 +3,7 @@
 #include "os_upload_policy.h"
 #include "os_upload_text.h"
 
-#include <crc32.h>
+#include <os_crc32.h>
 
 #include <algorithm>
 

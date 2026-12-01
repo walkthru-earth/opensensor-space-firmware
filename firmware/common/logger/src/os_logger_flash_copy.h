@@ -1,6 +1,6 @@
 #pragma once
 
-#include "crc32.h"
+#include "os_crc32.h"
 #include "os_logger_paths.h"
 #include "sha256_stream.h"
 

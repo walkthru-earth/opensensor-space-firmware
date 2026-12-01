@@ -1,6 +1,6 @@
 #include "abort_signal.h"
 #include "archive_sync.h"
-#include "crc32.h"
+#include "os_crc32.h"
 #include "os_logger_list_job.h"
 #include "os_logger_transfer_gate.h"
 #include "storage_governor.h"
