@@ -94,6 +94,57 @@ bool before(std::uint32_t order, std::string_view parquet,
   return order < best.order || (order == best.order && parquet < best.view());
 }
 
+// The Parquet name behind a sidecar, written to `out`, and its file time.
+struct Stem {
+  std::size_t size = 0;
+  FileTime time{};
+};
+
+// A sidecar "<stem>.json" passes exactly when "<stem>.parquet" passes
+// finalized_dated, the rule its Parquet is uploaded by.
+std::expected<Stem, NameError> sidecar_stem(std::string_view sidecar,
+                                            std::span<char> out) {
+  using sync::kParquetSuffix;
+  using sync::kSidecarSuffix;
+  if (!sidecar.ends_with(kSidecarSuffix) ||
+      sidecar.size() - kSidecarSuffix.size() + kParquetSuffix.size() >
+          kMaxArchiveName)
+    return std::unexpected(NameError::NotAdmitted);
+  text::Writer w(out);
+  w.put(sidecar.substr(0, sidecar.size() - kSidecarSuffix.size()));
+  w.put(kParquetSuffix);
+  if (!w.ok())
+    return std::unexpected(NameError::Overflow);
+  const auto time = finalized_dated(w.view());
+  if (!time)
+    return std::unexpected(NameError::NotAdmitted);
+  return Stem{.size = w.size(), .time = *time};
+}
+
+// What admit_object decides, plus the Parquet stem and file time so
+// plan_next never parses or builds the same name twice. For a Parquet the
+// stem is the name itself and `stem_size` stays 0.
+struct Admitted {
+  ObjectKind kind = ObjectKind::Parquet;
+  std::size_t stem_size = 0;
+  FileTime time{};
+};
+
+std::expected<Admitted, NameError>
+admit(std::string_view name, std::string_view own_thing, std::span<char> stem) {
+  if (const auto time = finalized_dated(name))
+    return Admitted{.kind = ObjectKind::Parquet, .stem_size = 0, .time = *time};
+  if (const auto id = collection_thing(name)) {
+    if (!thing_id(own_thing) || *id != own_thing)
+      return std::unexpected(NameError::OtherThing);
+    return Admitted{.kind = ObjectKind::Collection};
+  }
+  if (const auto s = sidecar_stem(name, stem))
+    return Admitted{
+        .kind = ObjectKind::Sidecar, .stem_size = s->size, .time = s->time};
+  return std::unexpected(NameError::NotAdmitted);
+}
+
 } // namespace
 
 bool safe_archive_name(std::string_view name) {
@@ -149,37 +200,19 @@ std::optional<FileTime> finalized_dated(std::string_view name) {
 
 std::expected<std::size_t, NameError> sidecar_parquet(std::string_view sidecar,
                                                       std::span<char> out) {
-  using sync::kParquetSuffix;
-  using sync::kSidecarSuffix;
-  if (!sidecar.ends_with(kSidecarSuffix) ||
-      sidecar.size() - kSidecarSuffix.size() + kParquetSuffix.size() >
-          kMaxArchiveName)
-    return std::unexpected(NameError::NotAdmitted);
-  text::Writer w(out);
-  w.put(sidecar.substr(0, sidecar.size() - kSidecarSuffix.size()));
-  w.put(kParquetSuffix);
-  if (!w.ok())
-    return std::unexpected(NameError::Overflow);
-  // The same shape BLE and LAN sync admit a sidecar by, plus the date and
-  // charset rules every uploaded Parquet already passes.
-  if (!sync::dated_parquet_shape(w.view()) || !finalized_dated(w.view()))
-    return std::unexpected(NameError::NotAdmitted);
-  return w.size();
+  const auto s = sidecar_stem(sidecar, out);
+  if (!s)
+    return std::unexpected(s.error());
+  return s->size;
 }
 
 std::expected<ObjectKind, NameError> admit_object(std::string_view name,
                                                   std::string_view own_thing) {
-  if (finalized_dated(name))
-    return ObjectKind::Parquet;
-  if (const auto id = collection_thing(name)) {
-    if (!thing_id(own_thing) || *id != own_thing)
-      return std::unexpected(NameError::OtherThing);
-    return ObjectKind::Collection;
-  }
-  std::array<char, kMaxArchiveName> parquet{};
-  if (sidecar_parquet(name, parquet))
-    return ObjectKind::Sidecar;
-  return std::unexpected(NameError::NotAdmitted);
+  std::array<char, kMaxArchiveName> stem{};
+  const auto a = admit(name, own_thing, stem);
+  if (!a)
+    return std::unexpected(a.error());
+  return a->kind;
 }
 
 std::expected<std::size_t, KeyError> object_key(const Destination &dest,
@@ -234,39 +267,34 @@ std::optional<NextObject> plan_next(const LedgerView &ledger,
   std::optional<NextObject> best;
   PlanKey key;
   const Candidate *collection = nullptr;
-  std::array<char, kMaxArchiveName> parquet{};
+  std::array<char, kMaxArchiveName> stem{};
   for (const Candidate &c : candidates) {
-    const auto kind = admit_object(c.name, in.own_thing);
-    if (!kind || c.bytes == 0)
+    const auto a = admit(c.name, in.own_thing, stem);
+    if (!a || c.bytes == 0)
       continue;
-    if (*kind == ObjectKind::Collection) {
+    const ObjectKind kind = a->kind;
+    if (kind == ObjectKind::Collection) {
       collection = &c;
       continue;
     }
-    std::string_view stem_parquet = c.name;
-    if (*kind == ObjectKind::Sidecar) {
-      const auto n = sidecar_parquet(c.name, parquet);
-      if (!n)
-        continue;
-      stem_parquet = {parquet.data(), *n};
-    }
-    const auto time = finalized_dated(stem_parquet);
-    if (!time)
-      continue;
-    const std::uint32_t order = time->order();
+    const std::string_view stem_parquet =
+        kind == ObjectKind::Sidecar
+            ? std::string_view(stem.data(), a->stem_size)
+            : c.name;
+    const std::uint32_t order = a->time.order();
     // Same file, same key. Only one of the pair can be pending at a time.
     if (best && !before(order, stem_parquet, key))
       continue;
     // The ledger is asked only about a better candidate.
     if (ledger.contains(c.name))
       continue;
-    if (*kind == ObjectKind::Sidecar && !ledger.contains(stem_parquet))
+    if (kind == ObjectKind::Sidecar && !ledger.contains(stem_parquet))
       continue;
     best = NextObject{.name = c.name,
                       .bytes = c.bytes,
-                      .kind = *kind,
-                      .if_none_match = create_only(*kind),
-                      .content_type = content_type_of(*kind)};
+                      .kind = kind,
+                      .if_none_match = create_only(kind),
+                      .content_type = content_type_of(kind)};
     key.order = order;
     std::ranges::copy(stem_parquet, key.parquet.begin());
     key.size = stem_parquet.size();

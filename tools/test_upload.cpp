@@ -898,8 +898,11 @@ void test_admission() {
            replace(sidecar, "-0.json", "-0.parquet.json"),
            replace(sidecar, "data_0905", "data_2460"),
            replace(sidecar, "month=10", "month=13"),
-           // sync::dated_parquet_shape wants the full 32 hex boot id.
-           replace(sidecar, "_0123456789abcdef0123456789abcdef_", "_ab_"),
+           // A boot id finalized_dated refuses, so its sidecar goes too.
+           replace(sidecar, "_0123456789abcdef0123456789abcdef_",
+                   "_0123456789abcdef0123456789abcdef0_"),
+           replace(sidecar, "_0123456789abcdef0123456789abcdef_", "__"),
+           replace(sidecar, "_0123456789abcdef0123456789abcdef_", "_AB_"),
            std::string("quarantine/") + sidecar,
            std::string("bench/") + sidecar,
            std::string(kThing) + "/year=2026/month=10/day=27/x.json",
@@ -931,6 +934,18 @@ void test_admission() {
        }) {
     CHECK(!admit_object(reject, kThingId));
     CHECK(!sidecar_parquet(reject, out));
+  }
+  // A sidecar is admitted exactly when its Parquet is. finalized_dated takes
+  // a boot id of 1 to 32 hex, so a short id Parquet and its sidecar both
+  // pass, though sync::sidecar_parquet_name wants all 32.
+  {
+    const std::string short_parquet =
+        replace(parquet, "_0123456789abcdef0123456789abcdef_", "_ab_");
+    const std::string short_sidecar = sidecar_of(short_parquet);
+    CHECK(admit_object(short_parquet, kThingId) == ObjectKind::Parquet);
+    CHECK(admit_object(short_sidecar, kThingId) == ObjectKind::Sidecar);
+    const auto m = sidecar_parquet(short_sidecar, out);
+    CHECK(m && std::string_view(out.data(), *m) == short_parquet);
   }
   // An embedded NUL never matches.
   const std::string with_nul = own + std::string(1, '\0');
@@ -1324,6 +1339,29 @@ void test_plan() {
     CHECK(o && o->name == col && !o->if_none_match);
     // No own Thing admits no Collection.
     plan.in.own_thing = {};
+    CHECK(!plan.next());
+  }
+
+  // A sidecar is ordered by its Parquet's file time, so an older Parquet that
+  // shows up late goes before a newer sidecar that is already pending.
+  {
+    Planner plan{.files = {{.name = s2, .bytes = 1}, {.name = p1, .bytes = 1}}};
+    CHECK(plan.ledger.append({.name = p2, .bytes = 1, .etag = "-"}));
+    const auto o = plan.next();
+    CHECK(o && o->name == p1);
+  }
+  // A short boot id pair goes like any other, Parquet then sidecar.
+  {
+    const std::string sp =
+        replace(p1, "_0123456789abcdef0123456789abcdef_", "_ab_");
+    const std::string ss = sidecar_of(sp);
+    Planner plan{.files = {{.name = ss, .bytes = 1}, {.name = sp, .bytes = 1}}};
+    auto o = plan.next();
+    CHECK(o && o->name == sp);
+    plan.record(*o);
+    o = plan.next();
+    CHECK(o && o->name == ss && o->kind == ObjectKind::Sidecar);
+    plan.record(*o);
     CHECK(!plan.next());
   }
 

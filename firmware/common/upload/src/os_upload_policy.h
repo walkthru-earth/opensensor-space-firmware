@@ -80,11 +80,14 @@ enum class [[nodiscard]] NameError : std::uint8_t {
 };
 
 // Admits an SD relative archive name for upload. A Parquet must pass
-// finalized_dated. "<stem>.json" passes only when "<stem>.parquet" passes
-// finalized_dated and sync::dated_parquet_shape, the rule BLE and LAN sync
-// use for sidecars. "thing=<own_thing>/collection.json" passes only for the
+// finalized_dated. "<stem>.json" passes exactly when "<stem>.parquet" passes
+// finalized_dated, so a sidecar follows its Parquet. For every name the
+// logger writes this is also the BLE and LAN sidecar rule,
+// sync::sidecar_parquet_name, which further wants a 32 hex boot id and a NUL
+// terminated name. "thing=<own_thing>/collection.json" passes only for the
 // caller's own Thing. Everything else, including traversal, absolute paths,
-// double slashes and any upper case, is refused.
+// double slashes and any upper case, is refused. Parquet and sidecar names
+// of any Thing pass here.
 [[nodiscard]] std::expected<ObjectKind, NameError>
 admit_object(std::string_view name, std::string_view own_thing);
 
@@ -198,7 +201,9 @@ struct NextObject {
 // sidecar never goes before its Parquet, a torn ledger tail included. The
 // Collection is returned only when `collection_due` is set and no Parquet or
 // sidecar in the list is pending. Names admit_object refuses and empty files
-// are skipped. The order of `candidates` does not matter.
+// are skipped. The order of `candidates` does not matter. It does not yet
+// filter Parquet and sidecars to `own_thing`, the wiring step in #144 must,
+// because a key scoped to one Thing would 403 on a card from another.
 [[nodiscard]] std::optional<NextObject>
 plan_next(const LedgerView &ledger, std::span<const Candidate> candidates,
           const PlanInputs &in);

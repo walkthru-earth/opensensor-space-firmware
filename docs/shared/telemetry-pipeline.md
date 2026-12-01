@@ -240,10 +240,12 @@ code in `firmware/common/upload/src/`, mainly `os_upload_policy`,
   on SD, and it is meant to travel with the Parquet under the same key prefix.
   The session still sends only `.parquet` names. The policy layer of
   [#144](https://github.com/walkthru-earth/opensensor-space-firmware/issues/144)
-  admits two more names. `<stem>.json` is admitted only when `<stem>.parquet`
-  is a finalized dated name, using the same `sync::dated_parquet_shape` check
-  as BLE and LAN. `thing=<uuid>/collection.json` is admitted only for the
-  caller's own Thing. Both go as `application/json`. Traversal, absolute
+  admits two more names. `<stem>.json` is admitted exactly when
+  `<stem>.parquet` is admitted as a finalized dated name, so a sidecar always
+  follows its Parquet. For every name the logger writes this matches the BLE
+  and LAN sidecar rule. `thing=<uuid>/collection.json` is admitted only for the
+  caller's own Thing. Parquet and sidecar names are not yet held to the own
+  Thing, and the wiring step must add that filter. Both go as `application/json`. Traversal, absolute
   paths, double slashes and case variants are refused. The ledger records a
   sidecar in its Parquet's day file and never records the Collection, and the
   line format is unchanged. `plan_next()` picks the next object from the
