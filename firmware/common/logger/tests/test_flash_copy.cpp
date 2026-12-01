@@ -1,7 +1,7 @@
 #include "os_logger_flash_copy.h"
 
+#include "crc32.h"
 #include "sha256_stream.h"
-#include "sync_codec.h"
 
 #include <algorithm>
 #include <array>
@@ -42,9 +42,7 @@ Bytes pattern(std::size_t length, std::uint32_t seed = 0x12345678) {
 }
 
 std::uint32_t crc_of(const Bytes &bytes) {
-  return opensensor::sync::crc32_update(0xffffffffU, bytes.data(),
-                                        bytes.size()) ^
-         0xffffffffU;
+  return opensensor::crc::crc32(bytes);
 }
 
 // The real SHA-256 stream, copied fresh so a fake can be returned by value.

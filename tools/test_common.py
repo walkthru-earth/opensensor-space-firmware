@@ -19,25 +19,30 @@ def main() -> None:
     root = Path(__file__).resolve().parent.parent
     # The clock headers compile alone, so they never lean on include order.
     with tempfile.TemporaryDirectory(prefix="aq-common-alone-") as directory:
-        for header in ("utc_clock.h", "time_sync.h"):
+        for header in ("utc_clock.h", "time_sync.h", "crc32.h"):
             alone = Path(directory) / f"{Path(header).stem}_alone.cpp"
             alone.write_text(f'#include "{header}"\n')
             subprocess.run(["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror", "-fsyntax-only",
                             "-I", str(root / "firmware/common/src"), str(alone)], check=True)
-    # The second build swaps crc32_update to the ROM routine's semantics.
-    for variant, extra in (("loop", []), ("rom", ["-DOS_SYNC_ROM_CRC", "-I", str(root / "tools/rom_crc_host_fake")])):
+    sources = {"common": "tools/test_common.cpp", "crc32": "tools/test_crc32.cpp"}
+    builds = [("common", "loop", [])]
+    # The shared CRC-32 is built twice. The second build swaps in the ROM
+    # routine the device calls, through a host stand-in.
+    builds += [("crc32", "loop", []),
+               ("crc32", "rom", ["-DOS_CRC32_ROM", "-I", str(root / "tools/rom_crc_host_fake")])]
+    for name, variant, extra in builds:
         with tempfile.TemporaryDirectory(prefix="aq-common-test-") as directory:
-            executable = Path(directory) / f"common-test-{variant}"
+            executable = Path(directory) / f"{name}-test-{variant}"
             command = [
                 "clang++", CXX_STD, "-Wall", "-Wextra", "-Werror",
                 "-I", str(root / "firmware/common/src"), *extra,
-                str(root / "tools/test_common.cpp"), "-o", str(executable),
+                str(root / sources[name]), "-o", str(executable),
             ]
             if args.sanitize:
                 command += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
             subprocess.run(command, check=True)
             subprocess.run([str(executable)], check=True)
-    print("Shared sample, UTC, wire, CRC golden vectors (loop and ROM routine) and archive checks passed")
+    print("Shared sample, UTC, wire and archive checks and the shared CRC-32 (loop and ROM routine) passed")
 
 
 if __name__ == "__main__":

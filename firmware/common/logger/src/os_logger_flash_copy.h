@@ -1,8 +1,8 @@
 #pragma once
 
+#include "crc32.h"
 #include "os_logger_paths.h"
 #include "sha256_stream.h"
-#include "sync_codec.h"
 
 #include <algorithm>
 #include <array>
@@ -456,7 +456,7 @@ private:
     reading_ = writing_ = own_temp_ = false;
     size_ = bytes_ = check_bytes_ = 0;
     crc_ = 0;
-    running_ = check_ = 0xffffffffU;
+    running_ = check_ = crc::kCrc32Init;
     digest_ = {};
     failure_.reset();
     error_ = 0;
@@ -572,7 +572,7 @@ private:
   }
 
   template <class IO> static bool hash_begin(IO &io, std::uint32_t &running) {
-    running = 0xffffffffU;
+    running = crc::kCrc32Init;
     return io.hash_begin().has_value();
   }
 
@@ -654,7 +654,7 @@ private:
     if (!digest)
       return Failure::Hash;
     digest_ = *digest;
-    crc_ = running_ ^ 0xffffffffU;
+    crc_ = crc::crc32_finish(running_);
     return std::nullopt;
   }
 
@@ -663,7 +663,7 @@ private:
     const auto digest = io.hash_finish();
     if (!digest)
       return std::unexpected(Failure::Hash);
-    return check_bytes_ == bytes_ && (check_ ^ 0xffffffffU) == crc_ &&
+    return check_bytes_ == bytes_ && crc::crc32_finish(check_) == crc_ &&
            *digest == digest_;
   }
 
@@ -679,7 +679,7 @@ private:
       return Outcome::InProgress;
     }
     const auto part = buffer.first(static_cast<std::size_t>(got));
-    running_ = sync::crc32_update(running_, part.data(), part.size());
+    running_ = crc::crc32_update(running_, part);
     io.hash_update(part);
     bytes_ += part.size();
     if (!io.write(part))
@@ -711,7 +711,7 @@ private:
     if (got <= 0 || static_cast<std::size_t>(got) > buffer.size())
       return got > 0 ? -1 : got;
     const auto part = buffer.first(static_cast<std::size_t>(got));
-    check_ = sync::crc32_update(check_, part.data(), part.size());
+    check_ = crc::crc32_update(check_, part);
     io.hash_update(part);
     check_bytes_ += part.size();
     return got;
@@ -757,7 +757,7 @@ private:
       return fail(io, Failure::SourceRead, errno);
     if (got > 0) {
       const auto part = buffer.first(static_cast<std::size_t>(got));
-      running_ = sync::crc32_update(running_, part.data(), part.size());
+      running_ = crc::crc32_update(running_, part);
       io.hash_update(part);
       bytes_ += part.size();
       return Outcome::InProgress;
@@ -791,17 +791,17 @@ private:
     return free_source(io, Outcome::AlreadyIdentical);
   }
 
-  std::array<char, kPathBytes> source_{}; // <flash_root>/<relative>
-  std::array<char, kPathBytes> final_{};  // <card_root>/<relative>
-  std::array<char, kPathBytes> temp_{};   // <card_root>/<relative>.copy
-  std::size_t relative_at_ = 0;           // the relative name in source_
-  hash::Sha256Digest digest_{};           // of the source
-  std::uint64_t size_ = 0;                // the source as inspected
-  std::uint64_t bytes_ = 0;               // read from the source
-  std::uint64_t check_bytes_ = 0;         // read from the temporary or final
-  std::uint32_t running_ = 0xffffffffU;   // CRC32 state of the source
-  std::uint32_t check_ = 0xffffffffU;     // CRC32 state of the second read
-  std::uint32_t crc_ = 0;                 // finished CRC32 of the source
+  std::array<char, kPathBytes> source_{};   // <flash_root>/<relative>
+  std::array<char, kPathBytes> final_{};    // <card_root>/<relative>
+  std::array<char, kPathBytes> temp_{};     // <card_root>/<relative>.copy
+  std::size_t relative_at_ = 0;             // the relative name in source_
+  hash::Sha256Digest digest_{};             // of the source
+  std::uint64_t size_ = 0;                  // the source as inspected
+  std::uint64_t bytes_ = 0;                 // read from the source
+  std::uint64_t check_bytes_ = 0;           // read from the temporary or final
+  std::uint32_t running_ = crc::kCrc32Init; // CRC32 state of the source
+  std::uint32_t check_ = crc::kCrc32Init;   // CRC32 state of the second read
+  std::uint32_t crc_ = 0;                   // finished CRC32 of the source
   int error_ = 0;
   std::optional<Failure> failure_;
   Stage stage_ = Stage::Idle;

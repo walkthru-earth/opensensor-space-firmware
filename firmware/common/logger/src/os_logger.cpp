@@ -1,4 +1,5 @@
 #include "os_logger.h"
+#include "crc32.h"
 #include "crc_cache.h"
 #include "debug_log.h"
 #include "device_config.h"
@@ -99,7 +100,7 @@ std::size_t geometry_field = 0;
 constexpr std::int32_t kClockNone = opensensor::utc::None;
 constexpr std::int32_t kClockHost = opensensor::utc::Host;
 constexpr std::int32_t kClockRtc = opensensor::utc::Rtc;
-using opensensor::sync::crc32_update;
+using opensensor::crc::crc32_update;
 using opensensor::sync::get_i64;
 using opensensor::sync::get_u16;
 using opensensor::sync::get_u32;
@@ -398,7 +399,7 @@ bool crc_key(const char *path, opensensor::storage::CrcKey &key) {
 // bytes.
 bool crc_file(FILE *file, ossync::FileCheck &check,
               opensensor::hash::Sha256Stream *sha) {
-  std::uint32_t crc = 0xffffffffU, read_bytes = 0;
+  std::uint32_t crc = opensensor::crc::kCrc32Init, read_bytes = 0;
   while (read_bytes < check.size) {
     std::size_t count;
     {
@@ -409,7 +410,7 @@ bool crc_file(FILE *file, ossync::FileCheck &check,
       check.io_error = true;
       return false;
     }
-    crc = crc32_update(crc, writer_state->crc_scratch, count);
+    crc = crc32_update(crc, {writer_state->crc_scratch, count});
     if (sha)
       sha->update({writer_state->crc_scratch, count});
     read_bytes += count;
@@ -417,7 +418,7 @@ bool crc_file(FILE *file, ossync::FileCheck &check,
   }
   if (read_bytes != check.size)
     return false;
-  check.crc = crc ^ 0xffffffffU;
+  check.crc = opensensor::crc::crc32_finish(crc);
   return true;
 }
 
@@ -4123,9 +4124,7 @@ bool begin(const Config &configuration, const Hooks &board_hooks,
   // The CRC-32 check value through the ROM routine OPEN uses on the device.
   const auto *check_bytes = reinterpret_cast<const std::uint8_t *>("123456789");
   const char *crc_check =
-      (crc32_update(0xffffffffU, check_bytes, 9) ^ 0xffffffffU) == 0xcbf43926U
-          ? "ok"
-          : "bad";
+      opensensor::crc::crc32({check_bytes, 9}) == 0xcbf43926U ? "ok" : "bad";
   oslog.printf(
       "PARQUET BEGIN schema=%s columns=%u sample_s=%u "
       "interval_s=%u max_rows=%u max_row_groups=%u psram_workspace_bytes=%u "

@@ -476,7 +476,7 @@ LOGGER = COMMON / "logger/src/os_logger.cpp"
 # and check_file() passes it the caller's stream.
 SHA_PASS = "if (!crc_file(file, check, sha))"
 SHA_FEED = re.compile(
-    r"crc = crc32_update\(crc, writer_state->crc_scratch, count\);\s*"
+    r"crc = crc32_update\(crc, \{writer_state->crc_scratch, count\}\);\s*"
     r"if \(sha\)\s*sha->update\(\{writer_state->crc_scratch, count\}\);\s*"
     r"read_bytes \+= count;")
 # finalized_file() reads the whole file, never a CRC cache hit, when it hashes.

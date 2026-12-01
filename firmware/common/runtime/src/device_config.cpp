@@ -1,4 +1,5 @@
 #include "device_config.h"
+#include "crc32.h"
 #include "debug_log.h"
 #include "os_location.h"
 
@@ -406,14 +407,10 @@ SetupBlob &start_setup(BlobBuffer &buffer) {
   return *std::construct_at(&buffer.setup);
 }
 
-std::uint32_t crc32(const std::uint8_t *data, std::size_t size) {
-  std::uint32_t crc = 0xffffffffU;
-  for (std::size_t i = 0; i < size; ++i) {
-    crc ^= data[i];
-    for (int bit = 0; bit < 8; ++bit)
-      crc = (crc >> 1) ^ (0xedb88320U & (0U - (crc & 1U)));
-  }
-  return ~crc;
+// The record CRC over a payload's bytes, the shared CRC-32 (crc32.h).
+template <class Payload> std::uint32_t payload_crc(const Payload &payload) {
+  return opensensor::crc::crc32(
+      {reinterpret_cast<const std::uint8_t *>(&payload), sizeof(payload)});
 }
 
 void put_le(std::uint8_t *out, std::uint32_t value, std::size_t bytes) {
@@ -451,10 +448,7 @@ void encode_blob(Blob &blob, const Settings &settings) {
   std::memcpy(blob.header.magic, kBlobMagic, sizeof(kBlobMagic));
   put_le(blob.header.version, kBlobVersion, sizeof(blob.header.version));
   put_le(blob.header.length, sizeof(BlobPayload), sizeof(blob.header.length));
-  put_le(
-      blob.header.crc32,
-      crc32(reinterpret_cast<const std::uint8_t *>(&payload), sizeof(payload)),
-      sizeof(blob.header.crc32));
+  put_le(blob.header.crc32, payload_crc(payload), sizeof(blob.header.crc32));
 }
 
 // Structural checks only. A record that passes still goes through the same
@@ -468,8 +462,7 @@ bool blob_intact(const Blob &blob, std::size_t size) {
          get_le(blob.header.length, sizeof(blob.header.length)) ==
              sizeof(BlobPayload) &&
          get_le(blob.header.crc32, sizeof(blob.header.crc32)) ==
-             crc32(reinterpret_cast<const std::uint8_t *>(&payload),
-                   sizeof(payload)) &&
+             payload_crc(payload) &&
          terminated(payload.ssid) && terminated(payload.psk) &&
          terminated(payload.sensor) && terminated(payload.location) &&
          terminated(payload.ntp);
@@ -787,9 +780,7 @@ void encode_owner(OwnerBlob &blob, const OwnerSettings &owner) {
   std::copy(kOwnerMagic.begin(), kOwnerMagic.end(), blob.header.magic);
   put_le(blob.header.version, kOwnerVersion, sizeof(blob.header.version));
   put_le(blob.header.length, sizeof(OwnerPayload), sizeof(blob.header.length));
-  put_le(blob.header.crc32,
-         crc32(reinterpret_cast<const std::uint8_t *>(&blob.payload),
-               sizeof(blob.payload)),
+  put_le(blob.header.crc32, payload_crc(blob.payload),
          sizeof(blob.header.crc32));
 }
 
@@ -811,8 +802,7 @@ decode_owner(const OwnerBlob &blob, std::size_t size) {
           sizeof(OwnerPayload))
     return std::unexpected(OwnerDecodeError::Header);
   if (get_le(blob.header.crc32, sizeof(blob.header.crc32)) !=
-      crc32(reinterpret_cast<const std::uint8_t *>(&blob.payload),
-            sizeof(blob.payload)))
+      payload_crc(blob.payload))
     return std::unexpected(OwnerDecodeError::Crc);
   OwnerSettings decoded;
   for (const auto &info : kOwnerKeys) {
@@ -884,9 +874,7 @@ void encode_setup(SetupBlob &blob, const SetupRecord &setup) {
   std::copy(kSetupMagic.begin(), kSetupMagic.end(), blob.header.magic);
   put_le(blob.header.version, kSetupVersion, sizeof(blob.header.version));
   put_le(blob.header.length, sizeof(SetupPayload), sizeof(blob.header.length));
-  put_le(blob.header.crc32,
-         crc32(reinterpret_cast<const std::uint8_t *>(&blob.payload),
-               sizeof(blob.payload)),
+  put_le(blob.header.crc32, payload_crc(blob.payload),
          sizeof(blob.header.crc32));
 }
 
@@ -907,8 +895,7 @@ decode_setup(const SetupBlob &blob, std::size_t size) {
           sizeof(SetupPayload))
     return std::unexpected(SetupDecodeError::Header);
   if (get_le(blob.header.crc32, sizeof(blob.header.crc32)) !=
-      crc32(reinterpret_cast<const std::uint8_t *>(&blob.payload),
-            sizeof(blob.payload)))
+      payload_crc(blob.payload))
     return std::unexpected(SetupDecodeError::Crc);
   const SetupRecord decoded{
       .version = get_le(blob.payload.version, sizeof(blob.payload.version)),

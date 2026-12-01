@@ -1,5 +1,6 @@
 #include "debug_log.h"
 
+#include "crc32.h"
 #include "os_console.h"
 #include <freertos/FreeRTOS.h>
 
@@ -14,19 +15,11 @@ portMUX_TYPE ring_mutex = portMUX_INITIALIZER_UNLOCKED;
 constexpr std::uint32_t kMagic = 0x474c5141; // "AQLG"
 constexpr std::uint16_t kVersion = 1;
 
-// Small nibble-table CRC-32 (IEEE); the header is sealed on every write.
-std::uint32_t crc32(const std::uint8_t *data, std::size_t size) {
-  static constexpr std::uint32_t kTable[16] = {
-      0x00000000, 0x1db71064, 0x3b6e20c8, 0x26d930ac, 0x76dc4190, 0x6b6b51f4,
-      0x4db26158, 0x5005713c, 0xedb88320, 0xf00f9344, 0xd6d6a3e8, 0xcb61b38c,
-      0x9b64c2b0, 0x86d3d2d4, 0xa00ae278, 0xbdbdf21c};
-  std::uint32_t crc = 0xffffffffu;
-  for (std::size_t i = 0; i < size; ++i) {
-    crc ^= data[i];
-    crc = (crc >> 4) ^ kTable[crc & 0x0f];
-    crc = (crc >> 4) ^ kTable[crc & 0x0f];
-  }
-  return ~crc;
+// The header seal, the shared CRC-32 (crc32.h) over every byte before `crc`.
+// It is sealed on every write.
+template <class Header> std::uint32_t header_crc(const Header &header) {
+  return opensensor::crc::crc32(
+      {reinterpret_cast<const std::uint8_t *>(&header), offsetof(Header, crc)});
 }
 } // namespace
 
@@ -109,16 +102,15 @@ bool DebugLog::attach(void *block, std::size_t bytes, const Layout &layout,
     portEXIT_CRITICAL(&ring_mutex);
     return false;
   }
-  const bool kept =
-      !cold && header->magic == kMagic && header->version == kVersion &&
-      header->ring_bytes == layout.ring_bytes &&
-      header->event_slots == layout.event_slots &&
-      header->head < layout.ring_bytes &&
-      header->retained <= layout.ring_bytes &&
-      header->event_head < layout.event_slots &&
-      header->event_count <= layout.event_slots &&
-      header->crc == crc32(reinterpret_cast<const std::uint8_t *>(header),
-                           offsetof(Header, crc));
+  const bool kept = !cold && header->magic == kMagic &&
+                    header->version == kVersion &&
+                    header->ring_bytes == layout.ring_bytes &&
+                    header->event_slots == layout.event_slots &&
+                    header->head < layout.ring_bytes &&
+                    header->retained <= layout.ring_bytes &&
+                    header->event_head < layout.event_slots &&
+                    header->event_count <= layout.event_slots &&
+                    header->crc == header_crc(*header);
   if (!kept) {
     std::memset(header, 0, sizeof(Header));
     header->magic = kMagic;
@@ -266,8 +258,7 @@ void DebugLog::seal_locked() {
   header_->retained = static_cast<std::uint32_t>(retained_);
   header_->event_head = static_cast<std::uint32_t>(event_head_);
   header_->event_count = static_cast<std::uint32_t>(event_count_);
-  header_->crc = crc32(reinterpret_cast<const std::uint8_t *>(header_),
-                       offsetof(Header, crc));
+  header_->crc = header_crc(*header_);
   if (writeback_)
     writeback_(header_, sizeof(Header));
 }
