@@ -516,6 +516,75 @@ def main() -> None:
         shutil.rmtree(root)
         print("PASS the write path never removes or overwrites a hand written module header", flush=True)
 
+        # The header write path refuses a header, a module folder or a board
+        # folder reached through a symlink, before it writes or removes
+        # anything. The check alone still reads through the link.
+        root = scratch_copy(scratch)
+        outside = scratch / "outside"
+        outside.mkdir()
+        header = root / identity_header
+        shutil.move(header, outside / header.name)
+        header.symlink_to(outside / header.name)
+        gate.check(root, no_base)
+        kept = (outside / header.name).read_bytes()
+        edit_json(IDENTITY, lambda d: d.update(init_errors=["not_found"]))(root)
+        rejects(lambda: gate.check(root, no_base, write_headers=True),
+                f"{identity_header.as_posix()}: a generated module header is reached through a symlink",
+                "a symlinked module header under the write path")
+        gate.require((outside / header.name).read_bytes() == kept, "a refused header write left the link target alone")
+        gate.require(header.is_symlink(), "a refused header write kept the link")
+        shutil.rmtree(root)
+        root = scratch_copy(scratch)
+        edit_json(PMSA003, lambda d: d.update(init_errors=["not_found"]))(root)
+        shutil.move(root / WAVESHARE, outside / "logger")
+        (root / WAVESHARE).symlink_to(outside / "logger", target_is_directory=True)
+        before = {p: p.read_bytes() for p in (outside / "logger").rglob("*") if p.is_file()}
+        stale = (root / pmsa003_header).read_bytes()
+        rejects(lambda: gate.check(root, no_base, write_headers=True),
+                f"{WAVESHARE.as_posix()}: a board.json is reached through a symlink",
+                "a symlinked board folder under the header write path")
+        gate.require({p: p.read_bytes() for p in (outside / "logger").rglob("*") if p.is_file()} == before,
+                     "a refused header write changed nothing behind the link")
+        gate.require((root / pmsa003_header).read_bytes() == stale, "a refused header write wrote no other header")
+        shutil.rmtree(root)
+        # A common module folder or manifest linked outside the repo is
+        # refused by name before any manifest is read.
+        sht20 = gate.COMMON_MODULES / "sht20"
+        for linked, target in ((sht20, outside / "sht20"), (PMSA003, outside / "pmsa003.module.json")):
+            root = scratch_copy(scratch)
+            edit_json(PMSA003, lambda d: d.update(init_errors=["not_found"]))(root)
+            shutil.move(root / linked, target)
+            (root / linked).symlink_to(target, target_is_directory=target.is_dir())
+            before = {p: p.read_bytes() for p in outside.rglob("*") if p.is_file()}
+            stale = (root / pmsa003_header).read_bytes()
+            rejects(lambda: gate.check(root, no_base, write_headers=True),
+                    f"{linked.as_posix()}: a common module manifest is reached through a symlink",
+                    f"a symlinked common {linked.name} under the header write path")
+            gate.require({p: p.read_bytes() for p in outside.rglob("*") if p.is_file()} == before,
+                         "a refused header write changed nothing behind the link")
+            gate.require((root / pmsa003_header).read_bytes() == stale, "a refused header write wrote no header")
+            shutil.rmtree(root)
+        # A header with a second hard link is refused before it is truncated,
+        # and a header that became a link after the check is never followed.
+        root = scratch_copy(scratch)
+        shared = outside / "shared_module.h"
+        shared.write_bytes((root / identity_header).read_bytes() + b"// stale\n")
+        kept = shared.read_bytes()
+        (root / identity_header).unlink()
+        os.link(shared, root / identity_header)
+        rejects(lambda: gate.check(root, no_base, write_headers=True), "with 2 hard links, write mode refuses it",
+                "a hard linked module header under the write path")
+        gate.require(shared.read_bytes() == kept, "a refused header write left the other hard link alone")
+        (root / identity_header).unlink()
+        (root / identity_header).symlink_to(shared)
+        rejects(lambda: gate.write_header(root / identity_header, b"written\n", identity_header.as_posix()),
+                "became a symlink during the run", "a header that became a symlink after the check")
+        gate.require(shared.read_bytes() == kept, "a header write never follows a late link")
+        shutil.rmtree(root)
+        shutil.rmtree(outside)
+        print("PASS the header write path refuses a symlinked header, board folder or common module, a hard "
+              "linked header and a late link, and writes nothing", flush=True)
+
         # The orphan scan covers a header straight under modules/ and a board
         # modules/ folder whose last local module is gone.
         def loose(root: Path) -> None:
@@ -674,6 +743,75 @@ def main() -> None:
             (root / elsewhere / "board.json").unlink()
             shutil.rmtree(root / elsewhere / "modules")
         print("PASS write mode refuses a board.json outside firmware/esp-idf-*/*/", flush=True)
+
+        # Write mode refuses a board.json, a board folder or a board file
+        # reached through a symlink at any part below the root, so a planted
+        # link cannot send the four files outside the repo (#17).
+        outside = scratch / "outside"
+        shutil.copytree(root / new_board, outside)
+        real = (root / new_board / "board.json").read_bytes()
+
+        def nothing_written(label: str) -> None:
+            for directory in (root / new_board, outside):
+                gate.require(not any((directory / n).exists() or (directory / n).is_symlink()
+                                     for n in gate.NEW_BOARD_FILES), f"{label} wrote no board file")
+
+        board_json.unlink()
+        board_json.symlink_to(outside / "board.json")
+        rejects(lambda: gate.write_board(root, board_json),
+                f"{(new_board / 'board.json').as_posix()}: the board.json is reached through a symlink",
+                "a symlinked board.json")
+        nothing_written("a refused symlinked board.json")
+        board_json.unlink()
+        board_json.write_bytes(real)
+        linked = Path("firmware/esp-idf-example-linked/app")
+        (root / linked).parent.mkdir()
+        (root / linked).symlink_to(outside, target_is_directory=True)
+        linked_json = root / linked / "board.json"
+        rejects(lambda: gate.write_board(root, linked_json),
+                f"{linked.as_posix()}: the board.json is reached through a symlink", "a symlinked board folder")
+        nothing_written("a refused symlinked board folder")
+        (root / linked).unlink()
+        (root / linked).parent.rmdir()
+        for name in gate.NEW_BOARD_FILES:
+            target = outside / f"planted-{name}"
+            (root / new_board / name).symlink_to(target)
+            rejects(lambda: gate.write_board(root, board_json),
+                    f"{(new_board / name).as_posix()}: the board file {name} is reached through a symlink",
+                    f"a symlinked {name}")
+            gate.require(not target.exists(), f"a refused write created nothing behind the {name} link")
+            (root / new_board / name).unlink()
+            nothing_written(f"a refused symlinked {name}")
+        # A linked local module folder is refused even when it points inside
+        # the board app, which the module loader alone would accept.
+        bme280 = new_board / "modules/bme280"
+        shutil.move(root / bme280, root / new_board / "bme280-real")
+        (root / bme280).symlink_to(root / new_board / "bme280-real", target_is_directory=True)
+        rejects(lambda: gate.write_board(root, board_json),
+                f"{bme280.as_posix()}: a local module manifest is reached through a symlink",
+                "a symlinked local module folder")
+        nothing_written("a refused symlinked local module folder")
+        (root / bme280).unlink()
+        shutil.move(root / new_board / "bme280-real", root / bme280)
+        rejects(lambda: gate.write_board(root, outside / "board.json"), "is outside",
+                "a board.json outside the root")
+        nothing_written("a refused board.json outside the root")
+        shutil.rmtree(outside)
+        # A link above the root is fine, since the root is resolved first. The
+        # real board, named through that link, is written as before.
+        alias = scratch / "alias"
+        alias.symlink_to(root, target_is_directory=True)
+        with contextlib.chdir(scratch):
+            written = gate.write_board(Path("alias"), Path("alias") / new_board / "board.json")
+        gate.require(written == [(new_board / n).as_posix() for n in gate.NEW_BOARD_FILES],
+                     f"write mode through a root link wrote the four board files, {written}")
+        gate.require({n: (root / new_board / n).read_bytes() for n in gate.NEW_BOARD_FILES} == files,
+                     "a write through a root link wrote the same bytes")
+        alias.unlink()
+        for name in gate.NEW_BOARD_FILES:
+            (root / new_board / name).unlink()
+        print("PASS write mode refuses a symlinked board.json, board folder, local module folder or board file and "
+              "writes nothing, and writes a real board named through a link above the root", flush=True)
 
         # Boolean columns print false and true, as the shipped files do. Each
         # boolean CLASS row rendered for CoreS3 is a row of its shipped file.
