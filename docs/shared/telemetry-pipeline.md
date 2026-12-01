@@ -216,24 +216,44 @@ code in `firmware/common/upload/src/`, mainly `os_upload_policy`,
   sent. The uploader never lists or reads the bucket.
 - The object key ends with the SD relative archive name, verbatim. That name
   starts at `thing=<uuid>/`.
-- A `Dev` key is `<product>/dev/opensensor-space-firmware/<board>/<name>`. The
-  `<board>` segment is any lowercase slug of 1 to 32 characters from `[a-z0-9-]`
-  that does not start or end with `-`, and the caller passes it. The header
-  comment uses `cores3` and `waveshare-sim7670g`, and the host tests use
-  `cores3`. These are not the footer `thing.board` slugs
-  `m5stack-cores3` and `waveshare-esp32-s3-sim7670g`, and no code compares them.
-  A board that wires the uploader picks the segment.
+- A `Dev` key is `<product>/dev/opensensor-space-firmware/<board>/<name>`, so
+  for this product it reads
+  `opensensor-space/dev/opensensor-space-firmware/<footer slug>/thing=<uuid>/...`.
+  The `<board>` segment is the footer `thing.board` slug from the board's
+  `telemetry_contract.h`, for example `m5stack-cores3` or
+  `waveshare-esp32-s3-sim7670g` (#144). `pixi run upload-test` reads `kBoard`
+  from each board, checks it against `board.json` and builds the dev keys for
+  every slug. The policy itself accepts any lowercase slug of 1 to 32
+  characters from `[a-z0-9-]` that does not start or end with `-`, and the
+  caller passes it. No board creates a `Destination` yet. The SigV4 golden
+  test in `tools/test_upload.cpp` still signs a `cores3` path, because the
+  segment is part of the pinned signatures.
 - A `Prod` key is `<product>/<prod_prefix><name>`. The prefix must not be empty,
   must end in `/` and must not start with `dev/`. So a prod key is never
   `opensensor-space/thing=<uuid>/...`, the path the stac-opensensor PROFILE
   publishes. Prod is meant for a private intake product that a publish Action
-  copies into place (#81). The intake product and prefix wait on the owner.
+  copies into place (#81). The intake product and prefix wait on the owner, so
+  the prod key form is pending and an empty `prod_prefix` is still refused.
 - Since [decision 0001](decisions/0001-standalone-thing-stac.md) the board also
   writes STAC. A dated file that qualifies (see the Parquet file lifecycle
   above) gets a sidecar `<file>.json` File Item next to it
   on SD, and it is meant to travel with the Parquet under the same key prefix.
-  Today the uploader sends only `.parquet` names, and sidecar transport over
-  the uploader is future work in [#144](https://github.com/walkthru-earth/opensensor-space-firmware/issues/144). BLE and LAN sync list and
+  The session still sends only `.parquet` names. The policy layer of
+  [#144](https://github.com/walkthru-earth/opensensor-space-firmware/issues/144)
+  admits two more names. `<stem>.json` is admitted only when `<stem>.parquet`
+  is a finalized dated name, using the same `sync::dated_parquet_shape` check
+  as BLE and LAN. `thing=<uuid>/collection.json` is admitted only for the
+  caller's own Thing. Both go as `application/json`. Traversal, absolute
+  paths, double slashes and case variants are refused. The ledger records a
+  sidecar in its Parquet's day file and never records the Collection, and the
+  line format is unchanged. `plan_next()` picks the next object from the
+  ledger and the listed candidates. A Parquet goes first and is recorded, then
+  its sidecar, oldest file first, and the Collection goes last. A sidecar never
+  goes before its Parquet is in the ledger, also after a torn ledger tail is
+  dropped. Parquet and sidecar puts use `If-None-Match: *`, the Collection put
+  does not, because it is rewritten as files arrive. Nothing calls
+  `plan_next()` yet, wiring it into the storage worker is the rest of #144.
+  BLE and LAN sync list and
   serve the sidecar next to its Parquet ([#143](https://github.com/walkthru-earth/opensensor-space-firmware/issues/143)). The File Item
   writer is built and all four boards opt in. The decision also gives the board
   the Thing Collection, written from its upload ledger, and that writer is

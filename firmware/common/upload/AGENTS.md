@@ -12,7 +12,10 @@
   heap, clocks or board names. `os_upload_device.*` is the only ESP-IDF
   code, a PSA SHA-256 and an esp_http_client transport with the cert bundle.
 - Policy rules are load bearing, each one has a host test and a mutation
-  proof. Finalized dated files only, oldest first, one per step. No upload
+  proof. Finalized dated files only, oldest first, one per step. A sidecar
+  `.json` only beside a finalized dated stem and after its Parquet is in the
+  ledger, the Thing Collection only for the caller's own Thing and last
+  (`admit_object`, `plan_next`, #144). No upload
   until UTC comes from Host or Network, never from the RTC or a Wi-Fi link
   alone. Back off on transient errors. Stop on 401, 403 and rejected
   requests until the key generation changes. A dev target never writes
