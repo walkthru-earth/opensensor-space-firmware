@@ -210,17 +210,24 @@ def main() -> None:
                         root / "firmware/common/runtime/src",
                         root / "firmware/common/gnss/src",
                         root / "firmware/common/power/src",
-                        root / "firmware/common/sensors/src"):
+                        root / "firmware/common/sensors/src",
+                        root / "firmware/common/sensors/modules",
+                        root / "tools/host_fakes/cores3_m5"):
             command += ["-I", str(include)]
         if args.sanitize:
             command += ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
         command += [*library_flags(root, directory, args.sanitize),
                     str(root / "tools/telemetry_contract_fixture.cpp"),
+                    str(root / "tools/cores3_collect_equality.cpp"),
                     str(root / "firmware/common/logger/src/os_logger_live.cpp"),
                     str(root / "firmware/common/gnss/src/os_gnss.cpp"),
                     str(common / "parquet_writer.cpp"), str(common / "lz4_codec.cpp"),
                     "-o", str(executable)]
         subprocess.run(command, check=True)
+        # The module collect gives the rows and bus reads of the collect
+        # before modules (#17 step 6), against a fake M5Unified.
+        rows = int(subprocess.check_output([str(executable), "collect"], text=True))
+        print(f"PASS CoreS3 module collect matches the reference collect, {rows} rows byte equal", flush=True)
         dictionary = json.loads(subprocess.check_output([str(executable), "dictionary"], text=True))
         require(dictionary["sha256"] == hashlib.sha256((firmware / "telemetry_fields.inc").read_bytes()).hexdigest(),
                 "stale compiled dictionary digest")

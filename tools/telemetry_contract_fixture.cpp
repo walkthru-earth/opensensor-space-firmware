@@ -253,11 +253,16 @@ static_assert(pms_status_name(kPmsMissing) == "missing" &&
               pms_status_name(static_cast<PmsStatus>(9)) == "unknown");
 } // namespace
 
+// Row equality of the CoreS3 module collect, cores3_collect_equality.cpp.
+int cores3_collect_equality();
+
 int main(int argc, char **argv) {
   power_rows::check_int_text();
   assert_live_keys(kFields, field_count);
   if (argc == 2 && template_mode(argv[1]))
     return 0;
+  if (argc == 2 && std::strcmp(argv[1], "collect") == 0)
+    return cores3_collect_equality();
   if (argc == 2 && std::strcmp(argv[1], "live") == 0) {
     livesample::print(kFields, field_count);
     return 0;
