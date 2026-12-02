@@ -2,25 +2,13 @@
 
 #include "ble_sync.h"
 #include "os_logger_thing_id.h"
+#include "pms_snapshot.h"
 #include "power_registers.h"
 
 #include <cstdint>
 #include <optional>
 
 namespace telemetry {
-struct PmsSnapshot {
-  std::uint16_t values[12]{};
-  std::int64_t received_mono_us = 0;
-  // Monotonic time of the last PMS wake (#39). Boot is 0, and a frame after a
-  // silence moves it (contract::pms_wake_after_frame).
-  std::int64_t last_wake_mono_us = 0;
-  std::uint32_t frames = 0;
-  std::uint32_t checksum_errors = 0;
-  std::uint32_t length_errors = 0;
-  std::uint8_t firmware = 0;
-  std::uint8_t error = 0;
-  bool present = false;
-};
 
 // Called once after M5.begin, SD mount and the internal flash mount. One
 // worker owns all subsequent SD IO. `fallback_directory` is the flash archive

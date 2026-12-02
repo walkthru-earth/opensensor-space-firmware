@@ -31,6 +31,12 @@ import parquet_device
 from host_cxx import CXX_STD
 
 FIRMWARE = Path(__file__).resolve().parents[1] / "firmware/esp-idf-cores3/bringup"
+# SHA-256 of tools/cores3_collect_reference.h, the collect before modules
+# (#17 step 6). The row equality fixture compares the modules with it, so an
+# edit made the same way in both would pass there. This pin makes any edit to
+# the reference fail here, and the new hash shows up in review. Move it only
+# with a contract change the modules make on purpose.
+CORES3_COLLECT_REFERENCE_SHA256 = "5ef7175115a30483d6eda321a7e63fb3af960d47570aacdb96cbae3a1713b004"
 
 def require(condition: bool, message: str) -> None:
     if not condition:
@@ -210,17 +216,30 @@ def main() -> None:
                         root / "firmware/common/runtime/src",
                         root / "firmware/common/gnss/src",
                         root / "firmware/common/power/src",
-                        root / "firmware/common/sensors/src"):
+                        root / "firmware/common/sensors/src",
+                        root / "firmware/common/sensors/modules",
+                        root / "tools/host_fakes/cores3_m5"):
             command += ["-I", str(include)]
         if args.sanitize:
             command += ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
         command += [*library_flags(root, directory, args.sanitize),
                     str(root / "tools/telemetry_contract_fixture.cpp"),
+                    str(root / "tools/cores3_collect_equality.cpp"),
                     str(root / "firmware/common/logger/src/os_logger_live.cpp"),
                     str(root / "firmware/common/gnss/src/os_gnss.cpp"),
                     str(common / "parquet_writer.cpp"), str(common / "lz4_codec.cpp"),
                     "-o", str(executable)]
         subprocess.run(command, check=True)
+        # The module collect gives the rows and bus reads of the collect
+        # before modules (#17 step 6), against a fake M5Unified. The fixture
+        # also checks two golden rows written out by hand.
+        reference = hashlib.sha256((root / "tools/cores3_collect_reference.h").read_bytes()).hexdigest()
+        require(reference == CORES3_COLLECT_REFERENCE_SHA256,
+                f"tools/cores3_collect_reference.h changed, sha256 {reference}, pinned "
+                f"{CORES3_COLLECT_REFERENCE_SHA256}. It is the collect before modules, "
+                "move the pin only with a contract change made on purpose")
+        rows = int(subprocess.check_output([str(executable), "collect"], text=True))
+        print(f"PASS CoreS3 module collect matches the reference collect, {rows} rows byte equal", flush=True)
         dictionary = json.loads(subprocess.check_output([str(executable), "dictionary"], text=True))
         require(dictionary["sha256"] == hashlib.sha256((firmware / "telemetry_fields.inc").read_bytes()).hexdigest(),
                 "stale compiled dictionary digest")

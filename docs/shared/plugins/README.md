@@ -22,11 +22,10 @@ as they are. Names use the neutral `os_` spelling from Phase 2 of #111.
 
 ## What landed
 
-Steps 1 to 5 and step 7 of section 11 are in. Step 5 moves the Waveshare
-collect into sensor modules. Its image code changes, and `dict`, `desc` and
-every row stay the same. The CoreS3 image still compiles what it did before.
-Step 7 is host only. It writes the files of a new board once and never
-touches an existing one.
+Steps 1 to 7 of section 11 are in. Steps 5 and 6 move the Waveshare and
+CoreS3 collects into sensor modules. Their image code changes, and `dict`,
+`desc` and every row stay the same. Step 7 is host only. It writes the
+files of a new board once and never touches an existing one.
 
 | Part | Path |
 | --- | --- |
@@ -72,7 +71,7 @@ Four details differ from the proposal text below, and the schemas win.
 | Still leaks | Where and effect |
 | --- | --- |
 | No circular mean, no counter delta | `enum class Aggregate` in [`column_semantics.h`](../../../firmware/common/src/column_semantics.h) lines 34 to 41 mirrors the stac-opensensor enum. Both `telemetry_semantics.inc` files say at lines 78 to 80 that counters use `point` for this reason (#83, bridge open question 17) |
-| Hand written collect | CoreS3 [`telemetry_logger.cpp`](../../../firmware/esp-idf-cores3/bringup/telemetry_logger.cpp) lines 30 to 115. Waveshare moved to modules in step 5 |
+| Hand written collect | None left. Waveshare moved to modules in step 5 and CoreS3 in step 6. The CrowPanel and ePaper-3.97 boards started on module tables |
 | Rows copied by hand | The FIELD system head (10 rows), runtime (12), clock close (2), clock anchor (2) and location (4) segments are byte identical on both boards. Of 52 shared SEM names, 30 rows are identical and the other 22 differ only in what the sensor owns (vendor, model, range, `valid_when`) |
 | Same name, different sensor | `ambient_temperature_c` is `sht20_unresolved` with 2 decimals on CoreS3 and `pms5003t` with 1 decimal on Waveshare, so a module must own its whole row |
 | One sensor identity slot | `sensor_vendor`, `sensor_model`, `sensor_serial` in [`device_config.h`](../../../firmware/common/runtime/src/device_config.h) lines 53 to 56. NVS keys must not change, so per module identity means new keys beside them |
@@ -791,6 +790,12 @@ runs on the host with fakes. Modules that share one read keep it in that
 context, and the table order runs the reader first, max17048 before
 battery_health. `init` stays in the board init for now.
 
+CoreS3 follows the same pattern in its own `sensor_modules.h`, with the
+table pmsa003, m5_imu, ltr553, axp2101, bm8563 and ft6336 in `board.json`
+segment order. The M5Unified reads sit apart in `m5_sources.h`, each making
+the calls of the old collect in the same order, so the buses see no new
+traffic. sht20 has no entry, so its two columns stay null as before.
+
 ## 11. Migration plan
 
 One PR per step, after the Phase 2 renames. No step through 7 changes a wire
@@ -812,7 +817,16 @@ Steps 5 and 6 touch firmware, so both boards build and get proportional
 readback before any hardware claim. Step 5 proves row equality on 792 input
 sets, every PMS status including warming and model mismatch, the gauge read
 failures and six sensor identities, against the old collect in
-`tools/waveshare_collect_reference.h`.
+`tools/waveshare_collect_reference.h`. Step 6 proves row equality and the
+same M5Unified read order on 1041 input sets against the old collect in
+`tools/cores3_collect_reference.h`, compiled with the fake in
+`tools/host_fakes/cores3_m5/`. They cover every PMS status, the warm-up and
+stale edges and the re-wake after a silence (#39), every IMU freshness mask,
+the light sensor flags, failed power registers with every charge state, RTC
+and touch. Both collects must also give two golden rows written out by hand,
+a stale PMS frame with a touch point and a row with every module valid. The
+test pins the SHA-256 of the reference, so an edit made the same way in the
+reference and a module cannot pass unseen.
 
 ## 12. Flow
 

@@ -2,6 +2,22 @@
 
 Newest first. Versions follow section 7 of the [README](README.md).
 
+## 0.1.8, 2026-12-02
+
+- Step 6 of section 11. The CoreS3 logger collect runs a `static constexpr`
+  module table of `pmsa003`, `m5_imu`, `ltr553`, `axp2101`, `bm8563` and
+  `ft6336`, in `firmware/esp-idf-cores3/bringup/sensor_modules.h`. The
+  M5Unified reads move to `m5_sources.h` and keep their order. The logger and
+  `Hooks::collect` keep their signatures, and `PmsSnapshot` moves to
+  `pms_snapshot.h` so the host fixture can include it.
+- The old collect lives on as the test reference in
+  `tools/cores3_collect_reference.h`, and a row equality fixture in
+  `telemetry-contract-test` compares rows and bus read order against a fake
+  M5Unified in `tools/host_fakes/cores3_m5/`. Two golden rows written out
+  by hand and a SHA-256 pin of the reference keep a paired edit from
+  passing.
+- No schema change. No `dict`, `desc` or row moves.
+
 ## 0.1.7, 2026-11-18
 
 - Display hints and the setup manifest of
