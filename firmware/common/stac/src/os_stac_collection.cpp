@@ -165,16 +165,11 @@ std::size_t digits_end(std::string_view t, std::size_t i) {
 std::size_t number_end(std::string_view t, std::size_t i) {
   if (i < t.size() && t[i] == '-')
     ++i;
-  if (i >= t.size())
+  // At least one digit, and a leading zero stands alone.
+  const auto integer = digits_end(t, i);
+  if (integer == i || (integer - i > 1 && t.substr(i).starts_with('0')))
     return kNone;
-  if (t[i] == '0') {
-    ++i;
-  } else {
-    const auto end = digits_end(t, i);
-    if (end == i)
-      return kNone;
-    i = end;
-  }
+  i = integer;
   if (i < t.size() && t[i] == '.') {
     const auto end = digits_end(t, i + 1);
     if (end == i + 1)
