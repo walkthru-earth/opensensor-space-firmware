@@ -41,18 +41,22 @@ enum class [[nodiscard]] CollectionError : std::uint8_t {
   BadFile,         // an empty name, or a box not finite or off the globe
   TimeRange,       // a start outside 1970 to 2099, see rfc3339()
   BadThing,        // the Thing id is not a lowercase 8-4-4-4-12 UUID
-  BadTemplate,     // the template is not JSON or lacks a member it must have
+  BadTemplate,     // the template is not JSON, lacks a member it must have
+                   // or names one key twice in one object
   BadTemplateLink, // the footer template href has no scheme or sha256 is bad
   BadOwner,        // no description
   BadProvider,     // a provider with no name or a role STAC does not define
   NoProducer,      // no provider has the producer role
   NoHost,          // no provider has the host role
-  BadContacts,     // contacts is given but is not a JSON array
+  BadContacts,     // contacts is given but is not a JSON array, or an
+                   // object in it names one key twice
   BadPrefix,       // empty, too long, not printable ASCII, or a slash at an end
   BadPrimary,      // the primary column is not a column
   BadHint,         // a hint names no column, a key that is not a display
-                   // hint, a repeated pair, or a value that is not JSON
-  BadScale,        // an empty or repeated id, or a value not a JSON object
+                   // hint, a repeated pair, or a value that is not JSON or
+                   // names one key twice in one object
+  BadScale,        // an empty or repeated id, a value not a JSON object, or
+                   // one that names a key twice in one object
   UnknownScale,    // a column names a scale no one defines
   JsonOverflow,    // the document passed the byte limit
   JsonNotFinite,   // a number is NaN or infinite
@@ -100,7 +104,8 @@ struct Extent {
 [[nodiscard]] std::expected<Extent, CollectionError>
 extent_of(std::span<const FileSummary> files);
 
-// An owner provider. Empty description and url are left out.
+// An owner provider. Empty description and url are left out, and so are
+// empty roles, as canonical.mjs leaves out a roles member it was not given.
 struct Provider {
   std::string_view name;
   std::string_view description;
@@ -127,12 +132,18 @@ struct Scale {
 // producer name and url have config keys today (ble-sync-protocol.md), the
 // rest are plain inputs until owner decisions add keys.
 struct Owner {
-  std::string_view title;       // left out when empty
+  // Left out when empty. canonical.mjs would write "", but owner config
+  // stores an unset title as empty, and an empty title would hide the
+  // template title a reader falls back to (firmware rule).
+  std::string_view title;
   std::string_view description; // required
   std::span<const Provider> providers;
   std::string_view contacts; // JSON array, empty for none
   std::string_view prefix;   // the partition:glob bucket and key prefix
-  std::string_view primary;  // empty means the template's, if any
+  // Empty means the template's, if any. canonical.mjs would publish no
+  // primary for "", but owner config stores an unset value as empty, so ""
+  // never means "hide the template primary" (firmware rule).
+  std::string_view primary;
   std::span<const ColumnHint> columns;
   std::span<const Scale> scales;
 };

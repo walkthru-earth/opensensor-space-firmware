@@ -66,7 +66,23 @@ Wiring it into the storage worker and the upload ledger waits on #144.
   a slash at either end.
 - Input JSON (the template, contacts, hint and scale values) is read by a
   bounded scanner, at most 24 levels deep and with no escaped key, and copied
-  token by token, so the output is compact whatever the input spacing.
+  token by token, so the output is compact whatever the input spacing. An
+  object that names one key twice is refused, so no key is copied twice.
+- Two firmware rules differ from `buildCollection` on purpose. Owner config
+  keeps an unset text as an empty one (an absent NVS key reads back empty),
+  so the builder cannot tell an empty owner title or primary from an absent
+  one. An empty title is left out, where the script writes `""`, so the
+  template title fallback of PROFILE "Thing name" stays visible. An empty
+  primary falls back to the template primary, where the script omits it.
+- A provider with no roles is written without `roles`, as the script passes
+  providers through.
+- The builder does not check that a scale with a registry id equals the
+  registry entry (PROFILE line 257). It has no registry. The wiring PR must
+  ship the registry or refuse registry ids from owner config.
+- Names compare as UTF-8 bytes (PROFILE line 177), while `compareFiles` uses
+  JS `<` on UTF-16 code units. The two orders differ only for names that mix
+  characters in U+E000 to U+FFFF with characters past U+FFFF. Item names are
+  ASCII, so they never do.
 - `pixi run stac-collection-test` proves the output equal to the pinned
   script on `tools/fixtures/stac/collection_cases.json`, valid against the
   pinned schemas and clean under the check-profile `hintErrors`,

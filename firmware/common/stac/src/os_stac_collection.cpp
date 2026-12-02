@@ -365,6 +365,46 @@ bool non_empty_array(std::string_view value) {
   return is_array(value) && Walk(value).next().has_value();
 }
 
+// True when no object in a checked JSON value names one key twice.
+// JSON.parse keeps the last of two equal keys, while copy() would write both.
+// Keys hold no escape (value_end()), so equal text is an equal key.
+bool unique_keys(std::string_view value) {
+  bool inside = false;
+  bool escaped = false;
+  for (std::size_t i = 0; i < value.size(); ++i) {
+    const char c = value[i];
+    if (inside) {
+      if (escaped)
+        escaped = false;
+      else if (c == '\\')
+        escaped = true;
+      else if (c == '"')
+        inside = false;
+      continue;
+    }
+    if (c == '"') {
+      inside = true;
+      continue;
+    }
+    if (c != '{')
+      continue;
+    const auto end = value_end(value, i);
+    if (end == kNone)
+      return false;
+    const auto object = value.substr(i, end - i);
+    std::size_t index = 0;
+    for (Walk outer(object); const auto a = outer.next(); ++index) {
+      Walk inner(object);
+      for (std::size_t k = 0; k < index; ++k) {
+        const auto b = inner.next();
+        if (b && b->key == a->key)
+          return false;
+      }
+    }
+  }
+  return true;
+}
+
 // ---- the template ----
 
 // What the Collection copies from the board template, as checked JSON.
@@ -406,7 +446,7 @@ std::optional<std::string_view> dictionary_link(std::string_view links) {
 
 std::expected<Template, CollectionError> read_template(std::string_view json) {
   const auto doc = one_value(json);
-  if (!is_object(doc))
+  if (!is_object(doc) || !unique_keys(doc))
     return Fail(CollectionError::BadTemplate);
   Template out{};
   std::string_view item_assets;
@@ -522,6 +562,9 @@ bool template_scale(const Template &t, std::string_view id) {
   return !t.scales.empty() && member(t.scales, id).has_value();
 }
 
+// canonical.mjs `owner.primary ?? template`. An empty owner primary is no
+// owner primary, because owner config stores an unset string as empty and has
+// no way to say "hide the template primary" (firmware rule, see AGENTS.md).
 std::string_view primary_of(const Template &t, const Owner &owner) {
   return owner.primary.empty() ? t.primary : owner.primary;
 }
@@ -584,7 +627,7 @@ std::expected<void, CollectionError> check_hints(const Template &t,
     const auto &hint = hints[i];
     const auto value = one_value(hint.json);
     if (std::ranges::find(kHintKeys, hint.key) == kHintKeys.end() ||
-        value.empty() || !has_column(t, hint.column) ||
+        value.empty() || !unique_keys(value) || !has_column(t, hint.column) ||
         find_hint(hints.first(i), hint.column, hint.key) != nullptr)
       return Fail(CollectionError::BadHint);
     if (hint.key == kScaleKey && plain_string(value).value_or("").empty())
@@ -592,7 +635,8 @@ std::expected<void, CollectionError> check_hints(const Template &t,
   }
   for (std::size_t i = 0; i < owner.scales.size(); ++i) {
     const auto &scale = owner.scales[i];
-    if (scale.id.empty() || !is_object(one_value(scale.json)) ||
+    const auto value = one_value(scale.json);
+    if (scale.id.empty() || !is_object(value) || !unique_keys(value) ||
         find_scale(owner.scales.first(i), scale.id) != nullptr)
       return Fail(CollectionError::BadScale);
   }
@@ -608,31 +652,41 @@ std::expected<void, CollectionError> check_hints(const Template &t,
   return {};
 }
 
-std::expected<Template, CollectionError> check_all(const CollectionInputs &in) {
+// What check_all() read, so write_collection() reads nothing twice.
+struct Checked {
+  Template t;
+  Extent extent;
+};
+
+std::expected<Checked, CollectionError> check_all(const CollectionInputs &in) {
   if (!uuid(in.thing))
     return Fail(CollectionError::BadThing);
   if (!absolute_href(in.template_href) || in.template_sha256.size() != 64 ||
       !std::ranges::all_of(in.template_sha256, lower_hex))
     return Fail(CollectionError::BadTemplateLink);
-  if (const auto extent = extent_of(in.files); !extent)
+  const auto extent = extent_of(in.files);
+  if (!extent)
     return Fail(extent.error());
   const auto t = read_template(in.template_json);
   if (!t)
-    return t;
+    return Fail(t.error());
   const auto &owner = in.owner;
   if (owner.description.empty())
     return Fail(CollectionError::BadOwner);
   if (const auto providers = check_providers(owner); !providers)
     return Fail(providers.error());
-  if (!owner.contacts.empty() && !is_array(one_value(owner.contacts)))
-    return Fail(CollectionError::BadContacts);
+  if (!owner.contacts.empty()) {
+    const auto contacts = one_value(owner.contacts);
+    if (!is_array(contacts) || !unique_keys(contacts))
+      return Fail(CollectionError::BadContacts);
+  }
   if (owner.prefix.empty() || owner.prefix.size() > kMaxPrefixBytes ||
       !printable(owner.prefix) || owner.prefix.front() == '/' ||
       owner.prefix.back() == '/')
     return Fail(CollectionError::BadPrefix);
   if (const auto hints = check_hints(*t, owner); !hints)
     return Fail(hints.error());
-  return t;
+  return Checked{.t = *t, .extent = *extent};
 }
 
 // ---- writing ----
@@ -747,10 +801,14 @@ void write_providers(json::Writer &json, const Owner &owner) {
     json.text("name", provider.name);
     if (!provider.description.empty())
       json.text("description", provider.description);
-    json.open_array("roles");
-    for (const auto role : provider.roles)
-      json.string_value(role);
-    json.close_array();
+    // canonical.mjs passes a provider through, so one with no roles has no
+    // roles member. An empty list and no list are the same input here.
+    if (!provider.roles.empty()) {
+      json.open_array("roles");
+      for (const auto role : provider.roles)
+        json.string_value(role);
+      json.close_array();
+    }
     if (!provider.url.empty())
       json.text("url", provider.url);
     json.end_object();
@@ -879,14 +937,12 @@ check_collection(const CollectionInputs &inputs) {
 std::expected<std::size_t, CollectionError>
 write_collection(const CollectionInputs &in, std::span<char> staging,
                  json::Sink sink, std::size_t limit) {
-  const auto t = check_all(in);
-  if (!t)
-    return Fail(t.error());
-  const auto extent = extent_of(in.files);
-  if (!extent)
-    return Fail(extent.error());
+  const auto checked = check_all(in);
+  if (!checked)
+    return Fail(checked.error());
+  const auto &t = checked->t;
   std::array<char, kTimeBytes> start{};
-  const auto start_length = rfc3339(start, extent->start_us);
+  const auto start_length = rfc3339(start, checked->extent.start_us);
   if (!start_length)
     return Fail(CollectionError::TimeRange);
   const auto &owner = in.owner;
@@ -906,19 +962,22 @@ write_collection(const CollectionInputs &in, std::span<char> staging,
   json.string_value(kProfileSchema);
   json.close_array();
   json.text("id", in.thing);
+  // canonical.mjs writes an empty title as "". Here empty is unset, as in
+  // owner config, and a reader then falls back to the template title
+  // (PROFILE.md Thing name), which an empty title would hide.
   if (!owner.title.empty())
     json.text("title", owner.title);
   json.text("description", owner.description);
   json.text("license", "CC-BY-4.0");
-  member_copy(json, "keywords", t->keywords);
-  member_copy(json, "instruments", t->instruments);
+  member_copy(json, "keywords", t.keywords);
+  member_copy(json, "instruments", t.instruments);
   write_providers(json, owner);
   if (!owner.contacts.empty())
     member_copy(json, "contacts", owner.contacts);
-  write_extent(json, *extent, {start.data(), *start_length});
-  member_copy(json, "opensensor:sample_interval_s", t->interval);
+  write_extent(json, checked->extent, {start.data(), *start_length});
+  member_copy(json, "opensensor:sample_interval_s", t.interval);
   json.text("opensensor:mobility", mobility_name(in.mobility));
-  if (const auto primary = primary_of(*t, owner); !primary.empty())
+  if (const auto primary = primary_of(t, owner); !primary.empty())
     json.text("opensensor:primary", primary);
   json.text("partition:scheme", "hive");
   json.text("partition:strategy", "temporal");
@@ -935,9 +994,9 @@ write_collection(const CollectionInputs &in, std::span<char> staging,
   glob << "s3://" << owner.prefix << "/thing=" << in.thing
        << "/year=*/month=*/day=*/*.parquet";
   json.text("partition:glob", glob.view());
-  write_scales(json, *t, owner);
-  write_item_assets(json, *t, owner);
-  write_links(json, *t, in);
+  write_scales(json, t, owner);
+  write_item_assets(json, t, owner);
+  write_links(json, t, in);
   json.end_object();
   const auto length = json.finish();
   if (!length)
