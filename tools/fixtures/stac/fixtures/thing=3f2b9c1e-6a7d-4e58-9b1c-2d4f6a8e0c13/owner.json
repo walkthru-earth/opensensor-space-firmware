@@ -1,0 +1,145 @@
+{
+  "title": "Osu air sensor",
+  "description": "A fixed Thing, M5Stack CoreS3 with Plantower PMSA003, Bosch Sensortec BMI270 and BMM150, and Lite-On LTR-553ALS-WA. Each Item is one Parquet file of 10 second samples.",
+  "providers": [
+    {
+      "name": "Osu air sensor owner",
+      "roles": [
+        "producer",
+        "licensor"
+      ]
+    },
+    {
+      "name": "Walkthru.Earth",
+      "roles": [
+        "host"
+      ],
+      "url": "https://walkthru.earth"
+    }
+  ],
+  "prefix": "walkthru-earth/opensensor-space",
+  "columns": {
+    "pm25_atmospheric_ug_m3": {
+      "title": "PM2.5",
+      "opensensor:scale": "who-2021-pm25"
+    },
+    "pm10_atmospheric_ug_m3": {
+      "title": "PM10",
+      "opensensor:scale": "who-2021-pm10"
+    }
+  },
+  "scales": {
+    "who-2021-pm25": {
+      "source": "https://www.who.int/publications/i/item/9789240034228",
+      "unit": "ug/m3",
+      "period": "P1D",
+      "guideline": 15,
+      "steps": [
+        {
+          "upper": 15,
+          "label": {
+            "en": "Within the WHO guideline",
+            "ar": "ضمن إرشاد منظمة الصحة العالمية"
+          },
+          "color_hint": "C6EBA8"
+        },
+        {
+          "upper": 25,
+          "label": {
+            "en": "Within WHO interim target 4",
+            "ar": "ضمن الهدف المرحلي 4 لمنظمة الصحة العالمية"
+          },
+          "color_hint": "F5D75E"
+        },
+        {
+          "upper": 37.5,
+          "label": {
+            "en": "Within WHO interim target 3",
+            "ar": "ضمن الهدف المرحلي 3 لمنظمة الصحة العالمية"
+          },
+          "color_hint": "F2A14A"
+        },
+        {
+          "upper": 50,
+          "label": {
+            "en": "Within WHO interim target 2",
+            "ar": "ضمن الهدف المرحلي 2 لمنظمة الصحة العالمية"
+          },
+          "color_hint": "DC5A4A"
+        },
+        {
+          "upper": 75,
+          "label": {
+            "en": "Within WHO interim target 1",
+            "ar": "ضمن الهدف المرحلي 1 لمنظمة الصحة العالمية"
+          },
+          "color_hint": "9A3F8E"
+        },
+        {
+          "upper": null,
+          "label": {
+            "en": "Above every WHO target",
+            "ar": "فوق كل أهداف منظمة الصحة العالمية"
+          },
+          "color_hint": "5C1A33"
+        }
+      ]
+    },
+    "who-2021-pm10": {
+      "source": "https://www.who.int/publications/i/item/9789240034228",
+      "unit": "ug/m3",
+      "period": "P1D",
+      "guideline": 45,
+      "steps": [
+        {
+          "upper": 45,
+          "label": {
+            "en": "Within the WHO guideline",
+            "ar": "ضمن إرشاد منظمة الصحة العالمية"
+          },
+          "color_hint": "C6EBA8"
+        },
+        {
+          "upper": 50,
+          "label": {
+            "en": "Within WHO interim target 4",
+            "ar": "ضمن الهدف المرحلي 4 لمنظمة الصحة العالمية"
+          },
+          "color_hint": "F5D75E"
+        },
+        {
+          "upper": 75,
+          "label": {
+            "en": "Within WHO interim target 3",
+            "ar": "ضمن الهدف المرحلي 3 لمنظمة الصحة العالمية"
+          },
+          "color_hint": "F2A14A"
+        },
+        {
+          "upper": 100,
+          "label": {
+            "en": "Within WHO interim target 2",
+            "ar": "ضمن الهدف المرحلي 2 لمنظمة الصحة العالمية"
+          },
+          "color_hint": "DC5A4A"
+        },
+        {
+          "upper": 150,
+          "label": {
+            "en": "Within WHO interim target 1",
+            "ar": "ضمن الهدف المرحلي 1 لمنظمة الصحة العالمية"
+          },
+          "color_hint": "9A3F8E"
+        },
+        {
+          "upper": null,
+          "label": {
+            "en": "Above every WHO target",
+            "ar": "فوق كل أهداف منظمة الصحة العالمية"
+          },
+          "color_hint": "5C1A33"
+        }
+      ]
+    }
+  }
+}

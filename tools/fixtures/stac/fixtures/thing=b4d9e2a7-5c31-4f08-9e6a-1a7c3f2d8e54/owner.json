@@ -1,0 +1,162 @@
+{
+  "title": "Ridge air and CO2 sensor",
+  "description": "A fixed Thing, ELECROW CrowPanel ESP32-S3 4.2 inch e-paper with Sensirion SEN63C. Each Item is one Parquet file of 10 second samples.",
+  "providers": [
+    {
+      "name": "Ridge air sensor owner",
+      "roles": [
+        "producer",
+        "licensor"
+      ]
+    },
+    {
+      "name": "Walkthru.Earth",
+      "roles": [
+        "host"
+      ],
+      "url": "https://walkthru.earth"
+    }
+  ],
+  "prefix": "walkthru-earth/opensensor-space",
+  "primary": "pm25_mass_ug_m3",
+  "columns": {
+    "pm25_mass_ug_m3": {
+      "title": "PM2.5 fine particles",
+      "description": "Fine particles from the SEN63C, the latest reading at each 10 second sample.",
+      "opensensor:title_i18n": {
+        "ar": "الجسيمات الدقيقة PM2.5"
+      },
+      "opensensor:decimals": 1,
+      "opensensor:group": "particulate",
+      "opensensor:scale": "who-2021-pm25"
+    },
+    "pm10_mass_ug_m3": {
+      "title": "PM10",
+      "opensensor:decimals": 1,
+      "opensensor:scale": "who-2021-pm10"
+    },
+    "pm4_mass_ug_m3": {
+      "title": "PM4",
+      "opensensor:decimals": 1
+    },
+    "co2_ppm": {
+      "title": "CO₂",
+      "opensensor:decimals": 0,
+      "opensensor:group": "gas"
+    }
+  },
+  "scales": {
+    "who-2021-pm25": {
+      "source": "https://www.who.int/publications/i/item/9789240034228",
+      "unit": "ug/m3",
+      "period": "P1D",
+      "guideline": 15,
+      "steps": [
+        {
+          "upper": 15,
+          "label": {
+            "en": "Within the WHO guideline",
+            "ar": "ضمن إرشاد منظمة الصحة العالمية"
+          },
+          "color_hint": "C6EBA8"
+        },
+        {
+          "upper": 25,
+          "label": {
+            "en": "Within WHO interim target 4",
+            "ar": "ضمن الهدف المرحلي 4 لمنظمة الصحة العالمية"
+          },
+          "color_hint": "F5D75E"
+        },
+        {
+          "upper": 37.5,
+          "label": {
+            "en": "Within WHO interim target 3",
+            "ar": "ضمن الهدف المرحلي 3 لمنظمة الصحة العالمية"
+          },
+          "color_hint": "F2A14A"
+        },
+        {
+          "upper": 50,
+          "label": {
+            "en": "Within WHO interim target 2",
+            "ar": "ضمن الهدف المرحلي 2 لمنظمة الصحة العالمية"
+          },
+          "color_hint": "DC5A4A"
+        },
+        {
+          "upper": 75,
+          "label": {
+            "en": "Within WHO interim target 1",
+            "ar": "ضمن الهدف المرحلي 1 لمنظمة الصحة العالمية"
+          },
+          "color_hint": "9A3F8E"
+        },
+        {
+          "upper": null,
+          "label": {
+            "en": "Above every WHO target",
+            "ar": "فوق كل أهداف منظمة الصحة العالمية"
+          },
+          "color_hint": "5C1A33"
+        }
+      ]
+    },
+    "who-2021-pm10": {
+      "source": "https://www.who.int/publications/i/item/9789240034228",
+      "unit": "ug/m3",
+      "period": "P1D",
+      "guideline": 45,
+      "steps": [
+        {
+          "upper": 45,
+          "label": {
+            "en": "Within the WHO guideline",
+            "ar": "ضمن إرشاد منظمة الصحة العالمية"
+          },
+          "color_hint": "C6EBA8"
+        },
+        {
+          "upper": 50,
+          "label": {
+            "en": "Within WHO interim target 4",
+            "ar": "ضمن الهدف المرحلي 4 لمنظمة الصحة العالمية"
+          },
+          "color_hint": "F5D75E"
+        },
+        {
+          "upper": 75,
+          "label": {
+            "en": "Within WHO interim target 3",
+            "ar": "ضمن الهدف المرحلي 3 لمنظمة الصحة العالمية"
+          },
+          "color_hint": "F2A14A"
+        },
+        {
+          "upper": 100,
+          "label": {
+            "en": "Within WHO interim target 2",
+            "ar": "ضمن الهدف المرحلي 2 لمنظمة الصحة العالمية"
+          },
+          "color_hint": "DC5A4A"
+        },
+        {
+          "upper": 150,
+          "label": {
+            "en": "Within WHO interim target 1",
+            "ar": "ضمن الهدف المرحلي 1 لمنظمة الصحة العالمية"
+          },
+          "color_hint": "9A3F8E"
+        },
+        {
+          "upper": null,
+          "label": {
+            "en": "Above every WHO target",
+            "ar": "فوق كل أهداف منظمة الصحة العالمية"
+          },
+          "color_hint": "5C1A33"
+        }
+      ]
+    }
+  }
+}
