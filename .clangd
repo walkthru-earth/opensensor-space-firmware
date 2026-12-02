@@ -163,9 +163,10 @@ CompileFlags:
 
 ---
 # tools/test_stac_item.py builds once per board with that board's
-# telemetry_contract.h. The editor reads the CoreS3 one.
+# telemetry_contract.h, and tools/test_stac_collection.py with the CoreS3
+# one. The editor reads the CoreS3 one.
 If:
-  PathMatch: tools/test_stac_item\.cpp
+  PathMatch: tools/test_stac_(item|collection)\.cpp
 CompileFlags:
   Add:
     - -I../firmware/esp-idf-cores3/bringup

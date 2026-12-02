@@ -306,7 +306,7 @@ only the dialect flag. `.clangd` adds `-std=c++23` and the shared include
 folders most tests use. The tests with a fakes folder of their own
 (`wifi_host_fakes`, `sd_memory_host_fakes`, `logger_work_host_fakes`) get the
 exact list their script passes, and `test_h3_polygon.cpp` adds
-`host_fakes/h3_alloc`. `test_stac_item.cpp` reads the CoreS3 contract,
+`host_fakes/h3_alloc`. `test_stac_item.cpp` and `test_stac_collection.cpp` read the CoreS3 contract,
 `partial_rebuild_fixture.cpp` reads the Waveshare field table and
 `footer_fixture.h` reads the CoreS3 contract first, as the comments in
 `.clangd` say. The editor needs one CoreS3 build for the tests that include a
