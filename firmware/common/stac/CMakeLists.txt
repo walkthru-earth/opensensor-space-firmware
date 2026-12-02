@@ -1,6 +1,8 @@
-# STAC File Item builder (#142). Board neutral, opt in through oslogger::Config.
+# STAC File Item builder (#142) and Thing Collection builder (#145). Board
+# neutral. The Item is opt in through oslogger::Config. Nothing calls the
+# Collection yet, wiring waits on #144.
 idf_component_register(
-    SRCS "src/os_stac_item.cpp"
+    SRCS "src/os_stac_item.cpp" "src/os_stac_collection.cpp"
     INCLUDE_DIRS "src"
     REQUIRES common location)
 os_pin_cxx_standard(${COMPONENT_LIB})
