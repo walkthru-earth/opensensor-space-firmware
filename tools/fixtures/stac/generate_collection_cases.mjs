@@ -77,6 +77,20 @@ const CASES = [
   ["owner contacts", "cores3", (c) => {
     c.owner.contacts = [{ name: "Osu air sensor owner", roles: ["technical"] }];
   }],
+  // Owner text is typed by a person, so it may hold a quote, a backslash, a
+  // tab, any other control byte and text past ASCII.
+  ["owner text escaped", "cores3", (c) => {
+    const odd = "\"q\" \\b\tt\u0001c \u0645\u0633\u062a\u0634\u0639\u0631 \u00e9";
+    c.owner.title = `Osu ${odd}`;
+    c.owner.description = `${c.owner.description} ${odd}`;
+    // canonical.mjs keeps provider members in owner order, so name the
+    // description before the roles as the board writes it.
+    const { name, ...rest } = c.owner.providers[0];
+    c.owner.providers[0] = { name: `${name} ${odd}`, description: odd, ...rest };
+  }],
+  ["no title", "cores3", (c) => {
+    delete c.owner.title;
+  }],
   ["owner primary", "cores3", (c) => {
     c.owner.primary = "pm10_atmospheric_ug_m3";
   }],
@@ -94,6 +108,10 @@ const CASES = [
       roles: ["processor"],
       url: "https://example.org/club",
     });
+  }],
+  // canonical.mjs passes providers through, so no roles means no member.
+  ["provider without roles", "waveshare", (c) => {
+    c.owner.providers.push({ name: "Cairo cycling club", url: "https://example.org/club" });
   }],
   // 13:00:00Z sorts after 13:00:00.5Z as text but comes first as an instant.
   ["instants not text", "cores3", (c) => {
@@ -176,6 +194,8 @@ const collectionCases = CASES.map(([name, base, edit]) => {
 });
 
 // latestFile alone. Window and end are microseconds, compared as numbers.
+// latestFile never reads the start, so each start falls as the window rises
+// and a writer that orders by start picks another file.
 const W = 1792846800000000;
 const LATEST = [
   [["b", W + 2, 1], ["a", W + 1, 9]],
@@ -192,7 +212,7 @@ const LATEST = [
   [["data_\u00e9", W, W], ["data_z", W, W]],
 ];
 const latestCases = LATEST.flatMap((pair) => [pair, [...pair].reverse()]).map((list) => {
-  const files = list.map(([name, window_us, end_us]) => ({ name, window_us, end_us }));
+  const files = list.map(([name, window_us, end_us]) => ({ name, window_us, start_us: 2 * W - window_us, end_us }));
   const winner = canonical.latestFile(files.map((f, i) => ({ name: f.name, window: f.window_us, end: f.end_us, i })));
   return { files, latest: winner.i };
 });

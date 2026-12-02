@@ -43,12 +43,18 @@ void check(bool ok, const char *what) {
 // ---- compile time, canonical.mjs compareFiles ----
 
 constexpr FileSummary at(std::string_view name, std::int64_t window,
-                         std::int64_t end) {
+                         std::int64_t end, std::int64_t start) {
   return {.name = name,
           .window_us = window,
-          .start_us = window,
+          .start_us = start,
           .end_us = end,
           .bbox = {}};
+}
+// compareFiles never reads the start, so it falls as the window rises and an
+// order by start gives the other answer.
+constexpr FileSummary at(std::string_view name, std::int64_t window,
+                         std::int64_t end) {
+  return at(name, window, end, -window);
 }
 // A mutant build checks the same order at run time (unit()), so the gate
 // sees a wrong tie break instead of a build that stops.
@@ -220,7 +226,7 @@ int collection(const char *path, std::size_t limit, std::size_t chunk,
   return failures == 0 ? 0 : 1;
 }
 
-// Each line is one list, tokens x<hex name>:<window_us>:<end_us>.
+// Each line is one list, tokens x<hex name>:<window_us>:<start_us>:<end_us>.
 int latest(const char *path) {
   std::ifstream in(path);
   for (std::string line; std::getline(in, line);) {
@@ -229,9 +235,12 @@ int latest(const char *path) {
     for (const auto &token : split(line)) {
       const auto first = token.find(':');
       const auto second = token.find(':', first + 1);
-      files.push_back(at(store.hex(std::string_view(token).substr(0, first)),
-                         integer(token.substr(first + 1, second - first - 1)),
-                         integer(token.substr(second + 1))));
+      const auto third = token.find(':', second + 1);
+      files.push_back(
+          at(store.hex(std::string_view(token).substr(0, first)),
+             integer(token.substr(first + 1, second - first - 1)),
+             integer(token.substr(third + 1)),
+             integer(token.substr(second + 1, third - second - 1))));
     }
     const auto index = stac::latest_file(files);
     if (!index) {

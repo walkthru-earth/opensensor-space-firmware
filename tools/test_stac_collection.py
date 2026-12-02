@@ -94,7 +94,7 @@ def input_text(case: dict, template: str) -> str:
         lines.append(f"contacts {hx(json.dumps(owner['contacts'], ensure_ascii=False))}")
     for provider in owner["providers"]:
         lines.append(" ".join(["provider", hx(provider["name"]), hx(provider.get("description", "")),
-                               hx(provider.get("url", "")), *map(hx, provider["roles"])]))
+                               hx(provider.get("url", "")), *map(hx, provider.get("roles", []))]))
     for column, hints in owner.get("columns", {}).items():
         for key, value in hints.items():
             lines.append(f"hint {hx(column)} {hx(key)} {hx(json.dumps(value, ensure_ascii=False))}")
@@ -202,7 +202,10 @@ def collection_problems(output: str, expect: dict, template: dict, label: str, v
                         registry: dict) -> list[str]:
     if not output.startswith("{"):
         return [f"{label} gave {output[:120]}"]
-    doc = json.loads(output)
+    try:
+        doc = json.loads(output)
+    except json.JSONDecodeError as error:
+        return [f"{label} is not JSON, {error}"]
     problems = [f"{label} {d}" for d in differences(doc, expect)]
     problems += [f"{label} {d}" for d in key_order(doc, expect)]
     problems += schema_problems(validators, doc, label)
@@ -218,6 +221,10 @@ EXAMPLES = {
     "waveshare": "examples/thing=7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46/collection.json",
     "crowpanel": "examples/thing=b4d9e2a7-5c31-4f08-9e6a-1a7c3f2d8e54/collection.json",
 }
+
+
+def latest_line(files: list[dict]) -> str:
+    return " ".join(f"{hx(f['name'])}:{f['window_us']}:{f['start_us']}:{f['end_us']}" for f in files)
 
 
 def case_problems(executable: Path, directory: Path, cases: dict, validators: dict,
@@ -236,17 +243,14 @@ def case_problems(executable: Path, directory: Path, cases: dict, validators: di
                     example = json.loads((FIXTURES / EXAMPLES[case["base"]]).read_text())
                     problems += [f"{label} example {d}" for d in differences(json.loads(output), example)]
     latest_path = directory / "latest.txt"
-    latest_path.write_text("".join(
-        " ".join(f"{hx(f['name'])}:{f['window_us']}:{f['end_us']}" for f in entry["files"]) + "\n"
-        for entry in cases["latest"]))
+    latest_path.write_text("".join(latest_line(entry["files"]) + "\n" for entry in cases["latest"]))
     got = subprocess.run([str(executable), "latest", str(latest_path)], capture_output=True,
                          text=True).stdout.split()
     want = [str(entry["latest"]) for entry in cases["latest"]]
     if got != want:
         problems.append(f"latest_file gave {got}, latestFile {want}")
     for case in cases["collections"]:
-        files = " ".join(f"{hx(f['name'])}:{f['window_us']}:{f['end_us']}" for f in case["files"])
-        latest_path.write_text(files + "\n")
+        latest_path.write_text(latest_line(case["files"]) + "\n")
         got = subprocess.run([str(executable), "latest", str(latest_path)], capture_output=True,
                              text=True).stdout.split()
         if got != [str(case["latest"])]:
@@ -289,6 +293,20 @@ def drop_links(template: dict) -> None:
     template["links"] = [link for link in template["links"] if link.get("type") != "text/plain"]
 
 
+def repeated_key(case: dict, edit, sentinel: str, twice: str) -> None:
+    """A template whose text names one key twice, which a dict cannot hold.
+    `edit` puts `sentinel` in the template and its JSON text becomes `twice`."""
+    template = json.loads((FIXTURES / case["template"]).read_text())
+    edit(template)
+    text = json.dumps(template, indent=1, ensure_ascii=False)
+    require(text.count(sentinel) == 1, f"sentinel {sentinel} is not in the template once")
+    text_template(case, text.replace(sentinel, twice))
+
+
+def dictionary_of(template: dict) -> dict:
+    return next(link for link in template["links"] if link.get("type") == "text/plain")
+
+
 def error_cases(base: dict) -> list[tuple[str, dict, str]]:
     """(name, case, error name) for inputs the builder must refuse."""
     owner_hint = lambda key, value, column="pm25_atmospheric_ug_m3": (  # noqa: E731
@@ -319,6 +337,13 @@ def error_cases(base: dict) -> list[tuple[str, dict, str]]:
          "bad-template"),
         ("template key with an escape", lambda c: set_template(
             c, lambda t: first_column(t).__setitem__("x\"y", 1)), "bad-template"),
+        ("template scales repeat a key", lambda c: repeated_key(
+            c, lambda t: t.__setitem__("opensensor:scales", {"zz": {}}), '"zz": {}', '"zz": {}, "zz": {}'),
+         "bad-template"),
+        ("template column repeats a key", lambda c: repeated_key(
+            c, lambda t: first_column(t).__setitem__("zz", 1), '"zz": 1', '"zz": 1, "zz": 2'), "bad-template"),
+        ("dictionary link repeats a key", lambda c: repeated_key(
+            c, lambda t: dictionary_of(t).__setitem__("zz", 1), '"zz": 1', '"zz": 1, "zz": 2'), "bad-template"),
         ("template primary not a column", lambda c: (
             set_template(c, lambda t: t.__setitem__("opensensor:primary", "nope")),
             c["owner"].pop("primary", None)), "bad-primary"),
@@ -344,6 +369,10 @@ def error_cases(base: dict) -> list[tuple[str, dict, str]]:
     ]
     out = [(name, edited(base, edit), error) for name, edit, error in cases]
     return out
+
+
+# One object that names a key twice.
+REPEATED = '{"ar":"a","ar":"b"}'
 
 
 def lines_with(text: str, kind: str, line: str) -> str:
@@ -372,17 +401,22 @@ def error_problems(executable: Path, directory: Path, base: dict) -> tuple[list[
         ("hint value not JSON", lines_with(text, "hint", f"{pm25} {hx('opensensor:group')} {hx('gas')}"),
          "bad-hint"),
         ("contacts not JSON", lines_with(text, "contacts", hx("[")), "bad-contacts"),
+        ("contacts repeat a key", lines_with(text, "contacts", hx('[{"name":"a","name":"b"}]')),
+         "bad-contacts"),
+        ("hint value repeats a key", lines_with(
+            text, "hint", f"{pm25} {hx('opensensor:description_i18n')} {hx(REPEATED)}"), "bad-hint"),
+        ("scale repeats a key", lines_with(text, "scale", f"{hx('example')} {hx(REPEATED)}"), "bad-scale"),
     ]:
         output = run(executable, directory, extra)
         if output != f"error {error} sent 0":
             problems.append(f"{name} gave {output[:100]}, want error {error} sent 0")
         count += 1
-    # The edges that must still pass.
+    # The edges that must still pass. No title is a generated case, so its
+    # bytes are checked there.
     for name, edit in [
         ("prefix of 192 bytes", lambda c: c["owner"].__setitem__("prefix", "b" * 192)),
         ("hint as deep as the reader allows", lambda c: c["owner"]["columns"]["pm25_atmospheric_ug_m3"]
          .__setitem__("opensensor:title_i18n", nest(24))),
-        ("no title", lambda c: c["owner"].pop("title")),
         ("start at the epoch", lambda c: c["files"][0].__setitem__("start_us", 0)),
     ]:
         output = run(executable, directory, input_text(edited(base, edit), stored))
@@ -439,7 +473,7 @@ def comparator_proofs(case: dict, validators: dict, registry: dict) -> None:
     require(not compact(json.dumps(expect, indent=1)), "compact() misses blanks")
     profile = validators["profile.json"]
     for edit, what in [
-        (lambda d: d.__setitem__("providers", [p for p in d["providers"] if "host" not in p["roles"]]),
+        (lambda d: d.__setitem__("providers", [p for p in d["providers"] if "host" not in p.get("roles", [])]),
          "no host provider"),
         (lambda d: d.__setitem__("partition:glob", "s3://bucket/year=*/*.parquet"), "a glob without thing"),
         (lambda d: d.__setitem__("links", d["links"][:2] + d["links"][3:]), "no dictionary link"),
@@ -529,6 +563,22 @@ MUTATIONS = [
      "checksum << in.template_sha256;"),
     ("keep the template spacing", SOURCE,
      "  json.key(key);\n  copy(json, value);", "  json.raw(key, value);"),
+    ("order by start", "stac/src/os_stac_collection.h",
+     "if (const auto order = a.window_us <=> b.window_us; order != 0)",
+     "if (const auto order = a.start_us <=> b.start_us; order != 0)"),
+    ("skip escaping the description", SOURCE,
+     'json.text("description", owner.description);',
+     'Text<4096> quoted;\n  quoted << "\\"" << owner.description << "\\"";\n'
+     '  json.raw("description", quoted.view());'),
+    ("skip escaping a provider name", SOURCE,
+     'json.text("name", provider.name);',
+     'Text<4096> quoted;\n    quoted << "\\"" << provider.name << "\\"";\n'
+     '    json.raw("name", quoted.view());'),
+    ("write an empty title", SOURCE,
+     'if (!owner.title.empty())\n    json.text("title", owner.title);', 'json.text("title", owner.title);'),
+    ("always write roles", SOURCE, "if (!provider.roles.empty()) {", "if (true) {"),
+    ("copy a repeated key twice", SOURCE, "if (b && b->key == a->key)\n          return false;",
+     "if (b && b->key == a->key)\n          continue;"),
 ]
 
 
