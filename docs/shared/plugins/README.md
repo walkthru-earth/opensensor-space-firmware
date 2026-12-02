@@ -24,8 +24,8 @@ as they are. Names use the neutral `os_` spelling from Phase 2 of #111.
 
 Steps 1 to 7 of section 11 are in. Steps 5 and 6 move the Waveshare and
 CoreS3 collects into sensor modules. Their image code changes, and `dict`,
-`desc` and every row stay the same. Step 7 is host only. It writes the files of a new board once and never
-touches an existing one.
+`desc` and every row stay the same. Step 7 is host only. It writes the
+files of a new board once and never touches an existing one.
 
 | Part | Path |
 | --- | --- |
@@ -823,7 +823,10 @@ same M5Unified read order on 1041 input sets against the old collect in
 `tools/host_fakes/cores3_m5/`. They cover every PMS status, the warm-up and
 stale edges and the re-wake after a silence (#39), every IMU freshness mask,
 the light sensor flags, failed power registers with every charge state, RTC
-and touch.
+and touch. Both collects must also give two golden rows written out by hand,
+a stale PMS frame with a touch point and a row with every module valid. The
+test pins the SHA-256 of the reference, so an edit made the same way in the
+reference and a module cannot pass unseen.
 
 ## 12. Flow
 

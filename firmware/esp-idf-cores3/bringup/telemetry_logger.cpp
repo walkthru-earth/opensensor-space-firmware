@@ -27,7 +27,7 @@ constinit board_modules::Sources sources{
     .read_rtc = m5_sources::read_rtc,
     .read_touch = m5_sources::read_touch,
 };
-static constexpr auto kModules = board_modules::table(sources);
+constexpr auto kModules = board_modules::table(sources);
 
 void collect(oslogger::Row &row, std::int64_t now, std::int64_t, void *) {
   board_modules::collect(kModules, row, now);

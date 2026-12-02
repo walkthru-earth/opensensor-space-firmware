@@ -13,7 +13,9 @@ Newest first. Versions follow section 7 of the [README](README.md).
 - The old collect lives on as the test reference in
   `tools/cores3_collect_reference.h`, and a row equality fixture in
   `telemetry-contract-test` compares rows and bus read order against a fake
-  M5Unified in `tools/host_fakes/cores3_m5/`.
+  M5Unified in `tools/host_fakes/cores3_m5/`. Two golden rows written out
+  by hand and a SHA-256 pin of the reference keep a paired edit from
+  passing.
 - No schema change. No `dict`, `desc` or row moves.
 
 ## 0.1.7, 2026-11-18

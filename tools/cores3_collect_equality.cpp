@@ -348,11 +348,153 @@ void compare(const std::string &name, std::int64_t now) {
   for (std::size_t i = 0; i < seen.size(); ++i)
     seen[i] = seen[i] || actual.valid[i] != 0;
 }
+
+// --- Golden rows ------------------------------------------------------------
+
+// Rows written out by hand from the column rules, so an edit made the same
+// way in the reference and in a module still fails here. Both collects must
+// give these exact bytes. Each expected value names its own column, and
+// every other column must stay null and zero.
+struct Golden {
+  const char *name;
+  std::int64_t now;
+  oslogger::Row row;
+};
+
+void expect_golden(const Golden &golden) {
+  oslogger::Row module{}, old{};
+  board_modules::collect(kFakeModules, module, golden.now);
+  reference::collect(old, golden.now, fake_latest, fake_light);
+  for (const auto *row : {&module, &old}) {
+    const char *who = row == &module ? "modules" : "reference";
+    for (std::size_t i = 0; i < kMaxColumns; ++i)
+      if (row->valid[i] != golden.row.valid[i] ||
+          row->data[i] != golden.row.data[i])
+        fail(std::string("golden row ") + golden.name + ", " + who +
+             " column " +
+             (i < field_count ? std::string(kFields[i].name)
+                              : std::to_string(i)));
+  }
+}
+
+// A stale PMS frame, IMU off, no light sensor, every power read failed, RTC
+// off and one finger down.
+Golden golden_stale_touch() {
+  constexpr std::int64_t now = 90000000;
+  fake_latest = frame(84000000, 0); // 6000 ms old, over the 5000 ms limit
+  apply(ImuCase{"golden off", false, m5::IMU_Class::sensor_mask_none, false,
+                0.5F});
+  fake_light = FakeLight{};
+  apply(kPowerCases[0], m5::charge_state_t::not_initialized);
+  apply(RtcCase{false, true, m5::rtc_datetime_t{}});
+  apply(TouchCase{1, {.x = 10, .y = 200}});
+  Golden golden{"stale pms and touch", now, {}};
+  auto &row = golden.row;
+  row.integer(pms_status, 2); // stale, so no PM values
+  row.counter(pms_frames, 812);
+  row.counter(pms_checksum_errors, 3);
+  row.counter(pms_length_errors, 1);
+  row.counter(pms_age_ms, 6000);
+  row.counter(pms_received_mono_us, 84000000);
+  row.integer(pms_firmware, 0x91);
+  row.integer(pms_error, 0);
+  row.integer(imu_fresh_mask, 0);
+  row.integer(light_status, 0);     // unavailable
+  row.integer(proximity_status, 0); // unavailable
+  row.integer(charging_status, 2);  // unknown
+  row.integer(rtc_read_ok, 0);
+  row.integer(touch_points, 1);
+  row.integer(touch_x_px, 10);
+  row.integer(touch_y_px, 200);
+  return golden;
+}
+
+// A valid PMS frame, every IMU vector fresh, a valid light read, USB power
+// while charging, a good RTC read and two fingers down.
+Golden golden_valid() {
+  constexpr std::int64_t now = 90000000;
+  fake_latest = frame(89750000, 0); // 250 ms old
+  apply(ImuCase{"golden on", true, static_cast<m5::IMU_Class::sensor_mask_t>(7),
+                true, 0.0123F});
+  fake_light.found = true;
+  fake_light.reading = {.als_ch0 = 1234,
+                        .als_ch1 = 65535,
+                        .proximity = 2047,
+                        .als_valid = true,
+                        .proximity_valid = true,
+                        .io_error = false,
+                        .als_fresh = true,
+                        .proximity_fresh = true,
+                        .proximity_saturated = false};
+  apply(kPowerCases[1], m5::charge_state_t::charging);
+  m5::rtc_datetime_t clock{};
+  clock.date.year = 2026;
+  clock.date.month = 12;
+  clock.date.date = 1;
+  clock.time.hours = 23;
+  clock.time.minutes = 5;
+  clock.time.seconds = 9;
+  apply(RtcCase{true, true, clock});
+  apply(TouchCase{2, {.x = 319, .y = 239}});
+  Golden golden{"valid", now, {}};
+  auto &row = golden.row;
+  row.integer(pms_status, 4);
+  row.counter(pms_frames, 812);
+  row.counter(pms_checksum_errors, 3);
+  row.counter(pms_length_errors, 1);
+  row.counter(pms_age_ms, 250);
+  row.counter(pms_received_mono_us, 89750000);
+  row.integer(pms_firmware, 0x91);
+  row.integer(pms_error, 0);
+  row.integer(pm1_cf1_ug_m3, 3);
+  row.integer(pm25_cf1_ug_m3, 14);
+  row.integer(pm10_cf1_ug_m3, 25);
+  row.integer(pm1_atmospheric_ug_m3, 36);
+  row.integer(pm25_atmospheric_ug_m3, 47);
+  row.integer(pm10_atmospheric_ug_m3, 58);
+  row.integer(particles_gt03_per_01l, 69);
+  row.integer(particles_gt05_per_01l, 80);
+  row.integer(particles_gt10_per_01l, 91);
+  row.integer(particles_gt25_per_01l, 102);
+  row.integer(particles_gt50_per_01l, 113);
+  row.integer(particles_gt100_per_01l, 65535);
+  row.integer(imu_fresh_mask, 7);
+  row.number(accel_x_g, 0.0123F);
+  row.number(accel_y_g, -0.98F);
+  row.number(accel_z_g, 0.004F);
+  row.number(gyro_x_dps, 1.25F);
+  row.number(gyro_y_dps, -250.5F);
+  row.number(gyro_z_dps, 0.0F);
+  row.integer(mag_x_raw, -4096);
+  row.integer(mag_y_raw, 0);
+  row.integer(mag_z_raw, 32767);
+  row.number(imu_temperature_c, 31.37F);
+  row.integer(light_status, 3);     // valid
+  row.integer(proximity_status, 3); // valid
+  row.integer(light_ch0_raw, 1234);
+  row.integer(light_ch1_raw, 65535);
+  row.integer(proximity_raw, 2047);
+  row.integer(vbus_mv, 5012);
+  row.integer(battery_mv, 4105);
+  row.integer(battery_percent, 87);
+  row.integer(charging_status, 1);     // charging
+  row.integer(external_5v_enabled, 1); // port 0x22, bit 0x02
+  row.integer(usb_output_enabled, 1);  // port 0x22, bit 0x20
+  row.integer(rtc_read_ok, 1);
+  row.integer(rtc_date_yyyymmdd, 20261201);
+  row.integer(rtc_time_hhmmss, 230509);
+  row.integer(touch_points, 2);
+  row.integer(touch_x_px, 319);
+  row.integer(touch_y_px, 239);
+  return golden;
+}
 } // namespace
 
 // Each dimension runs every case while the others rotate through theirs, so
 // every case of every module meets several cases of the rest.
 int cores3_collect_equality() {
+  expect_golden(golden_stale_touch());
+  expect_golden(golden_valid());
   const auto pms = pms_cases();
   const auto imu = imu_cases();
   const auto light = light_cases();
