@@ -142,8 +142,8 @@ contract yet. `pixi run plugin-contract` fails until the published template of
 step 4 is in. It also refuses a slug another board uses (step 1) and a
 `shipped.lock` release that `mobile-migration.md` does not name (step 6). The
 host contract tests and `pixi run gate` check the other steps.
-`pixi run stac-item-test` checks the File Item part of step 8. Nothing checks
-its Thing Collection part until that writer exists.
+`pixi run stac-item-test` checks the File Item part of step 8. `pixi run stac-collection-test`
+checks the shared Thing Collection builder, which no board calls until #144 wires it.
 Use the Waveshare V2 files as the example.
 
 1. Board slug. Pick one lowercase slug that matches `^[a-z0-9]+(-[a-z0-9]+)*$`,
@@ -209,7 +209,8 @@ Use the Waveshare V2 files as the example.
    prints `result=failed` and leaves the Parquet file as it is. Benchmark files get no sidecar. The decision
    also gives the board the Thing Collection, written from its own upload
    ledger, with the board as the only writer under `thing=<uuid>/` and owner
-   only fields from setup config. That writer is decided and not built
+   only fields from setup config. The pure builder is in
+   `firmware/common/stac` and nothing calls it yet, wiring waits on #144
    ([#145](https://github.com/walkthru-earth/opensensor-space-firmware/issues/145)). The File Item writer follows the stac-opensensor PROFILE Writers and
    Canonical form sections, and the Collection writer must follow them too. A new board measures the flash,
    internal RAM and PSRAM cost of the writer on that board. BLE and LAN sync

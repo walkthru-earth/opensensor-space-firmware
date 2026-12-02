@@ -102,6 +102,7 @@ tasks=(
   "location-test"
   "h3-polygon-test"
   "stac-item-test"
+  "stac-collection-test"
   "gnss-test"
   # Logger lifecycle, storage and persistence
   "debug-log-test"

@@ -258,8 +258,8 @@ code in `firmware/common/upload/src/`, mainly `os_upload_policy`,
   BLE and LAN sync list and
   serve the sidecar next to its Parquet ([#143](https://github.com/walkthru-earth/opensensor-space-firmware/issues/143)). The File Item
   writer is built and all four boards opt in. The decision also gives the board
-  the Thing Collection, written from its upload ledger, and that writer is
-  decided and not built. The File Item is [#142](https://github.com/walkthru-earth/opensensor-space-firmware/issues/142) and the Thing Collection is [#145](https://github.com/walkthru-earth/opensensor-space-firmware/issues/145).
+  the Thing Collection, written from its upload ledger. Its pure builder is
+  in `firmware/common/stac` and nothing calls it yet, wiring waits on #144. The File Item is [#142](https://github.com/walkthru-earth/opensensor-space-firmware/issues/142) and the Thing Collection is [#145](https://github.com/walkthru-earth/opensensor-space-firmware/issues/145).
 
 MQTT QoS 1 can carry live gauges, alarms and device health. It is not the durable measurement source because duplicates and reconnect gaps are normal. Deduplicate any live copy by the same row identity.
 
