@@ -329,6 +329,9 @@ Small labelled samples, printed in PETG before a final shell.
 5. The USB-C opening with a TPU plug.
 6. A corner of the window recess with the 1 mm acrylic and foam ring.
 7. One back plate snap finger and its window.
+8. The speaker tunnel with the speaker plug and the lead in its groove. Play a
+   tone and listen for leaks around the plug and the lead notch. If it leaks,
+   add a thin foam strip around the plug and a dab of putty on the notch.
 
 ## Assembly and maintenance
 
@@ -396,6 +399,8 @@ device off the wall and unclip the back plate.
 - A swappable underside plate is planned and not built. Indoor would have open
   slots, outdoor a drip edge with angled slots and mesh.
 - No battery has been fit checked against the fence.
+- The speaker back volume seal around the plug and the lead notch is not
+  verified. It needs the test plate item 8.
 - Sensor back stop beyond the two cover ribs, a cable clip and a rocker boot
   lip on two sides only are still to do (`report.md`).
 - Outdoor site. Shade or sun, and rain on the front or not. Pending the owner.
