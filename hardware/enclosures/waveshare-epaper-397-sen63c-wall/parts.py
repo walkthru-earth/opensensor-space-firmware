@@ -38,14 +38,15 @@ def shell():
     kb_r = box(KB_R["x0"], KB_R["x1"], 0, KB_DEPTH, KB_R["z0"], SH_Z1 - 1)
     s = s.union(kb_l).union(kb_r)
     for k in KEYS:
-        hx, hz = k["hx"], k["hz"]
-        s = s.cut(cyl_y(hx, hz, -1, KB_SKIN, KH_HEAD))
-        s = s.cut(box(hx - KH_SLOT_W / 2, hx + KH_SLOT_W / 2, -1, KB_SKIN, hz - KH_SLOT_L, hz))
-        hw, zb, zr = KH_POCKET_W / 2, hz - KH_SLOT_L - 1.0, hz + POCKET_UP
-        tear = (cq.Workplane("XZ").workplane(offset=-KB_SKIN)
-                .polyline([(hx - hw, zb), (hx + hw, zb), (hx + hw, zr), (hx, zr + hw), (hx - hw, zr)]).close()
-                .extrude(-(KH_POCKET_Y1 - KB_SKIN)))
-        s = s.cut(tear)
+        hx, hz = k["hx"], k["hz"]          # hz is the seated screw, the head enters KH_SLOT_L lower
+        he = hz - KH_SLOT_L
+        s = s.cut(cyl_y(hx, he, -1, KB_SKIN, KH_HEAD))
+        s = s.cut(box(hx - KH_SLOT_W / 2, hx + KH_SLOT_W / 2, -1, KB_SKIN, he, hz))
+        s = s.cut(cyl_y(hx, hz, -1, KB_SKIN, KH_SLOT_W))
+        # undercut pocket behind the skin, from below the head hole to above the seated head.
+        # Printed face down its ceiling is the skin, a bridge, so no teardrop is needed.
+        hw = KH_POCKET_W / 2
+        s = s.cut(box(hx - hw, hx + hw, KB_SKIN, KH_POCKET_Y1, he - KH_HEAD / 2 - KH_POCKET_BELOW, hz + KH_HEAD / 2 + KH_POCKET_ABOVE))
     # openings
     s = s.cut(box(-WIN_W / 2, WIN_W / 2, SH_D - LIP - 1, SH_D + 1, WIN_Z0, WIN_Z0 + WIN_H).edges("|Y").fillet(WIN_R))
     s = s.cut(box(ROCK_X0, ROCK_X1, ROCK_Y0, ROCK_Y1, SH_Z1 - WALL - 2.5, SH_Z1 + 1))
@@ -58,7 +59,7 @@ def shell():
         s = s.cut(box(x - CAB_W / 2, x + CAB_W / 2, CAB_Y - CAB_L / 2, CAB_Y + CAB_L / 2, SH_Z0 - 1, SH_Z0 + WALL + 1))
     for x in HOOK_X:
         s = s.cut(box(x - HOOK_SLOT_W / 2, x + HOOK_SLOT_W / 2, HOOK_SLOT_Y0, HOOK_SLOT_Y0 + HOOK_SLOT_L, SH_Z0 - 1, SH_Z0 + WALL + 1))
-    for sx, zc in ((1, 50.0), (1, 90.0), (-1, 50.0), (-1, 66.0)):   # round 2, left upper moved below the keyhole block
+    for sx, zc, *_ in SNAP_ARMS:
         x0, x1 = sorted((sx * (HX - WALL - 0.1), sx * (HX + 1)))
         s = s.cut(box(x0, x1, SNAP_WIN_Y0, SNAP_WIN_Y1, zc - SNAP_WIN_Z / 2, zc + SNAP_WIN_Z / 2))
     return s.clean()
@@ -69,19 +70,16 @@ def shell_print():       # front on the bed
 # push rod
 def push_rod(x=ROD_X[0]):
     r = cyl(x, ROD_Y, ROD_Z0, ROD_Z1, ROD_D)
-    return r.union(cyl(x, ROD_Y, CH_Z1 - WALL - COLLAR_L, CH_Z1 - WALL, COLLAR_D))
+    return r.union(cyl(x, ROD_Y, COLLAR_Z0, COLLAR_Z1, COLLAR_D))
 
 def push_rod_print():
     return place(push_rod(), 90, (0, 1, 0))
 
 # back plate
-# side, window Z, root direction, finger thickness, root to catch centre. Internal frame, mirrored at the end.
-ARMS = [(1, 50.0, +1, 1.6, 15.0), (1, 90.0, -1, 1.6, 15.0), (-1, 50.0, -1, 0.9, 10.0), (-1, 66.0, -1, 0.9, 10.0)]
-SNAP_DEFLECT = 0.9
 
 def snap_strain():
     """cantilever, rectangular section, end deflection. strain = 1.5 t d / L^2, worst arm"""
-    return max(1.5 * t * SNAP_DEFLECT / L ** 2 for _, _, _, t, L in ARMS)
+    return max(1.5 * t * SNAP_DEFLECT / L ** 2 for _, _, _, t, L in SNAP_ARMS)
 
 def back_plate():
     px = HX - WALL - BP_CLR
@@ -92,11 +90,11 @@ def back_plate():
     for n in notches:
         p = p.cut(n)
     zones = []
-    for sx, zc, d, SNAP_T, SNAP_L in ARMS:
+    for sx, zc, d, t, arm_l in SNAP_ARMS:
         tip = zc - d * SNAP_WIN_Z / 2
-        zr = zc + d * SNAP_L
+        zr = zc + d * arm_l
         zlo, zhi = sorted((tip, zr))
-        xo, xi = sx * px, sx * (px - SNAP_T)
+        xo, xi = sx * px, sx * (px - t)
         xs = sorted((xi, xi - sx * 1.0))
         p = p.cut(box(xs[0], xs[1], -1, PL_T + 1, *sorted((zr, tip - d * 1.0))))   # inner slot
         xt = sorted((xi - sx * 1.0, sx * (px + 1)))
@@ -179,6 +177,7 @@ def _mirrored(f):
 
 chin = _mirrored(_chin.chin_raw)
 chin_cover = _mirrored(_chin.chin_cover_raw)
+speaker_plug = _mirrored(_chin.speaker_plug_raw)
 for _n in ("shell", "back_plate", "push_rod", "rocker_boot", "usb_plug"):
     globals()[_n] = _mirrored(globals()[_n])
 
@@ -189,3 +188,7 @@ def chin_print():        # on its end, the device +X end face on the bed
 
 def chin_cover_print():  # flat, inside face up
     return place(chin_cover(), 90, (1, 0, 0))
+
+
+def speaker_plug_print():  # on its outer face, the groove side is a short wall
+    return place(speaker_plug(), 90, (1, 0, 0))

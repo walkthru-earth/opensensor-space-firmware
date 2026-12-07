@@ -47,3 +47,13 @@ Shell back edge R1.5 (not R5, the plate cannot sit flush otherwise). Shell botto
 - Sensor back stop beyond the two cover ribs, and cable clip.
 - Rocker boot lip on two sides only.
 - STL tessellation of the lofted chin looks lumpy in renders, the B-rep is smooth.
+
+## Round 2 review fixes (PR #257)
+
+- Keyholes. The slot ran down from the head hole, so gravity pulled the screws back to the entry. The head hole is now 9 below the seated screw and the slot runs up. The seated screw positions are unchanged. The pocket is a rectangle from 0.5 below the head hole to 0.3 above the seated head, no point, because face down its ceiling is the skin.
+- Push rods. The collar was sealed under the roof and touched it at rest, so the rods could not be fitted or press the keys. The collar pocket now opens through the roof, the rod drops in from above before the shell goes on and the shell floor retains it. Collar at Z 31.5 to 33.0, 1.0 travel to the shell floor, tip gap 0.51 unchanged.
+- Speaker. The cap was closed on all sides. It now runs back to the chin back face as a loading tunnel, closed by a new speaker plug (PETG, 9th part) with a lead groove under a notch in the tunnel roof below the X 38 roof cable hole. Chin to plug gap 0.1.
+- `build.py` finds the repo from its own path, reads the vendor files from the desk stand's ignored vendor folder or `OPENSENSOR_VENDOR_DIR`, names a missing file, and stops when a render fails.
+- Sensor inlet sizes, the cover cable notch and the snap arms moved into `params.py`. The shell windows come from the same snap arm list.
+- Not done, the keyhole flex tab. See DESIGN.md Open items.
+- Rebuild after the fixes. Nine valid single solids, vendor fit intersections all 0 with the same gaps, snap strain 1.22 percent, every render produced.

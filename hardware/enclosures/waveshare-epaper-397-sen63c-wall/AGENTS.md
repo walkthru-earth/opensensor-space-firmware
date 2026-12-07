@@ -13,7 +13,9 @@ Run from this folder. This set is CadQuery, not build123d.
 
 - `uvx --quiet --with cadquery python -I build.py` builds every part, runs the
   checks, exports and renders. It takes about 95 s. Add `norender` to skip
-  the PNGs.
+  the PNGs. A failed render stops the build.
+- The fit check reads the vendor STEP files from the desk stand's ignored
+  vendor folder, or from `OPENSENSOR_VENDOR_DIR`. Never copy them into git.
 - Output goes to `artifacts/enclosures/waveshare-epaper-397-sen63c-wall/`,
   which git ignores.
 - To slice a plate, follow `.claude/skills/hardware-design/print-and-slice.md`.
@@ -22,7 +24,7 @@ Run from this folder. This set is CadQuery, not build123d.
 
 - `params.py` holds every number, tagged SPEC, call or ASSUMED.
 - `parts.py` holds the shell, back plate, rods, boot and plug.
-- `chin.py` holds the chin module and the sensor cover.
+- `chin.py` holds the chin module, the sensor cover and the speaker plug.
 - `build.py` holds checks, exports and renders.
 - `report.md` holds the latest build numbers and open items.
 
@@ -35,6 +37,9 @@ Run from this folder. This set is CadQuery, not build123d.
   by `parts.mir`. Params for the chin and plenum are in the internal frame.
 
 ## Rules
+
+- Keyholes have the head hole at the bottom and the slot running up. `hz` in
+  `params.py` is the seated screw.
 
 - No weatherproof claim without a dated test record.
 - The vendor STEP files stay out of git.

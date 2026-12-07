@@ -34,7 +34,7 @@ from the `filament` folder in the profiles path.
 
 ## 2. Process overrides
 
-The CLI takes no per-key overrides. Write them into `process.json`.
+The CLI takes no per-key overrides. Write them into `presets/process.json`.
 
 | Key | Value |
 | --- | --- |
@@ -65,9 +65,9 @@ not lying round on a line contact.
 ## 5. Export an unsliced project
 
 ```
-BambuStudio --load-settings "printer.json;process.json" \
-  --load-filaments filament-1.json --arrange 0 --orient 0 \
-  --outputdir <abs dir> --export-3mf name.3mf <stls...>
+BambuStudio --load-settings "presets/printer.json;presets/process.json" \
+  --load-filaments presets/filament-1.json --arrange 0 --orient 0 \
+  --outputdir "$PWD/out" --export-3mf name.3mf <stls...>
 ```
 
 - `--export-3mf` takes a bare file name. A full path fails with "Unable to
@@ -84,7 +84,7 @@ Unzip the project, edit `Metadata/model_settings.config`, rezip. Under each
 
 ```python
 import zipfile
-src, dst = "name.3mf", "name_project.3mf"
+src, dst = "out/name.3mf", "name_project.3mf"
 with zipfile.ZipFile(src) as zi, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zo:
     for it in zi.infolist():
         data = zi.read(it.filename)
@@ -99,7 +99,7 @@ closed inner chambers, supports get trapped there. Use bridges instead.
 ## 7. Slice the patched project
 
 ```
-BambuStudio --slice 0 --outputdir <abs dir> --export-3mf name.gcode.3mf project.3mf
+BambuStudio --slice 0 --outputdir "$PWD/out" --export-3mf name.gcode.3mf "$PWD/name_project.3mf"
 ```
 
 ## 8. Check the result

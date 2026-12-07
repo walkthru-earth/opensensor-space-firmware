@@ -6,10 +6,12 @@ import cadquery as cq
 from params import *
 import parts as P
 
-REPO = "/Users/yharby/Documents/gh/walkthru-earth/opensensor/opensensor-space-firmware"
+REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 OUT = REPO + "/artifacts/enclosures/waveshare-epaper-397-sen63c-wall"
-VEND = "/Users/yharby/Documents/gh/walkthru-earth/opensensor/opensensor-space-firmware-enclosure397/artifacts/enclosures/waveshare-epaper-397-sen63c/vendor/"
-os.makedirs(OUT, exist_ok=True)
+# Vendor STEP files stay outside git and are never copied. Default is the desk stand's ignored vendor folder,
+# OPENSENSOR_VENDOR_DIR points at another folder that holds the same two files.
+VEND = os.environ.get("OPENSENSOR_VENDOR_DIR", REPO + "/artifacts/enclosures/waveshare-epaper-397-sen63c/vendor")
+VEND_FILES = ("waveshare-epaper-397.stp", "sen6x.step")
 
 
 def bb(s):
@@ -26,6 +28,7 @@ PARTS = {  # name: (device solid, print solid)
     "rocker_boot": (P.rocker_boot(), P.rocker_boot_print()),
     "usb_plug": (P.usb_plug(), P.usb_plug_print()),
     "chin_cover": (P.chin_cover(), P.chin_cover_print()),
+    "speaker_plug": (P.speaker_plug(), P.speaker_plug_print()),
 }
 TPU = ("rocker_boot", "usb_plug")
 
@@ -69,11 +72,14 @@ def overhangs(wp, limit=0.7075):
 
 
 def vendor():
-    b = cq.importers.importStep(VEND + "waveshare-epaper-397.stp").val()
+    for f in VEND_FILES:
+        if not os.path.isfile(os.path.join(VEND, f)):
+            sys.exit(f"vendor file {f} is missing in {VEND}. Set OPENSENSOR_VENDOR_DIR to the folder that holds {', '.join(VEND_FILES)}.")
+    b = cq.importers.importStep(os.path.join(VEND, VEND_FILES[0])).val()
     O = cq.Vector(0, 0, 0)    # round 2, proper rotations only. board x = 52.92 - bx, y = 12.65 + bz, z = by + 38.5
     b = b.rotate(O, cq.Vector(1, 0, 0), 90).rotate(O, cq.Vector(0, 0, 1), 180).translate(cq.Vector(BX0, 12.65, BZ0))
     # sensor turned 180 about Y, inlet end at X 52.5, Z = 31.2 - sheet y
-    s = cq.importers.importStep(VEND + "sen6x.step").val().rotate(O, cq.Vector(0, 1, 0), 180).translate(cq.Vector(24.9, 6.5, 18.4))
+    s = cq.importers.importStep(os.path.join(VEND, VEND_FILES[1])).val().rotate(O, cq.Vector(0, 1, 0), 180).translate(cq.Vector(24.9, 6.5, 18.4))
     return {"board": b, "sensor": s}
 
 
@@ -133,7 +139,7 @@ def export_all():
     comp = cq.Workplane("XY").add(cq.Compound.makeCompound([d.val() for d, _ in PARTS.values()]))
     cq.exporters.export(comp, f"{OUT}/assembly.stl", tolerance=0.01, angularTolerance=0.08)
     off = {"shell": (0, 30, 0), "back_plate": (0, -25, 0), "chin": (0, 0, -22), "push_rod_a": (0, 0, -40), "push_rod_b": (0, 0, -40),
-           "rocker_boot": (0, 0, 22), "usb_plug": (28, 0, 0), "chin_cover": (0, -45, 0)}
+           "rocker_boot": (0, 0, 22), "usb_plug": (28, 0, 0), "chin_cover": (0, -45, 0), "speaker_plug": (0, -45, 0)}
     ex = cq.Compound.makeCompound([d.val().translate(cq.Vector(*off[n])) for n, (d, _) in PARTS.items()])
     cq.exporters.export(cq.Workplane("XY").add(ex), f"{OUT}/exploded.stl", tolerance=0.01, angularTolerance=0.08)
     # section through the chin plenum at Z 18 (keep the part below the cut)
@@ -148,13 +154,22 @@ def export_all():
 def render():
     views = [("assembly", "front_iso", "150:25"), ("assembly", "side", "left"), ("section_side", "section_side", "left"), ("assembly", "back", "front"),
              ("assembly", "underside", "bottom"), ("section_chin", "section_chin", "top"), ("exploded", "exploded", "145:25")]
+    failed = []
     for src, name, cam in views:
-        cmd = ["pixi", "run", "-e", "cad", "cad", "stl", "snapshot", f"{OUT}/{src}.stl", f"{OUT}/{name}.png", "--camera", cam, "--width", "1400", "--height", "1000"]
+        png = f"{OUT}/{name}.png"
+        if os.path.exists(png):
+            os.remove(png)      # never report a stale render as this run's
+        cmd = ["pixi", "run", "-e", "cad", "cad", "stl", "snapshot", f"{OUT}/{src}.stl", png, "--camera", cam, "--width", "1400", "--height", "1000"]
         r = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True)
         print("render", name, r.returncode, (r.stderr or r.stdout).strip()[-120:])
+        if r.returncode != 0 or not os.path.isfile(png):
+            failed.append(name)
+    if failed:
+        sys.exit(f"render failed for {', '.join(failed)}")
 
 
 if __name__ == "__main__":
+    os.makedirs(OUT, exist_ok=True)
     print("== parts")
     for n, (dev, prn) in PARTS.items():
         s = dev.val()
