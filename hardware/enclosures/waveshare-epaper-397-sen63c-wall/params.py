@@ -34,18 +34,23 @@ HOOK_SLOT_W, HOOK_SLOT_L = 10.0, 3.0       # SPEC
 HOOK_SLOT_Y0 = 12.0                        # SPEC
 
 # ---- keyhole blocks (SPEC), extended to the side wall by call
+# hz is where the screw sits when the device hangs. The head enters the head hole
+# KH_SLOT_L lower and the device slides down, so the slot runs UP from the head hole.
 KB_L = dict(x0=-52.6, x1=-39.6, z0=70.5, z1=90.5, hx=-46.1, hz=86.5)
 KB_R = dict(x0=23.1, x1=39.1, z0=79.5, z1=99.5, hx=31.1, hz=95.5)
 KB_DEPTH, KB_SKIN = 6.8, 2.0
 KH_HEAD, KH_SLOT_W, KH_SLOT_L = 9.5, 4.8, 9.0
 KH_POCKET_W, KH_POCKET_Y1 = 10.4, 5.6
+KH_POCKET_BELOW, KH_POCKET_ABOVE = 0.5, 0.3   # call, pocket clearance below the head hole and above the seated head
 
 # ---- snap windows
-SNAP_Z = (50.0, 90.0)                      # SPEC
 SNAP_WIN_Z, SNAP_WIN_Y0, SNAP_WIN_Y1 = 6.0, 2.5, 4.5   # SPEC
 SNAP_CATCH = 1.0                           # SPEC
-SNAP_T = 1.6                               # call, finger thickness
-SNAP_L = 15.0                              # call, root to catch centre
+# back plate snap fingers in the internal frame (mirrored at the end).
+# side (+1/-1), window centre Z, root direction, finger thickness, root to catch centre
+SNAP_ARMS = [(1, 50.0, +1, 1.6, 15.0), (1, 90.0, -1, 1.6, 15.0),     # call
+             (-1, 50.0, -1, 0.9, 10.0), (-1, 66.0, -1, 0.9, 10.0)]   # round 2 call, left upper moved below the keyhole block
+SNAP_DEFLECT = 0.9                         # call, catch 1.0 less 0.1 play
 PETG_EL = 0.05                             # SPEC
 STRAIN_MAX = PETG_EL / 2 * 0.6             # SPEC 1.5 percent
 
@@ -61,6 +66,7 @@ PL_Y0, PL_Y1 = 28.4, 30.0                  # SPEC plenum wall
 DIV_X = -23.5                              # SPEC
 DIV_T = 1.6                                # SPEC
 OPEN_GROW = 0.75                           # SPEC
+IN_SQ, IN_RND_D = 7.0, 6.0                 # SPEC sensor square inlet side and round inlet diameter
 IN_SQ_X, IN_SQ_Z = -45.8, 24.9              # round 2, sensor flipped, square Z 21.4 to 28.4 (x mirrored at the end)
 IN_RND_X, IN_RND_Z = -45.8, 13.0              # round 2, Z = 31.2 - 18.2
 OUT_X, OUT_Z, OUT_D = -10.1, 18.4, 20.5        # round 2, Z = 31.2 - 12.8
@@ -68,6 +74,9 @@ SLOT_W, SLOT_P, SLOT_Y0, SLOT_Y1, SLOT_MARGIN = 2.4, 3.6, 30.6, 37.4, 2.4   # SP
 SP_L, SP_W, SP_H, SP_X, SP_Y = 10.5, 14.9, 4.5, 45.0, 14.0    # SPEC
 SP_FOAM, SP_CAP_T, SP_CLR = 0.5, 1.2, 0.2
 SP_HOLE_D, SP_PITCH = 1.6, 3.0             # SPEC
+SPK_PLUG_CLR_X, SPK_PLUG_CLR_Z = 0.1, 0.15 # call, speaker loading plug, snug in X
+SPK_PLUG_GAP = 0.2                         # call, plug end to speaker back
+SPK_LEAD_X, SPK_LEAD_W, SPK_LEAD_D = 40.5, 3.0, 1.2   # call, lead groove on the plug and notch in the pocket roof, under the X 38 roof hole
 TUBE_OD, TUBE_ID = 7.0, 4.6                # SPEC
 ACCESS_X0, ACCESS_X1 = -52.6, 3.3          # call, sensor loading hole in the chin back wall
 ACCESS_Z0, ACCESS_Z1 = 5.2, 31.8           # call
@@ -77,6 +86,7 @@ TD_R_BOT, TD_R_FRONT = 10.0, 8.0           # SPEC round 2, teardrop radii on the
 COVER_CLR = 0.3                            # call
 COVER_FT, COVER_FL, COVER_TOOTH = 1.2, 13.0, 1.0   # call finger thickness, root to tooth, tooth depth
 COVER_RIB_X = (-38.0, -5.0)                # call, keeps X -20 free for the cable
+COVER_NOTCH_D = 3.5                        # call, cable notch depth at the cover top, width CAB_W at CAB_X[0]
 RECESS_X0, RECESS_X1 = 44.0, 51.1          # call, skirt recess half width at Z 0 and Z 3 (2 rim, follows the R10 corner)
 RECESS_YF0, RECESS_YF1 = 34.0, 37.6        # call, skirt recess front edge at Z 0 and Z 3 (clears the R4 round, passes the slots)
 POCKET_UP = 1.0                            # call, rectangle part above the head hole centre before the 45 degree point
@@ -98,6 +108,9 @@ PACK_PLAY = 0.5
 # ---- small parts
 ROD_D, ROD_Z0, ROD_Z1 = 4.2, 3.0, 37.3     # SPEC
 COLLAR_D, COLLAR_L = 6.5, 1.5              # SPEC
+ROD_STROKE = 1.0                           # call, collar top to the shell floor. 0.51 tip gap plus key travel (ASSUMED 0.3) plus margin
+COLLAR_Z1 = CH_Z1 - ROD_STROKE             # collar top at rest
+COLLAR_Z0 = COLLAR_Z1 - COLLAR_L
 BOOT_OVER, BOOT_T = 2.0, 1.2               # SPEC
 LEVER_Z = 100.91                           # measured on the vendor board STEP, rocker top
 PLUG_W, PLUG_D = 13.1, 7.1                 # SPEC

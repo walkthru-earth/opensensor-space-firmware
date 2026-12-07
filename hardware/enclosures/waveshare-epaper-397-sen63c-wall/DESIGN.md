@@ -28,7 +28,8 @@ Proof of concept print.
 ## Goals
 
 1. Hangs on two wall screws through two keyhole slots, held by gravity, with a
-   small flex tab per slot so a bump or wind cannot lift it off.
+   small flex tab per slot so a bump or wind cannot lift it off. The flex tab
+   is not built yet, see Open items.
 2. The display slab is 17 mm deep. Only the chin under the display is deeper,
    40 mm at the ends and 42 mm at the centre.
 3. No opening on the front or top faces except the display window and the
@@ -147,10 +148,17 @@ uses build123d.
 ### Build
 
 Run `uvx --quiet --with cadquery python -I build.py` in this folder. It takes
-about 95 s, add `norender` to skip the PNGs. Exports and renders go to
-`artifacts/enclosures/waveshare-epaper-397-sen63c-wall/`, which git ignores.
+about 95 s, add `norender` to skip the PNGs. A failed render stops the build.
+Exports and renders go to `artifacts/enclosures/waveshare-epaper-397-sen63c-wall/`,
+which git ignores.
+
+The fit check needs the vendor files `waveshare-epaper-397.stp` and
+`sen6x.step`. They stay out of git. By default `build.py` reads them from
+`artifacts/enclosures/waveshare-epaper-397-sen63c/vendor/`, the desk stand's
+ignored folder. Set `OPENSENSOR_VENDOR_DIR` to use another folder. The build
+stops and names the missing file if one is absent.
 Files are `params.py` (every number), `parts.py` (shell, back plate, rods,
-boot, plug), `chin.py` (chin module and sensor cover) and `build.py` (checks,
+boot, plug), `chin.py` (chin module, sensor cover, speaker plug) and `build.py` (checks,
 exports, renders).
 
 ### Parts
@@ -161,6 +169,7 @@ exports, renders).
 | Chin module | PETG | on its end, device +X end face on the bed | sensor bay, plenum, speaker pocket, underside slots, hook tabs |
 | Sensor cover | PETG | flat, inside face up | closes the back loading hole of the chin, two snap fingers |
 | Back plate | PETG | flat, inside face up | clips into the shell from behind, battery fence, stud cups |
+| Speaker plug | PETG | outer face down | closes the speaker loading tunnel, lead groove on top |
 | Push rods x2 | PETG | upright | BOOT and PWR, pressed from below |
 | Rocker boot | TPU 95A | cap down | covers the rocker slot |
 | USB plug | TPU 95A | flange and strap down | tethered to the shell |
@@ -231,6 +240,11 @@ exports, renders).
 - The speaker is the one in the kit, 10.5 x 14.9 x 4.5 (owner measured
   2026-12-07). It sits in a sealed pocket at the viewer's right end of the
   chin and fires down through a hole pattern in the underside.
+- The pocket runs back to the chin back face as a loading tunnel. The speaker
+  slides in from the back and the speaker plug closes the tunnel, so the back
+  volume stays sealed. The wall behind the device holds the plug in.
+- The lead leaves through a notch in the tunnel roof, under the roof cable
+  hole, and lies in a groove on top of the plug.
 - It rests on foam, never hard plastic, so it does not buzz the shell. Its
   lead runs up to H2. H2 is a bridged amplifier output, so neither wire is
   ground and neither may touch the shield or the battery lead.
@@ -242,7 +256,11 @@ exports, renders).
 - **Rocker.** A slot in the top wall over the lever, covered by a TPU boot
   that overlaps the slot by 2 mm a side.
 - **BOOT and PWR.** Two PETG push rods stand in guide tubes from the underside
-  to the key plungers, pressed from below.
+  to the key plungers, pressed from below. Each rod has a collar that sits in
+  a pocket open through the chin roof. The rod drops in from above before the
+  shell goes on, then the shell floor keeps it in. At rest the tip is 0.51 below
+  the key and the collar has 1.0 of travel up to the shell floor. Key travel
+  is ASSUMED 0.3 until measured.
 - **USB-C.** An opening in the viewer's left wall at the mouth, with a recess
   and a peg hole for a tethered TPU plug. The recess shows on the side wall,
   see Open items.
@@ -266,8 +284,11 @@ exports, renders).
 - Two keyholes near the top, each screw head at least 15 mm from the antenna
   trace. The left block is raised to Z 94.2 in the build.
 - Head hole 9.5, slot 4.8 wide and 9 long, pocket 10.4 wide behind a 2.0
-  skin. Sources are in the table above. Hook tabs on the chin and slots in the shell
-  catch the device. Gravity holds it on the screws.
+  skin. Sources are in the table above. The head hole is at the bottom and
+  the slot runs up from it. The head goes in, the device slides down 9 mm and
+  the screw ends at the top of the slot, so gravity keeps it seated. The
+  seated screw positions are unchanged from round 2. Hook tabs on the chin and
+  slots in the shell join the chin to the shell.
 - A paper drilling template with the hole spacing is part of the hand off and
   is not made yet.
 
@@ -281,8 +302,10 @@ Snap strain worst 1.22 percent against 1.5. Overhang scan in the print pose.
 
 ## Proof of concept print
 
-One plate of six parts in eSUN PLA+ on the A1, about 3.2 h and 90 g. The six
-parts are the shell, chin, back plate, sensor cover and two push rods.
+One plate in eSUN PLA+ on the A1. The first plate (2026-12-08, about 3.2 h
+and 90 g) had six parts and predates the keyhole, push rod and speaker fixes.
+The refreshed plate has seven parts (the speaker plug added), about 3.2 h and
+90 g, and replaces it in the same folder.
 
 - Supports only under the display shell keyhole blocks.
 - The chin has a 6 mm brim.
@@ -311,11 +334,15 @@ Small labelled samples, printed in PETG before a final shell.
 
 1. Fit the foam gasket to the sensor face and press the SEN63C into the chin,
    then close the back hole with the sensor cover.
-2. Fit the speaker into its pocket and route its lead to H2.
-3. Join the chin to the shell. Lay the board face down into the shell so the display sits on its foam
+2. Slide the speaker into its tunnel from the back, lay its lead in the plug
+   groove, push the plug in and route the lead up through the roof cable hole
+   to H2.
+3. Drop the two push rods into their tubes from above, collar up.
+4. Join the chin to the shell. Lay the board face down into the shell so the display sits on its foam
    ring behind the window. Plug in the sensor, speaker and battery.
-4. Set the pack in its fence on the back plate and clip the plate in.
-5. Hang the device on the two wall screws and pull it down until it clicks.
+5. Set the pack in its fence on the back plate and clip the plate in.
+6. Put the head holes over the two wall screws and slide the device down until
+   the screws stop at the top of the slots.
 
 To charge, open the USB-C plug. For the TF card or the battery, lift the
 device off the wall and unclip the back plate.
@@ -356,6 +383,9 @@ device off the wall and unclip the back plate.
 ## Open items
 
 - Not weatherproof and untested. No test record exists.
+- The keyhole flex tab of Goal 1 is not built. A strip in the skin would print
+  over the pocket with nothing under it in the face down pose, so it needs its
+  own design round. Until then gravity and the 9 mm slot hold the device.
 - Chin surface is faceted in the STL. It needs a real spline and a finer STL
   tolerance. The B-rep is smooth.
 - Chin ends are boxy and flat. The owner wants them shaped.

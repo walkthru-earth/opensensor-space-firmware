@@ -119,9 +119,9 @@ def chin_raw():
     s = s.cut(rx.intersect(ry))
     s = s.cut(box(ACCESS_X0, ACCESS_X1, -1, WALL + 0.5, ACCESS_Z0, ACCESS_Z1))
     pw = box(-HX + WALL, HX - WALL, PL_Y0, PL_Y1, FLOOR_Z1 - 0.5, SH_Z0 - WALL)
-    sq = OPEN_GROW * 2 + 7.0
+    sq = OPEN_GROW * 2 + IN_SQ
     pw = pw.cut(box(IN_SQ_X - sq / 2, IN_SQ_X + sq / 2, PL_Y0 - 1, PL_Y1 + 1, IN_SQ_Z - sq / 2, IN_SQ_Z + sq / 2))
-    pw = pw.cut(cyl_y(IN_RND_X, IN_RND_Z, PL_Y0 - 1, PL_Y1 + 1, 6.0 + 2 * OPEN_GROW))
+    pw = pw.cut(cyl_y(IN_RND_X, IN_RND_Z, PL_Y0 - 1, PL_Y1 + 1, IN_RND_D + 2 * OPEN_GROW))
     pw = pw.cut(cyl_y(OUT_X, OUT_Z, PL_Y0 - 1, PL_Y1 + 1, OUT_D + 2 * OPEN_GROW))
     dv = box(DIV_X - DIV_T / 2, DIV_X + DIV_T / 2, PL_Y0, 50, FLOOR_Z1 - 0.5, SH_Z0 - WALL)
     s = s.union(pw.union(dv).intersect(outer))
@@ -129,18 +129,22 @@ def chin_raw():
         for j in range(int((x1 - x0 - SLOT_W) // SLOT_P) + 1):
             xa = x0 + j * SLOT_P
             s = s.cut(box(xa, xa + SLOT_W, SLOT_Y0, SLOT_Y1, SKIRT_Z - 0.1, FLOOR_Z1 + 0.1))
+    # speaker pocket, a sealed cap that runs back to the chin back wall as a loading tunnel.
+    # The speaker slides in from the back and speaker_plug closes the tunnel, so the back volume stays sealed.
     hx, hy = SP_L / 2 + SP_CLR + SP_CAP_T, SP_W / 2 + SP_CLR + SP_CAP_T
     zt = FLOOR_Z1 + SP_FOAM + SP_H + SP_CLR
-    cap = box(SP_X - hx, SP_X + hx, SP_Y - hy, SP_Y + hy, FLOOR_Z1 - 0.5, zt + SP_CAP_T)
-    cap = cap.cut(box(SP_X - hx + SP_CAP_T, SP_X + hx - SP_CAP_T, SP_Y - hy + SP_CAP_T, SP_Y + hy - SP_CAP_T, FLOOR_Z1, zt))
-    s = s.union(cap)
+    s = s.union(box(SP_X - hx, SP_X + hx, WALL - 0.5, SP_Y + hy, FLOOR_Z1 - 0.5, zt + SP_CAP_T))
+    s = s.cut(box(SP_X - hx + SP_CAP_T, SP_X + hx - SP_CAP_T, -1, SP_Y + hy - SP_CAP_T, FLOOR_Z1, zt))
+    # lead notch in the tunnel roof, under the roof cable hole
+    s = s.cut(box(SPK_LEAD_X - SPK_LEAD_W / 2, SPK_LEAD_X + SPK_LEAD_W / 2, WALL, SP_Y - SP_W / 2 - SP_CLR - SPK_PLUG_GAP, zt - 0.1, zt + SP_CAP_T + 0.1))
     for dx, dy in [(0, 0)] + [(SP_PITCH * math.cos(math.radians(60 * a)), SP_PITCH * math.sin(math.radians(60 * a))) for a in range(6)]:
         s = s.cut(cyl(SP_X + dx, SP_Y + dy, SKIRT_Z - 1, FLOOR_Z1 + 0.5, SP_HOLE_D))
     for x in ROD_X:
         s = s.union(cyl(x, ROD_Y, SKIRT_Z, SH_Z0, TUBE_OD))
-    zc0, zc1 = SH_Z0 - WALL - COLLAR_L - 0.4, SH_Z0 - WALL
-    for x in ROD_X:      # collar pocket under the roof
-        s = s.union(cyl(x, ROD_Y, zc0, zc1, COLLAR_D + 2.5)).cut(cyl(x, ROD_Y, zc0, zc1, COLLAR_D + 0.4))
+    for x in ROD_X:      # collar pocket open through the roof. The rod drops in from above before the shell goes on,
+        # the shell floor then retains the collar and leaves ROD_STROKE of travel up to the key
+        s = s.union(cyl(x, ROD_Y, COLLAR_Z0 - 1.5, SH_Z0 - WALL, COLLAR_D + 2.5))
+        s = s.cut(cyl(x, ROD_Y, COLLAR_Z0, SH_Z0 + 1, COLLAR_D + 0.4))
         s = s.cut(cyl(x, ROD_Y, -1, SH_Z0 + 1, TUBE_ID))
     for x in CAB_X:
         s = s.cut(box(x - CAB_W / 2, x + CAB_W / 2, CAB_Y - CAB_L / 2, CAB_Y + CAB_L / 2, SH_Z0 - WALL - 1, SH_Z0 + 1))
@@ -156,7 +160,8 @@ def chin_cover_raw():
     """flat cover for the sensor loading hole, Y 0 to 2, two snap fingers along Z, two ribs, a cable notch"""
     box = P.box
     x0, x1, z0, z1 = ACCESS_X0 + COVER_CLR, ACCESS_X1 - COVER_CLR, ACCESS_Z0 + COVER_CLR, ACCESS_Z1 - COVER_CLR
-    c = box(x0, x1, 0, WALL, z0, z1).cut(box(-23, -17, -1, 3, z1 - 3.5, z1 + 1))
+    cx = CAB_X[0]
+    c = box(x0, x1, 0, WALL, z0, z1).cut(box(cx - CAB_W / 2, cx + CAB_W / 2, -1, 3, z1 - COVER_NOTCH_D, z1 + 1))
     zr = z0 + 2.5
     zc = zr + COVER_FL
     ztip = zc + 3.0
@@ -173,3 +178,13 @@ def chin_cover_raw():
     for x in COVER_RIB_X:
         c = c.union(box(x - 1.5, x + 1.5, WALL - 0.1, SENS_Y0, z0 + 6, z1 - 6))
     return c.clean()
+
+
+def speaker_plug_raw():
+    """plug for the speaker loading tunnel, Y 0 to the speaker back, a lead groove on top under the roof notch"""
+    box = P.box
+    hx = SP_L / 2 + SP_CLR - SPK_PLUG_CLR_X
+    zt = FLOOR_Z1 + SP_FOAM + SP_H + SP_CLR
+    y1 = SP_Y - SP_W / 2 - SP_CLR - SPK_PLUG_GAP
+    p = box(SP_X - hx, SP_X + hx, 0, y1, FLOOR_Z1 + SPK_PLUG_CLR_Z, zt - SPK_PLUG_CLR_Z)
+    return p.cut(box(SPK_LEAD_X - SPK_LEAD_W / 2, SPK_LEAD_X + SPK_LEAD_W / 2, -1, y1 + 1, zt - SPK_PLUG_CLR_Z - SPK_LEAD_D, zt)).clean()
