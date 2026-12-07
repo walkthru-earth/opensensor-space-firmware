@@ -1,6 +1,6 @@
 ---
 name: hardware-design
-description: Generic rules and steps for designing or modifying 3D printed hardware for any set of OpenSensor parts together (boards, sensors, displays, antennas, batteries), such as enclosures, bases, stands, mounts and sensor chambers. Use before writing a hardware design doc, before modelling with text-to-cad, and before changing an existing printed part.
+description: Generic rules and steps for designing or modifying 3D printed hardware for any set of OpenSensor parts together (boards, sensors, displays, antennas, batteries), such as enclosures, bases, stands, mounts and sensor chambers. Use before writing a hardware design doc, before modelling in CadQuery or build123d, and before changing an existing printed part.
 ---
 
 # Hardware design rules
@@ -11,8 +11,14 @@ only what is specific to that set. Read the repo `AGENTS.md` first, its
 writing rules apply here too.
 
 The `cad-designer` subagent (`.claude/agents/cad-designer.md`) runs these
-steps end to end. The text-to-cad `cad` and `print3d` skills cover the
-modelling tool itself.
+steps end to end. Slicing on the Bambu A1 is in `print-and-slice.md` next to
+this file.
+
+New designs are modelled in **CadQuery** (owner decision 2026-12-08, after a
+bake-off of build123d with text-to-cad, OpenSCAD, CadQuery and Sculta). The
+two older projects, `waveshare-epaper-397-sen63c` and
+`crowpanel-epaper-42-sen63c`, stay **build123d**. Maintain them with
+text-to-cad and its `cad` and `print3d` skills as before.
 
 ## Where things live
 
@@ -21,10 +27,11 @@ modelling tool itself.
 | `.claude/skills/hardware-design/SKILL.md` | These generic rules |
 | `.claude/skills/hardware-design/design-template.md` | The design doc every set starts from |
 | `.claude/skills/hardware-design/materials-and-closures.md` | Filament, printer and screwless closure research with sources |
+| `.claude/skills/hardware-design/print-and-slice.md` | Slicing and printing on the Bambu A1 |
 | `hardware/parts/boards/<board>.md` | One measurement sheet per board, reusable by every set that uses it |
 | `hardware/parts/sensors/<sensor>.md` | One design-in sheet per sensor or sensor family |
-| `hardware/enclosures/<set-slug>/` | One folder per set of parts, holding `DESIGN.md`, `README.md` with a dated change log, `params.py` and one script per printed part |
-| `artifacts/enclosures/<set-slug>/` | Exported STEP, STL and 3MF, ignored by git |
+| `hardware/enclosures/<set-slug>/` | One folder per set of parts, holding `DESIGN.md`, `README.md` with a dated change log and the CadQuery files below |
+| `artifacts/enclosures/<set-slug>/` | Exported STEP, STL and PNG renders, ignored by git |
 
 Name a set after its parts, for example `crowpanel-epaper-42-sen63c`. A new
 set reuses existing part sheets and adds a sheet only for a part that has
@@ -51,29 +58,74 @@ allows it, and then go in `THIRD_PARTY_NOTICES.md`.
    and list what they would have to guess. Answer what the repo answers,
    settle the minor points as marked calls, and bring the rest to the owner
    in one message.
-5. **Owner approval.** No model code before the owner approves the doc.
-6. **Test plate first.** Model a small plate with one sample of every fit
+5. **Owner approval.** No model code before the owner agrees to the short
+   spec or design doc. A reply to its summary in chat is enough.
+6. **Test plate first** (skip it when the owner says so). Model a small plate with one sample of every fit
    (sliding fit ladder, latch arms, a slice of each seat or cradle against
    the real part, a vent sample). The owner prints it and the results set the
    clearances.
-7. **Model.** build123d via `pixi run -e cad cad run <script>`. One
-   `params.py` with a source comment on every dimension, one script per
-   printed part, one assembly that places the parts around the vendor STEP
-   bodies. CC-BY-4.0 Walkthru.Earth header on each file.
-8. **Check.** Asserts in the model for every owner or datasheet number,
-   `cad model interference` on the assembly with the vendor bodies,
-   `cad model dfm --process printing --technology fdm --material <m>` on each
-   part, and snapshots plus sections through every fit. Snapshots show
-   layout, never dimensions.
-9. **Export and hand off.** STEP and 3MF to `artifacts/enclosures/<set-slug>/`.
-   Report the checks, the assumptions, the print settings and orientation,
-   and the owner's print test as numbered steps with times. Physical print
-   and fit results go on the tracking GitHub issue as a dated record.
+7. **Model in rounds.** Write a short build spec (frame, parts with print
+   poses, numbers). One lean subagent (sonnet is fine) builds it in a time
+   box of about 30 minutes or 45 tool calls, following "CadQuery projects"
+   below. The renders go to the owner to react to before the next round.
+8. **Check.** `build.py` prints the checks listed below. Look at every render
+   yourself and fix what looks wrong before you report. Renders show layout,
+   never dimensions.
+9. **Export and hand off.** `build.py` exports to
+   `artifacts/enclosures/<set-slug>/`. Slicing is in `print-and-slice.md`.
+   Report the checks, the assumptions, the print settings and pose, and the
+   owner's print test as numbered steps with times. Physical print and fit
+   results go on the tracking GitHub issue as a dated record.
+
+## CadQuery projects
+
+Run from the design folder with
+`uvx --quiet --with cadquery python -I build.py`. No pixi environment is
+needed. The first example is `hardware/enclosures/waveshare-epaper-397-sen63c-wall/`.
+Each file stays under 300 lines and carries the CC-BY-4.0 Walkthru.Earth
+header.
+
+| File | Holds |
+| --- | --- |
+| `params.py` | Every number with a source tag. Use the vendor STEP source, `SPEC`, `call` for a designer decision, or `ASSUMED` |
+| `parts.py` | One function per part returning a solid in the device frame, plus a `*_print()` function returning it in its print pose |
+| extra modules | Split out a hard part, for example `chin.py` |
+| `build.py` | Builds, checks, exports per part STEP and STL in print pose, the assembly STEP and PNG renders |
+| `report.md` | Results, every deviation from the spec and why, what is left |
+
+PNG renders come from text-to-cad in the pixi `cad` environment. Run
+`pixi run -e cad cad stl snapshot <file.stl>` or `cad step snapshot`. Slicer
+presets come from `cad orcaslicer complete`.
+
+`build.py` must print these checks.
+
+- Each part is a valid single solid, with its volume and bounding box.
+- Vendor STEP fit. For each vendor body against every printed part, the
+  intersection volume and the minimum gap. Load vendor files read only from
+  their path and never copy them into git.
+- Net air open areas when the design has a sensor.
+- Overhang scan in the print pose. List faces pointing down more than 45
+  degrees and ignore bridges under about 5 mm.
+- Snap arm root strain against the limit.
+
+Rules learned the hard way.
+
+- The device frame is right handed, X across, Y out of the wall (away from
+  the back) and Z up. State which way the viewer's right is. A left handed
+  spec silently mirrored all geometry in v1. After every placement check the
+  board's USB and key sides against the vendor STEP.
+- Export STL fine enough that curves do not look faceted. Use about
+  `tolerance=0.01, angularTolerance=0.05` for parts with visible curves.
+- A smooth form needs a real curve (spline or loft), not stacked straight
+  segments.
+- Pick a print pose per part and design its overhangs for that pose. Trapped
+  inner chambers must be bridges or 45 degree roofs and never need supports.
 
 ## Changing an existing design
 
 1. Read the set's `DESIGN.md`, `README.md` change log, `params.py` and the
-   latest print record on its issue.
+   latest print record on its issue. Use the tool the project already uses,
+   CadQuery or build123d with text-to-cad.
 2. Change parameters, not copies. Keep part function names stable.
 3. If the change touches a shared part sheet, update the sheet and list
    every set that uses it, since each may need a recheck.
@@ -154,6 +206,9 @@ allows it, and then go in `THIRD_PARTY_NOTICES.md`.
 
 - Flat bed faces, chamfers instead of overhangs, no supports inside a
   closure, a small chamfer on bed edges against elephant foot.
+- Choose the print pose per part first. Overhangs past 45 degrees need a
+  teardrop or chamfer, and inner chambers close with a bridge or a 45 degree
+  roof.
 - Vent slots run so the wall prints without bridges, or use teardrop or
   pointed tops.
 - Every part fits the owner's printer build volume with margin, see the
@@ -161,9 +216,16 @@ allows it, and then go in `THIRD_PARTY_NOTICES.md`.
 
 ### Materials and use
 
-- Desk prototypes can be PLA or PLA+. Anything warm, in a car or in sun
-  needs PETG or better. Outdoor units need a UV stable material, rain
+- Proof of concept prints use eSUN PLA+ (Bambu profile "eSUN PLA+ @BBL A1",
+  HDT about 53 C). Indoor only, never sun or a hot car. Final parts use
+  PETG HF (HDT 62 C) with TPU 95A for seals and boots, on the Bambu Lab A1
+  (256 x 256 x 256 mm). Outdoor units need a UV stable material, rain
   protection and a radiation shield for temperature sensors. Check the
   printer can print the material before choosing it.
+- Snap strain is at most 1.5 percent for PETG. Printed eSUN PLA+ breaks at
+  4.14 percent in X-Y (Feb 2026 TDS), so PLA+ snaps opened often stay at or
+  under 1.2 percent, and 0.9 percent along Z. The 20 percent figure that
+  still circulates is a moulded-specimen value, do not use it. The sources
+  are in `materials-and-closures.md`.
 - Never call a design weatherproof, waterproof or outdoor rated without a
   dated test record.
