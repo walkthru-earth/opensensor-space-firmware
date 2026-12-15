@@ -20,7 +20,9 @@ initialization and each board's schema/provenance remain in its own trial.
 - Preserve 10-second monotonic sampling on every board (the
   `Config::sample_interval_ms` default, which `begin()` rejects unless
   `cadence::valid_sample_interval()` passes), absent-field/type-safe runtime setters,
-  null UTC before a real anchor, visible drop/deadline/error counts, and immutable
+  no stored row before setup or a real anchor (the PSRAM hold queue of
+  `os_logger_hold.h` dates rows taken before the first anchor and a reset drops
+  them, decision record 0005), visible drop/deadline/error counts, and immutable
   finalized files. Keep 90-row RAM batches (`cadence::kMaxBatchRows`), rows per
   group from `cadence::rows_per_group()` for the rotation window, the
   eight-row-group writer bound (`kMaxRowGroups`) and fsync after each row group.

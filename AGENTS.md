@@ -87,8 +87,12 @@ in `firmware/common/`. Device protocol and telemetry contracts live in
 - One owner per peripheral and controller. Do not guess GPIO from another
   board. CoreS3 uses Quad PSRAM. Waveshare V2 uses OPI PSRAM. Inspect each
   board's wiring and bench record before changing pins, power or memory.
-- Preserve 10-second monotonic sampling, absent/null measurements and null UTC until
-  a real time anchor exists. The storage worker alone accesses files after
+- Preserve 10-second monotonic sampling and absent/null measurements. Store no
+  row before setup is done or without a real UTC anchor (decision record
+  [0005](docs/shared/decisions/0005-record-only-with-time-and-setup.md)). Rows
+  taken before the first anchor of a boot wait in PSRAM and are dated from it,
+  and a reset drops them. Old `unsynced/` files stay and are still served.
+  The storage worker alone accesses files after
   startup. Finalized Parquet is immutable. Retain failed `.partial` files in
   provenance quarantine and leave crosslink suspects in place. A failed STAC
   sidecar `.json.partial` (#142) holds no owner rows and can be rebuilt from its
