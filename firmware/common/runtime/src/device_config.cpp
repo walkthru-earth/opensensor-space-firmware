@@ -1251,6 +1251,10 @@ Settings get() {
   return copy;
 }
 
+bool setup_pending() {
+  return setup_pending(location_settings(), setup_record());
+}
+
 LocationSettings location_settings() {
   LocationSettings copy;
   const std::int64_t now_us = esp_timer_get_time();
@@ -1677,7 +1681,7 @@ std::size_t build_page(char *out, std::size_t size, std::uint8_t page,
         cell.data(), unsigned(settings.location.resolution), center,
         settings.location.country, phone.data(), gnss,
         mobility_name(settings.location.mobility),
-        setup_needed(settings.location) ? 1U : 0U,
+        setup_pending(settings.location, setup) ? 1U : 0U,
         static_cast<unsigned long>(setup.version),
         static_cast<unsigned long>(setup.ack));
   } else if (page == 2) {

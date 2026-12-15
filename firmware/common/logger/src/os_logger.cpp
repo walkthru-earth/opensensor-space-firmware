@@ -2187,7 +2187,7 @@ void publish_advert() {
     advert.flags |= ble::kAdvLan;
   if (worker_failed.load())
     advert.flags |= ble::kAdvFail;
-  if (::config::setup_needed(::config::location_settings()))
+  if (::config::setup_pending())
     advert.flags |= ble::kAdvSetup;
   ble::publish_advert(advert);
 }

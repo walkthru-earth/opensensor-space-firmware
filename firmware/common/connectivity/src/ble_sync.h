@@ -149,13 +149,13 @@ enum Error : std::uint8_t {
 // the 128-bit UUID list ride in the scan response. Little-endian.
 constexpr std::uint8_t kAdvertVersion = 1;
 enum AdvertFlag : std::uint8_t {
-  kAdvNoUtc = 1U << 0,         // no UTC anchor this boot: rows go to `unsynced`
+  kAdvNoUtc = 1U << 0,         // no UTC anchor this boot, rows wait in RAM
   kAdvNewFiles = 1U << 1,      // a file finalized since the last completed LIST
   kAdvSd = 1U << 2,            // card mounted, output directory exists
   kAdvLan = 1U << 3,           // Wi-Fi connected and the LAN server is up
   kAdvFail = 1U << 4,          // storage worker stopped after an error
   kAdvClockRestored = 1U << 5, // clock_status == 2: dated from the RTC only
-  kAdvSetup = 1U << 6,         // config::setup_needed(), open the setup wizard
+  kAdvSetup = 1U << 6,         // config::setup_pending(), not recording yet
 };
 struct AdvertState {
   std::uint8_t flags = 0;

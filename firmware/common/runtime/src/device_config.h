@@ -68,9 +68,9 @@ inline constexpr std::int64_t kPhoneCellMaxAgeUs = 300'000'000;
   return now_mono_us - set_mono_us >= kPhoneCellMaxAgeUs;
 }
 
-// The Thing needs setup (#147). A fixed Thing without a cell needs one, a
-// moving Thing never does. Derived on every read, never stored. Drives the
-// advert `setup` bit, GET_CONFIG page 1 `thing.setup` and the CoreS3 screen.
+// The location half of setup (#147). A fixed Thing without a cell needs one,
+// a moving Thing never does. Derived on every read, never stored. The whole
+// rule, which also needs the phone's setup record, is setup_pending().
 [[nodiscard]] constexpr bool setup_needed(const LocationSettings &location) {
   return location.mobility == Mobility::Fixed && location.cell == 0;
 }
@@ -254,6 +254,17 @@ struct SetupRecord {
 };
 // A copy of the published record, safe from any task.
 SetupRecord setup_record();
+
+// Setup is pending until the location rule holds and the phone wizard wrote
+// the setup record (decision record 0005). While it is pending the board
+// records nothing. Drives the advert `setup` bit, GET_CONFIG page 1
+// `thing.setup` and the `setup_needed` notice. Derived, never stored.
+[[nodiscard]] constexpr bool setup_pending(const LocationSettings &location,
+                                           const SetupRecord &record) {
+  return setup_needed(location) || record.version == 0;
+}
+// The same rule on the live settings, safe from any task.
+[[nodiscard]] bool setup_pending();
 
 // Board keys (decision 0003, #184). A board may own SET_CONFIG keys that the
 // template firmware.config_keys declares by name and type. GET_CONFIG page 7
