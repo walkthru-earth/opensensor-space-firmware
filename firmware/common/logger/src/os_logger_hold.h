@@ -56,6 +56,18 @@ layout(std::span<const telemetry::PhysicalType> types) {
 
 // Rows the ring holds, the smaller of `hours` of samples and what fits in
 // `max_bytes`.
+// What collect() does with a new row (decision record 0005). Skip stores
+// nothing, before setup is done. Hold queues it undated, before the first
+// anchor or while earlier rows still wait, so rows keep capture order. Store
+// sends it to the worker dated.
+enum class [[nodiscard]] Admit : std::uint8_t { Skip, Hold, Store };
+[[nodiscard]] constexpr Admit admit(bool recording, bool anchored,
+                                    bool holding) {
+  if (!recording)
+    return Admit::Skip;
+  return anchored && !holding ? Admit::Store : Admit::Hold;
+}
+
 [[nodiscard]] constexpr std::size_t capacity(const Layout &l,
                                              std::uint32_t hours,
                                              std::uint32_t sample_ms,

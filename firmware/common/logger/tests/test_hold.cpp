@@ -160,6 +160,19 @@ void zero_capacity_counts_every_row() {
   ring.push(sample(1));
   assert(ring.size() == 0 && ring.dropped() == 1);
 }
+// Decision record 0005. Nothing is stored before setup, even with an anchor.
+// Without an anchor, or while earlier rows still wait, a row is held, so the
+// held rows reach the worker before any later one.
+void admit_follows_setup_anchor_and_queue() {
+  using enum hold::Admit;
+  static_assert(hold::admit(false, true, false) == Skip);
+  static_assert(hold::admit(false, false, false) == Skip);
+  static_assert(hold::admit(false, true, true) == Skip);
+  static_assert(hold::admit(true, false, false) == Hold);
+  static_assert(hold::admit(true, true, true) == Hold);
+  static_assert(hold::admit(true, false, true) == Hold);
+  static_assert(hold::admit(true, true, false) == Store);
+}
 } // namespace
 
 int main() {
@@ -170,5 +183,6 @@ int main() {
   capacity_respects_both_bounds();
   drain_keeps_order_across_partial_enqueues();
   zero_capacity_counts_every_row();
+  admit_follows_setup_anchor_and_queue();
   std::puts("hold ok");
 }

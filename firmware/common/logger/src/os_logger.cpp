@@ -3683,8 +3683,9 @@ void collect(std::int64_t now, std::int64_t scheduled) {
   // Decision record 0005. Nothing is stored before setup. Before the first
   // anchor, and while earlier rows still wait, a row joins the hold queue
   // undated and the drain dates it.
-  const bool recording = !::config::setup_pending();
-  const bool hold_row = recording && (!generation || held_rows.load());
+  const auto admit = hold::admit(!::config::setup_pending(), generation != 0,
+                                 held_rows.load() != 0);
+  const bool hold_row = admit == hold::Admit::Hold;
   stamp_clock(row, hold_row ? 0 : generation, source, mono_anchor, utc_anchor);
   counter(row, "heap_free_bytes", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
   counter(row, "heap_min_free_bytes",
@@ -3703,7 +3704,7 @@ void collect(std::int64_t now, std::int64_t scheduled) {
   integer(row, "queue_high_water", queue_peak.load());
   counter(row, "collection_completed_mono_us", esp_timer_get_time());
   const char *fate = "stored";
-  if (!recording) {
+  if (admit == hold::Admit::Skip) {
     fate = "setup";
   } else if (hold_row && held) {
     auto &ring = held->ring;
