@@ -636,9 +636,12 @@ void draw_screen_header(std::string_view title,
 void draw_screen_footer() {
   M5.Display.setTextSize(1);
   M5.Display.setCursor(8, 228);
-  if (config::setup_needed(config::location_settings())) {
+  // The top notice in yellow (decision record 0005). Its English line is at
+  // most 52 characters, the width of this footer in the 6 px font.
+  if (const auto notice = opensensor::notice::top(oslogger::notices())) {
+    const std::string_view line = opensensor::notice::english(*notice);
     M5.Display.setTextColor(TFT_YELLOW, TFT_BLACK);
-    M5.Display.print("Setup needed, open the OpenSensor app");
+    M5.Display.printf("%.*s", static_cast<int>(line.size()), line.data());
     M5.Display.setTextColor(TFT_WHITE, TFT_BLACK);
     return;
   }

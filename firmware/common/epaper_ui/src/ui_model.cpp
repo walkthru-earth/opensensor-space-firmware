@@ -42,4 +42,34 @@ std::string_view format_reading(std::span<char> buf, Metric m,
   return {buf.data(), std::min(static_cast<std::size_t>(n), buf.size() - 1)};
 }
 
+Str notice_word(opensensor::notice::Notice n) {
+  using enum opensensor::notice::Notice;
+  switch (n) {
+  case SetupNeeded:
+    return Str::NoticeSetupWord;
+  case StorageStopped:
+    return Str::NoticeStorageWord;
+  case TimeNeeded:
+    return Str::NoticeTimeWord;
+  case HoldFull:
+    return Str::NoticeHoldWord;
+  }
+  return Str::NoticeSetupWord;
+}
+
+Str notice_line(opensensor::notice::Notice n) {
+  using enum opensensor::notice::Notice;
+  switch (n) {
+  case SetupNeeded:
+    return Str::NoticeSetupLine;
+  case StorageStopped:
+    return Str::NoticeStorageLine;
+  case TimeNeeded:
+    return Str::NoticeTimeLine;
+  case HoldFull:
+    return Str::NoticeHoldLine;
+  }
+  return Str::NoticeSetupLine;
+}
+
 } // namespace opensensor::ui

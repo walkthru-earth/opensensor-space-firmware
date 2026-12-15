@@ -135,7 +135,8 @@ Status base_status() {
           .sensor_present = true,
           .pairing_passkey = std::nullopt,
           .device_name = "OS-7F3A2C",
-          .battery = std::nullopt};
+          .battery = std::nullopt,
+          .notice = std::nullopt};
 }
 
 int emit(const Target &t, const char *name, std::uint8_t page, const Model &m,
@@ -256,6 +257,17 @@ int scenes(const Target &target) {
       bm.status.battery = Battery{.percent = 0, .charging = false};
       bm.status.wifi = Link::Off;
       rc |= emit(target, "chart-battery-empty", 1, bm, *h);
+    }
+
+    // Each notice (0005), the header word on the dashboard and the full
+    // line in the status page footer.
+    for (const auto n : opensensor::notice::kAll) {
+      Model nm = m;
+      nm.status.notice = n;
+      const std::string key(opensensor::notice::key(n));
+      rc |= emit(target, ("dashboard-notice-" + key).c_str(), kDashboardPage,
+                 nm, *h);
+      rc |= emit(target, ("status-notice-" + key).c_str(), kStatusPage, nm, *h);
     }
 
     // The same day with bad air right now.

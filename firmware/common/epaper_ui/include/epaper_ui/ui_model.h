@@ -13,6 +13,7 @@
 #include <string_view>
 
 #include "epaper_ui/strings.h"
+#include "os_notices.h"
 
 namespace opensensor::ui {
 
@@ -201,6 +202,9 @@ struct Status {
   std::optional<std::uint32_t> pairing_passkey;
   std::string_view device_name; // BLE local name, shown with the passkey.
   std::optional<Battery> battery;
+  // The board's top notice, opensensor::notice::top(oslogger::notices()),
+  // drawn in the header clock slot and the status page footer (0005).
+  std::optional<opensensor::notice::Notice> notice;
 };
 
 struct Model {
@@ -213,5 +217,10 @@ struct Model {
 // Returns the text inside `buf`.
 std::string_view format_reading(std::span<char> buf, Metric m,
                                 const Reading &r);
+
+// The short word of a notice for the header clock slot, and its full line
+// for the status page footer.
+[[nodiscard]] Str notice_word(opensensor::notice::Notice n);
+[[nodiscard]] Str notice_line(opensensor::notice::Notice n);
 
 } // namespace opensensor::ui
