@@ -30,7 +30,8 @@ inline constexpr std::array kAll = {Notice::SetupNeeded, Notice::StorageStopped,
 struct Set {
   std::uint16_t bits = 0;
   constexpr void raise(Notice notice) {
-    bits = static_cast<std::uint16_t>(bits | (1U << std::to_underlying(notice)));
+    bits =
+        static_cast<std::uint16_t>(bits | (1U << std::to_underlying(notice)));
   }
   [[nodiscard]] constexpr Set with(Notice notice) const {
     Set copy = *this;

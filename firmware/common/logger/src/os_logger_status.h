@@ -46,6 +46,9 @@ struct StatusSnapshot {
   // "ls", the LIST_SINCE mount epoch (FAT volume serial, 0 when unknown).
   // The key's presence tells the phone the board serves LIST_SINCE.
   std::uint32_t mount_epoch = 0;
+  // "nt", the opensensor::notice::Set bits (decision record 0005). STATUS is
+  // full with it, so a new notice takes a bit here, never a new key.
+  std::uint16_t notices = 0;
 };
 // Returns zero on insufficient capacity, never reports truncated JSON as valid.
 std::size_t format_status(const StatusSnapshot &, char *, std::size_t capacity);

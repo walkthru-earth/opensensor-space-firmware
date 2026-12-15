@@ -76,10 +76,10 @@ template <typename Sample, typename Same, std::size_t Labels = 4> class Ring {
   static_assert(Labels > 0 && Labels <= 255);
 
 public:
-  Ring(const Layout &layout, std::span<std::byte> storage)
-      : layout_(layout), storage_(storage),
-        capacity_(layout.record_bytes ? storage.size() / layout.record_bytes
-                                      : 0) {}
+  Ring(const Layout &shape, std::span<std::byte> storage)
+      : layout_(shape), storage_(storage),
+        capacity_(shape.record_bytes ? storage.size() / shape.record_bytes
+                                     : 0) {}
 
   void push(const Sample &sample) {
     if (!capacity_) {
@@ -114,8 +114,7 @@ public:
     const std::byte *valid = record + 1;
     const std::byte *value = valid + layout_.valid_bytes;
     for (std::size_t i = 0; i < layout_.fields; ++i) {
-      out.valid[i] =
-          (static_cast<std::uint8_t>(valid[i / 8]) >> (i % 8)) & 1U;
+      out.valid[i] = (static_cast<std::uint8_t>(valid[i / 8]) >> (i % 8)) & 1U;
       std::memcpy(&out.data[i], value, layout_.width[i]);
       value += layout_.width[i];
     }
@@ -157,17 +156,23 @@ private:
   }
 
   std::uint8_t slot_for(const Sample &sample) {
-    const Same same{};
-    for (std::size_t i = 0; i < Labels; ++i)
-      if (slots_[i].refs && same(slots_[i].labels, sample))
-        return static_cast<std::uint8_t>(i);
+    const auto index = [this](auto it) {
+      return static_cast<std::uint8_t>(it - slots_.begin());
+    };
+    const auto match =
+        std::find_if(slots_.begin(), slots_.end(), [&](const Slot &slot) {
+          return slot.refs && Same{}(slot.labels, sample);
+        });
+    if (match != slots_.end())
+      return index(match);
     for (;;) {
-      for (std::size_t i = 0; i < Labels; ++i)
-        if (!slots_[i].refs) {
-          slots_[i].labels = Sample{};
-          copy_labels(slots_[i].labels, sample);
-          return static_cast<std::uint8_t>(i);
-        }
+      const auto free =
+          std::find_if(slots_.begin(), slots_.end(),
+                       [](const Slot &slot) { return !slot.refs; });
+      if (free != slots_.end()) {
+        copy_labels(free->labels, sample);
+        return index(free);
+      }
       // Every slot holds rows, so the ring is not empty.
       drop_front();
     }

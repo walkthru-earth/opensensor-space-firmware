@@ -14,6 +14,7 @@
 #include "os_logger_encoding.h"
 #include "os_logger_flash_copy.h"
 #include "os_logger_footer.h"
+#include "os_logger_hold.h"
 #include "os_logger_list_job.h"
 #include "os_logger_list_merge.h"
 #include "os_logger_list_since.h"
@@ -42,6 +43,7 @@
 #include <boot_self_test.h>
 #include <control_sync.h>
 #include <os_gnss.h>
+#include <os_notices.h>
 #include <os_stac_item.h>
 #include <sync_codec.h>
 #include <sync_service.h>
@@ -50,6 +52,7 @@
 
 #include "os_console.h"
 #include <esp_attr.h>
+#include <esp_event.h>
 #include <esp_heap_caps.h>
 #include <esp_mac.h>
 #include <esp_random.h>
@@ -87,6 +90,7 @@
 #endif
 
 namespace oslogger {
+ESP_EVENT_DEFINE_BASE(OS_NOTICE_EVENT);
 namespace {
 using namespace telemetry;
 using Sample = LocationSample<Row>;
@@ -219,6 +223,11 @@ power::EmergencyClose emergency_close;
 std::int64_t uptime_ms() { return esp_timer_get_time() / 1000; }
 ossync::ServiceConfig sync_config{};
 std::atomic<std::uint32_t> dropped{0}, errors{0}, finalized{0}, buffered{0};
+// The hold queue (decision record 0005), mirrored for STATUS and notices().
+// held_rows counts rows waiting for the first anchor, hold_dropping is true
+// once a full queue dropped its oldest row on this boot.
+std::atomic<std::uint32_t> held_rows{0};
+std::atomic<bool> hold_dropping{false};
 std::atomic<std::uint32_t> write_us{0}, sync_us{0}, queue_peak{0};
 std::atomic<std::uint32_t> total_kib{0}, used_kib{0}, rotation_seconds{900};
 // Worker state mirrored for the BLE `status` document, which any task may
@@ -349,7 +358,8 @@ std::atomic<bool> rtc_write_pending{false};
 std::atomic<std::int64_t> rtc_write_requested_us{0};
 std::atomic<std::int32_t> rtc_state{0}; // 0 unread, 1 seeded, 2 unusable
 bool mounted = false;
-bool accepting = false;
+// Set once by begin(). Atomic because notices() reads it from any task.
+std::atomic<bool> accepting{false};
 std::atomic<bool> archive_reset{false};
 // The outcome of that erase for the board screen, set by the storage worker.
 std::atomic<ArchiveErase> archive_erase{ArchiveErase::None};
@@ -2130,7 +2140,8 @@ std::size_t build_status_json(char *out, std::size_t size) {
   StatusSnapshot view;
   view.uptime_seconds = static_cast<std::uint32_t>(now / 1000000);
   view.interval_seconds = rotation_seconds.load();
-  view.buffered = buffered.load();
+  // Rows in RAM that are in no file yet, the hold queue included (0005).
+  view.buffered = buffered.load() + held_rows.load();
   view.finalized = finalized.load();
   view.dropped = dropped.load();
   view.errors = errors.load();
@@ -2162,6 +2173,7 @@ std::size_t build_status_json(char *out, std::size_t size) {
   view.disconnects = static_cast<std::uint16_t>(
       std::min<std::uint32_t>(disconnects.count, UINT16_MAX));
   view.last_disconnect = static_cast<std::uint8_t>(disconnects.last);
+  view.notices = notices().bits;
   return format_status(view, out, size);
 }
 
@@ -2192,7 +2204,25 @@ void publish_advert() {
   ble::publish_advert(advert);
 }
 
+// Any task. Logs and posts the notice set when it changed since the last call.
+std::atomic<std::uint16_t> last_notice_bits{0};
+void publish_notices() {
+  const auto set = notices();
+  if (last_notice_bits.exchange(set.bits) == set.bits)
+    return;
+  const auto top = opensensor::notice::top(set);
+  const auto key =
+      top ? opensensor::notice::key(*top) : std::string_view{"none"};
+  oslog.printf("PARQUET NOTICE bits=%u top=%.*s\n", unsigned(set.bits),
+               static_cast<int>(key.size()), key.data());
+  std::uint16_t bits = set.bits;
+  // No wait. A missing or busy default loop drops the post, the snapshot stays.
+  static_cast<void>(
+      esp_event_post(OS_NOTICE_EVENT, kNoticeChanged, &bits, sizeof(bits), 0));
+}
+
 void publish_status() {
+  publish_notices();
   char json[ble::kMaxJson + 16];
   const std::size_t length = build_status_json(json, sizeof(json));
   if (length && length <= ble::kMaxJson) {
@@ -3499,6 +3529,115 @@ void storage_worker(void *) {
 // Main loop only, written by report_battery().
 power::Tracker power_tracker;
 
+// ---- Hold queue (decision record 0005). Rows taken before the first UTC
+// anchor of the boot wait in one PSRAM block and are dated, in capture order,
+// when it arrives. Main task only, except the two atomics STATUS and
+// notices() read. A reset drops the block, so no undated row is ever stored.
+struct SameLabels {
+  bool operator()(const Sample &a, const Sample &b) const {
+    return same_file_labels(a, b);
+  }
+};
+struct HoldBlock {
+  hold::Ring<Sample, SameLabels> ring;
+  Sample scratch{}; // the drain's row, here so it costs no main task stack
+  std::uint32_t drained = 0;
+};
+HoldBlock *held = nullptr;
+
+// The five clock fields of a row from one anchor, or the unanchored values
+// when generation is 0. Shared by collect() and the drain, so a held row is
+// dated exactly as a row taken after the anchor.
+void stamp_clock(Row &row, std::int32_t generation, std::int32_t source,
+                 std::int64_t mono_anchor, std::int64_t utc_anchor) {
+  integer(row, "clock_status", generation ? source : kClockNone);
+  integer(row, "clock_epoch", generation);
+  if (!generation)
+    return;
+  counter(row, "event_time_utc_us",
+          opensensor::utc::estimate_us(row.data[monotonic_field], mono_anchor,
+                                       utc_anchor));
+  counter(row, "clock_anchor_mono_us", mono_anchor);
+  counter(row, "clock_anchor_utc_us", opensensor::utc::ns_to_us(utc_anchor));
+}
+
+// Called by begin() when the RTC did not date the boot. The block is the
+// smaller of CONFIG_OS_LOGGER_HOLD_HOURS and CONFIG_OS_LOGGER_HOLD_MAX_KIB,
+// halved down to one hour when PSRAM is short. Without it, rows taken before
+// the anchor drop and count in rows_dropped.
+void begin_hold() {
+  std::array<telemetry::PhysicalType, telemetry::kMaxColumns> types{};
+  for (std::size_t i = 0; i < field_count; ++i)
+    types[i] = config.fields[i].type;
+  const auto layout = hold::layout(std::span(types).first(field_count));
+  std::size_t rows = hold::capacity(
+      layout, CONFIG_OS_LOGGER_HOLD_HOURS, config.sample_interval_ms,
+      std::size_t{CONFIG_OS_LOGGER_HOLD_MAX_KIB} * 1024U);
+  const std::size_t floor_rows =
+      hold::capacity(layout, 1, config.sample_interval_ms, SIZE_MAX);
+  void *block = nullptr;
+  while (rows && !block) {
+    block = heap_caps_aligned_calloc(
+        alignof(HoldBlock), 1, sizeof(HoldBlock) + rows * layout.record_bytes,
+        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!block)
+      rows = rows > floor_rows ? std::max(rows / 2, floor_rows) : 0;
+  }
+  if (!block) {
+    oslog.println("PARQUET ERROR operation=allocate mem=psram purpose=hold "
+                  "rows=0 held=dropped");
+    return;
+  }
+  auto *storage = static_cast<std::byte *>(block) + sizeof(HoldBlock);
+  held = new (block) HoldBlock{
+      .ring = {layout,
+               std::span<std::byte>(storage, rows * layout.record_bytes)}};
+  oslog.printf("PARQUET HOLD state=ready rows=%u row_bytes=%u bytes=%u "
+               "hours=%u\n",
+               unsigned(rows), unsigned(layout.record_bytes),
+               unsigned(rows * layout.record_bytes),
+               unsigned(CONFIG_OS_LOGGER_HOLD_HOURS));
+}
+
+// Main task, every poll. Once the boot has an anchor, dates the held rows in
+// order and hands them to the worker until its queue is full. A row leaves the
+// ring only after the worker queue took it. An empty ring frees the block,
+// since the anchor never goes away within a boot.
+void drain_hold() {
+  if (!held)
+    return;
+  std::int64_t utc_anchor, mono_anchor;
+  std::int32_t generation, source;
+  portENTER_CRITICAL(&clock_mutex);
+  utc_anchor = anchor_utc_ns;
+  mono_anchor = anchor_mono_us;
+  generation = clock_generation;
+  source = clock_source;
+  portEXIT_CRITICAL(&clock_mutex);
+  if (!generation)
+    return;
+  auto &ring = held->ring;
+  Sample &row = held->scratch;
+  while (ring.front(row)) {
+    stamp_clock(row, generation, source, mono_anchor, utc_anchor);
+    if (!work::enqueue(samples, &row, worker_wakeup))
+      break;
+    ring.pop();
+    ++held->drained;
+  }
+  held_rows = static_cast<std::uint32_t>(ring.size());
+  if (ring.size())
+    return;
+  oslog.printf("PARQUET HOLD state=drained rows=%lu dropped=%lu epoch=%ld\n",
+               static_cast<unsigned long>(held->drained),
+               static_cast<unsigned long>(ring.dropped()),
+               static_cast<long>(generation));
+  held->~HoldBlock();
+  heap_caps_free(held);
+  held = nullptr;
+  hold_dropping = false;
+}
+
 void collect(std::int64_t now, std::int64_t scheduled) {
   Sample row{};
   const auto labels = ::config::sample_labels();
@@ -3541,14 +3680,12 @@ void collect(std::int64_t now, std::int64_t scheduled) {
   generation = clock_generation;
   source = clock_source;
   portEXIT_CRITICAL(&clock_mutex);
-  integer(row, "clock_status", generation ? source : kClockNone);
-  integer(row, "clock_epoch", generation);
-  if (generation) {
-    counter(row, "event_time_utc_us",
-            opensensor::utc::estimate_us(now, mono_anchor, utc_anchor));
-    counter(row, "clock_anchor_mono_us", mono_anchor);
-    counter(row, "clock_anchor_utc_us", opensensor::utc::ns_to_us(utc_anchor));
-  }
+  // Decision record 0005. Nothing is stored before setup. Before the first
+  // anchor, and while earlier rows still wait, a row joins the hold queue
+  // undated and the drain dates it.
+  const bool recording = !::config::setup_pending();
+  const bool hold_row = recording && (!generation || held_rows.load());
+  stamp_clock(row, hold_row ? 0 : generation, source, mono_anchor, utc_anchor);
   counter(row, "heap_free_bytes", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
   counter(row, "heap_min_free_bytes",
           heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
@@ -3565,8 +3702,21 @@ void collect(std::int64_t now, std::int64_t scheduled) {
   counter(row, "last_sync_us", sync_us.load());
   integer(row, "queue_high_water", queue_peak.load());
   counter(row, "collection_completed_mono_us", esp_timer_get_time());
-  if (!work::enqueue(samples, &row, worker_wakeup))
+  const char *fate = "stored";
+  if (!recording) {
+    fate = "setup";
+  } else if (hold_row && held) {
+    auto &ring = held->ring;
+    const auto before = ring.dropped();
+    ring.push(row);
+    dropped += ring.dropped() - before;
+    held_rows = static_cast<std::uint32_t>(ring.size());
+    hold_dropping = ring.dropped() != 0;
+    fate = "held";
+  } else if (hold_row || !work::enqueue(samples, &row, worker_wakeup)) {
     ++dropped;
+    fate = "dropped";
+  }
   const auto depth =
       static_cast<std::uint32_t>(uxQueueMessagesWaiting(samples));
   if (depth > queue_peak.load())
@@ -3574,12 +3724,13 @@ void collect(std::int64_t now, std::int64_t scheduled) {
   publish_live(row, now);
   publish_status();
   oslog.printf("PARQUET ROW sequence=%lld monotonic_us=%lld jitter_us=%lld "
-               "buffered=%lu dropped=%lu\n",
+               "buffered=%lu dropped=%lu state=%s held=%lu\n",
                static_cast<long long>(row.data[sequence]),
                static_cast<long long>(now),
                static_cast<long long>(now - scheduled),
                static_cast<unsigned long>(buffered.load()),
-               static_cast<unsigned long>(dropped.load()));
+               static_cast<unsigned long>(dropped.load()), fate,
+               static_cast<unsigned long>(held_rows.load()));
 }
 // Hourly, and once a minute after begin: stack high water marks (bytes left)
 // for every app task and the heap minimums, so stacks are sized from
@@ -4105,6 +4256,8 @@ bool begin(const Config &configuration, const Hooks &board_hooks,
   // Before the worker starts, so the first row of the boot is already dated
   // when the RTC holds an earlier host sync.
   seed_clock_from_rtc();
+  if (!clock_generation)
+    begin_hold();
   next_sample_us = esp_timer_get_time() + sample_us;
   // Seed the heartbeat so a worker that blocks before its first stamp ages
   // out like any other stall, for the worker-stall warning and the watchdog.
@@ -4211,6 +4364,7 @@ void poll() {
     collect(now, step.deadline_us);
     next_sample_us = step.next_us;
   }
+  drain_hold();
   service_self_test(now);
   service_rtc_write(esp_timer_get_time());
   static Command input{};
@@ -4317,6 +4471,23 @@ ClockView clock_view() {
   if (generation)
     view.utc_ns = utc_anchor + (esp_timer_get_time() - mono_anchor) * 1000;
   return view;
+}
+
+opensensor::notice::Set notices() {
+  using opensensor::notice::Notice;
+  opensensor::notice::Set set;
+  if (::config::setup_pending())
+    set.raise(Notice::SetupNeeded);
+  if (!logging_view().stopped.empty())
+    set.raise(Notice::StorageStopped);
+  portENTER_CRITICAL(&clock_mutex);
+  const bool anchored = clock_generation != 0;
+  portEXIT_CRITICAL(&clock_mutex);
+  if (!anchored)
+    set.raise(Notice::TimeNeeded);
+  if (hold_dropping.load())
+    set.raise(Notice::HoldFull);
+  return set;
 }
 
 LoggingView logging_view() {

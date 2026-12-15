@@ -36,6 +36,27 @@ config OS_LOGGER_WORKER_WDT_HEALTHY_S
         consecutive stall reset count returns to zero and a warn-only worker
         is armed again.
 
+config OS_LOGGER_HOLD_HOURS
+    int "Hours of rows held in PSRAM before the first UTC anchor"
+    range 1 72
+    default 24
+    help
+        Decision record 0005. Rows taken before the first UTC anchor of a boot
+        wait in PSRAM and are dated when the anchor arrives, in capture order.
+        A reset drops them, so no undated row is ever stored. When the queue
+        is full the oldest held row drops and counts in rows_dropped. The
+        owner chose 24 hours on 2026-12-15.
+
+config OS_LOGGER_HOLD_MAX_KIB
+    int "Largest PSRAM block for held rows (KiB)"
+    range 256 6144
+    default 4096
+    help
+        Upper bound on the hold queue, which is the smaller of this and
+        OS_LOGGER_HOLD_HOURS of rows. A CoreS3 row takes 460 bytes, so 24 hours
+        at 10 s needs about 3.8 MiB. The block is allocated at begin() only
+        when the RTC did not date the boot, and freed once the queue drains.
+
 config OS_LOGGER_BENCH_STALL
     bool "Bench only, the parquet bench-stall serial command"
     default n
