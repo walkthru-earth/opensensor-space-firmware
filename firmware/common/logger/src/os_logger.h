@@ -203,7 +203,8 @@ struct ClockView {
 ClockView clock_view();
 // Logging state for a board screen (#165). `stopped` is empty while rows reach
 // the card, else the reason from logging_stopped_reason. `dropped` counts rows
-// lost since boot, as STATUS "d". Call from the task that called begin().
+// lost since boot, as STATUS "d". Every input is atomic or read under its
+// lock, so any task may call it.
 struct LoggingView {
   std::string_view stopped = "not started";
   const char *sd_state = "retry";

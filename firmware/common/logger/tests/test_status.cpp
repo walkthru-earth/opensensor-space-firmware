@@ -160,4 +160,43 @@ int main() {
       logging_stopped_reason(
           {.started = true, .storage_ok = true, .sd_state = State::Ready})
           .empty());
+
+  // The notice set (decision record 0005) from the logger state.
+  using opensensor::notice::Notice;
+  using oslogger::derive_notices;
+  constexpr oslogger::NoticeInputs calm{.setup_pending = false,
+                                        .storage_decided = true,
+                                        .rows_writable = true,
+                                        .writer_parked = false,
+                                        .anchored = true,
+                                        .hold_dropped = false};
+  static_assert(derive_notices(calm).empty());
+  auto with = [](oslogger::NoticeInputs in, auto change) {
+    change(in);
+    return derive_notices(in);
+  };
+  // Setup pending is its own bit.
+  assert(with(calm, [](auto &in) { in.setup_pending = true; }).bits == 1U << 0);
+  // Storage is stopped when no root can take rows, the card or the flash
+  // fallback, so a board spooling to flash is not stopped.
+  assert(with(calm, [](auto &in) {
+           in.rows_writable = false;
+         }).has(Notice::StorageStopped));
+  assert(with(calm, [](auto &in) {
+           in.writer_parked = true;
+         }).has(Notice::StorageStopped));
+  // Before the worker's first storage decision nothing is said about it, so
+  // a boot never flashes "Not saving".
+  assert(with(calm, [](auto &in) {
+           in.storage_decided = false;
+           in.rows_writable = false;
+         }).empty());
+  // No anchor raises time_needed, and a dropped held row raises hold_full
+  // only while there is still no anchor, the only time its line is true.
+  assert(with(calm, [](auto &in) { in.anchored = false; }).bits == 1U << 2);
+  assert(with(calm, [](auto &in) {
+           in.anchored = false;
+           in.hold_dropped = true;
+         }).bits == ((1U << 2) | (1U << 3)));
+  assert(with(calm, [](auto &in) { in.hold_dropped = true; }).empty());
 }

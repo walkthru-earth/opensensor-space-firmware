@@ -21,9 +21,11 @@ void top_follows_priority() {
   constexpr auto both =
       Set{}.with(Notice::TimeNeeded).with(Notice::SetupNeeded);
   static_assert(*opensensor::notice::top(both) == Notice::SetupNeeded);
+  // hold_full only ever rises beside time_needed, so it must outrank it or
+  // no screen could show it (final review, 2026-12-15).
   constexpr auto time_and_full =
       Set{}.with(Notice::HoldFull).with(Notice::TimeNeeded);
-  static_assert(*opensensor::notice::top(time_and_full) == Notice::TimeNeeded);
+  static_assert(*opensensor::notice::top(time_and_full) == Notice::HoldFull);
   constexpr auto storage =
       Set{}.with(Notice::TimeNeeded).with(Notice::StorageStopped);
   static_assert(*opensensor::notice::top(storage) == Notice::StorageStopped);

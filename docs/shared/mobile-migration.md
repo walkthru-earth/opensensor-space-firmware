@@ -30,7 +30,8 @@ field id, LIVE key, decimals, dictionary, digest or schema string changes.
   No new file goes under `unsynced/`. Files already there stay and are still
   listed and served.
 - STATUS gains `nt`, a u16 of notice bits. Bit 0 `setup_needed`, bit 1
-  `storage_stopped`, bit 2 `time_needed`, bit 3 `hold_full`. The widest
+  `storage_stopped`, bit 2 `time_needed`, bit 3 `hold_full`. Priority is
+  bit 0, 1, 3, 2, since `hold_full` rises only beside `time_needed`. The widest
   STATUS is now 478 of 480 bytes.
 - STATUS `buf` now counts the rows waiting for the first anchor too.
 - Advert bit 0 `no_utc` now means rows wait in RAM and a reset loses them.
@@ -43,7 +44,8 @@ board screen and the phone.
 
 **What the app must do.**
 
-- Show the lowest raised `nt` bit as a banner while connected, with the same
+- Show the raised `nt` bit with the highest priority (0, 1, 3, 2) as a
+  banner while connected, with the same
   English lines as the board, see
   [Notices](time-and-location.md#notices). Treat unknown bits as reserved.
 - On `time_needed` or advert bit 0, send `SET_TIME` without waiting for a

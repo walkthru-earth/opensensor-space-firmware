@@ -15,7 +15,7 @@
 - Hold bound: 24 hours (`CONFIG_OS_LOGGER_HOLD_HOURS` default 24) and `CONFIG_OS_LOGGER_HOLD_MAX_KIB` default 4096.
 - Held row widths: Int32 and Float 4 bytes, Int64 and ByteArray (packed geometry point) 8 bytes.
 - Setup done = `!setup_needed(location) && setup_record().version != 0`.
-- Notice bits, never reused: bit 0 `setup_needed`, bit 1 `storage_stopped`, bit 2 `time_needed`, bit 3 `hold_full`. Priority is that order.
+- Notice bits, never reused: bit 0 `setup_needed`, bit 1 `storage_stopped`, bit 2 `time_needed`, bit 3 `hold_full`. Priority was that order, the final review moved `hold_full` above `time_needed` (bits unchanged).
 - STATUS stays at most 480 bytes (`ble::kMaxJson`), new key `nt` as u16, `buf` adds held rows.
 - No heap in hot paths. The ring is one `heap_caps_calloc` in PSRAM at `begin()`, freed on the main task after the drain.
 - `std::expected` and `[[nodiscard]]` for new fallible functions, no `.value()`, designated initializers, `std::span`.

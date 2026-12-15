@@ -228,6 +228,11 @@ std::atomic<std::uint32_t> dropped{0}, errors{0}, finalized{0}, buffered{0};
 // once a full queue dropped its oldest row on this boot.
 std::atomic<std::uint32_t> held_rows{0};
 std::atomic<bool> hold_dropping{false};
+// Mirrored by the worker after each pass, can_commit() of that pass: a row
+// handed over now reaches the card or the flash fallback. The drain waits on
+// it and notices() reads it from any task.
+std::atomic<bool> rows_writable{false};
+std::atomic<bool> storage_decided{false};
 std::atomic<std::uint32_t> write_us{0}, sync_us{0}, queue_peak{0};
 std::atomic<std::uint32_t> total_kib{0}, used_kib{0}, rotation_seconds{900};
 // Worker state mirrored for the BLE `status` document, which any task may
@@ -3222,6 +3227,8 @@ void storage_worker(void *) {
     // Logs a change of target or of flash room even while no row waits.
     if (flash_root)
       (void)choose_target();
+    rows_writable = can_commit(storage_ready);
+    storage_decided = true;
     // One bounded LIST step per pass, after samples and commits, so a large
     // card never holds the worker for a whole walk. The walk's reads stamp
     // the heartbeat, a stuck peer is bounded by its deliver wait.
@@ -3614,7 +3621,9 @@ void drain_hold() {
   generation = clock_generation;
   source = clock_source;
   portEXIT_CRITICAL(&clock_mutex);
-  if (!generation)
+  // Held rows wait while no root can take them, rather than reaching the
+  // worker only to drop there.
+  if (!generation || !rows_writable.load())
     return;
   auto &ring = held->ring;
   Sample &row = held->scratch;
@@ -3683,10 +3692,15 @@ void collect(std::int64_t now, std::int64_t scheduled) {
   // Decision record 0005. Nothing is stored before setup. Before the first
   // anchor, and while earlier rows still wait, a row joins the hold queue
   // undated and the drain dates it.
-  const auto admit = hold::admit(!::config::setup_pending(), generation != 0,
-                                 held_rows.load() != 0);
+  // The setup check reads the same location as the row's labels, so a change
+  // between the two cannot store a row with the old ones.
+  const auto admit = hold::admit(
+      !::config::setup_pending(labels.location, ::config::setup_record()),
+      generation != 0, held_rows.load() != 0);
   const bool hold_row = admit == hold::Admit::Hold;
-  stamp_clock(row, hold_row ? 0 : generation, source, mono_anchor, utc_anchor);
+  // Stamped even when held behind earlier rows, so LIVE keeps its UTC. The
+  // drain restamps a held row with the anchor of its own turn.
+  stamp_clock(row, generation, source, mono_anchor, utc_anchor);
   counter(row, "heap_free_bytes", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
   counter(row, "heap_min_free_bytes",
           heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
@@ -4475,20 +4489,18 @@ ClockView clock_view() {
 }
 
 opensensor::notice::Set notices() {
-  using opensensor::notice::Notice;
-  opensensor::notice::Set set;
-  if (::config::setup_pending())
-    set.raise(Notice::SetupNeeded);
-  if (!logging_view().stopped.empty())
-    set.raise(Notice::StorageStopped);
   portENTER_CRITICAL(&clock_mutex);
   const bool anchored = clock_generation != 0;
   portEXIT_CRITICAL(&clock_mutex);
-  if (!anchored)
-    set.raise(Notice::TimeNeeded);
-  if (hold_dropping.load())
-    set.raise(Notice::HoldFull);
-  return set;
+  return derive_notices(
+      {.setup_pending = ::config::setup_pending(),
+       .storage_decided = storage_decided.load(),
+       .rows_writable = rows_writable.load(),
+       // worker_failed follows the card alarm, which a board spooling to
+       // flash also raises, so only an archive erase parks the writer.
+       .writer_parked = archive_erase.load() != ArchiveErase::None,
+       .anchored = anchored,
+       .hold_dropped = hold_dropping.load()});
 }
 
 LoggingView logging_view() {

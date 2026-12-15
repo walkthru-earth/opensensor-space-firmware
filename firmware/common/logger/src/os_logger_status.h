@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <os_notices.h>
 #include <parquet_writer.h>
 #include <storage_governor.h>
 #include <string_view>
@@ -79,5 +80,33 @@ logging_stopped_reason(const LoggingState &state) {
          : state.sd_state == storage::State::Retry      ? "card retry"
          : state.failed                                 ? "writer stopped"
                                                         : "";
+}
+
+// The logger state the notices come from (decision record 0005), read by
+// notices() from any task.
+struct NoticeInputs {
+  bool setup_pending = false;   // config::setup_pending()
+  bool storage_decided = false; // the worker finished one pass
+  bool rows_writable = false;   // the card or the flash fallback takes rows
+  bool writer_parked = false;   // a UART archive erase parked the writer
+  bool anchored = false;        // a UTC anchor on this boot
+  bool hold_dropped = false;    // the hold queue dropped a row
+};
+[[nodiscard]] constexpr opensensor::notice::Set
+derive_notices(const NoticeInputs &in) {
+  using enum opensensor::notice::Notice;
+  opensensor::notice::Set set;
+  if (in.setup_pending)
+    set.raise(SetupNeeded);
+  // Nothing about storage before the worker's first decision, so a boot does
+  // not flash "Not saving". A board spooling to flash is not stopped.
+  if (in.writer_parked || (in.storage_decided && !in.rows_writable))
+    set.raise(StorageStopped);
+  if (!in.anchored)
+    set.raise(TimeNeeded);
+  // Its line says there is still no time, so only while that is true.
+  if (!in.anchored && in.hold_dropped)
+    set.raise(HoldFull);
+  return set;
 }
 } // namespace oslogger

@@ -170,7 +170,7 @@ Waveshare 327, checked by `pixi run ble-advert-test` with 48 bytes of headroom.
 
 ### `status` (read, notify)
 
-Notified after every stored sample (every 10 s) and after any `control` request that changes state.
+Notified after every sample (every 10 s), stored, held or skipped, and after any `control` request that changes state.
 
 ```json
 {"up_s":12345,"int_s":900,"buf":12,"fin":764,"drop":0,"err":0,"miss":0,
@@ -195,7 +195,7 @@ Notified after every stored sample (every 10 s) and after any `control` request 
 | `part` | retained `.partial` files seen at the last listing |
 | `qf` / `qb` | retained quarantine file count / bytes after startup quarantine; includes earlier boots |
 | `ls` | `LIST_SINCE` mount epoch, the FAT volume serial of the mounted card as a u32 (stepped by one per file copied back from flash, a count kept in NVS over the life of the board), 0 while no card is mounted, the serial is unknown or that count cannot be read. A phone compares it with the `mount_epoch` of its saved cursor to know before listing whether the cursor still applies. Absent on older firmware |
-| `nt` | notice bits, a u16 (decision record 0005, CoreS3 v6.35, Waveshare v2.28, CrowPanel and ePaper-3.97 v0.3). Bit 0 `setup_needed`, nothing is recorded until the setup wizard finishes. Bit 1 `storage_stopped`, rows reach no file. Bit 2 `time_needed`, no UTC anchor yet and rows wait in RAM. Bit 3 `hold_full`, still no UTC and the oldest waiting rows drop. A board screen shows the lowest raised bit, and a phone should show the same. Bits are fixed and never reused, other bits are 0 |
+| `nt` | notice bits, a u16 (decision record 0005, CoreS3 v6.35, Waveshare v2.28, CrowPanel and ePaper-3.97 v0.3). Bit 0 `setup_needed`, nothing is recorded until the setup wizard finishes. Bit 1 `storage_stopped`, rows reach no file. Bit 2 `time_needed`, no UTC anchor yet and rows wait in RAM. Bit 3 `hold_full`, still no UTC and the oldest waiting rows drop, raised only while bit 2 is. Priority is not bit order, it is bit 0, 1, 3, 2. A board screen shows the raised bit with the highest priority, and a phone should show the same. Bit 1 rises only once the worker has decided on storage, and a board spooling to its flash fallback is not stopped. Bits are fixed and never reused, other bits are 0 |
 | `dc` / `dr` | proto 3. `dc` counts BLE and LAN sessions closed since boot, including refused LAN clients, saturating at 65535. `dr` is the newest [disconnect reason](#disconnect-reasons) code, or null while `dc` is 0 |
 
 A board without an enabled RTC adapter reports `rtc=2`. Each boot starts with

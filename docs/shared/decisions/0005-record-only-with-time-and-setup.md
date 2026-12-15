@@ -71,8 +71,11 @@ gap adds error, the same drift forward rows already carry.
    a bit with a fixed priority. The logger derives the set from its own state
    and boards may raise their own bits. Today's notices, highest first:
    `setup_needed` (not recording), `storage_stopped` (rows do not reach a
-   file), `time_needed` (rows held in memory), `hold_full` (oldest held rows
-   dropping). The set goes to
+   file, card and flash fallback both unusable), `hold_full` (still no time
+   and the oldest held rows dropping, from a full queue or a fifth set of
+   labels), `time_needed` (rows held in memory). `hold_full` outranks
+   `time_needed` because it only rises while `time_needed` is raised too.
+   The set goes to
    - the phone as STATUS key `nt`, the u16 bitmask, over BLE and LAN,
    - the advert as before (bit 0 `no_utc`, bit 4 `fail`, bit 6 `setup`), so a
      phone in range sees it without connecting,

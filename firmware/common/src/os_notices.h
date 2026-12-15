@@ -16,7 +16,9 @@
 namespace opensensor::notice {
 
 // The enum value is the bit position. kAll lists them by priority, highest
-// first, and the first raised one is what a one-line screen shows.
+// first, and the first raised one is what a one-line screen shows. Priority
+// is not bit order. HoldFull outranks TimeNeeded because it only rises while
+// TimeNeeded is raised too.
 enum class Notice : std::uint8_t {
   SetupNeeded = 0,    // Not recording until the app finishes setup.
   StorageStopped = 1, // Rows reach no file (card or flash fault).
@@ -25,7 +27,7 @@ enum class Notice : std::uint8_t {
 };
 
 inline constexpr std::array kAll = {Notice::SetupNeeded, Notice::StorageStopped,
-                                    Notice::TimeNeeded, Notice::HoldFull};
+                                    Notice::HoldFull, Notice::TimeNeeded};
 
 struct Set {
   std::uint16_t bits = 0;
