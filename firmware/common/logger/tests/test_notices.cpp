@@ -1,0 +1,64 @@
+#include "os_notices.h"
+
+#include <cassert>
+#include <cstdio>
+#include <string_view>
+
+namespace {
+using opensensor::notice::Notice;
+using opensensor::notice::Set;
+
+void bits_are_fixed() {
+  // The phone reads these bits from STATUS `nt`. They are never reused.
+  static_assert(Set{}.with(Notice::SetupNeeded).bits == 1U << 0);
+  static_assert(Set{}.with(Notice::StorageStopped).bits == 1U << 1);
+  static_assert(Set{}.with(Notice::TimeNeeded).bits == 1U << 2);
+  static_assert(Set{}.with(Notice::HoldFull).bits == 1U << 3);
+}
+
+void top_follows_priority() {
+  static_assert(!opensensor::notice::top(Set{}).has_value());
+  constexpr auto both =
+      Set{}.with(Notice::TimeNeeded).with(Notice::SetupNeeded);
+  static_assert(*opensensor::notice::top(both) == Notice::SetupNeeded);
+  constexpr auto time_and_full =
+      Set{}.with(Notice::HoldFull).with(Notice::TimeNeeded);
+  static_assert(*opensensor::notice::top(time_and_full) == Notice::TimeNeeded);
+  constexpr auto storage =
+      Set{}.with(Notice::TimeNeeded).with(Notice::StorageStopped);
+  static_assert(*opensensor::notice::top(storage) == Notice::StorageStopped);
+}
+
+void raise_is_idempotent() {
+  Set set;
+  assert(set.empty());
+  set.raise(Notice::TimeNeeded);
+  set.raise(Notice::TimeNeeded);
+  assert(set.bits == 1U << 2);
+  assert(set.has(Notice::TimeNeeded));
+  assert(!set.has(Notice::SetupNeeded));
+  assert(!set.empty());
+}
+
+void texts_are_screen_copy() {
+  for (const auto notice : opensensor::notice::kAll) {
+    const auto text = opensensor::notice::english(notice);
+    const auto key = opensensor::notice::key(notice);
+    assert(!text.empty() && !key.empty());
+    // Screen copy uses no colon, semicolon or em dash (owner style rule).
+    assert(text.find(':') == std::string_view::npos);
+    assert(text.find(';') == std::string_view::npos);
+    assert(text.find("\xE2\x80\x94") == std::string_view::npos);
+    // The CoreS3 footer holds 52 characters at text size 1.
+    assert(text.size() <= 52);
+  }
+}
+} // namespace
+
+int main() {
+  bits_are_fixed();
+  top_follows_priority();
+  raise_is_idempotent();
+  texts_are_screen_copy();
+  std::puts("notices ok");
+}
