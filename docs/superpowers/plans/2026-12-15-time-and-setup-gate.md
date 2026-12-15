@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Hold bound: 24 hours (`CONFIG_OS_LOGGER_HOLD_HOURS` default 24) and `CONFIG_OS_LOGGER_HOLD_MAX_KIB` default 4096.
-- Held row widths: Int32 and Float 4 bytes, Int64 8 bytes, ByteArray 0 (geometry is derived from the cell at write).
+- Held row widths: Int32 and Float 4 bytes, Int64 and ByteArray (packed geometry point) 8 bytes.
 - Setup done = `!setup_needed(location) && setup_record().version != 0`.
 - Notice bits, never reused: bit 0 `setup_needed`, bit 1 `storage_stopped`, bit 2 `time_needed`, bit 3 `hold_full`. Priority is that order.
 - STATUS stays at most 480 bytes (`ble::kMaxJson`), new key `nt` as u16, `buf` adds held rows.

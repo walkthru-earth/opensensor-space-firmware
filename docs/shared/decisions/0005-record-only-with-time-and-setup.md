@@ -49,8 +49,8 @@ gap adds error, the same drift forward rows already carry.
    (`CONFIG_OS_LOGGER_HOLD_HOURS`, owner answer 2026-12-15) and at most
    `CONFIG_OS_LOGGER_HOLD_MAX_KIB` bytes. A held row keeps only the board's
    own fields, each at its Parquet width (4 bytes for Int32 and Float, 8 for
-   Int64, none for the derived geometry), plus a validity bitset and a label
-   index. At the default 4 MiB budget that is 24 hours on every current board.
+   Int64 and for the packed geometry point), plus a validity bitset and a
+   label slot byte. A CoreS3 row takes 460 bytes, so 24 hours is about 4 MB. At the default 4 MiB budget that is 24 hours on every current board.
    When the queue is full the oldest held row drops, counted in
    `rows_dropped`, and the notice `hold_full` shows.
 4. **No `unsynced` files from this release on.** Files that older firmware
