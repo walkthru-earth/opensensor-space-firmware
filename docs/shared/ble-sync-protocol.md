@@ -104,7 +104,7 @@ Service data AD (type `0x21`) under the service UUID `255f595e-0001-…`, in the
 | Offset | Field | Meaning |
 | --- | --- | --- |
 | 0 | `ver` u8 | payload version, **1**; a phone ignores payloads with another version |
-| 1 | `flags` u8 | bit 0 `no_utc`, no UTC anchor this boot (`status.utc == 0`). Rows are landing in the `unsynced` tree, a phone in range should send `SET_TIME` now · bit 1 `new_files`, a file finalized since the last `LIST` answered on any link · bit 2 `sd` (`status.sd`) · bit 3 `lan`, Wi-Fi connected and the mDNS/TCP server up, so a woken phone knows whether the LAN browse is worth its 10 s · bit 4 `fail` (`status.fail`) · bit 5 `clk_restored`, `status.clk == 2`, dated from the RTC only, a time refresh is welcome but not urgent · bit 6 `setup`, the Thing needs setup, so any phone in range should offer the setup wizard (GET_CONFIG page 1 `thing.setup`) · bit 7 reserved, 0 |
+| 1 | `flags` u8 | bit 0 `no_utc`, no UTC anchor this boot (`status.utc == 0`). Rows wait in RAM and a reset drops them (decision record 0005), so a phone in range should send `SET_TIME` now · bit 1 `new_files`, a file finalized since the last `LIST` answered on any link · bit 2 `sd` (`status.sd`) · bit 3 `lan`, Wi-Fi connected and the mDNS/TCP server up, so a woken phone knows whether the LAN browse is worth its 10 s · bit 4 `fail` (`status.fail`) · bit 5 `clk_restored`, `status.clk == 2`, dated from the RTC only, a time refresh is welcome but not urgent · bit 6 `setup`, `config::setup_pending()`, the Thing stores no row until the setup wizard finishes, so any phone in range should offer it (GET_CONFIG page 1 `thing.setup`) · bit 7 reserved, 0 |
 | 2–5 | `fin` u32 | `status.fin`, files finalized this boot |
 | 6–7 | `boot16` u16 | the last four hex digits of `info.boot`, so a phone notices a reboot (`fin` restarts at 0) |
 | 8–9 | reserved | 0. **Never an IP address or port**: advertisements are unauthenticated, and a forged one would send the phone's LAN token to an attacker's socket. Discovery stays mDNS |
@@ -148,7 +148,7 @@ Base UUID `255f595e-XXXX-47ed-8e0d-59994199b680`; the 16-bit field selects the a
 ### `info` (read)
 
 ```json
-{"proto":3,"fw":"idf-cores3-parquet-v6.34","schema":"cores3-telemetry-v6","cols":81,
+{"proto":3,"fw":"idf-cores3-parquet-v6.35","schema":"cores3-telemetry-v6","cols":81,
  "dict":"<64 hex, SHA-256 of telemetry_fields.inc>","desc":"<first 16 hex of desc>",
  "thing":"<uuid>","dev":"<12 hex device_id>","boot":"<32 hex boot id>","max_read":16384}
 ```
@@ -156,7 +156,7 @@ Base UUID `255f595e-XXXX-47ed-8e0d-59994199b680`; the 16-bit field selects the a
 `schema`, `cols`, `dict` and `fw` describe the consuming board image. The example
 is CoreS3, while Waveshare advertises its own 62-column schema
 `waveshare-sim7670g-telemetry-v6`, dictionary `waveshare-sim7670g-telemetry-v8`
-and firmware `idf-waveshare-parquet-v2.27`. Clients use that identity to interpret shortened LIVE keys. `thing`, `dev`
+and firmware `idf-waveshare-parquet-v2.28`. Clients use that identity to interpret shortened LIVE keys. `thing`, `dev`
 and `boot` match the archive identities. `max_read` is the largest `length` the
 device honours per `READ`. Firmware reports `proto=3` and older framing is incompatible.
 
@@ -170,7 +170,7 @@ Waveshare 327, checked by `pixi run ble-advert-test` with 48 bytes of headroom.
 
 ### `status` (read, notify)
 
-Notified after every stored sample (every 10 s) and after any `control` request that changes state.
+Notified after every sample (every 10 s), stored, held or skipped, and after any `control` request that changes state.
 
 ```json
 {"up_s":12345,"int_s":900,"buf":12,"fin":764,"drop":0,"err":0,"miss":0,
@@ -183,7 +183,7 @@ Notified after every stored sample (every 10 s) and after any `control` request 
 | --- | --- |
 | `up_s` | seconds since boot |
 | `int_s` | rotation interval in seconds (600 or 900; firmware v6 adds 1800 and 3600, set over serial only) |
-| `buf` | rows buffered in RAM, not yet in any file |
+| `buf` | rows buffered in RAM, not yet in any file. Since decision record 0005 it includes rows waiting for the first UTC anchor |
 | `open` / `open_rg` | firmware v6: rows and row groups already written and synced into the open `.partial` file whose footer is still pending; they become listable after the window closes or a `FLUSH`. Absent on v5 |
 | `fin` / `drop` / `err` / `miss` | same counters as `PARQUET STATUS` and the row fields `files_finalized`, `rows_dropped`, `storage_errors`, `sample_deadlines_missed` |
 | `fail` | 1 when the storage worker is not writing. Since #5 this follows `sd_state`, so it is 1 for `full` and `retry` |
@@ -195,10 +195,11 @@ Notified after every stored sample (every 10 s) and after any `control` request 
 | `part` | retained `.partial` files seen at the last listing |
 | `qf` / `qb` | retained quarantine file count / bytes after startup quarantine; includes earlier boots |
 | `ls` | `LIST_SINCE` mount epoch, the FAT volume serial of the mounted card as a u32 (stepped by one per file copied back from flash, a count kept in NVS over the life of the board), 0 while no card is mounted, the serial is unknown or that count cannot be read. A phone compares it with the `mount_epoch` of its saved cursor to know before listing whether the cursor still applies. Absent on older firmware |
+| `nt` | notice bits, a u16 (decision record 0005, CoreS3 v6.35, Waveshare v2.28, CrowPanel and ePaper-3.97 v0.3). Bit 0 `setup_needed`, nothing is recorded until the setup wizard finishes. Bit 1 `storage_stopped`, rows reach no file. Bit 2 `time_needed`, no UTC anchor yet and rows wait in RAM. Bit 3 `hold_full`, still no UTC and the oldest waiting rows drop, raised only while bit 2 is. Priority is not bit order, it is bit 0, 1, 3, 2. A board screen shows the raised bit with the highest priority, and a phone should show the same. Bit 1 rises only once the worker has decided on storage, and a board spooling to its flash fallback is not stopped. Bits are fixed and never reused, other bits are 0 |
 | `dc` / `dr` | proto 3. `dc` counts BLE and LAN sessions closed since boot, including refused LAN clients, saturating at 65535. `dr` is the newest [disconnect reason](#disconnect-reasons) code, or null while `dc` is 0 |
 
 A board without an enabled RTC adapter reports `rtc=2`. Each boot starts with
-`utc=0`, `clk=0` and null UTC row fields until automatic host SET_TIME or successful Wi-Fi SNTP; it cannot restore a
+`utc=0` and `clk=0`, and its rows wait in RAM (decision record 0005) until automatic host SET_TIME or successful Wi-Fi SNTP. It cannot restore a
 previous host anchor from hardware. CoreS3 can restore the earlier host-written
 BM8563 value as `clk=2`; a fresh host sync is still welcome.
 
@@ -310,7 +311,7 @@ by direction.
 | `CONFIG_CHUNK` | `0x4A` | BLE only: `flags` u8 (same as CONFIG), `total_json_bytes` u16 LE, `offset` u16 LE, then a raw UTF-8 JSON slice. The header is 6 bytes; slices are at most 128 bytes and frames never exceed negotiated `payload_max`. A UTF-8 character may cross frames, so assemble bytes before decoding JSON. Require contiguous offsets from zero until `offset + slice_bytes = total_json_bytes`, with identical flags and total length on each chunk. There is no terminal frame; abandon an incomplete answer and make a fresh GET_CONFIG request |
 | `ERROR` | `0x7F` | `op` u8, `code` u8, `detail` utf8 |
 
-The status JSON remains bounded to 480 bytes. The actual formatter retains every key at 467 bytes with the widest representable values, including `sd_state`, `dc=65535`, `dr=255`, `clk`/`rtc` at their u8 limit, `ls` at its u32 limit, and the clamped `utc_ms`, `clk_age_s` and `miss` (462 for LZ4), checked by `pixi run logger-status-test`, which also requires 10 bytes of headroom. In addition to the existing counters, `part` is the number of retained `.partial` files found by the startup/list scan, while `qf` and `qb` are the total file count and total bytes currently under `/output/quarantine/` after startup quarantine completes. `qf` and `qb` include files preserved by earlier boots, not only files moved during the current boot; both saturate at their unsigned integer limits rather than wrapping.
+The status JSON remains bounded to 480 bytes. The actual formatter retains every key at 478 bytes with the widest representable values, including `sd_state`, `dc=65535`, `dr=255`, `nt=65535`, `clk`/`rtc` at their u8 limit, `ls` at its u32 limit, and the clamped `utc_ms`, `clk_age_s` and `miss` (473 for LZ4), checked by `pixi run logger-status-test`, which also requires 2 bytes of headroom. STATUS is full, a new key must replace one. In addition to the existing counters, `part` is the number of retained `.partial` files found by the startup/list scan, while `qf` and `qb` are the total file count and total bytes currently under `/output/quarantine/` after startup quarantine completes. `qf` and `qb` include files preserved by earlier boots, not only files moved during the current boot; both saturate at their unsigned integer limits rather than wrapping.
 
 `ERROR.op` echoes the **first byte of the request** as received, even when that byte is not a known opcode (code 11); an empty write is reported as `op=0x01 code=1 detail="empty"`. `OPENED.name` is the requested name in full; the device does not shorten it (names are 9 to 384 bytes, so on an MTU-517 link every `OPENED` fits one PDU, another reason the phone must negotiate 517). A `FILE` entry whose name would not fit `payload_max − 5` aborts LIST with error 7 (`detail="mtu"`) and is logged on serial as `BLE LIST SKIP`. An archive exceeding the u32 count capacity aborts LIST with error 7 (`detail="count"`). Filesystem enumeration failures (including an SD read failure after earlier entries) abort LIST with error 8. Neither case produces `LIST_END`. Clients commit a replacement listing only after a valid `LIST_END`; preceding `FILE` entries alone are an incomplete snapshot. The device clears its `new_files` hint only after a complete scan and accepted `LIST_END` delivery. `READ_END.next_offset` always equals `offset + bytes actually delivered in CHUNK frames`; a phone that received fewer bytes has lost a notification and must treat the **window** as failed, never trust `next_offset` over its own count, and a failed window is retried with a new `READ` from the phone's own offset, not an aborted sync. Measured 2026-09-17: an Android phone's Bluetooth stack dropped runs of 16 to 18 consecutive notifications at the start of a window while the board's Wi-Fi was active (the same windows reached a Mac intact), so clients should keep reading until that request's `READ_END` before re-issuing, and are advised to use ≤ 4 KiB windows over BLE (16 KiB over LAN).
 
@@ -835,7 +836,7 @@ sync, and merges its result the same way.
 
 The STATUS JSON stays at most 480 bytes. Since `ls` was added, `utc_ms` is
 clamped to 13 digits and `clk_age_s` and `miss` to the u32 range, values a
-valid 2020 to 2100 clock never reaches. The widest STATUS is 467 bytes, as in
+valid 2020 to 2100 clock never reaches. The widest STATUS is 478 bytes, as in
 [the response frames](#control-write-and-response-notify).
 
 ### GET_DESCRIPTOR

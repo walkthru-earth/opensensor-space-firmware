@@ -1,0 +1,224 @@
+#pragma once
+
+// Rows taken before the first UTC anchor of a boot wait here (decision record
+// 0005). The first anchor dates them with the same arithmetic as later rows,
+// in capture order, and a reset drops them, so no undated row is ever stored.
+// Pure C++23 over caller memory, so host tests compile it as is. The logger
+// keeps one ring in PSRAM and only the main task touches it.
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <numeric_sample.h>
+#include <parquet_writer.h>
+#include <span>
+
+namespace oslogger::hold {
+
+// Bytes a field takes in a held record. Int32 and Float hold four bytes of
+// the sample slot, Int64 eight. The GEOMETRY slot holds the packed point
+// (telemetry::pack_point_e7), eight bytes.
+[[nodiscard]] constexpr std::uint8_t width(telemetry::PhysicalType type) {
+  switch (type) {
+  case telemetry::PhysicalType::Int32:
+  case telemetry::PhysicalType::Float:
+    return 4;
+  case telemetry::PhysicalType::Int64:
+  case telemetry::PhysicalType::ByteArray:
+    return 8;
+  }
+  return 8;
+}
+
+// One record is a label slot byte, the validity bits and the field values at
+// their widths.
+struct Layout {
+  std::array<std::uint8_t, telemetry::kMaxColumns> width{};
+  std::size_t fields = 0;
+  std::size_t valid_bytes = 0;
+  std::size_t record_bytes = 0;
+};
+
+[[nodiscard]] constexpr Layout
+layout(std::span<const telemetry::PhysicalType> types) {
+  Layout l{};
+  l.fields = std::min(types.size(), telemetry::kMaxColumns);
+  l.valid_bytes = (l.fields + 7) / 8;
+  l.record_bytes = 1 + l.valid_bytes;
+  for (std::size_t i = 0; i < l.fields; ++i) {
+    l.width[i] = width(types[i]);
+    l.record_bytes += l.width[i];
+  }
+  return l;
+}
+
+// What collect() does with a new row (decision record 0005). Skip stores
+// nothing, before setup is done. Hold queues it undated, before the first
+// anchor or while earlier rows still wait, so rows keep capture order. Store
+// sends it to the worker dated.
+enum class [[nodiscard]] Admit : std::uint8_t { Skip, Hold, Store };
+[[nodiscard]] constexpr Admit admit(bool recording, bool anchored,
+                                    bool holding) {
+  if (!recording)
+    return Admit::Skip;
+  return anchored && !holding ? Admit::Store : Admit::Hold;
+}
+
+// The clock a held row is dated from. Decision record 0005 dates every row
+// taken before the first anchor of a boot from that anchor, even when the
+// drain waits for storage while a later anchor replaces it.
+struct Anchor {
+  std::int32_t generation = 0; // 0 while there is no anchor
+  std::int32_t source = 0;
+  std::int64_t mono_us = 0;
+  std::int64_t utc_ns = 0;
+  bool operator==(const Anchor &) const = default;
+};
+[[nodiscard]] constexpr Anchor pin_first(const Anchor &pinned,
+                                         const Anchor &current) {
+  return pinned.generation ? pinned : current;
+}
+
+// Rows the ring holds, the smaller of `hours` of samples and what fits in
+// `max_bytes`.
+[[nodiscard]] constexpr std::size_t capacity(const Layout &l,
+                                             std::uint32_t hours,
+                                             std::uint32_t sample_ms,
+                                             std::size_t max_bytes) {
+  if (!sample_ms || !l.record_bytes)
+    return 0;
+  const std::size_t by_time =
+      static_cast<std::size_t>(std::uint64_t{hours} * 3'600'000U / sample_ms);
+  return std::min(by_time, max_bytes / l.record_bytes);
+}
+
+// A first in, first out ring of packed rows. Full means the oldest row drops.
+// Rows keep their own file labels (location and deployment) through a few
+// label slots. A row whose labels match no slot takes a free one, and when
+// every slot is in use the oldest rows drop until one frees. `Same` compares
+// the labels of two samples, as the file split rule does.
+template <typename Sample, typename Same, std::size_t Labels = 4> class Ring {
+  static_assert(Labels > 0 && Labels <= 255);
+
+public:
+  Ring(const Layout &shape, std::span<std::byte> storage)
+      : layout_(shape), storage_(storage),
+        capacity_(shape.record_bytes ? storage.size() / shape.record_bytes
+                                     : 0) {}
+
+  void push(const Sample &sample) {
+    if (!capacity_) {
+      ++dropped_;
+      return;
+    }
+    if (count_ == capacity_)
+      drop_front();
+    const std::uint8_t slot = slot_for(sample);
+    std::byte *record = at((head_ + count_) % capacity_);
+    record[0] = static_cast<std::byte>(slot);
+    std::byte *valid = record + 1;
+    std::memset(valid, 0, layout_.valid_bytes);
+    std::byte *value = valid + layout_.valid_bytes;
+    for (std::size_t i = 0; i < layout_.fields; ++i) {
+      if (sample.valid[i])
+        valid[i / 8] |= static_cast<std::byte>(1U << (i % 8));
+      // The slot keeps the value in its low bytes, see NumericSample::set.
+      std::memcpy(value, &sample.data[i], layout_.width[i]);
+      value += layout_.width[i];
+    }
+    ++slots_[slot].refs;
+    ++count_;
+  }
+
+  // Unpacks the oldest row into `out`, labels included. False when empty.
+  [[nodiscard]] bool front(Sample &out) const {
+    if (!count_)
+      return false;
+    const std::byte *record = at(head_);
+    out = slots_[static_cast<std::uint8_t>(record[0])].labels;
+    const std::byte *valid = record + 1;
+    const std::byte *value = valid + layout_.valid_bytes;
+    for (std::size_t i = 0; i < layout_.fields; ++i) {
+      out.valid[i] = (static_cast<std::uint8_t>(valid[i / 8]) >> (i % 8)) & 1U;
+      std::memcpy(&out.data[i], value, layout_.width[i]);
+      value += layout_.width[i];
+    }
+    return true;
+  }
+
+  // Removes the oldest row once it reached the worker. Not a drop.
+  void pop() {
+    if (count_)
+      remove_front();
+  }
+
+  [[nodiscard]] std::size_t size() const { return count_; }
+  [[nodiscard]] std::size_t capacity() const { return capacity_; }
+  [[nodiscard]] bool full() const { return capacity_ && count_ == capacity_; }
+  [[nodiscard]] std::uint32_t dropped() const { return dropped_; }
+
+private:
+  struct Slot {
+    Sample labels{}; // data and validity zero, only the labels count
+    std::size_t refs = 0;
+  };
+
+  std::byte *at(std::size_t index) {
+    return storage_.data() + index * layout_.record_bytes;
+  }
+  const std::byte *at(std::size_t index) const {
+    return storage_.data() + index * layout_.record_bytes;
+  }
+
+  void remove_front() {
+    --slots_[static_cast<std::uint8_t>(at(head_)[0])].refs;
+    head_ = (head_ + 1) % capacity_;
+    --count_;
+  }
+  void drop_front() {
+    remove_front();
+    ++dropped_;
+  }
+
+  std::uint8_t slot_for(const Sample &sample) {
+    const auto index = [this](auto it) {
+      return static_cast<std::uint8_t>(it - slots_.begin());
+    };
+    const auto match =
+        std::find_if(slots_.begin(), slots_.end(), [&](const Slot &slot) {
+          return slot.refs && Same{}(slot.labels, sample);
+        });
+    if (match != slots_.end())
+      return index(match);
+    for (;;) {
+      const auto free =
+          std::find_if(slots_.begin(), slots_.end(),
+                       [](const Slot &slot) { return !slot.refs; });
+      if (free != slots_.end()) {
+        copy_labels(free->labels, sample);
+        return index(free);
+      }
+      // Every slot holds rows, so the ring is not empty.
+      drop_front();
+    }
+  }
+
+  // A sample with the labels of `from` and no field values.
+  static void copy_labels(Sample &to, const Sample &from) {
+    to = from;
+    to.data = {};
+    to.valid = {};
+  }
+
+  Layout layout_;
+  std::span<std::byte> storage_;
+  std::size_t capacity_ = 0;
+  std::size_t head_ = 0;
+  std::size_t count_ = 0;
+  std::uint32_t dropped_ = 0;
+  std::array<Slot, Labels> slots_{};
+};
+
+} // namespace oslogger::hold

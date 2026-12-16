@@ -563,6 +563,8 @@ struct UiFeed {
   Text sensor_serial{};
   Text sensor_fw{};
   Text device_name{};
+  // The top notice of oslogger::notices() (decision record 0005).
+  std::optional<opensensor::notice::Notice> notice;
 };
 UiFeed feed;
 QueueHandle_t key_queue = nullptr;
@@ -662,6 +664,7 @@ void publish(std::int64_t now, bool sample) {
   copy_text(next.sensor_serial, snapshot.present ? control.serial.data() : "");
   copy_text(next.sensor_fw, snapshot.present ? control.version.data() : "");
   copy_text(next.device_name, links_started ? ble::local_name() : "");
+  next.notice = opensensor::notice::top(oslogger::notices());
   xSemaphoreTake(feed_mutex, portMAX_DELAY);
   next.version = feed.version + 1;
   next.sample_seq = feed.sample_seq;
@@ -841,7 +844,8 @@ ui::Model model_of(const UiFeed &f) {
               .sensor_present = f.sensor_present,
               .pairing_passkey = f.passkey,
               .device_name = f.device_name.data(),
-              .battery = battery_of(board::last_battery())};
+              .battery = battery_of(board::last_battery()),
+              .notice = f.notice};
   return m;
 }
 
@@ -950,6 +954,7 @@ struct DrawnState {
   bool sensor_present = false;
   bool fan_cleaning = false;
   bool has_values = false;
+  std::optional<opensensor::notice::Notice> notice;
 };
 
 DrawnState drawn_state_of(const UiFeed &f) {
@@ -957,7 +962,8 @@ DrawnState drawn_state_of(const UiFeed &f) {
   return {.sensor_present = f.sensor_present,
           .fan_cleaning = f.fan_cleaning,
           .has_values = std::ranges::any_of(
-              values, [](float v) { return std::isfinite(v); })};
+              values, [](float v) { return std::isfinite(v); }),
+          .notice = f.notice};
 }
 
 ui::SettingsInfo settings_info_of(const UiFeed &f) {
@@ -1092,13 +1098,14 @@ void ui_task(void *) {
     const bool turned = rotation != shown_rotation;
     // The asleep screen holds no data, so only a key, a phone or a turn
     // redraws it. The refresh setting throttles new readings only. The
-    // sensor coming or going, a fan cleaning and the first values after a
-    // start show at once, and so does anything while the popup is open.
+    // sensor coming or going, a fan cleaning, the first values after a start
+    // and a new top notice show at once, and so does anything while the
+    // popup is open.
     const auto current = drawn_state_of(local);
     const bool urgent = current.sensor_present != drawn.sensor_present ||
                         current.fan_cleaning != drawn.fan_cleaning ||
                         (current.has_values && !drawn.has_values) ||
-                        state.popup.open;
+                        current.notice != drawn.notice || state.popup.open;
     const bool data_due =
         changed && !state.asleep && (urgent || now >= next_redraw_us);
     if (shown && !input && !pairing_changed && !fell_asleep && !data_due &&

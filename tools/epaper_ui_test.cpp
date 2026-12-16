@@ -35,6 +35,7 @@
 #include "epaper_ui/strings.h"
 #include "epaper_ui/ui_model.h"
 #include "epaper_ui_host_profiles.h"
+#include "os_notices.h"
 #include "os_text.h"
 #include "restore_order.h"
 
@@ -759,7 +760,9 @@ void test_render_all_pages() {
                  .pairing_passkey = std::nullopt,
                  .device_name = "OS-ABCDEF",
                  // Past 100 percent and charging, the clamp and the mark.
-                 .battery = Battery{.percent = 255, .charging = true}};
+                 .battery = Battery{.percent = 255, .charging = true},
+                 // test_notices draws each notice, the goldens draw none.
+                 .notice = std::nullopt};
   for (std::uint32_t t = 0; t < 3 * 3600; t += 10)
     h->push(t, all(static_cast<float>(t % 500)));
   for (std::uint8_t p = 0; p < kPageCount; ++p)
@@ -3154,6 +3157,96 @@ void test_value_boxes_fit() {
 
 } // namespace
 
+// Decision record 0005. The top notice takes the header's clock slot on every
+// page in a short word, and the status page footer in a full line. The
+// English line is the one the CoreS3 footer and the phone show.
+void test_notices() {
+  using opensensor::notice::Notice;
+  for (const Notice n : opensensor::notice::kAll) {
+    CHECK(opensensor::text::text(opensensor::text::Lang::En, notice_line(n)) ==
+          opensensor::notice::english(n));
+    CHECK(notice_word(n) != notice_line(n));
+  }
+  // Each notice word fits the clock slot, in both languages, every size
+  // class and rotation. The slot is what the brand and the tags leave, less
+  // three gaps (see header()). A landscape frame keeps all three tags, a
+  // portrait one drops them for the word.
+  for (const Language lang : {Language::English, Language::Arabic}) {
+    set_language(lang);
+    for (const DisplayProfile *prof : {&kHost400x300, &kHost800x480}) {
+      for (const Rotation r : {Rotation::R0, Rotation::R90}) {
+        Buffer b(*prof, r);
+        const Canvas &c = b.canvas;
+        const Layout &l = c.layout();
+        const FontSet &fs = c.fonts();
+        const HeaderLayout &hl = l.header;
+        const int brand_end = hl.margin + text_width(fs.label, tr(Str::Brand));
+        const int bare = c.width() - hl.margin - brand_end - 3 * hl.tag_gap;
+        int tags_w = 0;
+        for (const Str tag : {Str::TagWifi, Str::TagBle, Str::TagNoSd})
+          tags_w += text_width(fs.small, tr(tag)) + 2 * hl.tag_pad + hl.tag_gap;
+        const int slot = c.width() > c.height() ? bare - tags_w : bare;
+        const int edge = hl.margin;
+        const int foot_w = c.width() - l.page.title.x - edge;
+        for (const Notice n : opensensor::notice::kAll) {
+          const std::string_view word = tr(notice_word(n));
+          CHECK_FITS(text_width(fs.small, word), slot, word, c);
+          // The line is one footer line on a landscape frame and at most two
+          // on a portrait one, as BandFootnote.
+          const std::string_view line = tr(notice_line(n));
+          std::string_view rest =
+              c.width() > c.height()
+                  ? line
+                  : line.substr(line_break(fs.small, line, foot_w));
+          while (!rest.empty() && rest.front() == ' ')
+            rest.remove_prefix(1);
+          CHECK_FITS(text_width(fs.small, rest), foot_w, line, c);
+        }
+      }
+    }
+  }
+  set_language(Language::English);
+  // CHECK_FITS only counts, so a notice that does not fit fails here.
+  CHECK(g_misfits == 0);
+
+  // A notice moves only the header on the dashboard and only the footer on
+  // the status page, and no notice draws as before.
+  auto h = std::make_unique<History>();
+  Model m{};
+  m.status.sd_ok = true;
+  m.status.ble = Link::Connected;
+  m.status.wifi = Link::Waiting;
+  const auto draw = [&](std::uint8_t page, std::optional<Notice> n) {
+    Buffer b(kHost400x300, Rotation::R0);
+    m.status.notice = n;
+    render(b.canvas, page, m, *h);
+    return b;
+  };
+  const auto ink = [](const Buffer &b, Rect r) {
+    return ink_count(b.canvas, r);
+  };
+  Buffer probe(kHost400x300, Rotation::R0);
+  const int w = probe.canvas.width();
+  const int rule_y = probe.canvas.layout().header.height;
+  const int foot_y = probe.canvas.layout().page.footer_rule_y;
+  const Rect head{0, 0, w, rule_y};
+  const Rect body{0, rule_y + 1, w, foot_y - rule_y - 1};
+  const Rect foot{0, foot_y + 1, w, probe.canvas.height() - foot_y - 1};
+  const Buffer dash = draw(kDashboardPage, std::nullopt);
+  const Buffer stat = draw(kStatusPage, std::nullopt);
+  for (const Notice n : opensensor::notice::kAll) {
+    const Buffer d = draw(kDashboardPage, n);
+    CHECK(d.bytes != dash.bytes);
+    CHECK(ink(d, body) == ink(dash, body));
+    const Buffer s = draw(kStatusPage, n);
+    CHECK(ink(s, foot) != ink(stat, foot));
+    CHECK(ink(s, body) == ink(stat, body));
+    // Two notices show the higher one, the board passes top().
+    CHECK(ink(d, head) > 0);
+  }
+  CHECK(draw(kDashboardPage, std::nullopt).bytes == dash.bytes);
+}
+
 int main() {
   test_canvas();
   test_utf8_and_text();
@@ -3193,6 +3286,7 @@ int main() {
   test_value_boxes_fit();
   test_storage_fault();
   test_thing_id_fault();
+  test_notices();
   std::printf("epaper ui, %d checks passed\n", g_checks);
   return 0;
 }

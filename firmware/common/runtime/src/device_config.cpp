@@ -1129,6 +1129,7 @@ SampleLabels sample_labels() {
   expire_phone_cell_locked(now_us);
   copy.location = current.location;
   copy.deployment = owner_current.deployment;
+  copy.setup = setup_current;
   portEXIT_CRITICAL(&settings_mutex);
   return copy;
 }
@@ -1249,6 +1250,12 @@ Settings get() {
   copy = current;
   portEXIT_CRITICAL(&settings_mutex);
   return copy;
+}
+
+bool setup_pending() {
+  // One snapshot, so a request between two reads cannot pair halves.
+  const SampleLabels labels = sample_labels();
+  return setup_pending(labels.location, labels.setup);
 }
 
 LocationSettings location_settings() {
@@ -1677,7 +1684,7 @@ std::size_t build_page(char *out, std::size_t size, std::uint8_t page,
         cell.data(), unsigned(settings.location.resolution), center,
         settings.location.country, phone.data(), gnss,
         mobility_name(settings.location.mobility),
-        setup_needed(settings.location) ? 1U : 0U,
+        setup_pending(settings.location, setup) ? 1U : 0U,
         static_cast<unsigned long>(setup.version),
         static_cast<unsigned long>(setup.ack));
   } else if (page == 2) {

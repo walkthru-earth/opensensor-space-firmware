@@ -84,15 +84,15 @@ def function_body(text: str, signature: str) -> str:
 
 
 def check_setup_wiring(root: Path) -> None:
-    """The logger sets bit 6 from config::setup_needed() and republishes the
-    advert right after every handled SET_CONFIG (#147). The bit encoding and
+    """The logger sets bit 6 from config::setup_pending() (decision 0005) and
+    republishes the advert right after every handled SET_CONFIG (#147). The bit encoding and
     the derived state have their own tests, this ties them together."""
     logger = (root / "firmware/common/logger/src/os_logger.cpp").read_text()
     advert = function_body(logger, "void publish_advert() {")
     assert re.search(
-        r"if \(::config::setup_needed\(::config::location_settings\(\)\)\)\s*"
+        r"if \(::config::setup_pending\(\)\)\s*"
         r"advert\.flags \|= ble::kAdvSetup;", advert), \
-        "publish_advert sets kAdvSetup from setup_needed()"
+        "publish_advert sets kAdvSetup from setup_pending()"
     assert advert.index("kAdvSetup") < advert.index("ble::publish_advert(advert)"), \
         "the setup bit is set before the advert is published"
     control = function_body(logger, "void handle_control_request(")

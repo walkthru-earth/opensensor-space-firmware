@@ -164,23 +164,70 @@ may span a border and its center cannot prove a country's assignment.
 
 ### Setup needed
 
-A fixed Thing with no `location.cell` needs setup (#147). The board derives
-this from the location settings every time it reads them, and stores no
-extra key. A moving Thing never needs setup. While setup is needed:
+A Thing needs setup until two things are true (#147, decision record
+[0005](decisions/0005-record-only-with-time-and-setup.md)). A fixed Thing has
+a `location.cell` (a moving Thing never needs one), and the phone wizard has
+written its setup record, so GET_CONFIG page 1 reports `thing.setup_v` above
+0 ([decision record 0003](decisions/0003-metadata-driven-apps.md)). The board
+derives this every time it reads its settings (`config::setup_pending()`) and
+stores no extra key. While setup is needed:
 
+- No row is stored. LIVE and STATUS still publish, so the phone shows the
+  sensors during setup.
 - The advert sets flag bit 6 `setup`, so any phone in range can offer the
   setup wizard without connecting first. `pixi run ble-sync scan` prints it.
 - GET_CONFIG page 1 reports `"thing":{"mobility":"fixed","setup":1}`.
-- The CoreS3 screen shows `Setup needed, open the OpenSensor app` in the
-  footer of every page. Waveshare V2 has no screen.
+- STATUS `nt` raises bit 0 `setup_needed` and every board screen shows it, see
+  [Notices](#notices). Waveshare V2 has no screen.
 
-A `SET_CONFIG` that sets a cell or `thing.mobility=moving` clears the bit at
-once and starts the 60 second fast advertising window, so a scanning phone sees
-the change within a minute. The screen line clears on its next redraw, at most
-10 seconds later. Clearing the cell raises the bit again.
+A `SET_CONFIG` that completes both halves clears the bit at once and starts
+the 60 second fast advertising window, so a scanning phone sees the change
+within a minute. Screens follow on their next redraw, and an e-paper redraws
+a new notice at once. Clearing the cell raises the bit again.
 
-Setup never blocks logging. Rows keep four location nulls until a cell is set,
-and a cell change splits the open file as any location change does.
+### Recording gate
+
+Since decision record 0005 (CoreS3 v6.35, Waveshare v2.28, CrowPanel and
+ePaper-3.97 v0.3) the board stores a row only with a real UTC anchor, from
+the RTC at boot, network SNTP or a phone `SET_TIME`. With Wi-Fi the board
+anchors on its own through the [router first rule](#router-and-offline-time-first).
+Before the first anchor of a boot, rows wait in one PSRAM block, up to 24
+hours of rows. The anchor dates each held row from its own monotonic time and
+the rows reach the card in capture order. A full queue drops its oldest row
+and counts it in `rows_dropped`. A reset drops every held row, so no undated
+row is ever stored. Old `unsynced/` files on a card stay and are still
+listed and served. The details are in the
+[telemetry pipeline](telemetry-pipeline.md).
+
+### Notices
+
+A notice is one bit of the STATUS `nt` u16, fixed and never reused
+(`firmware/common/src/os_notices.h`). By priority:
+
+| Bit | Key | Screen line in English |
+| --- | --- | --- |
+| 0 | `setup_needed` | Not recording, finish setup in the OpenSensor app |
+| 1 | `storage_stopped` | Not saving, check the storage card |
+| 3 | `hold_full` | Still no time, oldest waiting readings dropped |
+| 2 | `time_needed` | Waiting for time, connect Wi-Fi or open the app |
+
+Priority is not bit order. `hold_full` rises only while there is no anchor,
+so it outranks `time_needed`, which is raised beside it. `storage_stopped`
+rises only after the storage worker's first pass, and not while a board spools
+to its flash fallback. A screen shows the raised notice with the highest priority. The CoreS3 prints
+its line in yellow in the footer of every page. The e-paper boards show a
+short word in the header clock slot on every page, dropping the link tags
+where the word needs the room, and the full line in the status page footer,
+in English or Egyptian Arabic. A phone near the board, over BLE, or on the
+same network, over LAN, reads the same bits from STATUS. Each change logs
+`PARQUET NOTICE bits=<n> top=<key>` and posts `OS_NOTICE_EVENT` on the
+ESP-IDF default event loop, so a later consumer can wake on it.
+
+Since decision record 0005 nothing is recorded while setup is pending, see
+[Recording gate](#recording-gate). A change of the owner cell splits the open
+file as any location change does. A set up moving Thing records with location
+nulls until a GNSS or phone cell labels its rows, and those cells never split a
+file, see [Moving Things and GNSS](#moving-things-and-gnss).
 
 ### GNSS cell readback
 

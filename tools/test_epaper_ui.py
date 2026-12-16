@@ -41,6 +41,8 @@ PREVIEW = ROOT / "artifacts/epaper-ui-preview"
 # The shared text component, the string table, bidi and the Arabic fonts the
 # Latin fonts fall back to.
 TEXT = ROOT / "firmware/common/text/src"
+# os_notices.h, the notice set the header and status page show (0005).
+COMMON = ROOT / "firmware/common/src"
 # Every source the two components' CMakeLists.txt build.
 SOURCES = sorted((COMPONENT / "src").glob("*.cpp")) + sorted(TEXT.glob("*.cpp"))
 # The size class whose r0 frames must not move.
@@ -93,6 +95,15 @@ GOLDEN = {
     "dashboard-battery": "d9afb75af2c3be8ff138f42617e4af24cced477566f0874fc0c8c71aead977ce",
     "dashboard-gap-battery": "9f07559487e7e358ab8575c747ea3d8a4d1b7e15985f17058ba239c0d2755afc",
     "status-battery-charging": "073c7f3b6b3fca5af41cc13f4021c8180b718ab0274c9d2ec57786da11c18300",
+    # The notices (decision record 0005), the header word and the footer line.
+    "dashboard-notice-hold_full": "da2ebfcc00ea8b71d5f42fc56b705667306eda5d709d37f75560bf63c954f664",
+    "dashboard-notice-setup_needed": "530b96fc912969bfb71cdc4258a94ffacd39a1ef226a93dec1ee7bf92610683d",
+    "dashboard-notice-storage_stopped": "680a6431afdc4439316932f7648fd6f266bc1b919b57416488423eb401fc4a9f",
+    "dashboard-notice-time_needed": "74c99acb4c97804fa7cd18c5262168748bf4392ff9c02e2b2515e677f09ab48a",
+    "status-notice-hold_full": "782d01a5e6965a702c635603b4319fad3be8757ffeb0599beb350e5dd8e86fbe",
+    "status-notice-setup_needed": "26c41a3f1da3532cc388261ce568035f629d9e8ed95b18636a63848c1c0fc9cd",
+    "status-notice-storage_stopped": "4bdc435dff527bc1eb276a4b452288cda39a332efbfc109bc589443eb76b2df5",
+    "status-notice-time_needed": "0eeae87be5e99059f9e97f27b3f418708fbc7e8e206f22d4a8557a143dbcd5ab",
 }
 # A few Arabic 400x300 r0 frames, one of each kind of page, so a change to
 # the bidi pass, the Arabic fonts or the mirroring shows up here.
@@ -108,7 +119,7 @@ AR_GOLDEN = {
 def compile_one(main: Path, out: Path, sanitize: bool) -> None:
     command = ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror",
                "-Wshadow", "-Wconversion", "-Wno-sign-conversion",
-               f"-I{COMPONENT / 'include'}", f"-I{TEXT}", f"-I{LOGGER}", f"-I{BOARD_DISPLAY}", f"-I{BOARD_397}", str(main), *[str(s) for s in SOURCES],
+               f"-I{COMPONENT / 'include'}", f"-I{TEXT}", f"-I{COMMON}", f"-I{LOGGER}", f"-I{BOARD_DISPLAY}", f"-I{BOARD_397}", str(main), *[str(s) for s in SOURCES],
                "-o", str(out)]
     if sanitize:
         command += ["-g", "-fsanitize=address,undefined",

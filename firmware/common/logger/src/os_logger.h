@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <numeric_sample.h>
 #include <os_battery_health.h>
+#include <os_notices.h>
 #include <parquet_writer.h>
 #include <string_view>
 #include <sync_service.h>
@@ -202,11 +203,24 @@ struct ClockView {
 ClockView clock_view();
 // Logging state for a board screen (#165). `stopped` is empty while rows reach
 // the card, else the reason from logging_stopped_reason. `dropped` counts rows
-// lost since boot, as STATUS "d". Call from the task that called begin().
+// lost since boot, as STATUS "d". Every input is atomic or read under its
+// lock, so any task may call it.
 struct LoggingView {
   std::string_view stopped = "not started";
   const char *sd_state = "retry";
   std::uint32_t dropped = 0;
 };
 LoggingView logging_view();
+// The notices a Thing shows its owner (decision record 0005), safe from any
+// task. STATUS carries the bits as `nt`, so the phone shows the same thing as
+// the board screen. A screen shows opensensor::notice::top() of the set.
+opensensor::notice::Set notices();
+// Posted to the default event loop each time the set changes, with the new
+// bits as a std::uint16_t. A screen may register a handler that only wakes its
+// own task. Handlers run on sys_evt beside Wi-Fi, so they never block, touch a
+// socket or call NimBLE. A post can drop when the loop is busy or not yet
+// created, so a handler re-reads notices() rather than trusting the payload.
+// The esp_event_base_t, spelled out so host tests need no ESP-IDF header.
+extern const char *const OS_NOTICE_EVENT;
+enum : std::int32_t { kNoticeChanged = 0 };
 } // namespace oslogger

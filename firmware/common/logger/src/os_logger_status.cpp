@@ -36,7 +36,7 @@ std::size_t format_status(const StatusSnapshot &view, char *out,
       "\"sd_kib\":%lu,"
       "\"sd_used_kib\":%lu,\"heap\":%lu,\"part\":%lu,\"qf\":%lu,"
       "\"qb\":%llu,\"open\":%lu,\"open_rg\":%lu,\"dc\":%u,\"dr\":%s,"
-      "\"ls\":%lu,\"utc_ms\":%s,\"clk_age_s\":%s}",
+      "\"ls\":%lu,\"utc_ms\":%s,\"clk_age_s\":%s,\"nt\":%u}",
       static_cast<unsigned long>(view.uptime_seconds),
       static_cast<unsigned long>(view.interval_seconds),
       static_cast<unsigned long>(view.buffered),
@@ -58,7 +58,7 @@ std::size_t format_status(const StatusSnapshot &view, char *out,
       static_cast<unsigned long>(view.open_rows),
       static_cast<unsigned long>(view.open_groups), unsigned(view.disconnects),
       last_disconnect, static_cast<unsigned long>(view.mount_epoch), utc_ms,
-      clock_age);
+      clock_age, unsigned(view.notices));
   return written > 0 && std::size_t(written) < capacity ? std::size_t(written)
                                                         : 0;
 }

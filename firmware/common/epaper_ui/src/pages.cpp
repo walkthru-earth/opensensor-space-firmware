@@ -185,7 +185,10 @@ void header(Canvas &c, const Status &st) {
                        .on = st.sd_ok};
   Text t{};
   std::string_view clock = tr(Str::ClockUnset);
-  if (st.utc_s) {
+  // The top notice takes the clock slot while one is raised (0005).
+  if (st.notice) {
+    clock = tr(notice_word(*st.notice));
+  } else if (st.utc_s) {
     const std::int64_t day_s = ((*st.utc_s % 86400) + 86400) % 86400;
     const int n = std::snprintf(t.data(), t.size(), tr_fmt(Str::ClockFmt),
                                 static_cast<int>(day_s / 3600),
@@ -193,6 +196,18 @@ void header(Canvas &c, const Status &st) {
     clock = view(t, n);
   }
   int right = w - hl.margin;
+  // A notice word that the tags leave no room for drops the tags, which the
+  // status page still lists, as on a portrait frame.
+  if (st.notice) {
+    const auto shown = std::span(tags).first(tag_count);
+    const int tags_w =
+        std::accumulate(shown.begin(), shown.end(), 0, [&](int sum, Tag tg) {
+          return sum + tag_width(c, tg.word) + hl.tag_gap;
+        });
+    if (brand_end + 3 * hl.tag_gap + text_width(fs.small, clock) >
+        right - tags_w)
+      tag_count = 0;
+  }
   if (st.battery) {
     // The icon and the percent while the clock still fits in the small
     // font between the brand and the tags, else the icon alone, else no
@@ -634,7 +649,9 @@ void status_page(Canvas &c, std::uint8_t page, const Model &m) {
     row(c, y, Str::RowSensor, view(t, n));
   }
 
-  footer(c, l.page.title.x, tr(Str::BandFootnote), Align::Left);
+  footer(c, l.page.title.x,
+         tr(st.notice ? notice_line(*st.notice) : Str::BandFootnote),
+         Align::Left);
 }
 
 // The whole page while a phone pairs. The passkey is the hero line, so it

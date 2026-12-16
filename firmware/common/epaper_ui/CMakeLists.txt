@@ -11,6 +11,7 @@ idf_component_register(
          "src/layout_800x480.cpp" "src/layout_480x800.cpp"
          "src/fonts_compact_gen.cpp" "src/fonts_large_gen.cpp"
     INCLUDE_DIRS "include"
-    REQUIRES text)
+    # common for os_notices.h, a header only notice set (0005).
+    REQUIRES text common)
 os_pin_cxx_standard(${COMPONENT_LIB})
 os_map_source_paths(${COMPONENT_LIB})

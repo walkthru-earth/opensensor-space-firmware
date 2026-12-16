@@ -9,6 +9,52 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Record only with a real time and after setup (feat/time-and-setup-gate, decision 0005)
+
+**STATUS key, advert meaning and recording rule.** Needs a reflash of every
+board and a matched app build. Firmware identities move to
+`idf-cores3-parquet-v6.35`, `idf-waveshare-parquet-v2.28`,
+`idf-crowpanel-parquet-v0.3` and `idf-epaper397-parquet-v0.3`. No column,
+field id, LIVE key, decimals, dictionary, digest or schema string changes.
+
+**What changed.**
+
+- No row is stored while setup is pending. Setup is pending while a fixed
+  Thing has no cell or the wizard has not written its setup record
+  (`thing.setup_v` is 0). GET_CONFIG page 1 `thing.setup` and advert bit 6
+  now follow both halves, where before they followed the cell alone. LIVE and
+  STATUS still publish during setup.
+- No row is stored without a UTC anchor. Rows taken before the first anchor
+  of a boot wait in RAM, up to 24 hours, and are dated and stored when the
+  RTC, Wi-Fi SNTP or the phone's `SET_TIME` gives one. A reset drops them.
+  No new file goes under `unsynced/`. Files already there stay and are still
+  listed and served.
+- STATUS gains `nt`, a u16 of notice bits. Bit 0 `setup_needed`, bit 1
+  `storage_stopped`, bit 2 `time_needed`, bit 3 `hold_full`. Priority is
+  bit 0, 1, 3, 2, since `hold_full` rises only beside `time_needed`. The widest
+  STATUS is now 478 of 480 bytes.
+- STATUS `buf` now counts the rows waiting for the first anchor too.
+- Advert bit 0 `no_utc` now means rows wait in RAM and a reset loses them.
+- Each `PARQUET ROW` serial line ends with `state=stored|held|setup|dropped
+  held=N`, and new lines `PARQUET HOLD` and `PARQUET NOTICE` appear.
+
+**Why.** The owner asked on 2026-12-15 that no undated data is ever kept and
+that nothing records before first setup, with the owner told why on the
+board screen and the phone.
+
+**What the app must do.**
+
+- Show the raised `nt` bit with the highest priority (0, 1, 3, 2) as a
+  banner while connected, with the same
+  English lines as the board, see
+  [Notices](time-and-location.md#notices). Treat unknown bits as reserved.
+- On `time_needed` or advert bit 0, send `SET_TIME` without waiting for a
+  user action, because rows wait in RAM until then.
+- Finish the setup wizard by writing the setup record, since a cell alone no
+  longer ends setup.
+- Stop expecting new `unsynced/` files from current firmware, but keep
+  reading old ones.
+
 ## PMS warm-up restarts after a sensor silence (fix/39-pms-wake-warmup, #39)
 
 **Row values only, no app change.** Needs a reflash of CoreS3 and Waveshare

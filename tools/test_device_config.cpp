@@ -976,19 +976,41 @@ void setup_state() {
   // An invalid cell is never printed.
   page({.gnss = true, .gnss_cell = 1});
   assert(std::strstr(json, "\"gnss_cell\":\"\""));
-  // Setting a cell clears it, clearing the cell raises it again.
+  // Decision 0005. Setup is pending until the location rule holds and the
+  // phone wizard wrote the setup record. thing.setup follows setup_pending.
+  static_assert(config::setup_pending({}, {}));
+  static_assert(config::setup_pending({.cell = kCell}, {}));
+  static_assert(!config::setup_pending({.cell = kCell}, {.version = 1}));
+  static_assert(config::setup_pending({}, {.version = 1}));
+  static_assert(config::setup_pending({.mobility = Mobility::Moving}, {}));
+  static_assert(
+      !config::setup_pending({.mobility = Mobility::Moving}, {.version = 1}));
+  assert(config::setup_pending());
+  // A cell alone is not enough without the setup record.
   accept("location.cell=8828308281fffff");
   assert(!config::setup_needed(config::location_settings()));
+  assert(config::setup_pending());
+  page();
+  assert(std::strstr(json, "\"setup\":1,"));
+  // The wizard's record completes it, clearing the cell raises it again.
+  accept("thing.setup_v=7\nthing.setup_ack=0");
+  assert(!config::setup_pending());
+  // A row's labels carry the setup record from the same lock as its
+  // location, so the recording gate reads one snapshot (PR #259 review).
+  assert((config::sample_labels().setup == config::setup_record()));
+  assert(config::sample_labels().setup.version == 7);
   page();
   assert(std::strstr(json, "\"setup\":0,"));
   accept("location.cell=");
+  assert(config::setup_pending());
   page();
   assert(std::strstr(json, "\"setup\":1,"));
-  // A moving Thing never needs setup, with or without a cell.
+  // A moving Thing with the record is set up, with or without a cell.
   accept("thing.mobility=moving");
+  assert(!config::setup_pending());
   page();
   assert(std::strstr(json, "\"thing\":{\"mobility\":\"moving\",\"setup\":0,"
-                           "\"setup_v\":0,\"setup_ack\":0}}"));
+                           "\"setup_v\":7,\"setup_ack\":0}}"));
   // Worst case. Every field at its widest, the fixed res 8 cap and cell
   // resolution (#139), an 11 and a 12 character centre, a country, "moving",
   // a phone cell (#140) and a GNSS cell. The frame header takes 2 of the 482

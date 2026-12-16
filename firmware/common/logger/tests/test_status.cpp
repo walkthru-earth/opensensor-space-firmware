@@ -28,6 +28,7 @@ int main() {
           view.heap_free = view.partials = view.quarantined = view.open_rows =
               view.open_groups = view.mount_epoch = maximum;
   view.disconnects = std::numeric_limits<std::uint16_t>::max();
+  view.notices = std::numeric_limits<std::uint16_t>::max();
   view.last_disconnect = std::numeric_limits<std::uint8_t>::max();
   // The formatter clamps miss, utc_ms and clk_age_s, so the largest inputs
   // print their clamp bounds. The generation keeps its extra minus sign.
@@ -45,8 +46,9 @@ int main() {
     view.codec = codec;
     const auto length =
         oslogger::format_status(view, buffer.data(), buffer.size());
-    // Keep room for a small key without crossing the 480-byte bound.
-    constexpr std::size_t kHeadroom = 10;
+    // STATUS is full since `nt` (decision 0005). New notices take a bit of
+    // `nt`, never a new key.
+    constexpr std::size_t kHeadroom = 2;
     assert(length && length + kHeadroom <= ble::kMaxJson);
     assert(!ble::snapshot_notification_fits(length, 23));
     assert(!ble::snapshot_notification_fits(length, 247));
@@ -68,7 +70,13 @@ int main() {
   const auto length =
       oslogger::format_status(view, buffer.data(), buffer.size());
   assert(length && length <= ble::kMaxJson);
-  assert(std::strstr(buffer.data(), "\"utc_ms\":null,\"clk_age_s\":null}"));
+  assert(std::strstr(buffer.data(), "\"utc_ms\":null,\"clk_age_s\":null,"));
+  view.notices = 0;
+  assert(oslogger::format_status(view, buffer.data(), buffer.size()));
+  assert(std::strstr(buffer.data(), ",\"nt\":0}"));
+  view.notices = 5; // setup_needed and time_needed
+  assert(oslogger::format_status(view, buffer.data(), buffer.size()));
+  assert(std::strstr(buffer.data(), ",\"nt\":5}"));
   assert(std::strstr(buffer.data(), "\"dc\":0,\"dr\":null,"));
   // Unreachable negative counts print 0 rather than a sign.
   view.utc = true;
@@ -77,7 +85,7 @@ int main() {
   assert(oslogger::format_status(view, buffer.data(), buffer.size()));
   assert(std::strstr(buffer.data(), "\"miss\":0,"));
   assert(std::strstr(buffer.data(),
-                     "\"ls\":305441741,\"utc_ms\":0,\"clk_age_s\":0}"));
+                     "\"ls\":305441741,\"utc_ms\":0,\"clk_age_s\":0,"));
   view.utc = false;
   view.mount_epoch = maximum;
   assert(oslogger::format_status(view, buffer.data(), buffer.size()));
@@ -152,4 +160,43 @@ int main() {
       logging_stopped_reason(
           {.started = true, .storage_ok = true, .sd_state = State::Ready})
           .empty());
+
+  // The notice set (decision record 0005) from the logger state.
+  using opensensor::notice::Notice;
+  using oslogger::derive_notices;
+  constexpr oslogger::NoticeInputs calm{.setup_pending = false,
+                                        .storage_decided = true,
+                                        .rows_writable = true,
+                                        .writer_parked = false,
+                                        .anchored = true,
+                                        .hold_dropped = false};
+  static_assert(derive_notices(calm).empty());
+  auto with = [](oslogger::NoticeInputs in, auto change) {
+    change(in);
+    return derive_notices(in);
+  };
+  // Setup pending is its own bit.
+  assert(with(calm, [](auto &in) { in.setup_pending = true; }).bits == 1U << 0);
+  // Storage is stopped when no root can take rows, the card or the flash
+  // fallback, so a board spooling to flash is not stopped.
+  assert(with(calm, [](auto &in) {
+           in.rows_writable = false;
+         }).has(Notice::StorageStopped));
+  assert(with(calm, [](auto &in) {
+           in.writer_parked = true;
+         }).has(Notice::StorageStopped));
+  // Before the worker's first storage decision nothing is said about it, so
+  // a boot never flashes "Not saving".
+  assert(with(calm, [](auto &in) {
+           in.storage_decided = false;
+           in.rows_writable = false;
+         }).empty());
+  // No anchor raises time_needed, and a dropped held row raises hold_full
+  // only while there is still no anchor, the only time its line is true.
+  assert(with(calm, [](auto &in) { in.anchored = false; }).bits == 1U << 2);
+  assert(with(calm, [](auto &in) {
+           in.anchored = false;
+           in.hold_dropped = true;
+         }).bits == ((1U << 2) | (1U << 3)));
+  assert(with(calm, [](auto &in) { in.hold_dropped = true; }).empty());
 }

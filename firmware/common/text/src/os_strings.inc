@@ -181,3 +181,17 @@ OS_TEXT_LTR(StorageFaultCodeFmt, "nvs-init error=%d")
 // The same page when the Thing id cannot load (#225). ThingIdFaultCodeFmt
 // takes the stage name as %s and the ESP-IDF error as %d.
 OS_TEXT_LTR(ThingIdFaultCodeFmt, "thing-id stage=%s error=%d")
+
+// Notices (decision record 0005). A Notice*Word takes the header clock slot
+// on every page while the notice is the top one, so it fits next to three
+// tags on a 300 px wide frame. A Notice*Line is the status page footer, and
+// its English equals opensensor::notice::english(), which the CoreS3 and the
+// phone show.
+OS_TEXT(NoticeSetupWord, "Setup needed", "محتاج إعداد")
+OS_TEXT(NoticeStorageWord, "Not saving", "مش بيحفظ")
+OS_TEXT(NoticeTimeWord, "No time yet", "مستني الوقت")
+OS_TEXT(NoticeHoldWord, "Losing data", "بيضيع قراءات")
+OS_TEXT(NoticeSetupLine, "Not recording, finish setup in the OpenSensor app", "مش بيسجل، كمل الإعداد من تطبيق OpenSensor")
+OS_TEXT(NoticeStorageLine, "Not saving, check the storage card", "مش بيحفظ، شوف كارت التخزين")
+OS_TEXT(NoticeTimeLine, "Waiting for time, connect Wi-Fi or open the app", "مستني الوقت، وصل WiFi أو افتح التطبيق")
+OS_TEXT(NoticeHoldLine, "Still no time, oldest waiting readings dropped", "لسه مفيش وقت، أقدم القراءات المستنية اتشالت")
