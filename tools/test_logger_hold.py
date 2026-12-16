@@ -27,8 +27,13 @@ LOGGER_PINS = {
         r"if \(!rows_writable\.load\(\) \|\|\s*!work::enqueue\(samples, &row, worker_wakeup\)\)",
     # Rows taken before the first anchor are dated from it, rows held after
     # it keep the anchor they were stamped with when taken.
+    # set_clock() pins the first accepted anchor of the boot under the clock
+    # lock, so two anchors before one drain pass still date held rows from
+    # the first.
+    "set_clock pins the first accepted anchor":
+        r"first_anchor = hold::pin_first\(\s*first_anchor,",
     "the drain dates undated rows from the pinned first anchor":
-        r"held->first = hold::pin_first\(held->first, current\);",
+        r"first = first_anchor;",
     "the drain keeps a stamp made at capture":
         r"if \(row\.data\[clock_epoch\] == 0\)",
     # The worker mirrors writability before it drops an unfitted row too.

@@ -224,9 +224,10 @@ same network, over LAN, reads the same bits from STATUS. Each change logs
 ESP-IDF default event loop, so a later consumer can wake on it.
 
 Since decision record 0005 nothing is recorded while setup is pending, see
-[Recording gate](#recording-gate). A set up moving Thing records with four
-location nulls until a cell is known, and a cell change splits the open file as
-any location change does.
+[Recording gate](#recording-gate). A change of the owner cell splits the open
+file as any location change does. A set up moving Thing records with location
+nulls until a GNSS or phone cell labels its rows, and those cells never split a
+file, see [Moving Things and GNSS](#moving-things-and-gnss).
 
 ### GNSS cell readback
 

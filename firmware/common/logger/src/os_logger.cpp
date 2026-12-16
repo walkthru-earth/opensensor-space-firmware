@@ -356,6 +356,9 @@ portMUX_TYPE clock_mutex = portMUX_INITIALIZER_UNLOCKED;
 portMUX_TYPE storage_mutex = portMUX_INITIALIZER_UNLOCKED;
 std::int64_t anchor_mono_us = 0, anchor_utc_ns = 0;
 std::int32_t clock_generation = 0;
+// The first anchor this boot accepted, under clock_mutex. Rows held before it
+// are dated from it (decision record 0005), whatever anchor came later.
+hold::Anchor first_anchor{};
 std::int32_t clock_source = kClockNone;
 // A host sync asks the main task to copy the anchor through the optional
 // board RTC callback; the storage worker never performs board RTC IO.
@@ -2044,6 +2047,10 @@ bool set_clock(std::int64_t seconds, std::int64_t mono, std::int32_t source,
   clock_source = source;
   if (opensensor::utc::starts_new_epoch(previous_source, source, skew))
     ++clock_generation;
+  first_anchor = hold::pin_first(first_anchor, {.generation = clock_generation,
+                                                .source = source,
+                                                .mono_us = mono,
+                                                .utc_ns = utc_ns});
   // The RTC permission changes with the anchor, under the same lock, so
   // service_rtc_write() never copies a jumped anchor through an older grant.
   const bool jump = opensensor::utc::clock_jump(previous_source, skew);
@@ -3552,7 +3559,6 @@ struct HoldBlock {
   hold::Ring<Sample, SameLabels> ring;
   Sample scratch{}; // the drain's row, here so it costs no main task stack
   std::uint32_t drained = 0;
-  hold::Anchor first{}; // the first anchor the drain saw, it dates held rows
 };
 HoldBlock *held = nullptr;
 
@@ -3617,17 +3623,12 @@ void begin_hold() {
 void drain_hold() {
   if (!held)
     return;
-  hold::Anchor current;
+  hold::Anchor first;
   portENTER_CRITICAL(&clock_mutex);
-  current = {.generation = clock_generation,
-             .source = clock_source,
-             .mono_us = anchor_mono_us,
-             .utc_ns = anchor_utc_ns};
+  first = first_anchor;
   portEXIT_CRITICAL(&clock_mutex);
-  if (!current.generation)
+  if (!first.generation)
     return;
-  held->first = hold::pin_first(held->first, current);
-  const hold::Anchor &first = held->first;
   // Held rows wait while no root can take them, rather than reaching the
   // worker only to drop there.
   if (!rows_writable.load())
