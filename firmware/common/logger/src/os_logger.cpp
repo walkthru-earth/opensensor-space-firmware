@@ -3209,6 +3209,9 @@ void storage_worker(void *) {
                 can_commit(storage_ready),
                 [&] { return governed_commit(count, true); },
                 [&] { return fits_batch(row, count); })) {
+          // The failed commit may have ended writability, and continue skips
+          // the mirror below, so the drain stops before its next row.
+          rows_writable = can_commit(storage_ready);
           ++dropped;
           continue;
         }
@@ -3549,6 +3552,7 @@ struct HoldBlock {
   hold::Ring<Sample, SameLabels> ring;
   Sample scratch{}; // the drain's row, here so it costs no main task stack
   std::uint32_t drained = 0;
+  hold::Anchor first{}; // the first anchor the drain saw, it dates held rows
 };
 HoldBlock *held = nullptr;
 
@@ -3613,23 +3617,30 @@ void begin_hold() {
 void drain_hold() {
   if (!held)
     return;
-  std::int64_t utc_anchor, mono_anchor;
-  std::int32_t generation, source;
+  hold::Anchor current;
   portENTER_CRITICAL(&clock_mutex);
-  utc_anchor = anchor_utc_ns;
-  mono_anchor = anchor_mono_us;
-  generation = clock_generation;
-  source = clock_source;
+  current = {.generation = clock_generation,
+             .source = clock_source,
+             .mono_us = anchor_mono_us,
+             .utc_ns = anchor_utc_ns};
   portEXIT_CRITICAL(&clock_mutex);
+  if (!current.generation)
+    return;
+  held->first = hold::pin_first(held->first, current);
+  const hold::Anchor &first = held->first;
   // Held rows wait while no root can take them, rather than reaching the
   // worker only to drop there.
-  if (!generation || !rows_writable.load())
+  if (!rows_writable.load())
     return;
   auto &ring = held->ring;
   Sample &row = held->scratch;
   while (ring.front(row)) {
-    stamp_clock(row, generation, source, mono_anchor, utc_anchor);
-    if (!work::enqueue(samples, &row, worker_wakeup))
+    // A row from before the first anchor has epoch 0 and takes that anchor.
+    // A row held behind it after the anchor keeps its stamp from capture.
+    if (row.data[clock_epoch] == 0)
+      stamp_clock(row, first.generation, first.source, first.mono_us,
+                  first.utc_ns);
+    if (!rows_writable.load() || !work::enqueue(samples, &row, worker_wakeup))
       break;
     ring.pop();
     ++held->drained;
@@ -3640,7 +3651,7 @@ void drain_hold() {
   oslog.printf("PARQUET HOLD state=drained rows=%lu dropped=%lu epoch=%ld\n",
                static_cast<unsigned long>(held->drained),
                static_cast<unsigned long>(ring.dropped()),
-               static_cast<long>(generation));
+               static_cast<long>(first.generation));
   held->~HoldBlock();
   heap_caps_free(held);
   held = nullptr;
@@ -3694,12 +3705,12 @@ void collect(std::int64_t now, std::int64_t scheduled) {
   // undated and the drain dates it.
   // The setup check reads the same location as the row's labels, so a change
   // between the two cannot store a row with the old ones.
-  const auto admit = hold::admit(
-      !::config::setup_pending(labels.location, ::config::setup_record()),
-      generation != 0, held_rows.load() != 0);
+  const auto admit =
+      hold::admit(!::config::setup_pending(labels.location, labels.setup),
+                  generation != 0, held_rows.load() != 0);
   const bool hold_row = admit == hold::Admit::Hold;
   // Stamped even when held behind earlier rows, so LIVE keeps its UTC. The
-  // drain restamps a held row with the anchor of its own turn.
+  // drain keeps that stamp, only rows from before the first anchor take it.
   stamp_clock(row, generation, source, mono_anchor, utc_anchor);
   counter(row, "heap_free_bytes", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
   counter(row, "heap_min_free_bytes",

@@ -17,11 +17,23 @@ LOGGER_PINS = {
         r"stamp_clock\(row, generation, source, mono_anchor, utc_anchor\);",
     # The setup check reads the same location snapshot as the row labels.
     "the setup check uses the row's own location":
-        r"::config::setup_pending\(labels\.location, ::config::setup_record\(\)\)",
+        r"::config::setup_pending\(labels\.location, labels\.setup\)",
     # Held rows wait while no root can take them, instead of dropping in the
     # worker.
     "the drain waits for a writable root":
-        r"if \(!generation \|\| !rows_writable\.load\(\)\)\s*return;",
+        r"if \(!rows_writable\.load\(\)\)\s*return;",
+    # Each enqueue checks again, a pass can stop the worker taking rows.
+    "the drain rechecks before every enqueue":
+        r"if \(!rows_writable\.load\(\) \|\|\s*!work::enqueue\(samples, &row, worker_wakeup\)\)",
+    # Rows taken before the first anchor are dated from it, rows held after
+    # it keep the anchor they were stamped with when taken.
+    "the drain dates undated rows from the pinned first anchor":
+        r"held->first = hold::pin_first\(held->first, current\);",
+    "the drain keeps a stamp made at capture":
+        r"if \(row\.data\[clock_epoch\] == 0\)",
+    # The worker mirrors writability before it drops an unfitted row too.
+    "the worker publishes writability on the early drop":
+        r"rows_writable = can_commit\(storage_ready\);\s*\+\+dropped;\s*continue;",
 }
 
 
@@ -29,9 +41,7 @@ def check_logger_wiring(root: Path) -> None:
     source = (root / "firmware/common/logger/src/os_logger.cpp").read_text(
         encoding="utf-8")
     for what, pattern in LOGGER_PINS.items():
-        # The stamp call stands in collect() and in drain_hold().
-        want = 2 if what.startswith("collect stamps") else 1
-        if len(re.findall(pattern, source)) < want:
+        if not re.search(pattern, source):
             raise SystemExit(f"FAIL os_logger.cpp: {what}")
 
 

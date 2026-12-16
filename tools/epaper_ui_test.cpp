@@ -3206,6 +3206,8 @@ void test_notices() {
     }
   }
   set_language(Language::English);
+  // CHECK_FITS only counts, so a notice that does not fit fails here.
+  CHECK(g_misfits == 0);
 
   // A notice moves only the header on the dashboard and only the footer on
   // the status page, and no notice draws as before.

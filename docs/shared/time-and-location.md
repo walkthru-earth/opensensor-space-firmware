@@ -223,8 +223,10 @@ same network, over LAN, reads the same bits from STATUS. Each change logs
 `PARQUET NOTICE bits=<n> top=<key>` and posts `OS_NOTICE_EVENT` on the
 ESP-IDF default event loop, so a later consumer can wake on it.
 
-Setup never blocks logging. Rows keep four location nulls until a cell is set,
-and a cell change splits the open file as any location change does.
+Since decision record 0005 nothing is recorded while setup is pending, see
+[Recording gate](#recording-gate). A set up moving Thing records with four
+location nulls until a cell is known, and a cell change splits the open file as
+any location change does.
 
 ### GNSS cell readback
 

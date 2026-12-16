@@ -66,6 +66,21 @@ enum class [[nodiscard]] Admit : std::uint8_t { Skip, Hold, Store };
   return anchored && !holding ? Admit::Store : Admit::Hold;
 }
 
+// The clock a held row is dated from. Decision record 0005 dates every row
+// taken before the first anchor of a boot from that anchor, even when the
+// drain waits for storage while a later anchor replaces it.
+struct Anchor {
+  std::int32_t generation = 0; // 0 while there is no anchor
+  std::int32_t source = 0;
+  std::int64_t mono_us = 0;
+  std::int64_t utc_ns = 0;
+  bool operator==(const Anchor &) const = default;
+};
+[[nodiscard]] constexpr Anchor pin_first(const Anchor &pinned,
+                                         const Anchor &current) {
+  return pinned.generation ? pinned : current;
+}
+
 // Rows the ring holds, the smaller of `hours` of samples and what fits in
 // `max_bytes`.
 [[nodiscard]] constexpr std::size_t capacity(const Layout &l,

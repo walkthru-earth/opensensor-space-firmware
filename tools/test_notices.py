@@ -6,30 +6,37 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import boards
 from host_cxx import CXX_STD
 
 
 # Every board with a screen shows the logger's top notice (0005). The
 # e-paper boards feed it to the shared UI, the CoreS3 prints its English line.
+# Keyed by board alias, the app path comes from board.json.
 SCREEN_WIRING = {
-    "firmware/esp-idf-cores3/bringup/main.cpp":
+    "cores3":
         r"opensensor::notice::top\(oslogger::notices\(\)\)[\s\S]{0,200}"
         r"opensensor::notice::english\(",
-    "firmware/esp-idf-crowpanel-epaper/logger/main.cpp":
+    "crowpanel":
         r"next\.notice = opensensor::notice::top\(oslogger::notices\(\)\);",
-    "firmware/esp-idf-waveshare-epaper-397/logger/main.cpp":
+    "epaper397":
         r"next\.notice = opensensor::notice::top\(oslogger::notices\(\)\);",
 }
 
 
+def board_main(root: Path, alias: str) -> tuple[str, str]:
+    relative = f"{boards.find(alias, root).app}/main.cpp"
+    return relative, (root / relative).read_text(encoding="utf-8")
+
+
 def check_screen_wiring(root: Path) -> None:
-    for relative, pattern in SCREEN_WIRING.items():
-        source = (root / relative).read_text(encoding="utf-8")
+    for alias, pattern in SCREEN_WIRING.items():
+        relative, source = board_main(root, alias)
         if not re.search(pattern, source):
             raise SystemExit(f"FAIL {relative} does not show the top notice")
     # A notice change redraws the e-paper at once, past the refresh setting.
-    for relative in list(SCREEN_WIRING)[1:]:
-        source = (root / relative).read_text(encoding="utf-8")
+    for alias in ("crowpanel", "epaper397"):
+        relative, source = board_main(root, alias)
         if "current.notice != drawn.notice" not in source:
             raise SystemExit(f"FAIL {relative} waits to redraw a new notice")
 

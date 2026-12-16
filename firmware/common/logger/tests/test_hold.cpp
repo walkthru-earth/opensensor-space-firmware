@@ -173,6 +173,20 @@ void admit_follows_setup_anchor_and_queue() {
   static_assert(hold::admit(true, false, true) == Hold);
   static_assert(hold::admit(true, true, false) == Store);
 }
+
+// Decision record 0005 dates every row taken before the first anchor of a
+// boot from that anchor. The drain may wait for storage while a later anchor
+// replaces it, so the block keeps the first one it sees.
+void first_anchor_stays_pinned() {
+  constexpr hold::Anchor none{};
+  constexpr hold::Anchor first{
+      .generation = 1, .source = 2, .mono_us = 10, .utc_ns = 20};
+  constexpr hold::Anchor later{
+      .generation = 2, .source = 3, .mono_us = 30, .utc_ns = 40};
+  static_assert(hold::pin_first(none, none) == none);
+  static_assert(hold::pin_first(none, first) == first);
+  static_assert(hold::pin_first(first, later) == first);
+}
 } // namespace
 
 int main() {
@@ -184,5 +198,6 @@ int main() {
   drain_keeps_order_across_partial_enqueues();
   zero_capacity_counts_every_row();
   admit_follows_setup_anchor_and_queue();
+  first_anchor_stays_pinned();
   std::puts("hold ok");
 }

@@ -1129,6 +1129,7 @@ SampleLabels sample_labels() {
   expire_phone_cell_locked(now_us);
   copy.location = current.location;
   copy.deployment = owner_current.deployment;
+  copy.setup = setup_current;
   portEXIT_CRITICAL(&settings_mutex);
   return copy;
 }
@@ -1252,7 +1253,9 @@ Settings get() {
 }
 
 bool setup_pending() {
-  return setup_pending(location_settings(), setup_record());
+  // One snapshot, so a request between two reads cannot pair halves.
+  const SampleLabels labels = sample_labels();
+  return setup_pending(labels.location, labels.setup);
 }
 
 LocationSettings location_settings() {

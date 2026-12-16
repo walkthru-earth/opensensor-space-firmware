@@ -995,6 +995,10 @@ void setup_state() {
   // The wizard's record completes it, clearing the cell raises it again.
   accept("thing.setup_v=7\nthing.setup_ack=0");
   assert(!config::setup_pending());
+  // A row's labels carry the setup record from the same lock as its
+  // location, so the recording gate reads one snapshot (PR #259 review).
+  assert((config::sample_labels().setup == config::setup_record()));
+  assert(config::sample_labels().setup.version == 7);
   page();
   assert(std::strstr(json, "\"setup\":0,"));
   accept("location.cell=");
