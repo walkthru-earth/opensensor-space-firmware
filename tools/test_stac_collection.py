@@ -634,7 +634,8 @@ def main() -> None:
     names = [case["name"] for case in cases["collections"]]
     require(len(set(names)) == len(names), "collection case names repeat")
     require(set(EXAMPLES) <= set(names), "a base case is missing")
-    validators = schema_validators()
+    # The Collection builder still follows 204365f9, so its profile.json.
+    validators = schema_validators(ROOT / "tools/stac_opensensor/v0.1.0/profile.json")
     registry = json.loads((FIXTURES / "registry/scales.json").read_text())
     for case in cases["collections"]:
         comparator_proofs(case, validators, registry)

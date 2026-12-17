@@ -2,12 +2,21 @@
 
 `src/os_stac_item.*` builds the STAC File Item a board writes as `<file>.json`
 next to each finalized dated Parquet file (#142). It follows the canonical form
-of stac-opensensor commit `204365f929e6f77bcaa6e70a0245c96cadc5c115`
+of stac-opensensor commit `dbcc4a41050c13460b0f7c129f6e66f6e74c52be`
 (`PROFILE.md` "Canonical File Item" and `scripts/canonical.mjs` `buildItem`).
+The extension and profile URLs stay `/v0.1.0/` (stac-opensensor OD-2026-12-17-2).
 That `buildItem` adds two no Item rules. The rotation interval must be 600,
 900, 1800 or 3600 seconds, and the HHMM of the file name must be the start of
 the window that holds the earliest row.
 
+- The `parent` link is `../catalog.json`, the month Catalog a catalog host
+  writes in the bucket. The data asset has a `title` and a `description`.
+  The card and the phone archive hold no month Catalog, so there `parent`
+  dangles. The app must never resolve `parent` locally and reads sidecars by
+  path. Sidecars written before this change keep `parent`
+  `../../../collection.json` and no data `title` or `description`, and the
+  firmware never rewrites them. The `parent` href is how the app tells the
+  two Item shapes apart (PROFILE.md "File Item forms").
 - Board neutral. It touches no storage, NVS, radio or board pins. A board opts
   in through `oslogger::Config::stac_columns`, a table built at compile time by
   `stat_columns()` from its FIELD and SEM tables. No board name appears here.

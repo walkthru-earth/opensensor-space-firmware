@@ -9,13 +9,12 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
-## Upload engine, upload_stopped notice and the File Item parent (feat/upload-engine-144, #144, #145)
+## Upload engine and the upload_stopped notice (feat/upload-engine-144, #144, #145)
 
-**STATUS notice bit, log lines and the File Item parent link.** Needs a
+**STATUS notice bit and log lines.** Needs a
 reflash of every board with the matched app build. No column, field id, LIVE
 key, decimals, dictionary, digest, schema string, template, footer or
-firmware identity changes. `proto` stays 3. The template and footer URLs
-stay at stac-opensensor v0.1.0. GET_CONFIG page 8 still answers `ERROR` 1
+firmware identity changes. `proto` stays 3. GET_CONFIG page 8 still answers `ERROR` 1
 `detail="page"` and `up.` keys still answer `ERROR` 12, the config side
 lands in a later #144 PR.
 
@@ -39,18 +38,11 @@ lands in a later #144 PR.
 - New NVS key `osup/ext`, a 49 byte record of the time and space extent of
   the uploaded File Items, so the Thing Collection survives a reboot. It is
   written only after an Item upload. Nothing on the wire shows it.
-- The STAC File Item sidecar `<stem>.json` follows stac-opensensor
-  dbcc4a41. Its `parent` link is now `../catalog.json`, the day catalog the
-  catalog host writes, where it was `../../../collection.json`. The parent
-  is the shape marker, so a reader tells the two forms apart by it.
-  Sidecars already on a card or phone are never rewritten and keep the old
-  form.
 
 **Why.** #144 runs the uploader on its own task with the storage worker as
 the only file owner, and #145 needs the uploaded extent to build the Thing
 Collection. The owner asked that a stopped upload shows on the device and
-the phone without opening page 11. The parent link follows the profile's
-catalog layout, the host writes the root, year, month and day catalogs.
+the phone without opening page 11.
 
 **What the app must do.**
 
@@ -58,10 +50,44 @@ catalog layout, the host writes the root, year, month and day catalogs.
   banner, below every other raised bit, with a link to the Cloud upload
   screen once that screen exists. It is not a storage fault, every row is
   still on the card.
-- Do not resolve a File Item `parent` link in the local archive. On a card
-  and in the phone archive `../catalog.json` dangles, only the bucket holds
-  it. Accept both parent forms when reading Items.
 - Do not parse `UPLOAD` lines from `LOG_TAIL`. Page 11 is the status API.
+
+## STAC File Item parent is the month Catalog (feat/stac-7af9be2-builders, #144)
+
+**Sidecar bytes change, needs app update and a matched reflash of every
+board.** No column, field id, LIVE key, STATUS key, config key, footer key,
+template, `dict`, `desc`, schema string or `proto` changes. The extension and
+profile URLs stay `/v0.1.0/` (stac-opensensor OD-2026-12-17-2).
+
+**What changed.**
+
+- The STAC File Item a board writes beside each finalized Parquet file
+  follows stac-opensensor commit
+  `dbcc4a41050c13460b0f7c129f6e66f6e74c52be`, moving from `204365f9`.
+- Its `parent` link is `../catalog.json`, the month Catalog, instead of
+  `../../../collection.json`. The `root` and `collection` links do not change.
+- The data asset gains `"title": "Parquet data file"` and
+  `"description": "One rotation window of the Thing samples, one row per
+  sample, with a native GEOMETRY point column."`, after `roles` and before
+  `file:size`. No other key, value or key order changes.
+- Sidecars written before this change are never rewritten. They keep
+  `../../../collection.json` and no data `title` or `description`. The
+  `parent` href is how the app tells the two Item shapes apart
+  (stac-opensensor PROFILE.md "File Item forms").
+- No firmware identity string moves in this change, the next release image
+  carries it.
+
+**Why.** The bucket is a Portolan catalog. A catalog host writes a month
+Catalog beside the day folders and lists an `item` link to each Item, so the
+Item names that Catalog as its parent.
+
+**What the app must do.** The card and the phone archive hold no month
+Catalog, so the new `parent` dangles there. Never resolve `parent` on a
+local copy, read sidecars by path as today. When the app rebuilds an Item to
+check a sidecar, pick the form by the `parent` href. With `../catalog.json`
+use the dbcc4a41 `buildItem`. With `../../../collection.json` use the same
+Item without the data `title` and `description` and with that parent, which
+equals the earlier `buildItem`. Upload both forms unchanged.
 
 ## LAN OTA refuses an older image (fix/40-ota-downgrade, #40)
 

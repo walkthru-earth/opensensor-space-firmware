@@ -501,9 +501,12 @@ ItemBuilder::write(const Item &item, const Accumulator &accumulator,
   json.close();
 
   json.open_array("links");
+  // The parent is the month catalog a catalog host writes beside the day
+  // folders (PROFILE.md "Catalog layout"). The card and the phone archive
+  // hold no month catalog, so there it does not resolve.
   constexpr std::string_view kRels[] = {"root", "parent", "collection"};
   constexpr std::string_view kHrefs[] = {"../../../../catalog.json",
-                                         "../../../collection.json",
+                                         "../catalog.json",
                                          "../../../collection.json"};
   for (std::size_t i = 0; i < std::size(kRels); ++i) {
     json.begin_object();
@@ -521,6 +524,8 @@ ItemBuilder::write(const Item &item, const Accumulator &accumulator,
   json.open_array("roles");
   json.string_value("data");
   json.close_array();
+  json.text("title", kDataTitle);
+  json.text("description", kDataDescription);
   json.number("file:size", file.size);
   json.text("file:checksum", {checksum.data(), checksum.size()});
   json.number("table:row_count", accumulator.rows_);
