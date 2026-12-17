@@ -31,6 +31,10 @@ constexpr std::size_t kArchiveWalkDirectories = 7;
 // most the telemetry writer, one transient stream and the read handles. On
 // the card the destination uses the one spare slot of kMaxOpenFiles.
 constexpr std::size_t kCopyBackFiles = 2;
+// An upload job (#144) holds one folder or one file open at a time, on the
+// card or the flash volume, and closes it before the job ends. The worker
+// runs it only when no LIST walk and no copy back is in progress, so it
+// takes the copy back slots and never adds to the table.
 constexpr std::size_t kMinFsLock =
     kMaxOpenFiles + kCopyBackFiles + kArchiveWalkDirectories;
 } // namespace opensensor::storage
