@@ -9,6 +9,60 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Upload engine, upload_stopped notice and the File Item parent (feat/upload-engine-144, #144, #145)
+
+**STATUS notice bit, log lines and the File Item parent link.** Needs a
+reflash of every board with the matched app build. No column, field id, LIVE
+key, decimals, dictionary, digest, schema string, template, footer or
+firmware identity changes. `proto` stays 3. The template and footer URLs
+stay at stac-opensensor v0.1.0. GET_CONFIG page 8 still answers `ERROR` 1
+`detail="page"` and `up.` keys still answer `ERROR` 12, the config side
+lands in a later #144 PR.
+
+**What changed.**
+
+- STATUS `nt` gains bit 6 `upload_stopped`. It is raised while the uploader
+  is in page 11 state `stopped` and waits for the owner, a new target commit
+  or `up.retry`. It has the lowest priority, the order is now bit 5, 0, 1,
+  3, 2, 4, 6. Its English line is "Upload stopped, fix it in the OpenSensor
+  app". The e-paper boards show "No upload" in the header and the line on
+  the status page, in English or Egyptian Arabic ("الرفع واقف" and
+  "الرفع واقف، صلحه من تطبيق OpenSensor"). The CoreS3 shows the line in its
+  footer. `PARQUET NOTICE bits=<n> top=upload_stopped` logs the change. No
+  board raises it yet, because no board stores a target.
+- New boot line `UPLOAD task=off reason=disabled` in the serial log and
+  `LOG_TAIL`, on every board while `CONFIG_OS_UPLOAD_ENABLE` is off. An
+  image with it on logs `UPLOAD task=started stack=8192`, then
+  `UPLOAD state=<page 11 state> err=<class> http=<n> queued=<n> done=<n>`
+  on each state change. `UPLOAD ERROR operation=...` lines carry no secret,
+  SAS or URL. Treat all of them as text for humans.
+- New NVS key `osup/ext`, a 49 byte record of the time and space extent of
+  the uploaded File Items, so the Thing Collection survives a reboot. It is
+  written only after an Item upload. Nothing on the wire shows it.
+- The STAC File Item sidecar `<stem>.json` follows stac-opensensor
+  dbcc4a41. Its `parent` link is now `../catalog.json`, the day catalog the
+  catalog host writes, where it was `../../../collection.json`. The parent
+  is the shape marker, so a reader tells the two forms apart by it.
+  Sidecars already on a card or phone are never rewritten and keep the old
+  form.
+
+**Why.** #144 runs the uploader on its own task with the storage worker as
+the only file owner, and #145 needs the uploaded extent to build the Thing
+Collection. The owner asked that a stopped upload shows on the device and
+the phone without opening page 11. The parent link follows the profile's
+catalog layout, the host writes the root, year, month and day catalogs.
+
+**What the app must do.**
+
+- Treat `nt` bit 6 as a known notice. Show its line as the lowest priority
+  banner, below every other raised bit, with a link to the Cloud upload
+  screen once that screen exists. It is not a storage fault, every row is
+  still on the card.
+- Do not resolve a File Item `parent` link in the local archive. On a card
+  and in the phone archive `../catalog.json` dangles, only the bucket holds
+  it. Accept both parent forms when reading Items.
+- Do not parse `UPLOAD` lines from `LOG_TAIL`. Page 11 is the status API.
+
 ## Insecure BLE link deadline, bounded bond clear, one LAN handshake per address (fix/258-connectivity, #258)
 
 **Behaviour and log lines, no app code change.** Needs a reflash of every

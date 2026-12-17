@@ -220,7 +220,7 @@ Notified after every sample (every 10 s), stored, held or skipped, and after any
 | `part` | retained `.partial` files seen at the last listing |
 | `qf` / `qb` | retained quarantine file count / bytes after startup quarantine; includes earlier boots |
 | `ls` | `LIST_SINCE` mount epoch, the FAT volume serial of the mounted card as a u32 (stepped by one per file copied back from flash, a count kept in NVS over the life of the board), 0 while no card is mounted, the serial is unknown or that count cannot be read. A phone compares it with the `mount_epoch` of its saved cursor to know before listing whether the cursor still applies. Absent on older firmware |
-| `nt` | notice bits, a u16 (decision record 0005, CoreS3 v6.35, Waveshare v2.28, CrowPanel and ePaper-3.97 v0.3). Bit 0 `setup_needed`, nothing is recorded until the setup wizard finishes. Bit 1 `storage_stopped`, rows reach no file. Bit 2 `time_needed`, no UTC anchor yet and rows wait in RAM. Bit 3 `hold_full`, still no UTC and the oldest waiting rows drop, raised only while bit 2 is. Bit 4 `flash_fallback` (#216), new rows go to the internal flash volume because the card cannot take them, raised only once the worker has decided on storage and never beside bit 1. Bit 5 `battery_low` (#167, CoreS3 v6.37, Waveshare v2.30, ePaper-3.97 v0.5), a critical battery on no external power, nothing is recorded until the cell reads ok or external power returns. Priority is not bit order, it is bit 5, 0, 1, 3, 2, 4. A board screen shows the raised bit with the highest priority, and a phone should show the same. Bit 1 rises only once the worker has decided on storage, and a board spooling to its flash fallback is not stopped, it raises bit 4. Bits are fixed and never reused, other bits are 0 |
+| `nt` | notice bits, a u16 (decision record 0005, CoreS3 v6.35, Waveshare v2.28, CrowPanel and ePaper-3.97 v0.3). Bit 0 `setup_needed`, nothing is recorded until the setup wizard finishes. Bit 1 `storage_stopped`, rows reach no file. Bit 2 `time_needed`, no UTC anchor yet and rows wait in RAM. Bit 3 `hold_full`, still no UTC and the oldest waiting rows drop, raised only while bit 2 is. Bit 4 `flash_fallback` (#216), new rows go to the internal flash volume because the card cannot take them, raised only once the worker has decided on storage and never beside bit 1. Bit 5 `battery_low` (#167, CoreS3 v6.37, Waveshare v2.30, ePaper-3.97 v0.5), a critical battery on no external power, nothing is recorded until the cell reads ok or external power returns. Bit 6 `upload_stopped` (#144), the uploader is in [page 11](#upload-status-page-11) state `stopped` and waits for a new target commit or `up.retry`, every row is still on the card. Priority is not bit order, it is bit 5, 0, 1, 3, 2, 4, 6. A board screen shows the raised bit with the highest priority, and a phone should show the same. Bit 1 rises only once the worker has decided on storage, and a board spooling to its flash fallback is not stopped, it raises bit 4. Bits are fixed and never reused, other bits are 0 |
 | `dc` / `dr` | proto 3. `dc` counts BLE and LAN sessions closed since boot, including refused LAN clients, saturating at 65535. `dr` is the newest [disconnect reason](#disconnect-reasons) code, or null while `dc` is 0 |
 
 A board without an enabled RTC adapter reports `rtc=2`. Each boot starts with
@@ -607,12 +607,14 @@ malformed credential cannot be echoed into the diagnostic ring.
 
 ## Upload target
 
-**Contract only, not built yet.** [Decision record 0006](decisions/0006-upload-to-any-object-storage.md)
+**Engine built, config not yet.** [Decision record 0006](decisions/0006-upload-to-any-object-storage.md)
 fixed it on 2026-12-17. The target model follows the stac-opensensor profile
 [Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/7af9be2e69a3a546d3012a272567a488331c6ceb/PROFILE.md#upload-targets)
 at commit `7af9be2e`. The firmware implementation PRs under #144 build it,
 and each one adds its own [mobile migration](mobile-migration.md) entry and
-firmware identity. Current firmware answers `GET_CONFIG` page 8 with `ERROR`
+firmware identity. The upload engine, its task and the storage worker jobs
+are built (#144) but off on every board (`CONFIG_OS_UPLOAD_ENABLE`), and no
+board stores a target yet. Current firmware answers `GET_CONFIG` page 8 with `ERROR`
 1 `detail="page"` and refuses every `up.` key with `ERROR` 12
 `detail="unknown-key"`. The app shows its Cloud upload screen only for a
 device whose page 8 answers `CONFIG`. `proto` stays 3, because a bump moves
@@ -993,8 +995,8 @@ owner backups, without reading any value.
 | Waveshare V2, 2026-10-14 | about 34, `nvs.net80211` from before this firmware |
 | CrowPanel, 2026-11-21 | about 1, `nvs.net80211` |
 
-The upload target adds these entries. Each blob over a quarter page counts
-one more chunk header, in case NVS splits it across two pages.
+The upload target adds these entries. Each blob over 400 B counts one more
+chunk header, in case NVS splits it across two pages.
 
 | Upload item | Entries |
 | --- | --- |
@@ -1003,21 +1005,24 @@ one more chunk header, in case NVS splits it across two pages.
 | An `azure_sas` slot, the 512 B SAS, the largest slot set | 19 |
 | An `s3` slot set, key id and secret of 128 B each | 12 |
 | A `sourcecoop` slot set, the 40 B key | 4 |
-| A committed target, 1 + 25 + 19 | 45 |
-| During a commit, both `cfg` copies and two slot sets, 1 + 2 × 25 + 2 × 19 | 89 |
+| `ext`, the uploaded extent summary of 49 B (#144) | 4 |
+| A committed target and its extent, 1 + 25 + 19 + 4 | 49 |
+| During a commit, both `cfg` copies, two slot sets and `ext`, 1 + 2 × 25 + 2 × 19 + 4 | 93 |
 
-The worst moment is a commit in flight while an `oscfg` rewrite (28 entries)
-and a PHY recalibration (62 entries) land at the same time. That is 90 more.
+The storage worker writes both the commit and `ext`, so an `ext` rewrite
+never lands inside a commit. The worst moment is a commit in flight while an
+`oscfg` rewrite (28 entries) and a PHY recalibration (63 entries) land at the
+same time. That is 91 more.
 
 | Board | Model plus legacy | With a target | During a commit | Commit, `oscfg` rewrite and PHY recalibration | Free of 504 |
 | --- | --- | --- | --- | --- | --- |
-| CoreS3 | 231 + 57 = 288 | 333 | 377 | 467 | 37 |
-| Waveshare ePaper-3.97 | 231 + 48 = 279 | 324 | 368 | 458 | 46 |
-| Waveshare V2 | 231 + 34 = 265 | 310 | 354 | 444 | 60 |
-| CrowPanel | 231 + 1 = 232 | 277 | 321 | 411 | 93 |
+| CoreS3 | 231 + 57 = 288 | 337 | 381 | 472 | 32 |
+| Waveshare ePaper-3.97 | 231 + 48 = 279 | 328 | 372 | 463 | 41 |
+| Waveshare V2 | 231 + 34 = 265 | 314 | 358 | 449 | 55 |
+| CrowPanel | 231 + 1 = 232 | 281 | 325 | 416 | 88 |
 
-So the fullest board, the CoreS3, keeps at least 37 entries free in the
-worst case, and 171 with a committed target in normal use. That fit is why
+So the fullest board, the CoreS3, keeps at least 32 entries free in the
+worst case, and 167 with a committed target in normal use. That fit is why
 `up.endpoint` and `up.prefix` stop at 128 bytes, `up.source_url` at 96
 bytes (the `owner.url` limit) and `up.az.sas` at 512 bytes. A container SAS
 with a stored access policy is about 120 bytes, and one with `sp`, `st` and
@@ -1131,10 +1136,10 @@ object is already there. The device records it as uploaded, never as an
 error. Source.coop `ExpiredToken` refreshes the credentials and is not an
 error either.
 
-The notice bits of STATUS `nt` stay as they are for now. The implementation
-PR adds a notice `upload_stopped` on bit 6 that rises while `state` is
-`stopped`, with its own migration entry. Until then the app reads
-page 11.
+STATUS `nt` bit 6 `upload_stopped` (#144) is raised while `state` is
+`stopped`, so a phone that reads only STATUS can tell the owner to fix the
+target. It has the lowest priority of all notices, since every row is still
+on the card.
 
 ### Create only
 
