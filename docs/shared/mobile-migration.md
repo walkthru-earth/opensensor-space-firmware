@@ -157,13 +157,21 @@ ids, LIVE keys, decimals, the schema and dictionary strings, the `dict` and
   to `cores3-acquisition-v7`, and the `acquisition.config` JSON now records
   `"m5unified":"0.3.1"`.
 - The mDNS `_ossync._tcp` service name, port, host name and TXT keys are
-  unchanged. The new mDNS cap on queued replies is left off, as before.
+  unchanged. Each board now caps its queue of deferred mDNS replies at 32
+  (`CONFIG_MDNS_TX_QUEUE_MAX=32`, from #270, see esp-protocols issue 1141).
+  Under an mDNS flood on the LAN a deferred `_ossync._tcp` PTR answer can be
+  dropped. The app's 10 s LAN browse may then miss the board and fall back to
+  BLE. A repeated query finds the board once the flood ends. On a quiet LAN
+  nothing changes.
+- mDNS browse is now left out of the image (`CONFIG_MDNS_ENABLE_BROWSE=n`). The
+  board never browsed, so the app sees no change.
 
 **Why.** Each dependency moves to its latest stable release.
 
 **What the app must do.** Accept the new firmware strings. If the app pins
 `configuration_id`, accept `cores3-acquisition-v7`. Check that LAN discovery
-still finds each board over mDNS after the reflash.
+still finds each board over mDNS after the reflash. Keep the BLE fallback for
+a board that the LAN browse misses, and browse again on the next sync.
 
 ## Record only with a real time and after setup (feat/time-and-setup-gate, decision 0005)
 

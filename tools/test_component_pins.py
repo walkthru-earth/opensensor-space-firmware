@@ -1,0 +1,261 @@
+"""Tie every firmware component version to its manifest pin.
+
+Each registry component pinned with an exact `==X` in an idf_component.yml
+must resolve to X in every board dependencies.lock that holds it, be named X
+by any dependencies.env variable that records it, and have a
+THIRD_PARTY_NOTICES.md row that says X. The embedded-h3-location row must name
+the manifest tag and the commit the locks resolved. The vendored LZ4 row must
+match LZ4_VERSION in every dependencies.env. mDNS must be in every lock,
+because every app links firmware/common/connectivity. Every dependencies.env
+line must be blank, a `#` comment or a plain `NAME=value`, so no pin hides
+behind an `export` prefix or a trailing comment. Every component row in
+THIRD_PARTY_NOTICES.md must name a component some lock still holds.
+
+The check runs on a dict of file texts, so the self test can mutate one value
+at a time and prove each mutation fails. Run with `pixi run
+component-pins-test`.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+import re
+import sys
+
+import h3_library
+
+ROOT = Path(__file__).resolve().parents[1]
+NOTICES = "THIRD_PARTY_NOTICES.md"
+H3 = h3_library.NAME
+# dependencies.env variable for each registry component that has one.
+ENV_NAMES = {
+    "M5UNIFIED_VERSION": "m5stack/m5unified",
+    "M5GFX_VERSION": "m5stack/m5gfx",
+    "LED_STRIP_VERSION": "espressif/led_strip",
+}
+# Components every app must lock, whatever its board.
+EVERY_LOCK = ("espressif/mdns", H3)
+# The only dependencies.env line shape besides blanks and `#` comments. The
+# shell sources the file, so an `export` prefix, quotes, spaces or a trailing
+# comment would still set the variable while this check skipped it.
+ENV_LINE = re.compile(r"([A-Z][A-Z0-9_]*)=([^\s'\"#$`\\]+)")
+
+
+def manifests(root: Path) -> list[str]:
+    """Every idf_component.yml we own under firmware/."""
+    found = []
+    for path in sorted((root / "firmware").rglob("idf_component.yml")):
+        relative = path.relative_to(root)
+        if {"managed_components", "build"} & set(relative.parts):
+            continue
+        found.append(relative.as_posix())
+    return found
+
+
+def env_files(root: Path) -> list[str]:
+    return sorted(path.relative_to(root).as_posix()
+                  for path in (root / "firmware").glob("*/dependencies.env"))
+
+
+def load(root: Path) -> tuple[dict[str, str], list[str], list[str], list[str]]:
+    locks = h3_library.lock_files(root)
+    mans = manifests(root)
+    envs = env_files(root)
+    texts = {name: (root / name).read_text(encoding="utf-8")
+             for name in [*locks, *mans, *envs, NOTICES]}
+    return texts, locks, mans, envs
+
+
+def lock_entries(text: str) -> dict[str, str]:
+    """Component name to the version line of its block in a dependencies.lock."""
+    entries = {}
+    for match in re.finditer(r"^  (\S+):\n((?:    .*\n)+)", text, re.MULTILINE):
+        version = re.search(r"^    version: (\S+)$", match.group(2), re.MULTILINE)
+        if version is not None:
+            entries[match.group(1)] = version.group(1)
+    return entries
+
+
+def notice_rows(text: str) -> dict[str, list[str]]:
+    """Backticked `namespace/name` at the start of a table row to its version cells."""
+    rows: dict[str, list[str]] = {}
+    for match in re.finditer(r"^\| `([\w.-]+/[\w.-]+)`[^|]*\| ([^|]+?) \|", text, re.MULTILINE):
+        rows.setdefault(match.group(1), []).append(match.group(2))
+    return rows
+
+
+def check(texts: dict[str, str], locks: list[str], mans: list[str], envs: list[str]) -> list[str]:
+    errors: list[str] = []
+    pins: dict[str, str] = {}
+    for name in mans:
+        for component, version in re.findall(r'^\s+([\w.-]+/[\w.-]+):\s*"==([^"]+)"\s*$',
+                                             texts[name], re.MULTILINE):
+            if pins.get(component, version) != version:
+                errors.append(f"{component} pinned to both {pins[component]} and {version}")
+            pins[component] = version
+    h3_tag = re.search(r'^\s+version:\s+"([^"]+)"\s*$',
+                       texts["firmware/common/location/idf_component.yml"], re.MULTILINE)
+    if h3_tag is None:
+        errors.append(f"{H3} manifest names no tag")
+        return errors
+
+    h3_commits = set()
+    locked: set[str] = set()
+    for name in locks:
+        entries = lock_entries(texts[name])
+        for component in EVERY_LOCK:
+            if component not in entries:
+                errors.append(f"{name} does not lock {component}")
+        for component, version in entries.items():
+            if component == "idf":
+                continue
+            locked.add(component)
+            if component == H3:
+                h3_commits.add(version)
+            elif component not in pins:
+                errors.append(f"{name} locks {component} {version} with no exact manifest pin")
+            elif version != pins[component]:
+                errors.append(f"{name} locks {component} {version}, the manifest pins {pins[component]}")
+    for component in pins:
+        if component not in locked:
+            errors.append(f"no board lock holds {component}")
+    if len(h3_commits) != 1:
+        errors.append(f"board locks disagree on the {H3} commit: {sorted(h3_commits)}")
+
+    lz4 = set()
+    for name in envs:
+        assignments = []
+        for number, line in enumerate(texts[name].splitlines(), start=1):
+            if not line.strip() or line.startswith("#"):
+                continue
+            assignment = ENV_LINE.fullmatch(line)
+            if assignment is None:
+                errors.append(f"{name}:{number} is not a plain NAME=value line: {line!r}")
+            else:
+                assignments.append(assignment.groups())
+        for variable, value in assignments:
+            if not variable.endswith("_VERSION"):
+                continue
+            if variable == "LZ4_VERSION":
+                lz4.add(value)
+            elif variable not in ENV_NAMES:
+                errors.append(f"{name} {variable} maps to no known component")
+            elif value != pins.get(ENV_NAMES[variable]):
+                errors.append(f"{name} {variable}={value}, the manifest pins "
+                              f"{pins.get(ENV_NAMES[variable])}")
+
+    rows = notice_rows(texts[NOTICES])
+    for component in sorted(set(rows) - locked):
+        errors.append(f"{NOTICES} has a row for {component}, which no board lock holds")
+    for component in sorted(locked):
+        found = rows.get(component, [])
+        if len(found) != 1:
+            errors.append(f"{NOTICES} has {len(found)} rows for {component}")
+            continue
+        if component == H3:
+            expected = h3_tag.group(1).removeprefix("v")
+            commit = next(iter(h3_commits)) if len(h3_commits) == 1 else None
+            line = re.search(rf"^\| `{re.escape(H3)}`[^\n]*$", texts[NOTICES], re.MULTILINE)
+            if f"tag `{h3_tag.group(1)}`" not in line.group(0):
+                errors.append(f"{NOTICES} {H3} row names another tag than {h3_tag.group(1)}")
+            if commit is not None and f"commit `{commit}`" not in line.group(0):
+                errors.append(f"{NOTICES} {H3} row names another commit than {commit}")
+        else:
+            expected = pins.get(component)
+        if found[0] != expected:
+            errors.append(f"{NOTICES} says {component} {found[0]}, the pin is {expected}")
+    lz4_row = re.search(r"^\| LZ4 library \|[^|]*\| ([^|]+?) \|", texts[NOTICES], re.MULTILINE)
+    if len(lz4) != 1:
+        errors.append(f"dependencies.env files disagree on LZ4_VERSION: {sorted(lz4)}")
+    elif lz4_row is None or lz4_row.group(1) != next(iter(lz4)):
+        errors.append(f"{NOTICES} LZ4 row does not say {next(iter(lz4))}")
+    return errors
+
+
+def replace_once(text: str, old: str, new: str) -> str:
+    if text.count(old) < 1:
+        raise AssertionError(f"mutation target missing: {old!r}")
+    return text.replace(old, new, 1)
+
+
+def self_test(texts: dict[str, str], locks: list[str], mans: list[str], envs: list[str]) -> int:
+    """Each mutation changes one value and must fail the check."""
+    mdns = re.search(r'espressif/mdns:\s*"==([^"]+)"',
+                     texts["firmware/common/connectivity/idf_component.yml"]).group(1)
+    m5 = re.search(r"^M5UNIFIED_VERSION=(\S+)$",
+                   texts["firmware/esp-idf-cores3/dependencies.env"], re.MULTILINE).group(1)
+    cores3_lock = "firmware/esp-idf-cores3/dependencies.lock"
+    diagnostic_lock = next(name for name in locks if "/diagnostic/" in name)
+    mdns_block = re.compile(r"(^  espressif/mdns:\n(?:    .*\n)*?    version: )(\S+)$", re.MULTILINE)
+    m5gfx_block = re.compile(r"(^  m5stack/m5gfx:\n(?:    .*\n)*?    version: )(\S+)$", re.MULTILINE)
+
+    def sub_lock(pattern: re.Pattern[str], value: str):
+        return lambda text: pattern.sub(lambda m: m.group(1) + value, text, count=1)
+
+    mutations = [
+        ("mdns notices row", NOTICES,
+         lambda t: replace_once(t, f"| `espressif/mdns` | {mdns} |", "| `espressif/mdns` | 1.15.1 |")),
+        ("mdns notices row removed", NOTICES,
+         lambda t: re.sub(r"^\| `espressif/mdns`.*\n", "", t, count=1, flags=re.MULTILINE)),
+        ("m5gfx notices row", NOTICES,
+         lambda t: re.sub(r"(^\| `m5stack/m5gfx` \| )\S+", r"\g<1>0.3.0", t, count=1, flags=re.MULTILINE)),
+        ("h3 notices tag", NOTICES, lambda t: t.replace("tag `v", "tag `w", 1)),
+        ("h3 notices commit", NOTICES,
+         lambda t: re.sub(r"(embedded-h3-location` \(git, tag `[^`]+`, commit `)[0-9a-f]", r"\g<1>z", t, count=1)),
+        ("lz4 notices row", NOTICES,
+         lambda t: re.sub(r"(^\| LZ4 library \|[^|]*\| )\S+", r"\g<1>9.9.9", t, count=1, flags=re.MULTILINE)),
+        ("mdns in the CoreS3 lock", cores3_lock, sub_lock(mdns_block, "1.15.1")),
+        ("mdns in the diagnostic lock", diagnostic_lock, sub_lock(mdns_block, "1.15.1")),
+        ("mdns missing from the diagnostic lock", diagnostic_lock,
+         lambda t: t.replace("  espressif/mdns:\n", "  espressif/mdnz:\n", 1)),
+        ("m5gfx in the CoreS3 lock", cores3_lock, sub_lock(m5gfx_block, "0.3.0")),
+        ("mdns manifest pin", "firmware/common/connectivity/idf_component.yml",
+         lambda t: replace_once(t, f'"=={mdns}"', '"==1.15.1"')),
+        ("M5Unified in dependencies.env", "firmware/esp-idf-cores3/dependencies.env",
+         lambda t: replace_once(t, f"M5UNIFIED_VERSION={m5}", "M5UNIFIED_VERSION=0.3.0")),
+        ("led_strip in dependencies.env", "firmware/esp-idf-waveshare-sim7670g/dependencies.env",
+         lambda t: re.sub(r"^LED_STRIP_VERSION=\S+", "LED_STRIP_VERSION=3.1.0", t, count=1, flags=re.MULTILINE)),
+        ("LZ4 in one dependencies.env", "firmware/esp-idf-cores3/dependencies.env",
+         lambda t: re.sub(r"^LZ4_VERSION=\S+", "LZ4_VERSION=1.11.1", t, count=1, flags=re.MULTILINE)),
+        ("export prefix in dependencies.env", "firmware/esp-idf-cores3/dependencies.env",
+         lambda t: replace_once(t, f"M5UNIFIED_VERSION={m5}", f"export M5UNIFIED_VERSION={m5}")),
+        ("trailing comment in dependencies.env", "firmware/esp-idf-cores3/dependencies.env",
+         lambda t: replace_once(t, f"M5UNIFIED_VERSION={m5}", f"M5UNIFIED_VERSION={m5} # pinned")),
+        ("spaced assignment in dependencies.env", "firmware/esp-idf-cores3/dependencies.env",
+         lambda t: replace_once(t, f"M5UNIFIED_VERSION={m5}", f"M5UNIFIED_VERSION = {m5}")),
+        ("notices row for a component no lock holds", NOTICES,
+         lambda t: replace_once(t, "| `espressif/led_strip` |",
+                                "| `espressif/esp_tinyusb` | 1.7.6 | CoreS3 | Apache-2.0 | Copyright Espressif |\n"
+                                "| `espressif/led_strip` |")),
+    ]
+    missed = 0
+    for label, name, mutate in mutations:
+        changed = dict(texts)
+        changed[name] = mutate(texts[name])
+        if changed[name] == texts[name]:
+            print(f"FAIL mutation {label} changed nothing in {name}")
+            missed += 1
+        elif not check(changed, locks, mans, envs):
+            print(f"FAIL mutation {label} in {name} passed the check")
+            missed += 1
+        else:
+            print(f"component pin mutation caught: {label}")
+    return missed
+
+
+def main() -> int:
+    texts, locks, mans, envs = load(ROOT)
+    errors = check(texts, locks, mans, envs)
+    for error in errors:
+        print(f"FAIL {error}")
+    if errors:
+        return 1
+    if self_test(texts, locks, mans, envs):
+        return 1
+    print(f"PASS component pins agree across {len(mans)} manifests, {len(locks)} locks, "
+          f"{len(envs)} dependencies.env files and {NOTICES}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
