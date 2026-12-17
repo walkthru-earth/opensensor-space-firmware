@@ -66,6 +66,7 @@ struct SignRequest {
   std::string_view amz_date;
   std::string_view region;
   std::string_view service;
+  // 3 to 128 of 0x21 to 0x7E, as up.s3.key_id.
   std::string_view access_key_id;
   std::string_view secret_access_key;
 };

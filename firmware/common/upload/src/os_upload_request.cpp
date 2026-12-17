@@ -63,16 +63,11 @@ std::expected<void, RequestError>
 PutRequest::build_s3(Sha256 &hash, const ResolvedTarget &target,
                      const PutParams &params) {
   const bool virtual_host = target.style == AddressStyle::VirtualHost;
-  // The connect host, "<bucket>.<endpoint>" for virtual host style.
-  text::Writer host(host_);
-  if (virtual_host) {
-    host.put(target.bucket);
-    host.put('.');
-  }
-  host.put(target.endpoint.host);
-  if (!host.ok())
+  // The connect host, with "<bucket>." first for virtual host style.
+  const auto host = connect_host(target, host_);
+  if (!host)
     return std::unexpected(RequestError::Overflow);
-  host_size_ = host.size();
+  host_size_ = *host;
   const std::string_view host_view(host_.data(), host_size_);
 
   // esp_http_client sends "Host: host:port" for any port but 80 and 443
@@ -154,23 +149,19 @@ PutRequest::build_s3(Sha256 &hash, const ResolvedTarget &target,
 
 std::expected<void, RequestError>
 PutRequest::build_azure(const ResolvedTarget &target, const PutParams &params) {
-  const auto sas = validate_sas(params.sas);
-  if (!sas)
+  // The syntax and the permissions only. The commit checks se against the
+  // clock, and an expired SAS comes back as 403, which stops the uploader.
+  if (!validate_sas(params.sas, 0))
     return std::unexpected(RequestError::BadSas);
-  if (!create_only(params.kind) && !sas->overwrite)
-    return std::unexpected(RequestError::SasPermission);
 
-  text::Writer host(host_);
-  host.put(target.endpoint.host);
-  if (!host.ok())
+  const auto host = connect_host(target, host_);
+  if (!host)
     return std::unexpected(RequestError::Overflow);
-  host_size_ = host.size();
+  host_size_ = *host;
+  // Azure signs nothing on the device, the Host is only kept for
+  // host_header(). The port is always the https default.
   text::Writer signed_host(host_header_);
-  signed_host.put(target.endpoint.host);
-  if (port_ != 0 && port_ != 80 && port_ != 443) {
-    signed_host.put(':');
-    signed_host.put_uint(port_);
-  }
+  signed_host.put(std::string_view(host_.data(), host_size_));
   if (!signed_host.ok())
     return std::unexpected(RequestError::Overflow);
   host_header_size_ = signed_host.size();
@@ -189,6 +180,10 @@ PutRequest::build_azure(const ResolvedTarget &target, const PutParams &params) {
   path_size_ = *path_size;
   query_ = params.sas;
 
+  // No Content-MD5 or x-ms-content-crc64. Either must be in the headers, so
+  // the board would read the file once more before the PUT, and Azure needs
+  // no payload hash for a SAS. S3 kinds get their end to end check from the
+  // signed SHA-256 the signature needs anyway, and TLS covers both.
   add("content-type", content_type_of(params.kind));
   if (precondition_for(target, params.kind) != Precondition::None)
     add("if-none-match", "*");

@@ -6,6 +6,7 @@
 
 #include <esp_crt_bundle.h>
 #include <esp_http_client.h>
+#include <esp_log.h>
 #include <psa/crypto.h>
 
 #include <algorithm>
@@ -134,25 +135,31 @@ HttpsTransport::send(const HttpRequest &request, std::span<char> body_out) {
   if (!http_allowed(request.scheme, request.host))
     return std::unexpected(TransportError::Connect);
   const bool https = request.scheme == Scheme::Https;
-  text::Writer url(scratch.url);
-  url.put(https ? "https://" : "http://");
-  url.put(request.host);
-  if (request.port != 0) {
-    url.put(':');
-    url.put_uint(request.port);
-  }
-  url.put(request.path);
-  if (!request.query.empty()) {
-    url.put('?');
-    url.put(request.query);
-  }
-  if (!url.terminate())
+  // Host, path and query go in separately (esp_http_client_init takes the
+  // host and path branch). A URL in the config would go through the
+  // client's URL setter, which logs the whole URL, the SAS query with it,
+  // when it fails to parse one (esp_http_client.c at the pinned ESP-IDF).
+  // tools/test_upload.py refuses any URL use in this file.
+  if (!terminated(request.host, scratch.host) ||
+      !terminated(request.path, scratch.path) ||
+      !terminated(request.query, scratch.query))
     return std::unexpected(TransportError::Body);
+
+#if CONFIG_LOG_MAXIMUM_LEVEL > 3
+  // A build that compiles debug logs in also compiles the client's
+  // "Write header" line, which prints the request line (the SAS) and every
+  // header (Authorization, the STS token). Keep that tag at INFO.
+  esp_log_level_set("HTTP_CLIENT", ESP_LOG_INFO);
+#endif
 
   HttpResponse response;
   // Zeroed, then set by name. The SDK struct grows between releases.
   esp_http_client_config_t config{};
-  config.url = scratch.url.data();
+  config.host = scratch.host.data();
+  config.port = request.port;
+  config.path = scratch.path.data();
+  // An empty query means none, a NULL leaves the request line without '?'.
+  config.query = request.query.empty() ? nullptr : scratch.query.data();
   config.user_agent = "opensensor-space-firmware";
   config.method = method;
   config.timeout_ms = timeout_ms_;
@@ -160,7 +167,9 @@ HttpsTransport::send(const HttpRequest &request, std::span<char> body_out) {
   config.event_handler = on_event;
   config.transport_type =
       https ? HTTP_TRANSPORT_OVER_SSL : HTTP_TRANSPORT_OVER_TCP;
-  config.buffer_size_tx = 1024;
+  // The request line holds the encoded path and the SAS query. A contract
+  // worst case key (kMaxObjectKey parts) with a 512 byte SAS passes 1024.
+  config.buffer_size_tx = 2048;
   config.user_data = &response;
   config.crt_bundle_attach = esp_crt_bundle_attach;
   config.keep_alive_enable = false;

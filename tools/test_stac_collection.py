@@ -357,7 +357,7 @@ def error_cases(base: dict) -> list[tuple[str, dict, str]]:
         ("prefix with a leading slash", lambda c: c["owner"].__setitem__("prefix", "/bucket"), "bad-prefix"),
         ("prefix with a trailing slash", lambda c: c["owner"].__setitem__("prefix", "bucket/"), "bad-prefix"),
         ("prefix with a space", lambda c: c["owner"].__setitem__("prefix", "my bucket"), "bad-prefix"),
-        ("prefix of 193 bytes", lambda c: c["owner"].__setitem__("prefix", "b" * 193), "bad-prefix"),
+        ("prefix of 385 bytes", lambda c: c["owner"].__setitem__("prefix", "b" * 385), "bad-prefix"),
         ("glob scheme https", lambda c: c["owner"].__setitem__("glob_scheme", "https"), "bad-prefix"),
         ("glob scheme in capitals", lambda c: c["owner"].__setitem__("glob_scheme", "S3"), "bad-prefix"),
         ("primary not a column", lambda c: c["owner"].__setitem__("primary", "nope"), "bad-primary"),
@@ -416,7 +416,7 @@ def error_problems(executable: Path, directory: Path, base: dict) -> tuple[list[
     # The edges that must still pass. No title is a generated case, so its
     # bytes are checked there.
     for name, edit in [
-        ("prefix of 192 bytes", lambda c: c["owner"].__setitem__("prefix", "b" * 192)),
+        ("prefix of 384 bytes", lambda c: c["owner"].__setitem__("prefix", "b" * 384)),
         ("hint as deep as the reader allows", lambda c: c["owner"]["columns"]["pm25_atmospheric_ug_m3"]
          .__setitem__("opensensor:title_i18n", nest(24))),
         ("start at the epoch", lambda c: c["files"][0].__setitem__("start_us", 0)),

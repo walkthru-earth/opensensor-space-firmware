@@ -77,16 +77,56 @@ bool region_ok(std::string_view region) {
                              [](char c) { return lower_alnum(c) || c == '-'; });
 }
 
-// The source.coop product rule, the same as the dev key slug.
-bool slug_ok(std::string_view s) {
-  return !s.empty() && s.size() <= 64 && s.front() != '-' && s.back() != '-' &&
-         std::ranges::all_of(s,
-                             [](char c) { return lower_alnum(c) || c == '-'; });
+// up.sc.product, 1 to 64 of [a-z0-9-] with alphanumeric ends.
+bool product_ok(std::string_view s) {
+  return !s.empty() && s.size() <= kMaxProduct && lower_alnum(s.front()) &&
+         lower_alnum(s.back()) && std::ranges::all_of(s, [](char c) {
+           return lower_alnum(c) || c == '-';
+         });
 }
 
-// The profile bucket rule (canonical.mjs BUCKET), 3 to 63 of [a-z0-9.-]
-// with alphanumeric ends, and never ".." or an IPv4 literal. Every bucket
-// and the source.coop account must pass it, since each is the glob bucket.
+// up.sc.account, 3 to 40 of [a-z0-9-] with alphanumeric ends and no "--".
+bool sc_account_ok(std::string_view s) {
+  return s.size() >= kMinScAccount && s.size() <= kMaxScAccount &&
+         product_ok(s) && s.find("--") == std::string_view::npos;
+}
+
+// up.az.account, 3 to 24 of [a-z0-9].
+bool azure_account_ok(std::string_view s) {
+  return s.size() >= kMinAzureAccount && s.size() <= kMaxAzureAccount &&
+         std::ranges::all_of(s, lower_alnum);
+}
+
+// The '/' separated segment rule of target_prefix_ok and key_root_ok.
+bool segments_ok(std::string_view prefix) {
+  // Every segment is an alphanumeric then [A-Za-z0-9._-], so no empty
+  // segment, no slash at either end and no "." or ".." segment.
+  bool segment_start = true;
+  for (const char c : prefix) {
+    if (c == '/') {
+      if (segment_start)
+        return false;
+      segment_start = true;
+    } else if (segment_start) {
+      if (!text::is_alnum(c))
+        return false;
+      segment_start = false;
+    } else if (!text::is_alnum(c) && c != '.' && c != '_' && c != '-') {
+      return false;
+    }
+  }
+  return !segment_start;
+}
+
+// "s3.<region>.amazonaws.com", the Aws host before any bucket label.
+void put_aws_host(text::Writer &w, std::string_view region) {
+  w.put("s3.");
+  w.put(region);
+  w.put(".amazonaws.com");
+}
+
+// up.s3.bucket and the profile bucket rule (canonical.mjs BUCKET), 3 to 63
+// of [a-z0-9.-] with alphanumeric ends, and never ".." or an IPv4 literal.
 bool bucket_ok(std::string_view b) {
   return b.size() >= 3 && b.size() <= kMaxBucket && lower_alnum(b.front()) &&
          lower_alnum(b.back()) && b.find("..") == std::string_view::npos &&
@@ -174,15 +214,6 @@ Precondition resolve_precondition(const ResolvedTarget &t,
   return Precondition::IfNoneMatch;
 }
 
-void put_endpoint(text::Writer &w, const Endpoint &e) {
-  w.put(e.scheme == Scheme::Http ? kHttp : kHttps);
-  w.put(e.host);
-  if (e.port != 0) {
-    w.put(':');
-    w.put_uint(e.port);
-  }
-}
-
 // Writes "YYYY-MM-DDThh:mm:ssZ" for the Azure se forms, or fails.
 std::expected<std::int64_t, TargetError> sas_time(std::string_view raw) {
   std::array<char, kMaxExpiration + 8> buf{};
@@ -211,7 +242,8 @@ std::expected<std::int64_t, TargetError> sas_time(std::string_view raw) {
     // YYYY-MM-DDThh:mmZ
     f.put(t.substr(0, 16));
     f.put(":00Z");
-  } else if (t.ends_with('Z')) {
+  } else if (t.size() == 20 && t.back() == 'Z') {
+    // YYYY-MM-DDThh:mm:ssZ
     f.put(t);
   } else {
     return std::unexpected(TargetError::BadSas);
@@ -281,28 +313,12 @@ std::expected<Endpoint, TargetError> parse_endpoint(std::string_view url) {
 }
 
 bool target_prefix_ok(std::string_view prefix) {
-  if (prefix.empty())
-    return true;
-  if (prefix.size() > kMaxTargetPrefix ||
-      prefix.find("..") != std::string_view::npos)
-    return false;
-  // Every segment is an alphanumeric then [A-Za-z0-9._-], so no empty
-  // segment and no slash at either end.
-  bool segment_start = true;
-  for (const char c : prefix) {
-    if (c == '/') {
-      if (segment_start)
-        return false;
-      segment_start = true;
-    } else if (segment_start) {
-      if (!text::is_alnum(c))
-        return false;
-      segment_start = false;
-    } else if (!text::is_alnum(c) && c != '.' && c != '_' && c != '-') {
-      return false;
-    }
-  }
-  return !segment_start;
+  return prefix.empty() ||
+         (prefix.size() <= kMaxTargetPrefix && segments_ok(prefix));
+}
+
+bool key_root_ok(std::string_view root) {
+  return root.empty() || (root.size() <= kMaxKeyRoot && segments_ok(root));
 }
 
 std::expected<ResolvedTarget, TargetError>
@@ -312,71 +328,59 @@ validate_target(const Target &target) {
   r.flavor = target.flavor;
   r.style = target.style;
   r.bucket = target.bucket;
+  r.product = target.product;
+  r.account = target.account;
   r.prefix = target.prefix;
   r.public_url_base = target.public_url_base;
   if (!target_prefix_ok(target.prefix))
     return std::unexpected(TargetError::BadPrefix);
   if (!public_url_ok(target.public_url_base))
     return std::unexpected(TargetError::BadPublicUrl);
+  const bool generic =
+      target.kind == TargetKind::S3 && target.flavor == S3Flavor::Generic;
+  // up.endpoint and up.s3.http_lan belong to Generic alone. Every other
+  // host is fixed, so an endpoint there could only send the key or the SAS
+  // somewhere else.
+  if (!generic && !target.endpoint.empty())
+    return std::unexpected(TargetError::FixedEndpoint);
+  if (!generic && target.allow_http_lan)
+    return std::unexpected(TargetError::HttpRefused);
+  if (target.kind != TargetKind::S3 && target.flavor != S3Flavor::Generic)
+    return std::unexpected(TargetError::BadFlavor);
+  if (target.kind != TargetKind::SourceCoop && !target.product.empty())
+    return std::unexpected(TargetError::BadProduct);
+  if (target.kind != TargetKind::AzureSas && !target.account.empty())
+    return std::unexpected(TargetError::BadAccount);
+  r.endpoint = {.scheme = Scheme::Https, .host = {}, .port = 0};
 
   switch (target.kind) {
-  case TargetKind::SourceCoop: {
-    if (target.flavor != S3Flavor::Generic)
-      return std::unexpected(TargetError::BadFlavor);
-    if (target.allow_http_lan)
-      return std::unexpected(TargetError::HttpRefused);
-    if (!target.endpoint.empty()) {
-      const auto e = parse_endpoint(target.endpoint);
-      if (!e)
-        return std::unexpected(e.error());
-      if (e->scheme != Scheme::Https)
-        return std::unexpected(TargetError::HttpRefused);
-      if (e->host != kSourceCoopHost || e->port != 0)
-        return std::unexpected(TargetError::FixedEndpoint);
-    }
-    r.endpoint = {.scheme = Scheme::Https, .host = kSourceCoopHost, .port = 0};
-    if (!target.region.empty() && !region_ok(target.region))
-      return std::unexpected(TargetError::BadRegion);
-    r.region = target.region.empty() ? kSourceCoopRegion : target.region;
-    if (!bucket_ok(target.bucket))
-      return std::unexpected(TargetError::BadBucket);
-    if (target.style != AddressStyle::Path)
-      return std::unexpected(TargetError::BadStyle);
-    // Grants are per product, so the prefix names one first.
-    if (!slug_ok(target.prefix.substr(0, target.prefix.find('/'))))
-      return std::unexpected(TargetError::BadPrefix);
-    break;
-  }
-  case TargetKind::AzureSas: {
-    if (target.flavor != S3Flavor::Generic)
-      return std::unexpected(TargetError::BadFlavor);
-    if (target.allow_http_lan)
-      return std::unexpected(TargetError::HttpRefused);
-    const auto e = parse_endpoint(target.endpoint);
-    if (!e)
-      return std::unexpected(e.error());
-    if (e->scheme != Scheme::Https)
-      return std::unexpected(TargetError::HttpRefused);
-    // The Collection names the account in its ms-azure scheme.
-    const std::string_view account = e->host.substr(
-        0, e->host.size() - std::min(e->host.size(), kAzureBlobSuffix.size()));
-    if (!e->host.ends_with(kAzureBlobSuffix) || e->port != 0 ||
-        account.size() < 3 || account.size() > 24 ||
-        !std::ranges::all_of(account, lower_alnum))
-      return std::unexpected(TargetError::FixedEndpoint);
-    r.endpoint = *e;
+  case TargetKind::SourceCoop:
     if (!target.region.empty())
       return std::unexpected(TargetError::BadRegion);
+    r.region = kSourceCoopRegion;
+    if (!sc_account_ok(target.bucket))
+      return std::unexpected(TargetError::BadBucket);
+    // Grants are per product, so every key starts with one.
+    if (!product_ok(target.product))
+      return std::unexpected(TargetError::BadProduct);
+    if (target.style != AddressStyle::Path)
+      return std::unexpected(TargetError::BadStyle);
+    break;
+  case TargetKind::AzureSas:
+    if (!target.region.empty())
+      return std::unexpected(TargetError::BadRegion);
+    // The Collection names the account in its ms-azure scheme.
+    if (!azure_account_ok(target.account))
+      return std::unexpected(TargetError::BadAccount);
     if (!container_ok(target.bucket))
       return std::unexpected(TargetError::BadBucket);
     if (target.style != AddressStyle::Path)
       return std::unexpected(TargetError::BadStyle);
     break;
-  }
   case TargetKind::S3: {
-    if (target.endpoint.empty() && target.flavor == S3Flavor::Gcs) {
-      r.endpoint = {.scheme = Scheme::Https, .host = kGcsHost, .port = 0};
-    } else {
+    if (generic) {
+      if (target.endpoint.empty())
+        return std::unexpected(TargetError::FixedEndpoint);
       const auto e = parse_endpoint(target.endpoint);
       if (!e)
         return std::unexpected(e.error());
@@ -385,27 +389,72 @@ validate_target(const Target &target) {
     if (r.endpoint.scheme == Scheme::Http &&
         (!target.allow_http_lan || !rfc1918_ipv4(r.endpoint.host)))
       return std::unexpected(TargetError::HttpRefused);
-    if (target.region.empty()) {
-      if (target.flavor == S3Flavor::Aws)
-        return std::unexpected(TargetError::BadRegion);
-      r.region = target.flavor == S3Flavor::Gcs ? kGcsRegion : kGenericRegion;
-    } else if (!region_ok(target.region)) {
-      return std::unexpected(TargetError::BadRegion);
-    } else {
+    if (target.region.empty())
+      r.region = target.flavor == S3Flavor::Gcs ? kGcsRegion : kDefaultRegion;
+    else if (region_ok(target.region))
       r.region = target.region;
-    }
+    else
+      return std::unexpected(TargetError::BadRegion);
     if (!s3_bucket_ok(target.bucket, target.flavor))
       return std::unexpected(TargetError::BadBucket);
-    if (target.style == AddressStyle::VirtualHost &&
-        (target.bucket.find('.') != std::string_view::npos ||
-         ipv4_literal(r.endpoint.host) ||
-         target.bucket.size() + 1 + r.endpoint.host.size() > kMaxHost))
-      return std::unexpected(TargetError::BadStyle);
+    if (target.style == AddressStyle::VirtualHost) {
+      // GCS is always path style (the up.s3.style row).
+      if (target.flavor == S3Flavor::Gcs ||
+          target.bucket.find('.') != std::string_view::npos ||
+          ipv4_literal(r.endpoint.host))
+        return std::unexpected(TargetError::BadStyle);
+      std::array<char, kMaxHost> host{};
+      if (!connect_host(r, host))
+        return std::unexpected(TargetError::BadStyle);
+    }
     break;
   }
   }
   r.precondition = resolve_precondition(r, target.create_only);
   return r;
+}
+
+std::expected<std::size_t, TargetError>
+connect_host(const ResolvedTarget &target, std::span<char> out) {
+  text::Writer w(out.size() > kMaxHost ? out.first(kMaxHost) : out);
+  if (target.style == AddressStyle::VirtualHost) {
+    w.put(target.bucket);
+    w.put('.');
+  }
+  switch (target.kind) {
+  case TargetKind::SourceCoop:
+    w.put(kSourceCoopHost);
+    break;
+  case TargetKind::AzureSas:
+    w.put(target.account);
+    w.put(kAzureBlobSuffix);
+    break;
+  case TargetKind::S3:
+    if (target.flavor == S3Flavor::Aws)
+      put_aws_host(w, target.region);
+    else if (target.flavor == S3Flavor::Gcs)
+      w.put(kGcsHost);
+    else
+      w.put(target.endpoint.host);
+    break;
+  }
+  if (!w.ok())
+    return std::unexpected(TargetError::Overflow);
+  return w.size();
+}
+
+std::expected<std::size_t, TargetError> key_root(const ResolvedTarget &target,
+                                                 std::span<char> out) {
+  text::Writer w(out.size() > kMaxKeyRoot ? out.first(kMaxKeyRoot) : out);
+  if (target.kind == TargetKind::SourceCoop) {
+    w.put(target.product);
+    if (!target.prefix.empty())
+      w.put('/');
+  }
+  w.put(target.prefix);
+  if (!w.ok())
+    return std::unexpected(TargetError::Overflow);
+  return w.size();
 }
 
 std::expected<GlobLocation, TargetError>
@@ -420,18 +469,21 @@ glob_location(const ResolvedTarget &target, const Destination &dest,
   else if (target.kind == TargetKind::S3 && target.flavor == S3Flavor::Gcs)
     scheme = "gs";
   w.put(target.bucket);
-  if (!w.ok())
-    return std::unexpected(TargetError::Overflow);
   w.put('/');
   const std::size_t head = w.size();
   if (!w.ok() || head >= bounded.size())
     return std::unexpected(TargetError::Overflow);
-  const auto root = tree_root(dest, target.prefix, bounded.subspan(head));
-  if (!root)
-    return std::unexpected(root.error() == KeyError::Overflow
+  std::array<char, kMaxKeyRoot> root{};
+  const auto root_size = key_root(target, root);
+  if (!root_size)
+    return std::unexpected(root_size.error());
+  const auto folder = tree_root(dest, std::string_view(root.data(), *root_size),
+                                bounded.subspan(head));
+  if (!folder)
+    return std::unexpected(folder.error() == KeyError::Overflow
                                ? TargetError::Overflow
                                : TargetError::BadPrefix);
-  return GlobLocation{.scheme = scheme, .size = head + *root};
+  return GlobLocation{.scheme = scheme, .size = head + *folder};
 }
 
 std::expected<std::size_t, TargetError>
@@ -450,7 +502,9 @@ object_href(const ResolvedTarget &target, std::string_view key,
       w.put(target.bucket);
       break;
     case TargetKind::AzureSas:
-      put_endpoint(w, target.endpoint);
+      w.put(kHttps);
+      w.put(target.account);
+      w.put(kAzureBlobSuffix);
       w.put('/');
       w.put(target.bucket);
       break;
@@ -516,23 +570,40 @@ storage_platform(const ResolvedTarget &target, std::span<char> out) {
 }
 
 std::string_view azure_account(const ResolvedTarget &target) {
-  if (target.kind != TargetKind::AzureSas)
-    return {};
-  return target.endpoint.host.substr(0, target.endpoint.host.find('.'));
+  return target.kind == TargetKind::AzureSas ? target.account
+                                             : std::string_view{};
 }
 
-std::expected<SasInfo, TargetError> validate_sas(std::string_view sas) {
+std::expected<SasInfo, TargetError> validate_sas(std::string_view sas,
+                                                 std::int64_t now_utc_s) {
   const auto bad = std::unexpected(TargetError::BadSas);
   if (sas.empty() || sas.size() > kMaxSas)
     return bad;
+  // The contract set, so a base64 '+' or '/' in sig may come raw.
   if (!std::ranges::all_of(sas, [](char c) {
         return text::unreserved(c) || c == '%' || c == '&' || c == '=' ||
-               c == ':';
+               c == '+' || c == '/' || c == ':';
       }))
     return bad;
-  std::string_view sv, sr, sig, si, sp, se;
+  struct Field {
+    std::string_view name;
+    std::string_view value{};
+    bool seen = false;
+  };
+  std::array<Field, 7> fields = {{{.name = "sv"},
+                                  {.name = "sr"},
+                                  {.name = "sig"},
+                                  {.name = "si"},
+                                  {.name = "sp"},
+                                  {.name = "se"},
+                                  {.name = "spr"}}};
+  auto &[sv, sr, sig, si, sp, se, spr] = fields;
+  // Names seen so far, to refuse any repeated one. A SAS holds at most
+  // 512 / 4 pairs ("a=b&").
+  std::array<std::string_view, kMaxSas / 4 + 1> names{};
+  std::size_t name_count = 0;
   std::size_t start = 0;
-  while (start <= sas.size()) {
+  while (true) {
     const std::size_t amp = sas.find('&', start);
     const std::size_t end = amp == std::string_view::npos ? sas.size() : amp;
     const std::string_view pair = sas.substr(start, end - start);
@@ -541,55 +612,39 @@ std::expected<SasInfo, TargetError> validate_sas(std::string_view sas) {
       return bad;
     const std::string_view name = pair.substr(0, eq);
     const std::string_view value = pair.substr(eq + 1);
-    std::string_view *slot = nullptr;
-    if (name == "sv")
-      slot = &sv;
-    else if (name == "sr")
-      slot = &sr;
-    else if (name == "sig")
-      slot = &sig;
-    else if (name == "si")
-      slot = &si;
-    else if (name == "sp")
-      slot = &sp;
-    else if (name == "se")
-      slot = &se;
-    if (slot != nullptr) {
-      // A field named twice is ambiguous, so refuse it.
-      if (!slot->empty())
-        return bad;
-      *slot = value;
-    }
+    // An account SAS (ss, srt) or a user delegation SAS (skoid).
+    if (name == "ss" || name == "srt" || name == "skoid")
+      return bad;
+    const std::span<const std::string_view> seen(names.data(), name_count);
+    if (std::ranges::contains(seen, name) || name_count == names.size())
+      return bad;
+    names[name_count++] = name;
+    for (Field &f : fields)
+      if (f.name == name) {
+        f.value = value;
+        f.seen = true;
+      }
     if (amp == std::string_view::npos)
       break;
     start = amp + 1;
   }
-  if (sv.empty() || sig.empty() || (sr != "c" && sr != "d"))
+  if (!sv.seen || !sig.seen || sr.value != "c")
     return bad;
-  SasInfo info;
-  info.stored_policy = !si.empty();
-  if (sp.empty() != se.empty() && !info.stored_policy)
+  if (spr.seen && spr.value != "https")
     return bad;
-  if (sp.empty()) {
-    if (!info.stored_policy)
-      return bad;
-    info.create = true;
-    info.overwrite = true;
-  } else {
-    if (!std::ranges::all_of(sp, text::is_lower))
-      return bad;
-    info.overwrite = sp.find('w') != std::string_view::npos;
-    info.create = info.overwrite || sp.find('c') != std::string_view::npos;
-    if (!info.create)
-      return bad;
-  }
-  if (!se.empty()) {
-    const auto expires = sas_time(se);
-    if (!expires)
+  // a, c and w in that order, with w. The Collection overwrites, so a SAS
+  // without w could never upload it.
+  if (sp.seen && sp.value != "w" && sp.value != "aw" && sp.value != "cw" &&
+      sp.value != "acw")
+    return bad;
+  SasInfo info{.stored_policy = si.seen, .expires_utc_s = 0};
+  if ((!sp.seen || !se.seen) && !si.seen)
+    return bad;
+  if (se.seen) {
+    const auto expires = sas_time(se.value);
+    if (!expires || (now_utc_s != 0 && *expires <= now_utc_s))
       return bad;
     info.expires_utc_s = *expires;
-  } else if (!info.stored_policy) {
-    return bad;
   }
   return info;
 }

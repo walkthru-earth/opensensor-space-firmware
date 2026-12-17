@@ -13,6 +13,10 @@ namespace {
 constexpr std::string_view kAlgorithm = "AWS4-HMAC-SHA256";
 constexpr std::string_view kTerminator = "aws4_request";
 constexpr std::size_t kMaxScopePart = 32;
+// up.s3.key_id, 3 to 128 printable ASCII bytes without space. A MinIO or
+// Garage user name such as "thing-01" is a key id. The id only goes in the
+// Credential of the Authorization header, never in the string to sign.
+constexpr std::size_t kMinKeyId = 3;
 constexpr std::size_t kMaxKeyId = 128;
 constexpr std::size_t kMaxSecret = 128;
 constexpr std::size_t kMaxHeaderName = 64;
@@ -95,8 +99,9 @@ std::expected<void, SignError> validate(const SignRequest &r) {
   if (r.payload_sha256_hex.size() != 64 ||
       !std::ranges::all_of(r.payload_sha256_hex, text::is_lower_hex))
     return std::unexpected(SignError::BadPayloadHash);
-  if (r.access_key_id.empty() || r.access_key_id.size() > kMaxKeyId ||
-      !std::ranges::all_of(r.access_key_id, text::is_alnum) ||
+  if (r.access_key_id.size() < kMinKeyId ||
+      r.access_key_id.size() > kMaxKeyId ||
+      !std::ranges::all_of(r.access_key_id, text::is_graph) ||
       r.secret_access_key.empty() || r.secret_access_key.size() > kMaxSecret ||
       !std::ranges::all_of(r.secret_access_key, text::is_graph))
     return std::unexpected(SignError::BadCredentials);

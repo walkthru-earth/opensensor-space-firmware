@@ -36,8 +36,12 @@ MUTATIONS = (
      "return scheme == Scheme::Https || !host.empty();"),
     ("accept a public octet range", "os_upload_target.cpp",
      "(a[0] == 172 && a[1] >= 16 && a[1] <= 31)", "(a[0] == 172)"),
-    ("let source.coop use another host", "os_upload_target.cpp",
-     "if (e->host != kSourceCoopHost || e->port != 0)", "if (false)"),
+    ("let a fixed host take an endpoint", "os_upload_target.cpp",
+     "  if (!generic && !target.endpoint.empty())\n    return std::unexpected(TargetError::FixedEndpoint);\n",
+     ""),
+    ("let a fixed host take http_lan", "os_upload_target.cpp",
+     "  if (!generic && target.allow_http_lan)\n    return std::unexpected(TargetError::HttpRefused);\n",
+     ""),
     ("send a token on an s3 target", "os_upload_request.cpp",
      "if (token == params.keys.session_token.empty())",
      "if (token && params.keys.session_token.empty())"),
@@ -48,9 +52,17 @@ MUTATIONS = (
      "return create_only(kind) ? target.precondition : Precondition::None;",
      "return create_only(kind) || kind == ObjectKind::Collection\n"
      "             ? target.precondition\n             : Precondition::None;"),
-    ("Azure on any host", "os_upload_target.cpp",
-     "if (!e->host.ends_with(kAzureBlobSuffix) || e->port != 0 ||",
-     "if (e->port != 0 ||"),
+    ("Azure account with any byte", "os_upload_target.cpp",
+     "         std::ranges::all_of(s, lower_alnum);\n}",
+     "         !s.empty();\n}"),
+    ("source.coop account with --", "os_upload_target.cpp",
+     "product_ok(s) && s.find(\"--\") == std::string_view::npos;", "product_ok(s);"),
+    ("source.coop account past 40", "os_upload_target.cpp",
+     "s.size() <= kMaxScAccount &&\n         product_ok(s)", "product_ok(s)"),
+    ("GCS virtual host", "os_upload_target.cpp",
+     "      if (target.flavor == S3Flavor::Gcs ||\n", "      if (\n"),
+    ("prefix with a dot segment", "os_upload_policy.cpp",
+     'if (segment == "." || segment == "..")', 'if (segment == "..")'),
     ("prefix segments start with anything", "os_upload_target.cpp",
      "      if (!text::is_alnum(c))\n        return false;\n      segment_start = false;",
      "      segment_start = false;"),
@@ -59,8 +71,29 @@ MUTATIONS = (
     ("unsigned port in Host", "os_upload_request.cpp",
      "  signed_host.put(host_view);\n  if (port_ != 0 && port_ != 80 && port_ != 443) {",
      "  signed_host.put(host_view);\n  if (false) {"),
-    ("Collection with a create only SAS", "os_upload_request.cpp",
-     "if (!create_only(params.kind) && !sas->overwrite)", "if (false)"),
+    ("SAS sp in any order", "os_upload_target.cpp",
+     'sp.value != "w" && sp.value != "aw" && sp.value != "cw" &&\n      sp.value != "acw"',
+     'sp.value.find(\'w\') == std::string_view::npos'),
+    ("SAS for a blob or directory", "os_upload_target.cpp",
+     '!sig.seen || sr.value != "c")', '!sig.seen || !sr.seen)'),
+    ("user delegation SAS", "os_upload_target.cpp",
+     'name == "srt" || name == "skoid")', 'name == "srt")'),
+    ("SAS with a raw + or /", "os_upload_target.cpp",
+     "               c == '+' || c == '/' || c == ':';", "               c == ':';"),
+    ("SAS past 512 bytes", "os_upload_target.cpp",
+     "if (sas.empty() || sas.size() > kMaxSas)", "if (sas.empty())"),
+    ("SAS with a repeated name", "os_upload_target.cpp",
+     "if (std::ranges::contains(seen, name) || name_count == names.size())",
+     "if (name_count == names.size())"),
+    ("SAS past its expiry", "os_upload_target.cpp",
+     "(now_utc_s != 0 && *expires <= now_utc_s)", "(now_utc_s != 0 && *expires < 0)"),
+    ("SAS over http", "os_upload_target.cpp",
+     'if (spr.seen && spr.value != "https")', "if (false)"),
+    ("key id with a space or control byte", "os_upload_sigv4.cpp",
+     "!std::ranges::all_of(r.access_key_id, text::is_graph) ||", ""),
+    ("key id shorter than 3", "os_upload_sigv4.cpp",
+     "if (r.access_key_id.size() < kMinKeyId ||",
+     "if (r.access_key_id.size() < kMinKeyId - 2 ||"),
     ("Azure 409 as a failure", "os_upload_request.cpp",
      'if (status == 409 && error_code == "BlobAlreadyExists")', "if (false)"),
     ("add the STS offset", "os_upload_sts.cpp",
@@ -104,6 +137,42 @@ def check_header_guard(root: Path) -> None:
                          "text::header_safe() before esp_http_client_set_header")
     if source.count("esp_http_client_set_header(") != 1:
         raise SystemExit(f"FAIL {relative}: one guarded set_header call only")
+
+
+def check_no_url(root: Path) -> None:
+    """No SAS reaches an esp_http_client log (#272 review).
+
+    esp_http_client_set_url logs the whole URL when it cannot parse one, so
+    the transport hands the client host, path and query apart and never a
+    URL. A build with debug logs compiled in also prints every request line
+    and header, so the transport keeps the HTTP_CLIENT tag at INFO there.
+    """
+    relative = "firmware/common/upload/src/os_upload_device.cpp"
+    source = (root / relative).read_text(encoding="utf-8")
+    for banned in ("config.url", "esp_http_client_set_url", "esp_http_client_get_url"):
+        if banned in source:
+            raise SystemExit(f"FAIL {relative}: {banned} would put the SAS in a log")
+    for needed in ("config.host = scratch.host.data();", "config.query =",
+                   'esp_log_level_set("HTTP_CLIENT", ESP_LOG_INFO);'):
+        if source.count(needed) != 1:
+            raise SystemExit(f"FAIL {relative}: expected one {needed}")
+
+
+# The Collection builder takes every glob location an upload target makes.
+GLOB_LIMIT = re.compile(r"static_assert\(kMaxGlobLocation == (\d+)\);")
+STAC_PREFIX = re.compile(r"kMaxPrefixBytes = (\d+);")
+
+
+def check_glob_fits_stac(root: Path) -> None:
+    target = (root / "firmware/common/upload/src/os_upload_target.h").read_text(encoding="utf-8")
+    stac = (root / "firmware/common/stac/src/os_stac_collection.h").read_text(encoding="utf-8")
+    glob = GLOB_LIMIT.findall(target)
+    prefix = STAC_PREFIX.findall(stac)
+    if len(glob) != 1 or len(prefix) != 1:
+        raise SystemExit("FAIL kMaxGlobLocation or stac kMaxPrefixBytes not found")
+    if int(prefix[0]) < int(glob[0]):
+        raise SystemExit(f"FAIL stac kMaxPrefixBytes {prefix[0]} is under the "
+                         f"upload kMaxGlobLocation {glob[0]}")
 
 
 def compile_flags(root: Path) -> list[str]:
@@ -167,6 +236,8 @@ def main() -> None:
     upload = root / "firmware/common/upload/src"
     slugs = footer_slugs(root)
     check_header_guard(root)
+    check_no_url(root)
+    check_glob_fits_stac(root)
     with tempfile.TemporaryDirectory(prefix="os-upload-") as directory:
         executable = Path(directory) / "upload-test"
         build(root, root / "tools/test_upload.cpp", upload, executable, args.sanitize)

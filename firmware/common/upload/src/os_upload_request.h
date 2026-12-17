@@ -5,8 +5,9 @@
 // host test.
 //
 //   S3 and SourceCoop   SigV4 over the full SHA-256 of the body, path or
-//                       virtual host style. x-amz-security-token only when
-//                       there is a session token, so static keys work. The
+//                       virtual host style. x-amz-security-token only for
+//                       SourceCoop, from its STS session in RAM. S3 has a
+//                       static key and no stored token. The
 //                       create only header is If-None-Match: * or, for GCS,
 //                       x-goog-if-generation-match: 0. No x-amz-checksum.
 //   AzureSas            Put Blob with x-ms-blob-type BlockBlob and a pinned
@@ -66,9 +67,6 @@ enum class [[nodiscard]] RequestError : std::uint8_t {
   BadKey,
   // validate_sas refused the SAS.
   BadSas,
-  // The SAS cannot overwrite (sp has c but no w) and the object is one the
-  // board overwrites.
-  SasPermission,
   // The signer refused the request (os_upload_sigv4.h).
   Sign,
   // A session token for an s3 target, or a SourceCoop request without its

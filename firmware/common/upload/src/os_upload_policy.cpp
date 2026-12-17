@@ -10,6 +10,23 @@
 namespace opensensor::upload {
 namespace {
 
+// No "." or ".." segment, the only key text a store could read as a
+// relative path. ".." inside a segment, as in "a..b", is a plain name.
+bool dot_segment_free(std::string_view key) {
+  std::size_t start = 0;
+  while (true) {
+    const std::size_t slash = key.find('/', start);
+    const std::string_view segment = key.substr(
+        start, slash == std::string_view::npos ? std::string_view::npos
+                                               : slash - start);
+    if (segment == "." || segment == "..")
+      return false;
+    if (slash == std::string_view::npos)
+      return true;
+    start = slash + 1;
+  }
+}
+
 bool slug(std::string_view s, std::size_t max) {
   return !s.empty() && s.size() <= max && s.front() != '-' && s.back() != '-' &&
          std::ranges::all_of(s, [](char c) {
@@ -18,8 +35,9 @@ bool slug(std::string_view s, std::size_t max) {
 }
 
 bool prefix_ok(std::string_view p) {
-  if (p.empty() || p.size() > 128 || p.back() != '/' || p.front() == '/' ||
-      p.starts_with("dev/") || p.find("//") != std::string_view::npos ||
+  if (p.empty() || p.size() > kMaxProdPrefix || p.back() != '/' ||
+      p.front() == '/' || p.starts_with("dev/") ||
+      p.find("//") != std::string_view::npos ||
       p.find("..") != std::string_view::npos)
     return false;
   return std::ranges::all_of(p, [](char c) {
@@ -218,9 +236,9 @@ std::expected<ObjectKind, NameError> admit_object(std::string_view name,
 
 std::expected<std::size_t, KeyError>
 tree_root(const Destination &dest, std::string_view root, std::span<char> out) {
-  if (!target_prefix_ok(root))
+  if (!key_root_ok(root))
     return std::unexpected(KeyError::BadRoot);
-  if (!slug(dest.board, 32))
+  if (!slug(dest.board, kMaxBoard))
     return std::unexpected(KeyError::BadBoard);
   if (dest.tree == Tree::Prod && !prefix_ok(dest.prod_prefix))
     return std::unexpected(KeyError::BadPrefix);
@@ -267,9 +285,8 @@ std::expected<std::size_t, KeyError> object_key(const Destination &dest,
 
 bool key_within_target(const Destination &dest, std::string_view root,
                        std::string_view key) {
-  if (key.empty() || key.size() > kMaxObjectKey ||
-      key.find("..") != std::string_view::npos ||
-      key.find("//") != std::string_view::npos || !target_prefix_ok(root))
+  if (key.empty() || key.size() > kMaxObjectKey || !dot_segment_free(key) ||
+      key.find("//") != std::string_view::npos || !key_root_ok(root))
     return false;
   std::string_view rest = key;
   if (!root.empty() && (!take(rest, root) || !take(rest, "/")))

@@ -32,8 +32,10 @@ inline constexpr std::string_view kPartitionExtension =
     "https://schemas.portolan-sdi.org/incubating/partition/v1.0.0/schema.json";
 inline constexpr std::string_view kContactsExtension =
     "https://stac-extensions.github.io/contacts/v0.1.1/schema.json";
-// Longest owner prefix, the bucket and key prefix before /thing=<id>/.
-inline constexpr std::size_t kMaxPrefixBytes = 192;
+// Longest owner prefix, the bucket and key prefix before /thing=<id>/. At
+// least upload::kMaxGlobLocation (362), the longest location an upload
+// target of the contract makes. tools/test_upload.py checks it.
+inline constexpr std::size_t kMaxPrefixBytes = 384;
 
 // Why no Collection is written. Error only, no success value.
 enum class [[nodiscard]] CollectionError : std::uint8_t {

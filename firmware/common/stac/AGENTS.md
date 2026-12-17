@@ -62,7 +62,7 @@ Wiring it into the storage worker and the upload ledger waits on #144.
   later. It refuses a hint key outside the seven check-profile hints, a hint
   for no column, a column scale nobody defines, a primary that is not a
   column, a provider list without a producer or a host, an unknown provider
-  role and a prefix that is empty, over 192 bytes, not printable ASCII or has
+  role and a prefix that is empty, over 384 bytes, not printable ASCII or has
   a slash at either end.
 - `Owner.glob_scheme` sets the `partition:glob` scheme from the upload
   target, s3, gs or az, with empty as s3, the only form `buildCollection`

@@ -15,16 +15,22 @@
 namespace opensensor::upload {
 
 struct TransportScratch {
-  // "https://" host ":65535" path "?" SAS and the NUL. The SAS is a secret
-  // too.
-  std::array<char, 8 + kMaxHost + 6 + kPathMax + 1 + kMaxSas + 1> url{};
+  // The host, path and query, each with its NUL. The client gets them as
+  // separate fields, never as one URL, so no URL with the SAS query ever
+  // reaches its parser, which logs a URL it cannot parse at ERROR level.
+  // The SAS is a secret too.
+  std::array<char, kMaxHost + 1> host{};
+  std::array<char, kPathMax + 1> path{};
+  std::array<char, kMaxSas + 1> query{};
   std::array<char, 64> name{};
   std::array<char, 2100> value{};
   std::array<std::uint8_t, kChunkBytes> chunk{};
   std::atomic<bool> busy{false};
 
   void wipe() {
-    text::secure_zero(url);
+    text::secure_zero(host);
+    text::secure_zero(path);
+    text::secure_zero(query);
     text::secure_zero(name);
     text::secure_zero(value);
     text::secure_zero(chunk);

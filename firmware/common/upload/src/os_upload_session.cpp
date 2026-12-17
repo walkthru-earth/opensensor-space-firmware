@@ -79,8 +79,7 @@ Outcome Session::run(std::int64_t utc_s) {
   return put(next.name(), next.bytes(), utc_s);
 }
 
-std::optional<Outcome> Session::refresh(const ResolvedTarget &target,
-                                        std::int64_t utc_s) {
+std::optional<Outcome> Session::refresh(std::int64_t utc_s) {
   creds_.wipe();
   std::array<char, kStsBodyMax> body{};
   const auto size =
@@ -97,12 +96,12 @@ std::optional<Outcome> Session::refresh(const ResolvedTarget &target,
       Header{.name = "content-type", .value = kStsContentType},
   };
   SpanBody source(std::span<const char>(body.data(), *size));
-  // validate_target pins SourceCoop to https://data.source.coop, so the key
-  // never goes to another host.
+  // SourceCoop takes no endpoint, so the key only ever goes to
+  // https://data.source.coop.
   auto response = transport_.send({.method = "POST",
-                                   .scheme = target.endpoint.scheme,
-                                   .host = target.endpoint.host,
-                                   .port = target.endpoint.port,
+                                   .scheme = Scheme::Https,
+                                   .host = kSourceCoopHost,
+                                   .port = 0,
                                    .path = kStsPath,
                                    .headers = headers,
                                    .body_bytes = *size,
@@ -136,14 +135,18 @@ Outcome Session::put(std::string_view name, std::uint64_t bytes,
   const auto target = validate_target(config_.target);
   if (!target)
     return Outcome::RequestRejected;
-  const auto key_size =
-      object_key(config_.destination, target->prefix, name, key_);
+  std::array<char, kMaxKeyRoot> root_buffer{};
+  const auto root_size = key_root(*target, root_buffer);
+  if (!root_size)
+    return Outcome::RequestRejected;
+  const std::string_view root(root_buffer.data(), *root_size);
+  const auto key_size = object_key(config_.destination, root, name, key_);
   if (!key_size)
     return key_size.error() == KeyError::OutsideTarget
                ? Outcome::OutsideTarget
                : Outcome::RequestRejected;
   const std::string_view object(key_.data(), *key_size);
-  if (!key_within_target(config_.destination, target->prefix, object))
+  if (!key_within_target(config_.destination, root, object))
     return Outcome::OutsideTarget;
 
   SigningKeys keys{};
@@ -151,7 +154,7 @@ Outcome Session::put(std::string_view name, std::uint64_t bytes,
   case TargetKind::SourceCoop:
     if (!creds_.present() ||
         creds_.expires_utc_s <= utc_s + kRefreshMarginSeconds) {
-      if (const auto failed = refresh(*target, utc_s))
+      if (const auto failed = refresh(utc_s))
         return *failed;
     }
     keys = {.access_key_id = creds_.key_id(),
@@ -240,8 +243,9 @@ Outcome Session::put(std::string_view name, std::uint64_t bytes,
                                           : Outcome::AlreadyUploaded;
   }
   case PutClass::Expired:
-    // Only STS credentials can be renewed here. An expired static session
-    // token waits for the phone to send a new one.
+    // Only the SourceCoop STS credentials can be renewed here. An s3 target
+    // sends no token, so an ExpiredToken there waits for the phone, like an
+    // expired SAS.
     creds_.wipe();
     return target->kind == TargetKind::SourceCoop ? Outcome::Transient
                                                   : Outcome::AuthRejected;

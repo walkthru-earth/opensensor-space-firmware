@@ -31,7 +31,28 @@ namespace opensensor::upload {
 // The one place the dev prefix lives. Needs owner confirmation (#81).
 inline constexpr std::string_view kDevPrefix = "dev/opensensor-space-firmware/";
 inline constexpr std::size_t kMaxArchiveName = 384;
-inline constexpr std::size_t kMaxObjectKey = 512;
+
+// The contract limits of the key prefix parts (ble-sync-protocol.md, Upload
+// target). up.prefix, the source.coop up.sc.product, a footer board slug
+// and a Prod prefix with its final '/'.
+inline constexpr std::size_t kMaxTargetPrefix = 128;
+inline constexpr std::size_t kMaxProduct = 64;
+inline constexpr std::size_t kMaxBoard = 32;
+inline constexpr std::size_t kMaxProdPrefix = 128;
+// The key root below the bucket, "<product>/<prefix>" on source.coop and the
+// prefix on every other kind (key_root in os_upload_target.h).
+inline constexpr std::size_t kMaxKeyRoot = kMaxProduct + 1 + kMaxTargetPrefix;
+// The tree folder after the root, "dev/opensensor-space-firmware/<board>" or
+// the Prod prefix without its final '/'.
+inline constexpr std::size_t kMaxTreeFolder =
+    kDevPrefix.size() + kMaxBoard > kMaxProdPrefix - 1
+        ? kDevPrefix.size() + kMaxBoard
+        : kMaxProdPrefix - 1;
+// "<root>/<tree folder>/<name>", sized for the longest of each part, so no
+// key the contract allows can overflow.
+inline constexpr std::size_t kMaxObjectKey =
+    kMaxKeyRoot + 1 + kMaxTreeFolder + 1 + kMaxArchiveName;
+static_assert(kMaxObjectKey == 706);
 
 inline constexpr std::string_view kParquetContentType =
     "application/vnd.apache.parquet";
@@ -117,7 +138,7 @@ admit_object(std::string_view name, std::string_view own_thing);
 sidecar_parquet(std::string_view sidecar, std::span<char> out);
 
 enum class KeyError : std::uint8_t {
-  // The root is not a valid target prefix, see target_prefix_ok.
+  // The root is not a valid key root, see key_root_ok.
   BadRoot,
   BadBoard,
   BadPrefix,
@@ -135,9 +156,10 @@ tree_root(const Destination &dest, std::string_view root, std::span<char> out);
 
 // "<root>/dev/opensensor-space-firmware/<board>/<name>" for Dev and
 // "<root>/<prod_prefix><name>" for Prod, without "<root>/" when the root is
-// empty. `root` is the target prefix, so on source.coop it starts with the
-// product. `name` is the SD relative archive name, used verbatim (decision
-// 16), and must pass admit_object with `dest.thing`. Not NUL terminated.
+// empty. `root` is the key root (key_root in os_upload_target.h), so on
+// source.coop it starts with the product. `name` is the SD relative archive
+// name, used verbatim (decision 16), and must pass admit_object with
+// `dest.thing`. Not NUL terminated.
 [[nodiscard]] std::expected<std::size_t, KeyError>
 object_key(const Destination &dest, std::string_view root,
            std::string_view name, std::span<char> out);

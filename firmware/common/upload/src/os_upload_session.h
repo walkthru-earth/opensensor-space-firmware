@@ -99,8 +99,7 @@ public:
 private:
   Outcome run(std::int64_t utc_s);
   // nullopt when fresh credentials are in place, else the failure.
-  std::optional<Outcome> refresh(const ResolvedTarget &target,
-                                 std::int64_t utc_s);
+  std::optional<Outcome> refresh(std::int64_t utc_s);
   Outcome put(std::string_view name, std::uint64_t bytes, std::int64_t utc_s);
 
   const SessionConfig &config_;
