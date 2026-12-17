@@ -57,6 +57,8 @@ Str notice_word(opensensor::notice::Notice n) {
     return Str::NoticeFlashWord;
   case BatteryLow:
     return Str::NoticeBatteryWord;
+  case UploadStopped:
+    return Str::NoticeUploadWord;
   }
   return Str::NoticeSetupWord;
 }
@@ -76,6 +78,8 @@ Str notice_line(opensensor::notice::Notice n) {
     return Str::NoticeFlashLine;
   case BatteryLow:
     return Str::NoticeBatteryLine;
+  case UploadStopped:
+    return Str::NoticeUploadLine;
   }
   return Str::NoticeSetupLine;
 }

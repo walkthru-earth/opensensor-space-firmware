@@ -16,7 +16,8 @@ void bits_are_fixed() {
   static_assert(Set{}.with(Notice::HoldFull).bits == 1U << 3);
   static_assert(Set{}.with(Notice::FlashFallback).bits == 1U << 4);
   static_assert(Set{}.with(Notice::BatteryLow).bits == 1U << 5);
-  static_assert(opensensor::notice::kAll.size() == 6);
+  static_assert(Set{}.with(Notice::UploadStopped).bits == 1U << 6);
+  static_assert(opensensor::notice::kAll.size() == 7);
 }
 
 void top_follows_priority() {
@@ -39,20 +40,33 @@ void top_follows_priority() {
                                .with(Notice::HoldFull)
                                .with(Notice::TimeNeeded)
                                .with(Notice::FlashFallback)
+                               .with(Notice::UploadStopped)
                                .with(Notice::BatteryLow);
   static_assert(*opensensor::notice::top(battery) == Notice::BatteryLow);
   static_assert(opensensor::notice::key(Notice::BatteryLow) == "battery_low");
-  // Rows on the internal flash are still saved, so every other notice
-  // outranks it (#216).
+  // Rows on the internal flash are still saved, so every recording notice
+  // outranks it (#216). Only upload_stopped ranks lower.
   for (const auto other : opensensor::notice::kAll) {
-    if (other == Notice::FlashFallback)
+    if (other == Notice::FlashFallback || other == Notice::UploadStopped)
       continue;
     assert(*opensensor::notice::top(
                Set{}.with(Notice::FlashFallback).with(other)) == other);
   }
   static_assert(*opensensor::notice::top(Set{}.with(Notice::FlashFallback)) ==
                 Notice::FlashFallback);
-  static_assert(opensensor::notice::kAll.back() == Notice::FlashFallback);
+  // A stopped upload loses no row, every row is on the card, so every other
+  // notice outranks it (#144).
+  for (const auto other : opensensor::notice::kAll) {
+    if (other == Notice::UploadStopped)
+      continue;
+    assert(*opensensor::notice::top(
+               Set{}.with(Notice::UploadStopped).with(other)) == other);
+  }
+  static_assert(*opensensor::notice::top(Set{}.with(Notice::UploadStopped)) ==
+                Notice::UploadStopped);
+  static_assert(opensensor::notice::key(Notice::UploadStopped) ==
+                "upload_stopped");
+  static_assert(opensensor::notice::kAll.back() == Notice::UploadStopped);
 }
 
 void raise_is_idempotent() {
