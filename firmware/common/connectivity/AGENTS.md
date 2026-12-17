@@ -3,7 +3,14 @@
 These opt-in native ESP-IDF components implement the shared BLE/LAN transport
 contract. ESP-IDF 6.1.1 supplies NimBLE, Wi-Fi, events, netif and SNTP; managed
 `espressif/mdns` is pinned to 1.16.0. Its console CLI is off
-(`CONFIG_MDNS_ENABLE_CONSOLE_CLI=n` in `tools/idf-sdkconfig.defaults`). No Arduino APIs or NimBLE-Arduino wrapper.
+(`CONFIG_MDNS_ENABLE_CONSOLE_CLI=n` in `tools/idf-sdkconfig.defaults`). Browse is
+off too (`CONFIG_MDNS_ENABLE_BROWSE=n`), because the boards only advertise and
+answer. Calling `mdns_browse_*` needs that switch back on. Deferred replies are
+capped at 32 (`CONFIG_MDNS_TX_QUEUE_MAX`, reasoning beside it, from
+esp-protocols issue 1141), so a reflector loop on the LAN cannot fill internal
+RAM. `pixi run component-pins-test` ties the mDNS and M5 versions across the
+manifests, every board lock, `dependencies.env` and `THIRD_PARTY_NOTICES.md`.
+No Arduino APIs or NimBLE-Arduino wrapper.
 Wire behavior belongs to `docs/shared/ble-sync-protocol.md`; hardware evidence
 remains tied to each board image and is historical until native readback.
 
