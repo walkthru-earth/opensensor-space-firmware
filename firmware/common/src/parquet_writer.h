@@ -162,7 +162,8 @@ struct Workspace {
   uint8_t buffer[512];
 };
 
-struct Result {
+// A status, so every function that returns one is [[nodiscard]] as well.
+struct [[nodiscard]] Result {
   bool ok;
   // Bytes accepted by successful sink calls since begin(). A failing sink may
   // have accepted part of its final block, which this interface cannot count.
@@ -196,26 +197,28 @@ struct Result {
 class Writer {
 public:
   // integers picks the INT32 and INT64 value encoding for the whole file.
-  Result begin(Sink sink, void *context, Workspace &workspace,
-               const Column *columns, size_t column_count,
-               const Compression *compression = nullptr,
-               IntegerEncoding integers = IntegerEncoding::Plain);
-  Result row_group(size_t row_count, int sorted_by = -1);
+  [[nodiscard]] Result begin(Sink sink, void *context, Workspace &workspace,
+                             const Column *columns, size_t column_count,
+                             const Compression *compression = nullptr,
+                             IntegerEncoding integers = IntegerEncoding::Plain);
+  [[nodiscard]] Result row_group(size_t row_count, int sorted_by = -1);
   // build is appended to created_by as "(build <build>)" when given. Omitting
   // created_by writes "opensensor-space-firmware version 0.3", the name both
   // boards use (#111).
-  Result finish(const KeyValue *metadata = nullptr, size_t metadata_count = 0,
-                const char *build = nullptr, const char *created_by = nullptr);
-  bool active() const { return active_; }
+  [[nodiscard]] Result finish(const KeyValue *metadata = nullptr,
+                              size_t metadata_count = 0,
+                              const char *build = nullptr,
+                              const char *created_by = nullptr);
+  [[nodiscard]] bool active() const { return active_; }
   // File bounding box of a Geometry column over the row groups written so
   // far, or nullopt when the column is not Geometry or holds no point.
   [[nodiscard]] std::optional<PointBounds> point_bounds(size_t column) const;
-  size_t row_groups() const { return groups_; }
-  uint64_t rows() const { return rows_; }
-  uint64_t bytes_written() const { return accepted_; }
+  [[nodiscard]] size_t row_groups() const { return groups_; }
+  [[nodiscard]] uint64_t rows() const { return rows_; }
+  [[nodiscard]] uint64_t bytes_written() const { return accepted_; }
 
 private:
-  Result fail(const char *error);
+  [[nodiscard]] Result fail(const char *error);
   bool active_ = false;
   Sink sink_ = nullptr;
   void *context_ = nullptr;
@@ -233,13 +236,12 @@ private:
 };
 
 // One row group (or zero when row_count is 0) in one call.
-Result write_parquet(Sink sink, void *context, const Column *columns,
-                     size_t column_count, size_t row_count,
-                     Workspace &workspace, const KeyValue *metadata = nullptr,
-                     size_t metadata_count = 0,
-                     const Compression *compression = nullptr,
-                     int sorted_by = -1, const char *build = nullptr,
-                     const char *created_by = nullptr,
-                     IntegerEncoding integers = IntegerEncoding::Plain);
+[[nodiscard]] Result
+write_parquet(Sink sink, void *context, const Column *columns,
+              size_t column_count, size_t row_count, Workspace &workspace,
+              const KeyValue *metadata = nullptr, size_t metadata_count = 0,
+              const Compression *compression = nullptr, int sorted_by = -1,
+              const char *build = nullptr, const char *created_by = nullptr,
+              IntegerEncoding integers = IntegerEncoding::Plain);
 
 } // namespace telemetry
