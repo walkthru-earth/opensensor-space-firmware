@@ -4,6 +4,7 @@
 #include "os_logger_thing_id.h"
 #include "pms_snapshot.h"
 #include "power_registers.h"
+#include "sensor_modules.h"
 
 #include <cstdint>
 #include <optional>
@@ -38,10 +39,16 @@ PmsReading pms_reading(bool present, std::int64_t now_us,
                                                 bool seen,
                                                 std::int64_t previous_mono_us,
                                                 std::int64_t frame_mono_us);
-// One power reading through the status returning register reads (#199), the
-// same path as the stored power columns. A failed read is nullopt. Main task
-// DIAG line and device page use it, so the PMIC has one reader.
-[[nodiscard]] power::Reading read_power_now();
+// One power reading through the status returning register reads (#199) and
+// the checked charge state, the same path as the stored power columns. A
+// failed read is nullopt and a charge state that was not read is unknown.
+// Main task. The DIAG line and the device page use it, so the PMIC has one
+// reader.
+[[nodiscard]] board_modules::PowerRead read_power_now();
+// Main task, after M5.begin and before begin_logger. Writes the AXP2101
+// constant charge current (REG 62H, contract::kChargeCurrentMa) and prints
+// one DIAG charger line with the value read before and after (#167).
+void set_charge_current();
 // SD volume owned by main.cpp. Storage worker only, with the display lock
 // held. remount unmounts and mounts again, never formats.
 bool remount_sd();

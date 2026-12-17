@@ -219,6 +219,12 @@ SemaphoreHandle_t spi_mutex = nullptr;
 SemaphoreHandle_t worker_wakeup = nullptr;
 // Raised by report_battery() on the main loop, run only by the storage worker.
 power::EmergencyClose emergency_close;
+// The battery pause (#167). report_battery() on the main loop writes both,
+// collect(), the hold drain, the worker and notices() read them. A pause
+// stores no row until Ok or external power, the generation counts pauses so
+// the worker sweeps each one once.
+std::atomic<bool> battery_paused{false};
+std::atomic<std::uint32_t> pause_generation{0};
 std::int64_t uptime_ms() { return esp_timer_get_time() / 1000; }
 ossync::ServiceConfig sync_config{};
 std::atomic<std::uint32_t> dropped{0}, errors{0}, finalized{0}, buffered{0};
@@ -3200,6 +3206,7 @@ void storage_worker(void *) {
   std::size_t count = 0;
   Sample row;
   Command command;
+  power::PauseSweep pause_sweep;
   for (;;) {
     stamp_heartbeat();
     // A copy back never holds card files through a LIST job, an emergency
@@ -3236,6 +3243,13 @@ void storage_worker(void *) {
           governed_commit(count, false);
       }
     }
+    // A pause never leaves a file open. A row taken from the queue after the
+    // critical close opened a new one, so close it once more (#167).
+    if (pause_sweep.due(pause_generation.load(), battery_paused.load(),
+                        count || writer_state->telemetry.open(),
+                        uxQueueMessagesWaiting(samples) == 0,
+                        emergency_close.active() || emergency_close.pending()))
+      emergency_close.request();
     service_storage(count, storage_ready);
     service_presence(storage_ready);
     // A recheck can resume without a probe write. A full batch would
@@ -3662,8 +3676,8 @@ void drain_hold() {
   if (!first.generation)
     return;
   // Held rows wait while no root can take them, rather than reaching the
-  // worker only to drop there.
-  if (!rows_writable.load())
+  // worker only to drop there, and through a battery pause (#167).
+  if (!rows_writable.load() || battery_paused.load())
     return;
   auto &ring = held->ring;
   Sample &row = held->scratch;
@@ -3673,7 +3687,8 @@ void drain_hold() {
     if (row.data[clock_epoch] == 0)
       stamp_clock(row, first.generation, first.source, first.mono_us,
                   first.utc_ns);
-    if (!rows_writable.load() || !work::enqueue(samples, &row, worker_wakeup))
+    if (!rows_writable.load() || battery_paused.load() ||
+        !work::enqueue(samples, &row, worker_wakeup))
       break;
     ring.pop();
     ++held->drained;
@@ -3762,7 +3777,12 @@ void collect(std::int64_t now, std::int64_t scheduled) {
   integer(row, "queue_high_water", queue_peak.load());
   counter(row, "collection_completed_mono_us", esp_timer_get_time());
   const char *fate = "stored";
-  if (admit == hold::Admit::Skip) {
+  // A battery pause stores nothing and holds nothing (#167). The collect
+  // hook reported the battery just above, so the pausing row is skipped too.
+  // LIVE, STATUS and this line go on.
+  if (battery_paused.load()) {
+    fate = "battery";
+  } else if (admit == hold::Admit::Skip) {
     fate = "setup";
   } else if (hold_row && held) {
     auto &ring = held->ring;
@@ -3869,7 +3889,7 @@ bool may_copy(bool storage_ready) {
   return flash_ready && flash_holds_files && storage_ready &&
          storage_ok.load() && governor.state() == storage::State::Ready &&
          !archive_session.listing() && !emergency_close.active() &&
-         !emergency_close.preempt(uptime_ms());
+         !emergency_close.preempt(uptime_ms()) && !battery_paused.load();
 }
 void flash_empty() { flash_holds_files = false; }
 void count_error() { ++errors; }
@@ -4501,16 +4521,22 @@ bool enqueue_request(const ble::ControlRequest &request) {
 
 void report_battery(opensensor::battery::State state, std::int32_t millivolts) {
   // The worker owns the close. Raising the intent never touches the card.
+  // The pause and its generation are set before the wake, so the worker
+  // sees them on the pass that runs the close.
   const auto change = power::report(power_tracker, emergency_close, state, [] {
+    pause_generation.fetch_add(1);
+    battery_paused = true;
     if (worker_wakeup)
       xSemaphoreGive(worker_wakeup);
   });
+  battery_paused = power_tracker.paused();
   if (!change.changed)
     return;
-  char line[80];
-  if (power::format_line(line, sizeof(line), state, millivolts,
-                         change.finalize))
+  char line[96];
+  if (power::format_line(line, sizeof(line), state, millivolts, change))
     oslog.println(line);
+  if (change.finalize || change.resume)
+    publish_notices();
   if (hooks.power_shed)
     hooks.power_shed(state, hooks.context);
 }
@@ -4551,7 +4577,8 @@ opensensor::notice::Set notices() {
        .writer_parked = archive_erase.load() != ArchiveErase::None,
        .anchored = anchored,
        .hold_dropped = hold_dropping.load(),
-       .rows_to_flash = rows_to_flash.load()});
+       .rows_to_flash = rows_to_flash.load(),
+       .battery_paused = battery_paused.load()});
 }
 
 LoggingView logging_view() {
@@ -4564,7 +4591,8 @@ LoggingView logging_view() {
                                       .archive_erase = archive_erase.load(),
                                       .storage_ok = storage_ok.load(),
                                       .failed = failed,
-                                      .sd_state = state}),
+                                      .sd_state = state,
+                                      .battery_paused = battery_paused.load()}),
           .sd_state = storage::state_name(state),
           .dropped = dropped.load()};
 }
