@@ -320,12 +320,19 @@ def main() -> None:
                "telemetry_fields.inc is", "a comment only edit of telemetry_fields.inc")
         mutate(scratch, lambda r: (r / lock).unlink(), "missing shipped.lock", "a missing lock")
         def edit_newest_hash(lock: dict) -> None:
-            # A baseline release may edit only the shipped segments it lists,
-            # so edit one of those to reach the manifest check.
+            # Edit one segment the same way in every release, so no release
+            # edits it against the one before and the manifest check is
+            # reached. A segment a baseline lists must change in that
+            # release, so pick one that no baseline lists.
+            listed = {(s["module"], s["segment"]) for release in lock["releases"]
+                      for s in release.get("baseline", {}).get("segments", [])}
             newest = lock["releases"][-1]
-            listed = {(s["module"], s["segment"]) for s in newest.get("baseline", {}).get("segments", [])}
-            index = next((i for i, s in enumerate(newest["segments"]) if (s["module"], s["segment"]) in listed), 1)
-            newest["segments"][index].update(sha256="0" * 64)
+            target = next((s["module"], s["segment"]) for s in newest["segments"]
+                          if (s["module"], s["segment"]) not in listed)
+            for release in lock["releases"]:
+                for segment in release["segments"]:
+                    if (segment["module"], segment["segment"]) == target:
+                        segment.update(sha256="0" * 64)
 
         mutate(scratch, edit_json(lock, edit_newest_hash), "segments differ from the board manifest",
                "an edited segment hash")

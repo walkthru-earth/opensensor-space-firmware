@@ -65,7 +65,7 @@ def main() -> None:
                          "owner-unavailable", "phone-cell",
                          "phone-cell-age", "setup-record",
                          "setup-unavailable", "board-keys",
-                         "secret-free-details"):
+                         "secret-free-details", "factory-reset"):
             result = subprocess.run([str(executable), scenario],
                                     capture_output=True, text=True)
             if result.returncode:

@@ -2,11 +2,11 @@
   "board": "waveshare",
   "convention": "Every field valid with integers 1 and floats 1.0, rendered by the shared emitter through tools/live_sample.h. utc is the stored microseconds, sent as is.",
   "digests": {
-    "a8605aafb6f76b794e9e7fb32927be6d203afeeb14527206c0e49c1eb0436809": {
-      "note": "Dictionary waveshare-sim7670g-telemetry-v8 (#28). Three MAX17048 validity tokens are renamed, battery_installed_vcell_read_ok, battery_installed_soc_read_ok_range_0_100 and battery_installed_soc_read_ok_uncapped. The LIVE keys and decimals are those of waveshare-sim7670g-telemetry-v7. Older digests are retired and no longer listed.",
+    "c99e8c9551568c4e98dd47663b98cec4f3b25c856aa94b5d8dd878bd6a655d40": {
+      "note": "Dictionary waveshare-sim7670g-telemetry-v9 (#172). The field table comments document the salted device_id. The LIVE keys and decimals are those of waveshare-sim7670g-telemetry-v8. Older digests are retired and no longer listed.",
       "builds": [
         {
-          "firmware": "idf-waveshare-parquet-v2.30",
+          "firmware": "idf-waveshare-parquet-v2.31",
           "emitter": "board field table through oslogger::format_live",
           "fields": {
             "seq": "sequence",

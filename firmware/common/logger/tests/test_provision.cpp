@@ -23,7 +23,10 @@ oslogger::ProvisionResult apply(const std::string &lines) {
 } // namespace
 namespace ble {
 LinkState link() { return {}; }
-void clear_bonds() { ++cleared; }
+BondClear clear_bonds() {
+  ++cleared;
+  return BondClear::Cleared;
+}
 } // namespace ble
 namespace lan {
 Status status() {

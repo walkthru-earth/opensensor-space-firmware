@@ -36,10 +36,12 @@ namespace contract {
 // ids 55 and 56. Still 62 leaves. This is the Thing field table baseline,
 // field ids are plain 1-based positions and append only from here (owner
 // answer to bridge question 36, 2026-10-26).
+// Dictionary v9 (#172) documents the salted device_id in the field
+// table comments. Columns are unchanged.
 constexpr std::int32_t kSchemaVersion = 6;
 constexpr const char *kSchemaName = "waveshare-sim7670g-telemetry-v6";
-constexpr const char *kDictionaryVersion = "waveshare-sim7670g-telemetry-v8";
-constexpr const char *kFirmware = "idf-waveshare-parquet-v2.30";
+constexpr const char *kDictionaryVersion = "waveshare-sim7670g-telemetry-v9";
+constexpr const char *kFirmware = "idf-waveshare-parquet-v2.31";
 constexpr const char *kCreatedBy = "opensensor-space-firmware version 0.3";
 // Footer thing.board, the board slug of the template path. The free text name
 // is the template title (stac-opensensor 83787768).
@@ -50,7 +52,7 @@ constexpr const char *kBoard = "waveshare-esp32-s3-sim7670g";
 constexpr const char *kDictionaryUri =
     "https://raw.githubusercontent.com/walkthru-earth/"
     "opensensor-space-firmware/"
-    "91c776a17ecadc91f0bd51523c30f691cb9ff5ba/"
+    "b2a0f91d110de89c232c42f19e19905762a74b07/"
     "firmware/esp-idf-waveshare-sim7670g/logger/telemetry_fields.inc";
 static_assert(opensensor::pinned::names(
                   kDictionaryUri, "firmware/esp-idf-waveshare-sim7670g/logger/"
@@ -419,9 +421,9 @@ static constexpr std::string_view kTemplateKeywords[] = {
 constexpr const char *kTemplateHref =
     "https://raw.githubusercontent.com/walkthru-earth/"
     "opensensor-space-firmware/"
-    "f64f5ed2e98470433ddf74bc982e276018c5f581/"
+    "9f6c16ed7f11bd8dd5f4c52bf229dacfa18f17f8/"
     "docs/shared/templates/waveshare-esp32-s3-sim7670g/"
-    "a8605aafb6f76b794e9e7fb32927be6d203afeeb14527206c0e49c1eb0436809.json";
+    "c99e8c9551568c4e98dd47663b98cec4f3b25c856aa94b5d8dd878bd6a655d40.json";
 static_assert(opensensor::pinned::names_template(kTemplateHref,
                                                  "waveshare-esp32-s3-sim7670g",
                                                  kDictionarySha256),

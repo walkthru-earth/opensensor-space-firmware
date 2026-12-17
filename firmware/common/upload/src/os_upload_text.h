@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <os_wipe.h>
 #include <span>
 #include <string_view>
 
@@ -54,11 +55,10 @@ constexpr bool is_tchar(char c) {
                              [](char c) { return c >= 0x20 && c <= 0x7e; });
 }
 
-// Zeroes secrets through a volatile pointer so the store is not dropped.
+// Zeroes secrets with the shared opensensor::wipe_bytes (os_wipe.h), whose
+// volatile stores are never dropped.
 template <typename T, std::size_t N> void secure_zero(std::array<T, N> &data) {
-  volatile T *p = data.data();
-  for (std::size_t i = 0; i < N; ++i)
-    p[i] = T{};
+  opensensor::wipe_bytes(data);
 }
 
 // Appends into a fixed buffer. Any overflow latches `ok() == false`.

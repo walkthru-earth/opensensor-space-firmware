@@ -37,10 +37,12 @@ namespace contract {
 // answer to bridge question 36, 2026-10-26).
 // Dictionary v8 (#184) gives light_status the LIVE key lst. Columns are
 // unchanged from schema v6.
+// Dictionary v9 (#172) documents the salted device_id in the field
+// table comments. Columns are unchanged.
 constexpr std::int32_t kSchemaVersion = 6;
 constexpr const char *kSchemaName = "cores3-telemetry-v6";
-constexpr const char *kDictionaryVersion = "cores3-telemetry-v8";
-constexpr const char *kFirmware = "idf-cores3-parquet-v6.37";
+constexpr const char *kDictionaryVersion = "cores3-telemetry-v9";
+constexpr const char *kFirmware = "idf-cores3-parquet-v6.38";
 constexpr const char *kCreatedBy = "opensensor-space-firmware version 0.3";
 // Raw telemetry_fields.inc at a pinned commit on main (#89), so the bytes at
 // the URI hash to kDictionarySha256. It is also the template describedby href.
@@ -48,7 +50,7 @@ constexpr const char *kCreatedBy = "opensensor-space-firmware version 0.3";
 constexpr const char *kDictionaryUri =
     "https://raw.githubusercontent.com/walkthru-earth/"
     "opensensor-space-firmware/"
-    "73a7147ea4ee10ba4678b7f45fbd2bbcec2ade00/"
+    "b2a0f91d110de89c232c42f19e19905762a74b07/"
     "firmware/esp-idf-cores3/bringup/telemetry_fields.inc";
 static_assert(opensensor::pinned::names(kDictionaryUri,
                                         "firmware/esp-idf-cores3/bringup/"
@@ -369,9 +371,9 @@ static constexpr std::string_view kTemplateKeywords[] = {
 constexpr const char *kTemplateHref =
     "https://raw.githubusercontent.com/walkthru-earth/"
     "opensensor-space-firmware/"
-    "f64f5ed2e98470433ddf74bc982e276018c5f581/"
+    "9f6c16ed7f11bd8dd5f4c52bf229dacfa18f17f8/"
     "docs/shared/templates/m5stack-cores3/"
-    "f4f81218dc80d1a8e6db043197a2f7180c4f075f9e8348df30eaceef44d68370.json";
+    "336d7e6c887e32ec5f6c8daf707883a3da584868dae01a9ce310f8745fe50309.json";
 static_assert(opensensor::pinned::names_template(kTemplateHref,
                                                  "m5stack-cores3",
                                                  kDictionarySha256),

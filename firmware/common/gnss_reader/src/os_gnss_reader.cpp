@@ -5,6 +5,7 @@
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <os_wipe.h>
 
 #include <array>
 #include <atomic>
@@ -47,17 +48,11 @@ uart_port_t port() { return static_cast<uart_port_t>(settings.uart_port); }
 // the UART driver keeps its ring buffer on the heap. The parse, the Reading
 // and the H3 conversion run in parse_line and below it. line_fix scrubs that
 // dead stack right after each parse, so the next blocking read, whose frames
-// reuse those addresses, finds zeros there. The stores go through a volatile
-// pointer so they are not dropped, as opensensor::upload::text::secure_zero
-// does for secrets. Declare a WipeOnExit right after the object it wipes.
-// For a parse result it wipes the contained Reading, an error result holds no
-// position.
-template <typename T> void wipe_bytes(T &object) {
-  static_assert(std::is_trivially_copyable_v<T>);
-  volatile auto *bytes = reinterpret_cast<volatile unsigned char *>(&object);
-  for (std::size_t i = 0; i < sizeof(T); ++i)
-    bytes[i] = 0;
-}
+// reuse those addresses, finds zeros there. The wipe is the shared
+// opensensor::wipe_bytes of os_wipe.h, whose volatile stores are never
+// dropped. Declare a WipeOnExit right after the object it wipes. For a parse
+// result it wipes the contained Reading, an error result holds no position.
+using opensensor::wipe_bytes;
 
 template <typename T> class WipeOnExit {
 public:

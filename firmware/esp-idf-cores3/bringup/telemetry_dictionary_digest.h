@@ -6,6 +6,6 @@ namespace contract {
 // It hashes raw bytes, so any edit to that file, comments and whitespace
 // included, moves the digest and needs a new LIVE fixture and a phone release.
 constexpr const char *kDictionarySha256 =
-    "f4f81218dc80d1a8e6db043197a2f7180c4f075f9e8348df30eaceef44d68370";
+    "336d7e6c887e32ec5f6c8daf707883a3da584868dae01a9ce310f8745fe50309";
 } // namespace contract
 } // namespace telemetry

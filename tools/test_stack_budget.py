@@ -95,6 +95,63 @@ def check_graph(root: Path) -> None:
     assert graph.functions["blob"].indirect
     assert "helper" not in graph.functions, "a static function's bare symbol keeps its .ci frame"
 
+    # Bytes after a jump are reached only by a branch, and objdump decodes
+    # them from the first byte. A branch from code the entry reaches lands at
+    # 0x10, inside the `addx4` objdump listed at 0x0f, so the bytes are
+    # decoded again from 0x10. The call8 the listing shows at 0x12 overlaps
+    # the in-step `movi` at 0x10 and is dropped (__d_vfprintf on CrowPanel
+    # CI for #277). The two decodes meet again at 0x18, and the call after
+    # that stays (snprintf's call8 __d_vfprintf). The in-step decode finds a
+    # call the listing missed at 0x13. A branch decoded out of step (the
+    # `bbci` at 0x26) starts no decode, so the call it lands in stays, and so
+    # does a call no in-step instruction overlaps (after_jump).
+    printer = "\n".join([
+        "50000000 <printer>:",
+        "50000000:\tentry\ta1, 32",
+        "50000003:\tbeqz.n\ta12, 50000010 <printer+0x10>",
+        "50000005:\tj\t5000001a <printer+0x1a>",
+        "5000000f:\taddx4\ta9, a2, a0",
+        "50000012:\tcall8\t50000040 <flusher>",
+        "50000015:\ts32i\ta9, a1, 64",
+        "50000018:\tmovi.n\ta15, 0",
+        "5000001a:\tcall8\t50000050 <kept>",
+        "5000001d:\tj\t50000030 <printer+0x30>",
+        "50000020:\tcall8\t50000060 <after_jump>",
+        "50000023:\tj\t50000030 <printer+0x30>",
+        "50000026:\tbbci\ta8, 10, 5000002a <printer+0x2a>",
+        "50000029:\tcall8\t50000070 <cold>",
+        "50000030:\tretw.n",
+        "50000040 <flusher>:",
+        "50000040:\tentry\ta1, 4000",
+        "50000050 <kept>:",
+        "50000050:\tentry\ta1, 16",
+        "50000060 <after_jump>:",
+        "50000060:\tentry\ta1, 16",
+        "50000070 <cold>:",
+        "50000070:\tentry\ta1, 16",
+        "50000080 <missed>:",
+        "50000080:\tentry\ta1, 16",
+    ])
+    again = {0x50000010: ["50000010:\tmovi\ta9, 101",
+                          "50000013:\tcall8\t50000080 <missed>",
+                          "50000016:\tmovi.n\ta14, 0",
+                          "50000018:\tmovi.n\ta15, 0"]}
+    asked: list[int] = []
+
+    def redecode(start: int, stop: int) -> str:
+        asked.append(start)
+        assert stop > start
+        return "\n".join(again.get(start, []))
+
+    sb.add_disassembly(graph, printer, redecode)
+    assert graph.functions["printer"].calls == {"missed", "kept", "after_jump", "cold"}, \
+        graph.functions["printer"].calls
+    assert asked == [0x50000010], [hex(address) for address in asked]
+    # Without a decoder the listing is taken as it is.
+    plain = sb.Graph()
+    sb.add_disassembly(plain, printer)
+    assert plain.functions["printer"].calls == {"flusher", "kept", "after_jump", "cold"}
+
     # No rule, so the pointer call is unresolved and adds nothing.
     result = sb.analyse(graph, ["worker"], [], 2)
     assert result.worst == 200 + 64 + 352, result.worst

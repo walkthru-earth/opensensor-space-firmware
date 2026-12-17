@@ -3,7 +3,12 @@
 
 Only SSID, PSK and Wi-Fi/LAN enable flags are copied. Pairing PINs, bearer
 tokens and thing identities remain per device. Credentials are held in
-memory only: never printed, logged, saved or placed in command-line arguments.
+memory only, never printed, logged, saved or placed in command-line arguments.
+
+The source must run an owner build with CONFIG_OS_LOGGER_SERIAL_WIFI_PROFILE=y,
+since shipped images refuse the PSK readback (#171). The destination asks for
+its device PIN before it applies the settings. The PIN comes from
+OS_DEVICE_PIN or a hidden prompt, never from argv, and is never printed.
 """
 from __future__ import annotations
 
@@ -21,6 +26,9 @@ def read_profile(port_name: str, timeout: float) -> bytes:
             match = re.fullmatch(
                 r"OS WIFI_PROFILE ssid=([0-9a-f]*) psk=([0-9a-f]*) "
                 r"wifi_on=([01]) lan_on=([01])", line)
+            if line.startswith("OS WIFI_PROFILE ERROR reason=disabled"):
+                raise SystemExit("The source image does not print its Wi-Fi profile. Flash an owner "
+                                 "build with CONFIG_OS_LOGGER_SERIAL_WIFI_PROFILE=y on the source first")
             if not match:
                 continue
             try:
@@ -46,14 +54,19 @@ def main() -> None:
     if args.source_port == args.port:
         raise SystemExit("Source and destination must be different devices")
     profile = read_profile(args.source_port, args.timeout)
+    pin = device.device_pin()
     with device.open_port(args.port, 115200) as port:
-        device.send_command(port, "parquet config-hex " + profile.hex())
+        device.send_command(port, f"parquet config-hex {pin} " + profile.hex())
+        del pin, profile
         for line in device.lines_until(port, time.monotonic() + args.timeout):
             if line.startswith("OS CONFIG ok=1"):
-                print("Copied Wi-Fi settings over USB; per-device identities and secrets retained.")
+                print("Copied Wi-Fi settings over USB. Per-device identities and secrets retained.")
                 return
             if line.startswith("OS CONFIG ok=0"):
                 raise SystemExit("Destination rejected the Wi-Fi settings")
+            if line.startswith("OS PIN ok=0"):
+                # Names the reason and the wait, never the digits.
+                raise SystemExit("Destination refused the PIN, " + line[len("OS PIN "):])
     raise SystemExit("No destination acknowledgement before the deadline")
 
 

@@ -13,6 +13,9 @@
 // state of charge steps about 1/256 percent, 2 is enough, and charge rate
 // 0.208 percent per hour, 1 is enough. The batch PM2.5 candidate keeps 1.
 // PMS5003T has FOUR count bins; bytes 24/26 carry temperature and humidity.
+// device_id is the salted device id since #172, the first six bytes of
+// SHA-256 over a per device random salt and the Wi-Fi MAC, never the MAC
+// itself. A factory reset (#170) gives a new salt and so a new id.
 FIELD(schema_version, Int32, logger, "1", always, "", 0)
 FIELD(device_id, Int64, identity, "1", always, "", 0)
 FIELD(boot_id_hi, Int64, identity, "1", always, "", 0)

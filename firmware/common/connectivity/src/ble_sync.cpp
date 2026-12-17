@@ -1058,8 +1058,12 @@ int gap_event(ble_gap_event *event, void *) {
   }
 }
 
+// The ble_store_clear() result of the last host run, read by clear_bonds().
+std::atomic<int> clear_rc{0};
+
 void clear_bonds_on_host(ble_npl_event *) {
   const int rc = ble_store_clear();
+  clear_rc.store(rc);
   update_bonds();
   touch_ui();
   oslog.printf("BLE BONDS CLEARED bonds=%lu rc=%d\n",
@@ -1289,12 +1293,12 @@ void disconnect_and_wait(DisconnectReason reason, std::uint32_t timeout_ms) {
                       esp_timer_get_time());
 }
 
-void clear_bonds() {
+BondClear clear_bonds() {
   if (!enabled.load() || !clear_mutex)
-    return;
+    return BondClear::NotRunning;
   if (xTaskGetCurrentTaskHandle() == host_task_handle) {
     clear_bonds_on_host(nullptr);
-    return;
+    return clear_rc.load() == 0 ? BondClear::Cleared : BondClear::Error;
   }
   // Both waits are bounded (#258), so a stalled host task cannot hold the
   // storage worker until the task watchdog resets the board.
@@ -1302,7 +1306,7 @@ void clear_bonds() {
   if (xSemaphoreTake(clear_mutex, wait) != pdTRUE) {
     oslog.printf("BLE ERROR operation=clear-bonds waited_ms=%lu state=busy\n",
                  static_cast<unsigned long>(kClearBondsWaitMs));
-    return;
+    return BondClear::Busy;
   }
   // Drain a late completion before scheduling a new host operation. A clear
   // that timed out stays queued and gives clear_done when it runs. NimBLE
@@ -1311,10 +1315,14 @@ void clear_bonds() {
   xSemaphoreTake(clear_done, 0);
   ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &clear_event);
   const bool done = xSemaphoreTake(clear_done, wait) == pdTRUE;
+  const int rc = clear_rc.load();
   xSemaphoreGive(clear_mutex);
-  if (!done)
+  if (!done) {
     oslog.printf("BLE ERROR operation=clear-bonds waited_ms=%lu state=queued\n",
                  static_cast<unsigned long>(kClearBondsWaitMs));
+    return BondClear::Timeout;
+  }
+  return rc == 0 ? BondClear::Cleared : BondClear::Error;
 }
 
 void publish_snapshot(Characteristic which, const char *json,

@@ -22,10 +22,12 @@ namespace contract {
 // baseline (#83), so field ids are plain 1-based positions and append only.
 // The SEN63C writes new Float mass columns at 0.1 ug/m3, never the Int32
 // Plantower columns of the other boards.
+// Dictionary v2 (#172) documents the salted device_id in the field
+// table comments. Columns are unchanged.
 constexpr std::int32_t kSchemaVersion = 1;
 constexpr const char *kSchemaName = "crowpanel-epaper-telemetry-v1";
-constexpr const char *kDictionaryVersion = "crowpanel-epaper-telemetry-v1";
-constexpr const char *kFirmware = "idf-crowpanel-parquet-v0.5";
+constexpr const char *kDictionaryVersion = "crowpanel-epaper-telemetry-v2";
+constexpr const char *kFirmware = "idf-crowpanel-parquet-v0.6";
 constexpr const char *kCreatedBy = "opensensor-space-firmware version 0.3";
 // Footer thing.board, the board slug of the template path. The free text name
 // is the template title (stac-opensensor 83787768).
@@ -36,7 +38,7 @@ constexpr const char *kBoard = "elecrow-crowpanel-epaper-42";
 constexpr const char *kDictionaryUri =
     "https://raw.githubusercontent.com/walkthru-earth/"
     "opensensor-space-firmware/"
-    "9b1baebb62509349596f3d02f4cbd864133310d8/"
+    "b2a0f91d110de89c232c42f19e19905762a74b07/"
     "firmware/esp-idf-crowpanel-epaper/logger/telemetry_fields.inc";
 static_assert(opensensor::pinned::names(
                   kDictionaryUri, "firmware/esp-idf-crowpanel-epaper/logger/"
@@ -229,9 +231,9 @@ static constexpr std::string_view kTemplateKeywords[] = {
 constexpr const char *kTemplateHref =
     "https://raw.githubusercontent.com/walkthru-earth/"
     "opensensor-space-firmware/"
-    "f64f5ed2e98470433ddf74bc982e276018c5f581/"
+    "9f6c16ed7f11bd8dd5f4c52bf229dacfa18f17f8/"
     "docs/shared/templates/elecrow-crowpanel-epaper-42/"
-    "e7279c4edbe87071e4a51889124a43d7ffcd1977c79c8575887ae35bdee10903.json";
+    "c0d0e077186369e6bb68ec598748a538f3d781012cb101ff1d73423ebdd19243.json";
 static_assert(opensensor::pinned::names_template(kTemplateHref,
                                                  "elecrow-crowpanel-epaper-42",
                                                  kDictionarySha256),

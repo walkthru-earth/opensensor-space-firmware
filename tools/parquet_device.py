@@ -10,6 +10,7 @@ Examples (run through pixi):
   python tools/parquet_device.py sync-time --port /dev/cu.usbmodem101
   python tools/parquet_device.py bench --port /dev/cu.usbmodem101 --sync-time --until-ready --out /tmp/readback
   python tools/parquet_device.py inspect /tmp/readback/boot-0.parquet
+  OS_DEVICE_PIN=<dev pin> python tools/parquet_device.py command --port /dev/cu.usbmodem101 'parquet erase-archive'
 
 Opening a port does not intentionally reset the board. Files are published only
 after transfer integrity and independent-reader validation; existing files are
@@ -292,15 +293,43 @@ def capture(port, args) -> int:
     return 0
 
 
-def command(port, args) -> int:
+# Serial commands that take the device PIN (#170, #171). The PIN comes from
+# OS_DEVICE_PIN or a hidden prompt, never from argv, and is never printed.
+PIN_COMMANDS = {
+    "parquet erase-archive": "PARQUET ERASE_ARCHIVE",
+    "parquet factory-reset": "OS FACTORY_RESET",
+}
+PIN_DIGITS = re.compile(r"[0-9]{6}")
+
+
+def device_pin(prompt=None) -> str:
+    """The device PIN from OS_DEVICE_PIN or a hidden prompt."""
+    pin = os.environ.get("OS_DEVICE_PIN")
+    if pin is None:
+        import getpass
+        pin = (prompt or getpass.getpass)("Device PIN (6 digits, not echoed): ")
+    pin = pin.strip()
+    if not PIN_DIGITS.fullmatch(pin):
+        raise ValueError("the device PIN is 6 digits")
+    return pin
+
+
+def command(port, args, pin_source=device_pin) -> int:
     text = " ".join(args.text.split())
     if text not in {"parquet status", "parquet schema", "parquet list", "parquet flush", "parquet mem",
-                    "parquet erase-archive CONFIRM",
+                    *PIN_COMMANDS,
                     "parquet interval 600", "parquet interval 900", "parquet interval 1800",
                     "parquet interval 3600", "parquet codec none", "parquet codec lz4", "parquet codec-test"}:
         raise ValueError("supported commands: parquet status/schema/list/flush/mem/interval 600|900|1800|3600/"
-                         "codec none/codec lz4/codec-test/erase-archive CONFIRM; use fetch for get")
-    send_command(port, text)
+                         "codec none/codec lz4/codec-test/erase-archive/factory-reset; use fetch for get. "
+                         "erase-archive and factory-reset read the PIN from OS_DEVICE_PIN or a prompt")
+    sentinel = PIN_COMMANDS.get(text)
+    if sentinel:
+        pin = pin_source()
+        send_command(port, f"{text} {pin}")
+        del pin
+    else:
+        send_command(port, text)
     # A refused NVS save still switches the running codec. The firmware then
     # prints PARQUET CONFIG ... persistent=false, so read that reply before
     # failing on the save error.
@@ -314,13 +343,16 @@ def command(port, args) -> int:
             raise RuntimeError(line)
         if store_error and line.startswith("PARQUET CONFIG"):
             raise RuntimeError(store_error)
-        if text == "parquet erase-archive CONFIRM":
+        if sentinel:
+            # A refused PIN names the reason and the wait, never the digits.
+            if refusal := re.search(r"OS PIN (ok=0\b.*)", line):
+                raise RuntimeError("OS PIN " + refusal[1])
             # Native ESP-IDF output can share the UART line with a physical
             # owner reply. Match the exact sentinel after an unrelated prefix.
-            if acknowledgement := re.search(r"PARQUET ERASE_ARCHIVE (ok=[01]\b.*)", line):
+            if acknowledgement := re.search(re.escape(sentinel) + r" (ok=[01]\b.*)", line):
                 if acknowledgement[1].startswith("ok=1"):
                     return 0
-                raise RuntimeError("PARQUET ERASE_ARCHIVE " + acknowledgement[1])
+                raise RuntimeError(sentinel + " " + acknowledgement[1])
         elif text == "parquet schema":
             if line == "PARQUET SCHEMA END":
                 return 0

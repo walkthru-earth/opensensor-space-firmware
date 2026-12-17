@@ -24,44 +24,141 @@ The current image is a development/field-trial firmware, not a hardened producti
 
 ## Serial console
 
-The physical serial console needs no credential. Anyone who can reach the
-board port can run the documented owner commands in
+Anyone who can reach the board port can run the documented owner commands in
 [OSLogger](../../firmware/common/logger/README.md) and the
 [UART owner provisioning](ble-sync-protocol.md#physical-uart-owner-provisioning)
-section.
+section. The commands that destroy data or change the configuration need the
+six digit device PIN (`ble.pin`) since #171.
 
-- `parquet wifi-profile` exports the Wi-Fi SSID and password.
-- `parquet owner-pin` reads out the fixed owner PIN.
-- `parquet config-hex` changes configuration through the SET_CONFIG handler.
-- `parquet time` sets the clock.
-- `parquet list` and `parquet get` copy finalized files.
-- `parquet erase-archive CONFIRM` erases the archive.
+- `parquet erase-archive <pin>` erases the archive.
+- `parquet factory-reset <pin>` runs the [factory reset](#factory-reset).
+- `parquet config-hex <pin> <hex>` changes configuration through the
+  SET_CONFIG handler.
+- `parquet wifi-profile` prints the Wi-Fi SSID and password only in an owner
+  build with `CONFIG_OS_LOGGER_SERIAL_WIFI_PROFILE=y`. The option is off in
+  every shipped image, where the command answers
+  `OS WIFI_PROFILE ERROR reason=disabled`.
+- `parquet owner-pin` still reads out the fixed owner PIN with no credential,
+  on boards in fixed pairing mode only. A headless owner has no other way to
+  learn the PIN the commands above ask for.
+- `parquet time` sets the clock, and `parquet list` and `parquet get` copy
+  finalized files, with no credential.
 
+The PIN is compared in constant time over all six digits and is never echoed.
+A refusal logs `OS PIN ok=0 command=<verb> reason=malformed|wrong|locked
+failures=N retry_after_s=N`. Three failures in a row are free, then every
+further attempt waits a lockout of 30 s that doubles per failure up to 15 min.
+A locked attempt is refused without a compare and does not count. The count
+lives in RTC_NOINIT memory with a magic and a check word, and a boot that
+finds the magic and the check word intact keeps the count and starts the
+lockout again in full. A power cycle clears it. It is never written to NVS,
+which would wear the flash. A good PIN or a factory reset clears it.
+
+Whether the count survives a reset from the cable is not proven yet. The
+ESP-IDF guide promises RTC_NOINIT contents only across deep sleep, and
+`esp_attr.h` says the data is kept after a restart. On a board whose USB to
+UART bridge drives EN from DTR and RTS (Waveshare V2, CrowPanel) that reset
+is a chip reset like the EN button, and the RTC slow memory may or may not
+keep its bytes through it. Until bench step 3 of #277 has passed on one bridge
+board and one USB-Serial-JTAG board (CoreS3, Waveshare ePaper-3.97), treat the
+lockout as lasting only until the next reset. The host test proves only that
+an intact block is kept and that a bad magic or check word starts at zero.
+
+**Threat model.** The PIN gate stops accidents and casual use of a borrowed or
+found cable, such as a bench script that sends the wrong command or a visitor
+who types `erase-archive`. It does not stop a person who holds the cable on a
+fixed mode board, since `parquet owner-pin` prints the PIN for that board, and
+it does not stop anyone who can run `esptool read_flash`, since NVS holds the
+PIN, the PSK and the token in plain bytes while flash encryption is off.
 Treat physical access to the port as owner access.
 
-## No factory reset
+**Secrets in RAM.** A serial line or a SET_CONFIG request that carries the
+PIN, a PSK or a token never enters the FreeRTOS command queue, whose slots
+keep their bytes after `xQueueReset`. It waits in one worker owned slot, the
+queue carries only a marker, and the slot is wiped once served, or when an
+archive erase or a factory reset drops its marker. The slot values live in
+PSRAM. A console line goes from the console buffer straight into its slot,
+with no copy on a task stack. When the PSRAM allocation for the slots fails
+at boot (`PARQUET ERROR operation=allocate mem=psram ... purpose=serial-secret`
+or `purpose=control-secret`), every secret line and every SET_CONFIG is
+refused for that boot. A board that is not set up yet then cannot be set up
+over BLE or with `parquet config-hex` until a restart allocates the slots.
+Every wipe goes through the one helper
+`opensensor::wipe_bytes` (`firmware/common/src/os_wipe.h`), whose volatile
+stores the compiler cannot drop. `pixi run privacy-test` fails when another
+file defines its own wipe loop.
 
-No factory reset exists. A device that is resold or handed on keeps all of
-the following until someone removes each one.
+## Factory reset
 
-- The Wi-Fi password, the LAN token and the BLE PIN in the `oscfg` `cfg` record
-- The BLE bonds
-- The location cell and country
-- The owner text (`owner.title`, `owner.description`, `owner.provider`,
-  `owner.url`) and `thing.deployment_id`
-- The Thing id in NVS `parquet/thing`
-- Any core dump in the `coredump` partition
-- The SD archive
+`parquet factory-reset <pin>`, on the physical serial port only, returns a
+device to first boot setup for a resale or a hand over (#170). It runs in the
+storage worker, in this order.
 
-Partial tools exist. `ble.clear_bonds` removes the bonds, `lan.rotate_token`
-replaces the LAN token, and SET_CONFIG can replace the PIN and clear or replace
-the Wi-Fi, location and owner values one key at a time. `parquet erase-archive CONFIRM`
-removes the archive and `pixi run coredump-read <board> <port> --erase` clears
-the core dump. None of them resets the Thing id, and none of them is one
-step. Clearing or replacing a config value does not remove the old bytes from
-flash either. The firmware opens NVS in the standard read and write mode, so
-NVS only marks the old entry as erased and the bytes stay on the chip until
-NVS erases that page to reclaim space, see [#170](https://github.com/walkthru-earth/opensensor-space-firmware/issues/170).
+1. Finishes the open Parquet file under the old Thing id. A file that cannot
+   finish stays `.partial` and the next boot quarantines it.
+2. Stops acquisition and cancels the flash copy back.
+3. Clears the BLE bonds. While BLE runs the NimBLE host clears its store.
+   When BLE never started, or failed to start, the bonds are still in NVS
+   `nimble_bond`, because the boards build with
+   `CONFIG_BT_NIMBLE_NVS_PERSIST=y`, so the reset erases that namespace
+   directly. BLE off is never a skip. A clear that finds the host busy or
+   not done within 5 s is a failed step.
+4. Wipes the RAM copies of the settings and erases every key of NVS `oscfg`
+   (the `cfg` record with the Wi-Fi SSID and PSK, the PIN and the LAN token,
+   the `owner` and `setup` records and any older single keys), of `osup`
+   (the upload target and its secrets, [decision 0006](decisions/0006-upload-to-any-object-storage.md))
+   and of `nvs.net80211`. The last is the Wi-Fi driver's own store, where a
+   driver running with `WIFI_STORAGE_FLASH` keeps the station SSID and PSK
+   (ESP-IDF v6.1.1 example `examples/wifi/wifi_nvs_config` names the keys
+   `sta.ssid` and `sta.pswd`). This firmware runs the driver with
+   `WIFI_STORAGE_RAM`, but an image flashed before it may have left a PSK
+   there. Each is a namespace erase with `nvs_erase_all`, never a raw
+   partition erase, and every namespace is tried even after one fails.
+5. Removes every file in `/flash/osup/`, the upload CA slot files.
+6. Writes a new Thing id to NVS `parquet/thing` and a new device_id salt to
+   `parquet/devsalt`, and clears the PIN gate count.
+7. Logs `OS FACTORY_RESET ok=0|1 bonds=cleared|erased|busy|timeout|error
+   settings=erased|config|upload|wifi ca=none|removed|error
+   thing=renewed|<stage> device=renewed|<stage> file=closed|partial
+   reboot=1`. `ok=1` only when the bonds, the settings, the CA files, the
+   Thing id and the salt all worked. A `.partial` file is not a failure,
+   its rows are kept. A failed step does not stop the later ones.
+8. Waits 500 ms for the line to leave, wipes both secret slots and any parked
+   request, since PSRAM keeps its bytes over a software restart, and restarts.
+
+The order is fixed in `firmware/common/logger/src/os_logger_factory_reset.h`.
+`pixi run privacy-test` runs it with a fake and checks that the device steps
+call the real functions and that no step removes a file outside `/flash/osup/`.
+
+The next boot is a first boot. It makes a new PIN and LAN token, starts with
+Wi-Fi off and location unset, and waits for setup before it stores a row
+(decision record 0005). It keeps the SD archive, the flash fallback files,
+finalized Parquet and the quarantine, which hold owner data under the old
+Thing id, and erases none of them. `parquet erase-archive <pin>` removes the
+card archive as a separate step. The reset leaves NVS `osflash` and `osdump`
+and the core dump alone. Clear the dump with
+`pixi run coredump-read <board> <port> --erase`. The RAM log ring that feeds
+`LOG_TAIL` survives a chip reset, so power cycle the board after a reset to
+drop older lines.
+
+NVS only marks the erased entries as erased, so the old bytes stay on the chip
+until NVS reclaims their page. A reset does not protect the old PSK or token
+from someone who reads the flash before that happens. Rotate the Wi-Fi
+password when that matters.
+
+## Identity on the wire
+
+- `device_id` in rows, footers, `info` and `HELLO` is the first six bytes of
+  SHA-256 over `opensensor-device-id-v1`, a 16 byte random salt in NVS
+  `parquet/devsalt` and the Wi-Fi MAC (#172). A published file no longer
+  names the factory MAC, and two devices never share an id. A factory reset
+  makes a new salt. The BLE public address is still the factory Bluetooth
+  address, so a radio observer in range can still read the hardware address.
+- The mDNS `_ossync._tcp` TXT record holds `proto`, `thash` and `fw`. `thash`
+  is the first eight hex digits of SHA-256 over `opensensor-mdns-thing-v1` and
+  the Thing id, so the LAN no longer sees the Thing id or the MAC. A LAN peer
+  that already knows a Thing id can compute its `thash`, so the record hides
+  the id but does not make the service unlinkable to it.
 
 ## Not implemented or verified
 
