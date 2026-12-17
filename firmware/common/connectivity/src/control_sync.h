@@ -3,8 +3,28 @@
 #include "ble_sync.h"
 
 #include <span>
+#include <string_view>
 
 namespace ossync {
+// The answer to a SET_CONFIG body with up. keys. `ok`, or the ERROR code and
+// a static detail that is never request text or a secret.
+struct UploadReply {
+  bool ok = false;
+  ble::Error code = ble::kErrInvalidConfig;
+  const char *detail = nullptr;
+};
+
+// The up. keys and GET_CONFIG pages 8 to 12 (#144, ble-sync-protocol.md
+// Upload target), run on the worker.
+struct UploadConfig {
+  // Page 8 to 12 as compact JSON in `out`, at most ble::kMaxJson bytes and
+  // no NUL counted. 0 answers ERROR malformed json.
+  std::size_t (*page)(std::uint8_t page, std::span<char> out) = nullptr;
+  // One SET_CONFIG body in which a line starts with up.
+  UploadReply (*set)(const ble::ControlRequest &request,
+                     std::string_view body) = nullptr;
+};
+
 // Synchronous worker-side replies; may wrap the same BLE/LAN response adapters
 // used by ArchiveSession. A reply can block on transport back-pressure, so this
 // service must never execute on a radio callback task.
@@ -25,6 +45,9 @@ struct ControlReplies {
   // back, calls this between bounded steps. The worker stamps its heartbeat
   // and takes queued samples. nullptr means nothing to do.
   void (*progress)(void *) = nullptr;
+  // The upload config, or nullptr on an image without the uploader. Then
+  // pages 8 to 12 answer ERROR malformed page and an up. key unknown-key.
+  const UploadConfig *upload = nullptr;
 };
 
 // Executes GET/SET_CONFIG, LOG_TAIL, GET_DIAG, idle ABORT, GET_TOKEN,

@@ -25,6 +25,8 @@ backup/
 .env.*
 *.pem
 *.key
+# Public root certificates the upload CA bundle adds, no key material (#144).
+!/firmware/common/upload/ca/upload_extra_roots.pem
 # Captures and exports at the repo root.
 /artifacts/
 

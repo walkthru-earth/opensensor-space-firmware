@@ -21,6 +21,15 @@ qualified yet, see the [bench record](bench-verified.md).
   board never calls `oslogger::report_battery`, prints no `POWER STATE` line
   and has no battery stop (#167). Run it from USB power.
 
+## App slot share
+
+Each OTA slot is 0x3C0000 bytes (3.75 MiB). With upload on every board
+(#144) the logger image is 2,147,376 bytes, 54.6 % of a slot, measured
+2026-12-17. The owner allowed this table 60 % of its slot (decision of
+2026-12-17), which leaves about 212 KB of growth. Every other board keeps the
+50 % limit. `tools/ota_slot_check.py` holds the decision and fails the build
+above 60 %, and also when the slot size changes.
+
 ## Internal flash archive
 
 With 8 MB flash the `spiffs` data partition sits at 0x7a0000 and is only

@@ -9,6 +9,71 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Upload target keys, pages 8 to 12 and upload on every board (feat/upload-config-144, #144)
+
+**Config keys, pages and log lines.** Needs a reflash of every board with the
+matched app build (mobile #385). No column, field id, LIVE key, STATUS key,
+decimals, dictionary, digest, schema string, template, footer, opcode or
+frame layout changes, and no firmware identity string moves. `proto` stays 3.
+
+**What changed.**
+
+- Every board builds with `CONFIG_OS_UPLOAD_ENABLE`, so GET_CONFIG pages 8
+  to 12 now answer `CONFIG` exactly as
+  [Upload target](ble-sync-protocol.md#upload-target) sets them. With no
+  target page 8 is
+  `{"up":{"on":0,"kind":null,"complete":0,"draft":0,"gen":0,"create_only":"auto","ca_set":0,"ca_sha256":""}}`
+  and pages 9, 10 and 12 hold empty strings. A build without the upload
+  layer still answers page 8 with `ERROR` 1 `detail="page"`.
+- `SET_CONFIG` takes the `up.` keys with the request shapes, the draft,
+  `up.commit` and the `.add` split. A good request answers `CONFIG` page 0,
+  like any other `SET_CONFIG`, so read pages 8 to 12 after it. Refusals use
+  the doc's details, `ERROR` 12 with a key name or `up-mixed`, `up-shape`,
+  `up-no-draft`, `nvs`, `ERROR` 7 `up-draft` or `up-test`, and `ERROR` 13
+  `ble-only` or `ble-auth` for a secret off an authenticated BLE link. An
+  empty `up.s3.key_id`, `up.s3.secret` or `up.sc.key` answers `ERROR` 12
+  with that key. `up.s3.region` takes 1 to 32 bytes and refuses empty, and
+  `up.s3.secret` takes 8 to 128 bytes.
+- The serial console takes the non secret `up.` keys and actions through the
+  same parser and refuses a secret with `ble-only`.
+- Each destination keeps its own ledger on the card under
+  `upload/ledger/<8 hex id>/`. A commit to another bucket, product,
+  container, endpoint or prefix uploads the whole archive again before its
+  first Thing Collection, see
+  [Ledger and destination](ble-sync-protocol.md#ledger-and-destination).
+  Nothing on the wire shows the id.
+- NVS `osup/ext` moves to version 2, 57 bytes with the ledger id. An older
+  record reads as absent and is rebuilt from the ledger.
+- A commit over LAN, serial or an unauthenticated BLE link that changes
+  `up.endpoint` of an `s3` `generic` target erases the stored key id and
+  secret (lead decision 2026-12-17). Page 8 then shows `complete` 0,
+  `key_id_set` 0 and `secret_set` 0 with a new `gen`, `on` keeps its value
+  and page 11 shows `stopped` with `err` `config`. `up.on=1` in that request
+  answers `ERROR` 12 `up.on`. Over authenticated BLE the keys stay.
+- Sending the same commit again after a slot failed one read now also
+  reaches the uploader with no reboot. `gen` stays, and page 11 leaves
+  `stopped` `err` `config` on the next step, at once after `up.retry`.
+- `up.forget` answers `ERROR` 12 `nvs` while the flash volume is not
+  mounted, as the CA file may still be there. The target is gone anyway
+  (page 8 `kind` null), send `up.forget` again later.
+- New boot line `UPLOAD config gen=<n> on=<0|1> complete=<0|1>`. The boot
+  line `UPLOAD task=started stack=12288` now shows on every board. Treat
+  both as text for humans.
+
+**Why.** #144 lets the owner pick the upload target in the app (decision
+record 0006), and the owner made upload mandatory on every board on
+2026-12-17.
+
+**What the app must do.**
+
+- Show the Cloud upload screen, since page 8 now answers `CONFIG` on every
+  board.
+- Send secrets only over an authenticated BLE link, and treat `ERROR` 13 as
+  "connect over BLE and pair". Expect a full backfill after the owner moves
+  the target, and show page 11 `queued` for it.
+- After a generic endpoint change over LAN, read page 8 and ask the owner
+  for the key id and secret over BLE when `complete` is 0.
+
 ## Upload engine and the upload_stopped notice (feat/upload-engine-144, #144, #145)
 
 **STATUS notice bit and log lines.** Needs a
@@ -31,7 +96,7 @@ lands in a later #144 PR.
   board raises it yet, because no board stores a target.
 - New boot line `UPLOAD task=off reason=disabled` in the serial log and
   `LOG_TAIL`, on every board while `CONFIG_OS_UPLOAD_ENABLE` is off. An
-  image with it on logs `UPLOAD task=started stack=10240`, then
+  image with it on logs `UPLOAD task=started stack=12288`, then
   `UPLOAD state=<page 11 state> err=<class> http=<n> queued=<n> done=<n>`
   on each state change. `UPLOAD ERROR operation=...` lines carry no secret,
   SAS or URL. Treat all of them as text for humans.

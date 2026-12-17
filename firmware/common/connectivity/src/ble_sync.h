@@ -177,6 +177,9 @@ struct ControlRequest {
   std::uint32_t link_generation = 0;
   // The link's ABORT sequence when this request arrived (abort_signal.h).
   std::uint32_t abort_seq = 0;
+  // A serial console `config-hex` line, which rides as a BLE request with no
+  // BLE link behind it. It may never carry an upload secret (#144).
+  bool console = false;
 };
 
 using RequestHandler = bool (*)(const ControlRequest &request);

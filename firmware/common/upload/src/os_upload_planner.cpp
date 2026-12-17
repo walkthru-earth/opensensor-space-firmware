@@ -70,6 +70,17 @@ public:
     const std::size_t size = folder_.size() + 1 + e.name.size();
     if (size > kMaxArchiveName)
       return; // admit_object refuses such a name anyway
+    // A flash name the card holds is dropped before the room check, so a
+    // full day in the middle of a copy back still fits (#281 nit 4).
+    const auto same = [&](std::string_view name) {
+      return name.size() == size && name.starts_with(folder_) &&
+             name[folder_.size()] == '/' &&
+             name.substr(folder_.size() + 1) == e.name;
+    };
+    if (source_ == Source::Flash)
+      for (std::size_t i = 0; i < count_; ++i)
+        if (b_.sources[i] == Source::Card && same(b_.candidates[i].name))
+          return;
     if (count_ == b_.candidates.size() || count_ == b_.sources.size() ||
         used_ + size > b_.names.size()) {
       overflow_ = true;
@@ -80,10 +91,6 @@ public:
     at[folder_.size()] = '/';
     std::ranges::copy(e.name, at + folder_.size() + 1);
     const std::string_view name(at, size);
-    if (source_ == Source::Flash)
-      for (std::size_t i = 0; i < count_; ++i)
-        if (b_.sources[i] == Source::Card && b_.candidates[i].name == name)
-          return;
     used_ += size;
     b_.candidates[count_] = {.name = name, .bytes = e.bytes};
     b_.sources[count_] = source_;
@@ -115,13 +122,14 @@ private:
 
 void Planner::reset() {
   census_ = true;
+  census_begun_ = false;
   census_from_ = 0;
   census_count_ = 0;
   cursor_ = 0;
   queued_ = kQueuedUnknown;
 }
 
-void Planner::changed(std::string_view name, bool new_file) {
+void Planner::changed(std::string_view name, std::uint32_t new_objects) {
   const auto kind = admit_object(name, {});
   if (!kind || (*kind != ObjectKind::Parquet && *kind != ObjectKind::Sidecar))
     return;
@@ -138,8 +146,9 @@ void Planner::changed(std::string_view name, bool new_file) {
   // A census still walking may have passed this day already.
   if (census_)
     census_from_ = std::min(census_from_, d.order());
-  if (new_file && queued_ != kQueuedUnknown && queued_ < UINT32_MAX - 1)
-    ++queued_;
+  if (queued_ != kQueuedUnknown)
+    queued_ = static_cast<std::uint32_t>(std::min<std::uint64_t>(
+        std::uint64_t{queued_} + new_objects, UINT32_MAX - 1));
 }
 
 void Planner::recorded() {
@@ -212,7 +221,8 @@ Planner::next_day(ArchiveFs &fs, std::string_view thing, std::uint32_t from) {
 }
 
 std::expected<Planner::Loaded, StorageError>
-Planner::load_day(ArchiveFs &fs, std::string_view thing, const Day &day) {
+Planner::load_day(ArchiveFs &fs, std::string_view thing, const Day &day,
+                  CensusSink *sink) {
   std::array<char, 6 + 64 + 1 + 9 + 1 + 8 + 1 + 6> folder{};
   text::Writer w(folder);
   w.put("thing=");
@@ -236,15 +246,13 @@ Planner::load_day(ArchiveFs &fs, std::string_view thing, const Day &day) {
   if (files.overflow())
     return std::unexpected(StorageError::Io);
 
-  // The day's ledger, "upload/ledger/<folder>.log".
-  std::array<char, kLedgerRoot.size() + sizeof(folder) + 4 + 1> path{};
-  text::Writer p(path);
-  p.put(kLedgerRoot);
-  p.put(w.view());
-  p.put(".log");
-  if (!p.ok())
+  // The day's ledger, "upload/ledger/<ledger>/<folder>.log".
+  std::array<char, kLedgerRoot.size() + 9 + sizeof(folder) + 4 + 1> path{};
+  const auto p = ledger_folder_path(ledger_, w.view(), path);
+  if (!p)
     return std::unexpected(StorageError::Io);
-  const auto read = fs.read_ledger(p.view(), buffers_.ledger);
+  const auto read =
+      fs.read_ledger(std::string_view(path.data(), *p), buffers_.ledger);
   if (!read)
     return std::unexpected(read.error());
   // Complete lines only. A torn last line has no newline and is ignored, a
@@ -259,6 +267,8 @@ Planner::load_day(ArchiveFs &fs, std::string_view thing, const Day &day) {
     text.remove_prefix(end + 1);
     if (!entry)
       continue;
+    if (sink && entry->extent)
+      sink->extent(*entry->extent);
     if (kept == buffers_.recorded.size())
       return std::unexpected(StorageError::Io);
     buffers_.recorded[kept++] = entry->name;
@@ -266,9 +276,23 @@ Planner::load_day(ArchiveFs &fs, std::string_view thing, const Day &day) {
   return Loaded{.files = files.count(), .recorded = kept};
 }
 
-std::expected<PlanReply, StorageError>
-Planner::plan(ArchiveFs &fs, std::string_view own_thing) {
+std::expected<PlanReply, StorageError> Planner::plan(ArchiveFs &fs,
+                                                     std::string_view own_thing,
+                                                     std::uint32_t destination,
+                                                     CensusSink *sink) {
+  if (!ledger_known_ || destination != ledger_) {
+    // Another destination, so another ledger. Its files are counted and
+    // walked from the start (decision 0006, one active target).
+    reset();
+    ledger_ = destination;
+    ledger_known_ = true;
+  }
   const bool census = census_;
+  if (census && !census_begun_) {
+    census_begun_ = true;
+    if (sink)
+      sink->begin();
+  }
   const std::uint32_t from = census ? census_from_ : cursor_;
   const auto day = next_day(fs, own_thing, from);
   if (!day)
@@ -280,6 +304,8 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing) {
       census_ = false;
       queued_ = census_count_;
       cursor_ = 0;
+      if (sink)
+        sink->end();
       return PlanReply{.queued = queued_, .more = true};
     }
     // Every day is done. Files the rules never upload, such as a sidecar
@@ -289,7 +315,7 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing) {
     return PlanReply{.queued = queued_};
   }
   const Day d = **day;
-  const auto loaded = load_day(fs, own_thing, d);
+  const auto loaded = load_day(fs, own_thing, d, census ? sink : nullptr);
   if (!loaded)
     return std::unexpected(loaded.error());
   const DayLedger ledger(buffers_.recorded.first(loaded->recorded));

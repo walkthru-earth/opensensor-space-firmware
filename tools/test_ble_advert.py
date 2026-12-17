@@ -102,9 +102,10 @@ def check_setup_wiring(root: Path) -> None:
         control), "a BLE or LAN SET_CONFIG republishes the advert at once"
     # The PIN checked serial config-hex runs in serve_secret_line() (#171).
     secret = function_body(logger, "std::optional<secret_command::Verb> serve_secret_line() {")
-    serial = secret[secret.index("apply_config_hex(decision.hex.data())"):]
+    serial = secret[secret.index("apply_config_hex(decision.hex.data(),"):]
     assert re.match(
-        r"apply_config_hex\(decision\.hex\.data\(\)\);\s*if \(result\.ok\) \{\s*publish_advert\(\);",
+        r"apply_config_hex\(decision\.hex\.data\(\),\s*upload_port::config_hooks\(\)\);\s*"
+        r"if \(result\.ok\) \{\s*publish_advert\(\);",
         serial), "a serial config-hex republishes the advert at once"
     links = function_body(logger, "bool start_links(bool display_detected) {")
     assert re.search(
@@ -113,7 +114,10 @@ def check_setup_wiring(root: Path) -> None:
     # The uploader start (#144) follows the publish, and nothing returns
     # between the publish and the final return.
     after = links[links.index("if (started)\n    publish_advert();"):]
-    assert re.findall(r"^\s*return\b", after, re.M) == ["  return"] and \
+    # Any return, a one line `if (x) return y;` among them (#281 nit 1).
+    # Lambda bodies are not start_links returns, so they are cut first.
+    own = re.sub(r"\[[^\]]*\]\s*(\([^)]*\))?\s*\{[^{}]*\}", "", after)
+    assert len(re.findall(r"\breturn\b", own)) == 1 and \
         after.rstrip().endswith("return started;"), \
         "start_links returns started only after the advert publish"
 

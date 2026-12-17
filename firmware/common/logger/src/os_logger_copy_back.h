@@ -34,6 +34,9 @@ void flash_changed();
 // What copy back takes from the storage worker, os_logger.cpp.
 namespace worker {
 [[nodiscard]] const char *flash_root();
+// True once the internal flash volume is mounted and its archive folder
+// exists, so /flash/osup/ can hold the upload CA files (#144).
+[[nodiscard]] bool flash_mounted();
 [[nodiscard]] const char *card_root();
 // The worker side of allowed(): flash root up and holding files, the card
 // Ready, no LIST, no emergency close.

@@ -161,8 +161,17 @@ std::expected<void, TaskError> start_task(const TaskConfig &config) {
     return std::unexpected(TaskError::Started);
   void *memory =
       heap_caps_malloc(sizeof(Context), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (!memory)
+  // A failed start leaves the task unstarted, so a later call may try again
+  // (#281 nit 6).
+  const auto unstarted = [] {
+    portENTER_CRITICAL(&shared.lock);
+    shared.started = false;
+    portEXIT_CRITICAL(&shared.lock);
+  };
+  if (!memory) {
+    unstarted();
     return std::unexpected(TaskError::NoMemory);
+  }
   context = new (memory) Context(config);
   const int core = config.core < 0 ? tskNO_AFFINITY : config.core;
   if (xTaskCreatePinnedToCore(upload_task, "os-upload", kTaskStackBytes,
@@ -172,6 +181,7 @@ std::expected<void, TaskError> start_task(const TaskConfig &config) {
     context->~Context();
     heap_caps_free(memory);
     context = nullptr;
+    unstarted();
     return std::unexpected(TaskError::NoTask);
   }
   return {};

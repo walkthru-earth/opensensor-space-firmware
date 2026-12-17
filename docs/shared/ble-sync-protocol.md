@@ -294,7 +294,7 @@ by direction.
 | `0x05` | `SET_TIME` | `epoch_s` i64, optionally `subsecond_us` u32 | `TIME_SET` or `ERROR` 9; `status` notify |
 | `0x06` | `FLUSH` | none | `FLUSHED` or `ERROR` 10; `status` notify |
 | `0x07` | `STATUS` | none | `status` cache/notify only; **no `response` frame**, so the phone must not wait on `response` for it. If the value exceeds MTU − 3 the notification is omitted and the phone reads the cached characteristic. Over LAN this produces a `STATUS` push frame, so it doubles as a keep-alive ping. |
-| `0x08` | `GET_CONFIG` | empty or one page byte `0..7`, `8..12` planned for the [upload target](#upload-target) | `CONFIG` or BLE `CONFIG_CHUNK` sequence |
+| `0x08` | `GET_CONFIG` | empty or one page byte `0..12`, `8..12` for the [upload target](#upload-target) | `CONFIG` or BLE `CONFIG_CHUNK` sequence |
 | `0x09` | `SET_CONFIG` | `key=value` lines, utf8, `\n`-separated (see [configuration](#device-configuration-v2)) | `CONFIG` or BLE `CONFIG_CHUNK` sequence; `ERROR` 12 with a `detail` that is a key the firmware knows or a fixed word, never request text, see [ERROR details](#error-details) |
 | `0x0A` | `WIFI_SCAN` | none | `WIFI_AP` × n (at most 48), then `WIFI_SCAN_END`, whose `status` is 15 if the radio cannot scan. `ERROR` 7 `detail="scan-pending"` while another scan is queued |
 | `0x0B` | `REBOOT` | none | `REBOOTING`, then the device finalizes any RAM batch and restarts |
@@ -421,7 +421,7 @@ the requested object means unsupported, not an unset location.
 | 5 | `{"owner":{"title":"","provider":"","url":""},"thing":{"deployment_id":""}}`, 74 bytes empty and 458 at the worst case |
 | 6 | `{"owner":{"description":""}}`, 348 bytes at the worst case |
 | 7 | The board keys, JSON nested by key prefix, such as `{"panel":{"theme":"light"},"sen6x":{"co2_asc":true}}`. `{}` on a board without keys |
-| 8 to 12 | Planned, the [upload target](#upload-target) and its status. Current firmware answers `ERROR` 1 `detail="page"` |
+| 8 to 12 | The [upload target](#upload-target) and its status. A build without the upload layer answers `ERROR` 1 `detail="page"` |
 
 #### Setup record
 
@@ -621,18 +621,17 @@ malformed credential cannot be echoed into the diagnostic ring.
 
 ## Upload target
 
-**Engine built, config not yet.** [Decision record 0006](decisions/0006-upload-to-any-object-storage.md)
+**Built (#144).** [Decision record 0006](decisions/0006-upload-to-any-object-storage.md)
 fixed it on 2026-12-17. The target model follows the stac-opensensor profile
 [Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/7af9be2e69a3a546d3012a272567a488331c6ceb/PROFILE.md#upload-targets)
-at commit `7af9be2e`. The firmware implementation PRs under #144 build it,
-and each one adds its own [mobile migration](mobile-migration.md) entry and
-firmware identity. The upload engine, its task and the storage worker jobs
-are built (#144) but off on every board (`CONFIG_OS_UPLOAD_ENABLE`), and no
-board stores a target yet. Current firmware answers `GET_CONFIG` page 8 with `ERROR`
-1 `detail="page"` and refuses every `up.` key with `ERROR` 12
-`detail="unknown-key"`. The app shows its Cloud upload screen only for a
-device whose page 8 answers `CONFIG`. `proto` stays 3, because a bump moves
-every template description digest (the #143 precedent).
+at commit `7af9be2e`. Every board builds with `CONFIG_OS_UPLOAD_ENABLE`, takes
+the `up.` keys below and answers `GET_CONFIG` pages 8 to 12. Nothing uploads
+until the owner commits a target and sets `up.on=1`. A build without the
+upload layer answers page 8 with `ERROR` 1 `detail="page"` and refuses every
+`up.` key with `ERROR` 12 `detail="unknown-key"`, and the app shows its Cloud
+upload screen only for a device whose page 8 answers `CONFIG`. `proto` stays
+3, because a bump moves every template description digest (the #143
+precedent).
 
 A Thing uploads its own finalized files straight from the device over Wi-Fi
 to one object store the owner picks, as soon as each file is ready. Only
@@ -652,7 +651,22 @@ flash volume or the phone.
   `ble-only`. Nothing in that request changes. Secrets never come back in any
   page, frame, log line or `LOG_TAIL`. Pages report `*_set` flags instead.
 - **Everything else** (non secret keys and every action) is accepted over
-  BLE, the authenticated LAN session and serial `config-hex`.
+  BLE, the authenticated LAN session and serial `config-hex`. A BLE request
+  is judged by the link it arrived on. When that link closed or a new one
+  connected before the device read its state, the request counts as not
+  authenticated.
+- **A generic endpoint change from a link without secrets drops the keys.**
+  A commit over LAN, serial or a BLE link that may not carry secrets that
+  changes `up.endpoint` of an `s3` `generic` target erases the stored
+  `up.s3.key_id` and `up.s3.secret` in the same commit (lead decision
+  2026-12-17, #284 review). The stored keys never sign for a host that was
+  not named on a link that may carry them. The commit adds one to `gen` and
+  leaves the target incomplete (`complete` 0, `key_id_set` 0, `secret_set`
+  0, status `err` `config`), and `up.on` stays as it was. `up.on=1` in the
+  same request answers `ERROR` 12 `detail="up.on"` and nothing changes.
+  Until the phone sends both keys over authenticated BLE, a commit from such
+  a link that keeps the endpoint answers `ERROR` 12 `detail="up.s3.key_id"`.
+  Over authenticated BLE an endpoint change keeps the stored keys.
 - **One target per device.** A new `up.kind` or `up.s3.flavor` starts a
   fresh target in the draft, see [kind and flavour](#kind-and-flavour), and
   replaces the old target at commit.
@@ -702,7 +716,7 @@ change only the open [draft](#drafts-and-commit) until `up.commit`. Kinds are
 | `up.kind` | all | `s3`, `sourcecoop` or `azure_sas` | none | no | yes |
 | `up.prefix` | all | 0 to 128 bytes. Empty, or segments joined by single `/`, each segment a letter or digit followed by letters, digits, `.`, `_` or `-`. So no `=`, no leading, trailing or double `/`, and no segment that starts with `.` or `_`. Empty puts `thing=<uuid>/` at the bucket root | empty | no | yes |
 | `up.create_only` | all | `auto`, `header` or `off`, see [create only](#create-only) | `auto` | no | yes |
-| `up.endpoint` | `s3` `generic` | `https://` or `http://`, then a host, then an optional `:port` of 1 to 5 digits, 1 to 65535, nothing after. The host is lower case `[a-z0-9.-]`, labels of 1 to 63 bytes with a letter or digit at each end, or an IPv4 literal. At most 128 bytes, empty clears. Never `{bucket}.`, which `up.s3.style` gives, see [platform](#endpoint-style-and-platform) | empty | no | yes |
+| `up.endpoint` | `s3` `generic` | `https://` or `http://`, then a host, then an optional `:port` of 1 to 5 digits, 1 to 65535 with no leading zero, nothing after. The host is lower case `[a-z0-9.-]`, labels of 1 to 63 bytes with a letter or digit at each end, or an IPv4 literal of four decimal octets 0 to 255 with no leading zero. A host of only digits and dots must be a whole IPv4 literal. At most 128 bytes, empty clears. Never `{bucket}.`, which `up.s3.style` gives, see [platform](#endpoint-style-and-platform) | empty | no | yes |
 | `up.source_url` | all | an `https://` page about the Thing, the Collection `via` link of a mirror. At most 96 bytes, the same character and authority rules as `owner.url`. Empty clears | empty | no | yes |
 | `up.host_name` | all | the data host provider name, such as the network that runs the bucket. UTF-8, at most 64 bytes, the same rules as `owner.provider`. Empty means the owner hosts the bucket. See [providers](#providers-and-mirrors) | empty | no | yes |
 | `up.host_url` | all | the data host link, the same rules as `owner.url`, so `https://` only. Required at commit when `up.host_name` is set, because the profile gives the `host` provider a link. Empty clears | empty | no | yes |
@@ -710,7 +724,7 @@ change only the open [draft](#drafts-and-commit) until `up.commit`. Kinds are
 | `up.ca.add` | `s3` | 1 to 256 bytes appended to `up.ca`, see [long values](#long-values) | | no | yes |
 | `up.s3.flavor` | `s3` | `generic`, `aws` or `gcs` | `generic` | no | yes |
 | `up.s3.region` | `s3` | 1 to 32 bytes of `[a-z0-9-]`, such as `eu-central-1`, `auto` or `garage` | `us-east-1` | no | yes |
-| `up.s3.bucket` | `s3` | 3 to 63 bytes of `[a-z0-9.-]`, a letter or digit at each end, no `..`, not shaped like an IPv4 address. No `_`, which the profile does not allow | empty | no | yes |
+| `up.s3.bucket` | `s3` | 3 to 63 bytes of `[a-z0-9.-]`, a letter or digit at each end, no `..`, and not an IPv4 literal (four decimal octets 0 to 255, no leading zero). No `_`, which the profile does not allow. `aws` also refuses the prefixes `xn--`, `sthree-` and `amzn-s3-demo-` and the suffixes `-s3alias`, `--ol-s3`, `.mrap`, `--x-s3` and `--table-s3`. `gcs` refuses a name that starts with `goog` or contains `google` | empty | no | yes |
 | `up.s3.style` | `s3` `aws`, `generic` | `path` or `virtual`. `virtual` is refused at commit for a bucket with `.` and for an IPv4 endpoint. `gcs` is always `path` | `path` | no | yes |
 | `up.s3.http_lan` | `s3` `generic` | boolean. Must be 1 for an `http://` endpoint, which must then be an IPv4 literal in 10/8, 172.16/12 or 192.168/16. Checked at commit and again before each connect | `0` | no | yes |
 | `up.s3.key_id` | `s3` | 3 to 128 bytes, printable ASCII without space (`0x21` to `0x7E`) except `/` and `,`. `/` separates the SigV4 Credential scope and `,` the Authorization parameters, so a key id with either could never sign | empty | yes | yes |
@@ -806,9 +820,10 @@ names and checks at commit that
 - `sp`, when present, holds only the letters `a`, `c` and `w` in that order,
   with `w` among them (the Collection is an overwrite). Read, list and every
   delete letter are refused,
+- every pair has `=` and a non-empty value,
 - `se`, when present, decodes (`%3A` is `:`) to `YYYY-MM-DD`,
-  `YYYY-MM-DDThh:mmZ` or `YYYY-MM-DDThh:mm:ssZ` and is later than the device
-  UTC when the device has one,
+  `YYYY-MM-DDThh:mmZ` or `YYYY-MM-DDThh:mm:ssZ` with a year from 2020 to
+  2099, and is later than the device UTC when the device has one,
 - `si` (a stored access policy) is present when `sp` or `se` is absent,
 - `spr`, when present, is exactly `https`,
 - there is no `ss` or `srt` (an account SAS) and no `skoid` (a user
@@ -921,28 +936,42 @@ After any of these the device reads `cfg` back from NVS again.
   answers `CONFIG` like a good commit.
 - When it is the old one, the request answers `ERROR` 12 `detail="nvs"`.
 - When `cfg` cannot be read at all, the device erases nothing and answers
-  `ERROR` 12 `detail="nvs"`, and the next boot runs the same check.
+  `ERROR` 12 `detail="nvs"`. It no longer knows which slots `cfg` names, so
+  the next commit, `up.on` or `up.forget` reads `cfg` again first and
+  answers `ERROR` 12 `detail="nvs"`, touching nothing, until that read
+  works. The next boot runs the same check. A boot that cannot read `cfg`
+  is in the same state.
 
 **`up.forget` order.**
 
 1. Drop any draft.
 2. Write an empty `cfg` (no kind, `on` 0, `gen` plus one, no slots). This is
    the commit point.
-3. Erase every slot key and CA file.
+3. Erase every slot key and CA file. A CA file counts as not erased while
+   the flash volume is not mounted, as it may still be there.
 
 A failed or uncertain write in step 2 follows the rule above. When the read
 back still holds the old target, nothing is erased and the request answers
-`ERROR` 12 `detail="nvs"`.
+`ERROR` 12 `detail="nvs"`. When step 3 cannot erase a slot key or CA file,
+the target is gone anyway (page 8 shows no kind) and the request answers
+`ERROR` 12 `detail="nvs"`, so the phone sends `up.forget` again. Boot erases
+what is left too. After a commit, a failed step 3 answers `CONFIG`, the new
+target is in use, and the next boot erases the rest.
 
 **Power loss and boot.** ESP-IDF NVS keeps a key's old value when power fails
 while its new value is written (NVS library docs, error recovery). So a power
 cut before the `cfg` write keeps the old target, and a power cut after it
-boots the new one. Boot reads `cfg`. It erases every slot key and CA file
-that `cfg` does not name, and every `.tmp` in `/flash/osup/`.
+boots the new one. Boot reads `cfg` and every `.tmp` in `/flash/osup/` goes.
+When the target is whole, or there is none, it erases every slot key and CA
+file that `cfg` does not name.
 
 - A slot or CA file whose length or CRC does not match `cfg` makes the
   target incomplete (`complete` 0, status `err` `config`). Then nothing
-  uploads and nothing is erased.
+  uploads and nothing is erased, not even the slots `cfg` does not name.
+  Sending the same commit again reads the slots once more, so a slot that
+  failed one read is back without a reboot. The uploader loads the target
+  again on its next step even though `gen` stays, and `up.retry` makes that
+  step run now.
 - NVS is not encrypted, and an erased value stays readable in flash until
   NVS reclaims its page (#170), see the
   [0006 threat model](decisions/0006-upload-to-any-object-storage.md#threat-model).
@@ -964,6 +993,45 @@ has no CA store.
 - A full volume refuses the CA write with `detail="up.ca"` too. The CA file
   is at most 4096 bytes, and the device never deletes archive files to make
   room.
+
+#### Ledger and destination
+
+One target is active at a time. The ledger on the card records each object
+the device put, one folder per destination, at
+`upload/ledger/<id>/thing=<uuid>/year=YYYY/month=MM/day=DD.log`. `<id>` is 8
+lower case hex digits, a CRC-32 over the kind, the flavour, the endpoint
+scheme, host and port, the bucket (the source.coop account or the Azure
+container), the source.coop product, the Azure account and `up.prefix`.
+Region, style, `up.create_only` and the credentials do not change where an
+object lands, so a commit that changes only those keeps the ledger.
+
+- A commit that moves the target to another destination starts that
+  destination's ledger. Every dated file of this Thing on the card then
+  uploads again, oldest first, and the first Thing Collection there goes up
+  after that backfill. Files in `unsynced/` and files of another Thing stay
+  local, as on any destination. The backfill puts follow the target's
+  create only policy like every other put, so with `up.create_only=off`, or
+  a generic Backblaze target in `auto`, they carry no write precondition and
+  can replace an object of the same name. Switching back finds the old
+  ledger and uploads only what is new.
+- `osup/ext`, the uploaded extent the Collection reports, belongs to one
+  ledger. Version 2 carries the ledger id, so a switch rebuilds it from the
+  File Items recorded in the new ledger during the census, and a record from
+  another ledger is never folded into it.
+- `up.forget` and a destination change never delete a ledger. Ledger folders
+  of earlier destinations, and a `upload/ledger/thing=<uuid>/` folder an
+  earlier build wrote, stay on the card unread.
+- After a firmware update the Thing Collection names the board template of
+  the running firmware, which writes the latest file. The profile
+  ([Writers](https://github.com/walkthru-earth/stac-opensensor/blob/7af9be2e69a3a546d3012a272567a488331c6ceb/PROFILE.md#writers))
+  takes the template link from the file with the latest `end_datetime`.
+  Each Parquet keeps its own footer `template.href`, so files from an older
+  template still name it. Until the first file of the running firmware is
+  up, for example when a backfill of older files ends right after an
+  update, the Collection names the newer template while the latest uploaded
+  File Item names the older one. Every uploaded object makes the Collection
+  due again, so it is put once more after that first file, within one
+  rotation interval, and then both agree.
 
 #### NVS budget
 
@@ -1019,7 +1087,7 @@ chunk header, in case NVS splits it across two pages.
 | An `azure_sas` slot, the 512 B SAS, the largest slot set | 19 |
 | An `s3` slot set, key id and secret of 128 B each | 12 |
 | A `sourcecoop` slot set, the 40 B key | 4 |
-| `ext`, the uploaded extent summary of 49 B (#144) | 4 |
+| `ext`, the uploaded extent summary of 57 B, version 2 with its ledger id (#144) | 4 |
 | A committed target and its extent, 1 + 25 + 19 + 4 | 49 |
 | During a commit, both `cfg` copies, two slot sets and `ext`, 1 + 2 × 25 + 2 × 19 + 4 | 93 |
 

@@ -25,6 +25,7 @@ SOURCES = (
     "os_upload_status.cpp",
     "os_upload_engine.cpp",
     "os_upload_planner.cpp",
+    "os_upload_config.cpp",
 )
 
 # Each load bearing guard, broken one at a time. The tests must fail on every
@@ -142,8 +143,8 @@ MUTATIONS = (
     ("a moved flash file backs off", "os_upload_engine.cpp",
      "    if (body.error() == StorageError::Gone) {", "    if (false) {"),
     ("plan the flash copy over the card", "os_upload_planner.cpp",
-     "        if (b_.sources[i] == Source::Card && b_.candidates[i].name == name)",
-     "        if (false)"),
+     "        if (b_.sources[i] == Source::Card && same(b_.candidates[i].name))",
+     "        if (b_.sources[i] == Source::Card && same(b_.candidates[i].name) && false)"),
     ("count recorded files as queued", "os_upload_planner.cpp",
      "        pending += ledger.contains(c.name) ? 0 : 1;", "        pending += 1;"),
     # #281 review.
@@ -154,6 +155,67 @@ MUTATIONS = (
      "      if (rendered.error() == RenderError::Unavailable) {", "      if (false) {"),
     ("a bare bucket glob ends in /", "os_upload_target.cpp",
      "  if (*folder == 0)\n    return GlobLocation", "  if (false)\n    return GlobLocation"),
+    # The up. config keys (#144).
+    ("a secret over LAN or serial", "os_upload_config.cpp",
+     "  if (secret && caller.origin != Origin::Ble)", "  if (false)"),
+    ("a secret over an open BLE link", "os_upload_config.cpp",
+     "  if (secret && !caller.authenticated)", "  if (false)"),
+    ("another link edits the draft", "os_upload_config.cpp",
+     "  if (draft_open_ && !owns)\n    return {.code = Code::Busy",
+     "  if (false)\n    return {.code = Code::Busy"),
+    ("a draft outlives its link", "os_upload_config.cpp",
+     "(mono_us - last_us_ >= kDraftIdleUs || !host_.link_open(owner_)))",
+     "(mono_us - last_us_ >= kDraftIdleUs))"),
+    ("a source.coop key without its checksum", "os_upload_config.cpp",
+     "  return std::string_view(digits.data(), digits.size()) == check;",
+     "  return true;"),
+    ("a secret of 7 bytes", "os_upload_config.cpp",
+     "  return v.size() >= kMinSecret && v.size() <= kSecretKeyMax &&",
+     "  return v.size() >= kMinSecret - 1 && v.size() <= kSecretKeyMax &&"),
+    ("a third CA block", "os_upload_config.cpp",
+     "++blocks > kMaxCaBlocks)", "++blocks > kMaxCaBlocks + 1)"),
+    ("a mirror without source_url", "os_upload_config.cpp",
+     "  if (at_commit && p.host_name.size != 0 && p.source_url.size == 0) {",
+     "  if (false) {"),
+    ("boot keeps unnamed slots", "os_upload_config.cpp",
+     "    (void)erase_unnamed(committed_);\n  return !unsure_;",
+     "    (void)0;\n  return !unsure_;"),
+    ("boot erases beside a slot that fails its CRC", "os_upload_config.cpp",
+     "(committed_.plain.kind == Kind::None || (complete_ && ca_ok_)))",
+     "(true))"),
+    ("a commit picks slots with cfg unknown", "os_upload_config.cpp",
+     "  if (writes && unsure_ && !read_stored())", "  if (writes && false)"),
+    ("an unreadable recovery read leaves cfg known", "os_upload_config.cpp",
+     "  if (!back) {\n    unsure_ = true;", "  if (!back) {\n    unsure_ = false;"),
+    ("forget hides a slot it could not erase", "os_upload_config.cpp",
+     "  if (!erased)\n    return invalid(\"nvs\");",
+     "  if (!erased && false)\n    return invalid(\"nvs\");"),
+    ("the same commit leaves an incomplete target", "os_upload_config.cpp",
+     "    if (!complete_ || !ca_ok_) {", "    if (false) {"),
+    ("a PEM header with no line break", "os_upload_config.cpp",
+     "    if (!rest.starts_with('\\n'))\n      return bad;", ""),
+    ("the ledger id ignores the prefix", "os_upload_target.cpp",
+     "  feed(target.prefix);\n  return", "  return"),
+    ("the ledger id ignores the bucket", "os_upload_target.cpp",
+     "  feed(target.bucket);\n", ""),
+    # verify-284 review.
+    ("the engine keys its reload on gen alone", "os_upload_engine.cpp",
+     "if (loaded_ && generation == generation_ && reloads == reloads_)",
+     "if (loaded_ && generation == generation_)"),
+    ("a recheck leaves the reload counter", "os_upload_config.cpp",
+     "  ++reloads_;\n  complete_ = false;", "  complete_ = false;"),
+    ("an endpoint change over LAN keeps the keys", "os_upload_config.cpp",
+     "      w.plain.endpoint.view() != committed_.plain.endpoint.view();",
+     "      false;"),
+    ("authenticated BLE drops the keys too", "os_upload_config.cpp",
+     "                         caller.origin == Origin::Ble && caller.authenticated);",
+     "                         false);"),
+    ("dropped keys and up.on=1 in one request", "os_upload_config.cpp",
+     "  if (drop_keys && turn_on.value_or(false))\n    return invalid(K::On);\n", ""),
+    ("a BLE request judged by a newer link", "os_upload_config.h",
+     "before == request && after == request;", "(before | request) != 0 && after == request;"),
+    ("a BLE link that changed while read", "os_upload_config.h",
+     "before == request && after == request;", "before == request && (after | request) != 0;"),
 )
 
 # The footer thing.board slug in a board's telemetry_contract.h.
@@ -226,6 +288,36 @@ def check_glob_fits_stac(root: Path) -> None:
     if int(prefix[0]) < int(glob[0]):
         raise SystemExit(f"FAIL stac kMaxPrefixBytes {prefix[0]} is under the "
                          f"upload kMaxGlobLocation {glob[0]}")
+
+
+# The device glue is not built on the host, so its guards are read from the
+# source (verify-284 review).
+GLUE_LINK = re.compile(
+    r"const std::uint32_t before = ble::connection_generation\(\);\s*"
+    r"const bool authenticated = ble::link\(\)\.authenticated;\s*"
+    r"caller\.authenticated = conf::ble_link_authenticated\(\s*"
+    r"request\.link_generation, before, authenticated,\s*"
+    r"ble::connection_generation\(\),")
+GLUE_CA_REMOVE = re.compile(
+    r"bool ca_remove\(conf::Slot slot\) override \{[\s\S]{0,400}?"
+    r"if \(!ca_available\(\)\)\s*return !kFlashVolume;")
+
+
+def check_glue(root: Path) -> None:
+    relative = "firmware/common/logger/src/os_logger_upload_config.cpp"
+    source = (root / relative).read_text(encoding="utf-8")
+    if len(GLUE_LINK.findall(source)) != 1:
+        raise SystemExit(f"FAIL {relative}: a BLE request must be judged by "
+                         "conf::ble_link_authenticated on its own link_generation")
+    if "ble::link().authenticated &&" in source:
+        raise SystemExit(f"FAIL {relative}: the open link's state judges a request")
+    if len(GLUE_CA_REMOVE.findall(source)) != 1:
+        raise SystemExit(f"FAIL {relative}: ca_remove must fail while the flash "
+                         "volume of an image that has one is not mounted")
+    render = "firmware/common/logger/src/os_logger_upload_render.cpp"
+    text = (root / render).read_text(encoding="utf-8")
+    if text.count("if (held && held_ledger == context.ledger) {") != 1:
+        raise SystemExit(f"FAIL {render}: render() must fold a held census union")
 
 
 def compile_flags(root: Path) -> list[str]:
@@ -301,6 +393,7 @@ def main() -> None:
     check_header_guard(root)
     check_no_url(root)
     check_glob_fits_stac(root)
+    check_glue(root)
     with tempfile.TemporaryDirectory(prefix="os-upload-") as directory:
         executable = Path(directory) / "upload-test"
         build(root, root / "tools/test_upload.cpp", upload, executable, args.sanitize)

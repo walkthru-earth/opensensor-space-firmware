@@ -4,6 +4,7 @@
 #include "device_config.h"
 #include "os_logger.h"
 #include "os_logger_copy_back.h"
+#include "os_logger_upload_config.h"
 #include "os_logger_upload_render.h"
 #include "os_upload_device.h"
 #include "os_upload_planner.h"
@@ -60,6 +61,8 @@ struct Job {
   const up::LedgerEntry *entry = nullptr;
   up::ObjectKind render_kind = up::ObjectKind::Collection;
   const up::CollectionContext *context = nullptr;
+  // The destination's ledger_id, for Plan and Record.
+  std::uint32_t ledger = 0;
 
   std::expected<up::PlanReply, up::StorageError> plan{};
   std::expected<std::size_t, up::StorageError> read{};
@@ -223,13 +226,14 @@ read_object(const up::PlannedObject &object, std::uint64_t offset,
 
 // Appends one ledger line and syncs it. A torn tail from a reset gets its
 // own line ended first, so the new line parses.
-std::expected<void, up::StorageError> append(const up::LedgerEntry &entry) {
+std::expected<void, up::StorageError> append(const up::LedgerEntry &entry,
+                                             std::uint32_t ledger) {
   std::array<char, up::kLedgerLineMax> line{};
   const auto n = up::format_ledger_line(entry, line);
   if (!n)
     return std::unexpected(up::StorageError::Io);
   std::array<char, kPathMax> relative{};
-  const auto p = up::ledger_day_path(entry.name, relative);
+  const auto p = up::ledger_day_path(ledger, entry.name, relative);
   if (!p)
     return std::unexpected(up::StorageError::Io);
   std::array<char, kPathMax> path{};
@@ -274,7 +278,8 @@ void run(Job &j, bool storage_ready) {
   switch (j.kind) {
   case Kind::Plan:
     if (auto *p = planner())
-      j.plan = p->plan(archive, start_config.thing);
+      j.plan = p->plan(archive, start_config.thing, j.ledger,
+                       render::census(j.ledger));
     else
       j.plan = std::unexpected(up::StorageError::Io);
     return;
@@ -286,12 +291,13 @@ void run(Job &j, bool storage_ready) {
     // reset between the two leaves the Item unrecorded, so the next walk
     // puts it again (a 412) and folds it again, which changes nothing.
     if (j.entry->extent) {
-      if (const auto folded = render::add_extent(*j.entry->extent); !folded) {
+      if (const auto folded = render::add_extent(*j.entry->extent, j.ledger);
+          !folded) {
         j.record = std::unexpected(folded.error());
         return;
       }
     }
-    j.record = append(*j.entry);
+    j.record = append(*j.entry, j.ledger);
     if (j.record && planner_memory)
       planner_memory->planner.recorded();
     return;
@@ -334,9 +340,9 @@ bool call(Job &j) {
 class WorkerPort final : public up::StoragePort {
 public:
   std::expected<up::PlanReply, up::StorageError>
-  plan(std::string_view) override {
+  plan(std::string_view, std::uint32_t ledger) override {
     // The worker plans for the logger's own Thing, the same id.
-    Job j{.kind = Kind::Plan};
+    Job j{.kind = Kind::Plan, .ledger = ledger};
     if (!call(j))
       return std::unexpected(up::StorageError::NotReady);
     return j.plan;
@@ -349,9 +355,9 @@ public:
       return std::unexpected(up::StorageError::NotReady);
     return j.read;
   }
-  std::expected<void, up::StorageError>
-  record(const up::LedgerEntry &entry) override {
-    Job j{.kind = Kind::Record, .entry = &entry};
+  std::expected<void, up::StorageError> record(const up::LedgerEntry &entry,
+                                               std::uint32_t ledger) override {
+    Job j{.kind = Kind::Record, .entry = &entry, .ledger = ledger};
     if (!call(j))
       return std::unexpected(up::StorageError::NotReady);
     return j.record;
@@ -365,10 +371,11 @@ public:
   }
 };
 
-// Until the config side (up. keys, NVS osup) lands, upload stays off.
+// A Thing whose config memory could not be had uploads nothing.
 class NoTarget final : public up::TargetSource {
 public:
   std::uint32_t generation() const override { return 0; }
+  std::uint32_t reloads() const override { return 0; }
   bool on() const override { return false; }
   std::expected<void, up::LoadError> load(up::StoredTarget &) override {
     return std::unexpected(up::LoadError::NoTarget);
@@ -424,6 +431,11 @@ void start_enabled(const StartConfig &config) {
                  .template_bytes = config.template_bytes,
                  .template_sha256 = config.template_sha256,
                  .template_href = config.template_href});
+  // The up. keys and their stored target (#144). The worker reads them at
+  // its first idle pass.
+  up::TargetSource *target = &no_target;
+  if (config_port::begin())
+    target = &config_port::target();
   job_done = xSemaphoreCreateBinary();
   if (!job_done) {
     oslog.printf("UPLOAD ERROR operation=start reason=no-semaphore\n");
@@ -438,7 +450,7 @@ void start_enabled(const StartConfig &config) {
   const auto started =
       up::start_task({.engine = engine,
                       .storage = &port,
-                      .target = &no_target,
+                      .target = target,
                       .probes = {.network_up = network_up,
                                  .clock = clock,
                                  .storage_ready = card_ready_probe,
@@ -455,6 +467,7 @@ void start_enabled(const StartConfig &config) {
 }
 
 bool service_enabled(bool storage_ready) {
+  config_port::service();
   portENTER_CRITICAL(&slot_lock);
   const bool pending = phase == Phase::Pending;
   if (pending)
@@ -470,15 +483,16 @@ bool service_enabled(bool storage_ready) {
   return true;
 }
 
-void finalized_enabled(const char *relative) {
+void finalized_enabled(const char *relative, bool sidecar) {
+  // The Parquet and, when it was written, its File Item.
   if (planner_memory && relative)
-    planner_memory->planner.changed(relative, true);
+    planner_memory->planner.changed(relative, sidecar ? 2 : 1);
   up::task_wake();
 }
 
 void copied_back_enabled(const char *relative) {
   if (planner_memory && relative)
-    planner_memory->planner.changed(relative, false);
+    planner_memory->planner.changed(relative, 0);
   up::task_wake();
 }
 
@@ -506,9 +520,16 @@ bool service(bool storage_ready) {
     return false;
 }
 
-void finalized(const char *relative) {
+void finalized(const char *relative, bool sidecar) {
   if constexpr (kEnabled)
-    finalized_enabled(relative);
+    finalized_enabled(relative, sidecar);
+}
+
+const ossync::UploadConfig *config_hooks() {
+  if constexpr (kEnabled)
+    return config_port::hooks();
+  else
+    return nullptr;
 }
 
 void copied_back(const char *relative) {

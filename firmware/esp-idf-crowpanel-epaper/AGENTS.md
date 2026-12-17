@@ -11,8 +11,9 @@ Never borrow a sibling trial's settings.
 - Exact board: ELECROW CrowPanel ESP32-S3 4.2" E-paper HMI **v1.2**, UC8276C
   panel, 400 x 300, 8 MB flash and 8 MB Octal PSRAM. Console is UART0 at
   115200 through the board USB bridge. Two 3.75 MiB (0x3C0000) OTA slots, the
-  core dump and an unused 384 KiB data partition fill the 8 MiB. The image
-  must stay under half a slot, see `tools/ota_slot_check.py`.
+  core dump and the 384 KiB `/flash` archive volume fill the 8 MiB. The image
+  must stay under 60 % of a slot, an owner decision of 2026-12-17 for this
+  table only (every other board keeps 50 %), see `tools/ota_slot_check.py`.
 - The board adapter (`board_io.*`) owns I2C_NUM_0 for the SEN63C on GPIO8 SDA
   and GPIO9 SCL at 100 kHz, the SDSPI card on SPI3 (MOSI40, MISO13, CLK39,
   CS10, GPIO42 card power), the red LED on GPIO41 and the five keys (rotary

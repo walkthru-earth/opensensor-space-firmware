@@ -11,6 +11,7 @@
 //
 // Never put a real or realistic API key, PSK, PIN or token in this file.
 
+#include "../firmware/common/upload/src/os_upload_config.h"
 #include "../firmware/common/upload/src/os_upload_engine.h"
 #include "../firmware/common/upload/src/os_upload_extent.h"
 #include "../firmware/common/upload/src/os_upload_ledger.h"
@@ -32,8 +33,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <optional>
 #include <random>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -608,6 +611,8 @@ void test_sts() {
 
 // The key root of the source.coop target, its product.
 constexpr std::string_view kRoot = "opensensor-space";
+// A destination's ledger id for the tests that drive the planner alone.
+constexpr std::uint32_t kLedger = 0x5eed0001;
 constexpr std::string_view kThing =
     "thing=8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10";
 std::string dated(int day, int hhmm, int attempt = 0) {
@@ -913,11 +918,16 @@ void test_ledger() {
         LedgerError::Overflow);
 
   std::array<char, 256> path{};
-  const auto p = ledger_day_path(name, path);
+  const auto p = ledger_day_path(kLedger, name, path);
   CHECK(p && std::string_view(path.data(), *p) ==
-                 "upload/ledger/" + std::string(kThing) +
+                 "upload/ledger/5eed0001/" + std::string(kThing) +
                      "/year=2026/month=10/day=27.log");
-  CHECK(!ledger_day_path("x.parquet", path));
+  // Each destination keeps its own ledger, so a new bucket uploads all.
+  std::array<char, 256> other{};
+  const auto q = ledger_day_path(0x00000a0b, name, other);
+  CHECK(q && std::string_view(other.data(), *q)
+                 .starts_with("upload/ledger/00000a0b/thing="));
+  CHECK(!ledger_day_path(kLedger, "x.parquet", path));
 
   // Chunked scans agree for every chunk size, torn and bad lines skipped.
   std::string file;
@@ -1129,11 +1139,11 @@ void test_admission() {
         LedgerError::BadName);
   std::array<char, 256> a{};
   std::array<char, 256> b{};
-  const auto pa = ledger_day_path(parquet, a);
-  const auto pb = ledger_day_path(sidecar, b);
+  const auto pa = ledger_day_path(kLedger, parquet, a);
+  const auto pb = ledger_day_path(kLedger, sidecar, b);
   CHECK(pa && pb &&
         std::string_view(a.data(), *pa) == std::string_view(b.data(), *pb));
-  CHECK(!ledger_day_path(own, a));
+  CHECK(!ledger_day_path(kLedger, own, a));
 }
 
 // The board key segment is the footer thing.board slug. tools/test_upload.py
@@ -1213,6 +1223,9 @@ ResolvedTarget resolved(const Target &t, int line = __builtin_LINE()) {
   CHECK(r.has_value());
   return r ? *r : ResolvedTarget{};
 }
+
+// The ledger the engine keeps for `t`.
+std::uint32_t target_ledger(const Target &t) { return ledger_id(resolved(t)); }
 
 void test_target() {
   // Endpoint syntax.
@@ -2044,6 +2057,12 @@ std::string_view expected_signature(std::string_view tail,
 
 // data.source.coop, the STS and the PUTs, with every PUT signature pinned.
 struct FakeCloud final : Transport {
+  // Every PUT path starts so, the dev tree of the source.coop target.
+  std::string path_prefix =
+      "/walkthru-earth/opensensor-space/dev/opensensor-space-firmware/"
+      "cores3/thing%3D";
+  // The pinned signatures are for that path only.
+  bool pin_signatures = true;
   int signatures_checked = 0;
   std::map<std::string, std::string> objects;
   int sts_calls = 0;
@@ -2094,10 +2113,7 @@ struct FakeCloud final : Transport {
     }
     ++put_calls;
     CHECK(r.method == "PUT");
-    const std::string prefix =
-        "/walkthru-earth/opensensor-space/dev/opensensor-space-firmware/"
-        "cores3/thing%3D";
-    CHECK(std::string_view(r.path).starts_with(prefix));
+    CHECK(std::string_view(r.path).starts_with(path_prefix));
     bool if_none_match = false;
     bool token = false;
     std::string_view date;
@@ -2116,8 +2132,9 @@ struct FakeCloud final : Transport {
     const std::string_view tail = std::string_view(r.path).substr(
         std::string_view(r.path).find("/day%3D"));
     const std::string_view signature = expected_signature(tail, date);
-    CHECK(!signature.empty());
-    CHECK(auth == std::string("AWS4-HMAC-SHA256 Credential="
+    CHECK(!pin_signatures || !signature.empty());
+    CHECK(!pin_signatures ||
+          auth == std::string("AWS4-HMAC-SHA256 Credential="
                               "ASIAIOSFODNN7EXAMPLE/20261027/us-west-2/s3/"
                               "aws4_request, SignedHeaders=content-type;"
                               "host;if-none-match;x-amz-content-sha256;"
@@ -2228,6 +2245,8 @@ struct MemFs final : ArchiveFs {
   std::map<std::string, std::string> flash;
   std::map<std::string, std::string> ledgers;
   bool fail_list = false;
+  // The ledger id of the last plan, which ledger_of reads.
+  std::uint32_t ledger = kLedger;
 
   std::expected<void, StorageError>
   list(Source source, std::string_view relative, EntrySink &sink) override {
@@ -2264,7 +2283,7 @@ struct MemFs final : ArchiveFs {
 
   [[nodiscard]] std::string ledger_of(const std::string &name) const {
     std::array<char, 512> path{};
-    const auto n = ledger_day_path(name, path);
+    const auto n = ledger_day_path(ledger, name, path);
     CHECK(n.has_value());
     const auto it = ledgers.find(std::string(path.data(), n ? *n : 0));
     return it == ledgers.end() ? std::string() : it->second;
@@ -2298,12 +2317,16 @@ struct FakeStorage final : StoragePort {
   std::vector<LedgerEntry> entries;
   std::vector<std::string> entry_names;
   int reads = 0;
+  std::vector<std::uint32_t> plans_for;
+  CensusSink *sink = nullptr;
 
   std::expected<PlanReply, StorageError>
-  plan(std::string_view own_thing) override {
+  plan(std::string_view own_thing, std::uint32_t ledger_id) override {
     if (!ready)
       return std::unexpected(StorageError::NotReady);
-    return planner.plan(fs, own_thing);
+    fs.ledger = ledger_id;
+    plans_for.push_back(ledger_id);
+    return planner.plan(fs, own_thing, ledger_id, sink);
   }
   std::expected<std::size_t, StorageError>
   read(const PlannedObject &object, std::uint64_t offset,
@@ -2322,13 +2345,15 @@ struct FakeStorage final : StoragePort {
     std::memcpy(out.data(), it->second.data() + offset, n);
     return n;
   }
-  std::expected<void, StorageError> record(const LedgerEntry &entry) override {
+  std::expected<void, StorageError> record(const LedgerEntry &entry,
+                                           std::uint32_t ledger_id) override {
     if (!ready)
       return std::unexpected(StorageError::NotReady);
     if (fail_record)
       return std::unexpected(StorageError::Io);
+    CHECK(ledger_id == fs.ledger);
     std::array<char, 512> path{};
-    const auto p = ledger_day_path(entry.name, path);
+    const auto p = ledger_day_path(ledger_id, entry.name, path);
     CHECK(p.has_value());
     std::string &text = fs.ledgers[std::string(path.data(), *p)];
     // The appender starts a new line after a torn tail.
@@ -2370,8 +2395,10 @@ struct FakeTarget final : TargetSource {
                               sc_key = std::string(kApiKey), sas, source_url,
                               host_name, host_url, ca;
   int loads = 0;
+  std::uint32_t reload_count = 0;
 
   std::uint32_t generation() const override { return gen; }
+  std::uint32_t reloads() const override { return reload_count; }
   bool on() const override { return enabled; }
   std::expected<void, LoadError> load(StoredTarget &out) override {
     ++loads;
@@ -2509,6 +2536,42 @@ void test_engine_happy_and_rerun() {
     CHECK(again.status().queued == 0);
     CHECK(cloud.put_calls == 2 && cloud.sts_calls == 1);
   }
+  // Another destination keeps its own ledger, so every file goes up again
+  // and the first ledger stays as it was (decision 0006, #144).
+  {
+    const std::uint32_t first_ledger = target_ledger(target.t);
+    std::array<char, 512> path{};
+    const auto p = ledger_day_path(first_ledger, dated(26, 2300), path);
+    CHECK(p.has_value());
+    const std::string kept = fs.ledgers[std::string(path.data(), *p)];
+    FakeStorage storage(fs);
+    storage.render_error = RenderError::NoFile;
+    Engine moved(kDevConfig, target, hash, cloud, storage);
+    target.t.prefix = "moved";
+    ++target.gen;
+    const std::string kept_prefix = cloud.path_prefix;
+    cloud.path_prefix =
+        "/walkthru-earth/opensensor-space/moved/dev/opensensor-space-firmware/"
+        "cores3/thing%3D";
+    cloud.pin_signatures = false;
+    auto r = put_step(moved, running());
+    CHECK(r.attempted && r.verdict == Verdict::Created && r.bytes == 2500);
+    CHECK(moved.status().queued == 1);
+    r = put_step(moved, running(2000, kNow + 60));
+    CHECK(r.verdict == Verdict::Created && cloud.put_calls == 4);
+    const std::uint32_t second_ledger = target_ledger(target.t);
+    CHECK(second_ledger != first_ledger);
+    CHECK(!storage.plans_for.empty() &&
+          std::ranges::all_of(storage.plans_for, [&](std::uint32_t l) {
+            return l == second_ledger;
+          }));
+    CHECK(fs.ledger_of(dated(26, 2300)).find(dated(26, 2300) + " 2500 ") == 0);
+    CHECK(fs.ledgers[std::string(path.data(), *p)] == kept);
+    target.t.prefix = kCoopTarget.prefix;
+    ++target.gen;
+    cloud.path_prefix = kept_prefix;
+    cloud.pin_signatures = true;
+  }
   // The archive is never deleted, renamed or relabelled.
   CHECK(fs.card == before);
   // The API key only ever travels in the STS body.
@@ -2536,6 +2599,8 @@ void test_engine_lost_ledger_records_412() {
     const auto r = put_step(b, running());
     CHECK(r.verdict == Verdict::Exists && r.err == ErrClass::None);
     CHECK(b.status().done == 1 && b.status().err == ErrClass::None);
+    // kib counts bytes put, and a 412 put none (#281 nit 3).
+    CHECK(b.status().kib == 0);
     const std::string day26 = fs.ledger_of(dated(26, 2300));
     CHECK(day26.find(dated(26, 2300) + " 2500 ") == 0);
     CHECK(day26.find(" - ") != std::string::npos);
@@ -2559,7 +2624,8 @@ void test_engine_lost_ledger_records_412() {
   fs.ledgers.clear();
   {
     std::array<char, 512> path{};
-    const auto p = ledger_day_path(dated(26, 2300), path);
+    const auto p =
+        ledger_day_path(target_ledger(kCoopTarget), dated(26, 2300), path);
     CHECK(p.has_value());
     fs.ledgers[std::string(path.data(), *p)] =
         std::string(kThing) + "/year=2026/month=10/day=26/data_23";
@@ -2619,6 +2685,15 @@ void test_engine_gates() {
   const int loads = target.loads;
   CHECK(e.step(running()).state == State::Stopped);
   CHECK(target.loads == loads);
+  // The config side checked the same target again, so it loads once more
+  // with no new gen (#284 review).
+  target.error.reset();
+  ++target.reload_count;
+  CHECK(e.step(running()).state != State::Stopped);
+  CHECK(target.loads == loads + 1 && e.status().err == ErrClass::None);
+  target.error = LoadError::Damaged;
+  ++target.gen;
+  CHECK(e.step(running()).state == State::Stopped);
   target.error.reset();
   ++target.gen;
   CHECK(put_step(e, running()).verdict == Verdict::Created);
@@ -3090,7 +3165,7 @@ void test_engine_items_and_collection() {
   CHECK(cloud.sent.size() == 5);
   const std::string p2 = dated(27, 905);
   fs.card[p2] = std::string(10, 'c');
-  storage.planner.changed(p2, true);
+  storage.planner.changed(p2, 1);
   CHECK(e.step(running(6000)).attempted);
   CHECK(e.status().queued == 0);
   for (int i = 0; i < 20 && e.status().state != State::Idle; ++i)
@@ -3100,7 +3175,7 @@ void test_engine_items_and_collection() {
   // An Item that cannot be read still uploads, without an extent.
   const std::string s2 = sidecar_of(p2);
   fs.card[s2] = "{\"type\":\"Feature\"}";
-  storage.planner.changed(s2, true);
+  storage.planner.changed(s2, 1);
   CHECK(e.step(running(7000)).attempted);
   for (int i = 0; i < 20 && e.status().state != State::Idle; ++i)
     (void)e.step(running(7001 + i));
@@ -3260,15 +3335,16 @@ void test_engine_flash_source() {
   // planned again, with no backoff.
   const std::string p3 = dated(28, 100);
   fs.flash[p3] = std::string(30, 'g');
-  storage.planner.changed(p3, true);
+  storage.planner.changed(p3, 1);
   // The copy back moves it during the first read.
   struct Mover final : StoragePort {
     FakeStorage &inner;
     std::string name;
     explicit Mover(FakeStorage &s, std::string n)
         : inner(s), name(std::move(n)) {}
-    std::expected<PlanReply, StorageError> plan(std::string_view t) override {
-      return inner.plan(t);
+    std::expected<PlanReply, StorageError> plan(std::string_view t,
+                                                std::uint32_t l) override {
+      return inner.plan(t, l);
     }
     std::expected<std::size_t, StorageError>
     read(const PlannedObject &o, std::uint64_t off,
@@ -3276,12 +3352,13 @@ void test_engine_flash_source() {
       if (inner.fs.flash.contains(name)) {
         inner.fs.card[name] = inner.fs.flash[name];
         inner.fs.flash.erase(name);
-        inner.planner.changed(name, false);
+        inner.planner.changed(name, 0);
       }
       return inner.read(o, off, out);
     }
-    std::expected<void, StorageError> record(const LedgerEntry &x) override {
-      return inner.record(x);
+    std::expected<void, StorageError> record(const LedgerEntry &x,
+                                             std::uint32_t l) override {
+      return inner.record(x, l);
     }
     std::expected<std::span<const char>, RenderError>
     render(ObjectKind k, const CollectionContext &c) override {
@@ -3696,9 +3773,9 @@ void test_planner() {
              .ledger = ledger,
              .recorded = rec});
   // Nothing at all. The census ends at once with 0.
-  auto r = p.plan(fs, kThingId);
+  auto r = p.plan(fs, kThingId, kLedger);
   CHECK(r && !r->next && r->more && r->queued == 0);
-  r = p.plan(fs, kThingId);
+  r = p.plan(fs, kThingId, kLedger);
   CHECK(r && !r->next && !r->more && r->queued == 0);
   // Days across a year boundary, on both roots.
   const std::string a =
@@ -3713,16 +3790,16 @@ void test_planner() {
   CHECK(p.queued() == kQueuedUnknown);
   int census_steps = 0;
   do {
-    r = p.plan(fs, kThingId);
+    r = p.plan(fs, kThingId, kLedger);
     CHECK(r && !r->next);
     ++census_steps;
   } while (r->queued == kQueuedUnknown);
   // Days 2026-10-26 (a partial only), 2026-12-31 and 2027-01-01, then the end.
   CHECK(census_steps == 4 && r->queued == 3);
   const auto walk = [&](MemFs &f) {
-    auto x = p.plan(f, kThingId);
+    auto x = p.plan(f, kThingId, kLedger);
     while (x && !x->next && x->more)
-      x = p.plan(f, kThingId);
+      x = p.plan(f, kThingId, kLedger);
     return x;
   };
   r = walk(fs);
@@ -3733,7 +3810,7 @@ void test_planner() {
   CHECK(day.append({.name = a, .bytes = 1, .etag = "-"}));
   CHECK(day.append({.name = sidecar_of(a), .bytes = 2, .etag = "-"}));
   std::array<char, 512> path{};
-  const auto n = ledger_day_path(a, path);
+  const auto n = ledger_day_path(kLedger, a, path);
   CHECK(n.has_value());
   fs.ledgers[std::string(path.data(), *n)] = day.text;
   p.recorded();
@@ -3742,7 +3819,7 @@ void test_planner() {
   // A new census skips what the ledger holds.
   p.reset();
   do
-    r = p.plan(fs, kThingId);
+    r = p.plan(fs, kThingId, kLedger);
   while (r && r->queued == kQueuedUnknown);
   CHECK(r && r->queued == 1);
   r = walk(fs);
@@ -3751,23 +3828,26 @@ void test_planner() {
   // A file finalized on an earlier day takes the cursor back and counts.
   const std::string late = dated(26, 2300);
   fs.card[late] = "l";
-  p.changed(late, true);
+  p.changed(late, 1);
   CHECK(p.queued() == 2);
-  r = p.plan(fs, kThingId);
+  r = p.plan(fs, kThingId, kLedger);
   CHECK(r && r->next && r->next->view() == late);
   // A copy back does not count again.
-  p.changed(late, false);
+  p.changed(late, 0);
   CHECK(p.queued() == 2);
+  // A Parquet finalized with its File Item adds both (#281 nit 2).
+  p.changed(late, 2);
+  CHECK(p.queued() == 4);
   // Another Thing and a bad name change nothing.
-  p.changed(replace(late, kThing, "thing=" + std::string(kOtherThingId)), true);
-  p.changed("thing=x/collection.json", true);
+  p.changed(replace(late, kThing, "thing=" + std::string(kOtherThingId)), 1);
+  p.changed("thing=x/collection.json", 1);
   // An oversized day or ledger is io, never a silent skip.
   fs.ledgers[std::string(path.data(), *n)] =
       std::string(kDayLedgerBytes + 1, 'x');
   p.reset();
   bool failed = false;
   for (int i = 0; i < 10 && !failed; ++i)
-    failed = !p.plan(fs, kThingId).has_value();
+    failed = !p.plan(fs, kThingId, kLedger).has_value();
   CHECK(failed);
   fs.ledgers.clear();
   MemFs full;
@@ -3777,11 +3857,11 @@ void test_planner() {
   p.reset();
   failed = false;
   for (int i = 0; i < 10 && !failed; ++i)
-    failed = !p.plan(full, kThingId).has_value();
+    failed = !p.plan(full, kThingId, kLedger).has_value();
   CHECK(failed);
   // A listing error and a card that is not ready pass through.
   fs.fail_list = true;
-  CHECK(!p.plan(fs, kThingId));
+  CHECK(!p.plan(fs, kThingId, kLedger));
 }
 
 // A 600 s rotation day, every Parquet and File Item recorded with a 32 byte
@@ -3826,16 +3906,54 @@ void test_planner_full_day() {
   }
   CHECK(day.text.size() > 64 * 1024 && day.text.size() <= kDayLedgerBytes);
   std::array<char, 512> path{};
-  const auto n = ledger_day_path(first, path);
+  const auto n = ledger_day_path(kLedger, first, path);
   CHECK(n.has_value());
   fs.ledgers[std::string(path.data(), *n)] = day.text;
   const std::string next = dated(27, 0);
   fs.card[next] = "n";
   p.reset();
-  auto r = p.plan(fs, kThingId);
+  auto r = p.plan(fs, kThingId, kLedger);
   while (r && !r->next && r->more)
-    r = p.plan(fs, kThingId);
+    r = p.plan(fs, kThingId, kLedger);
   CHECK(r && r->next && r->next->view() == next && r->queued == 1);
+
+  // The census hands every extent of the destination's ledger to the sink,
+  // and another ledger starts a census of its own (#144).
+  struct Sink final : CensusSink {
+    int begins = 0, ends = 0, extents = 0;
+    void begin() override {
+      ++begins;
+      extents = 0;
+    }
+    void extent(const ItemExtent &) override { ++extents; }
+    void end() override { ++ends; }
+  } sink;
+  p.reset();
+  r = p.plan(fs, kThingId, kLedger, &sink);
+  while (r && !r->next && r->more)
+    r = p.plan(fs, kThingId, kLedger, &sink);
+  CHECK(sink.begins == 1 && sink.ends == 1 && sink.extents == 144);
+  r = p.plan(fs, kThingId, kLedger + 1, &sink);
+  while (r && !r->next && r->more)
+    r = p.plan(fs, kThingId, kLedger + 1, &sink);
+  CHECK(sink.begins == 2 && sink.ends == 2 && sink.extents == 0);
+  CHECK(r && r->next && r->next->view() == first && r->queued == 289);
+
+  // A full day in the middle of a copy back. The flash copies of card names
+  // are dropped before the room check, so the day still plans (#281 nit 4).
+  MemFs both;
+  for (std::size_t i = 0; i < kMaxDayFiles; ++i) {
+    const std::string name =
+        dated(26, static_cast<int>(i % 24) * 100 + static_cast<int>(i / 24));
+    both.card[name] = "z";
+    both.flash[name] = "z";
+  }
+  p.reset();
+  auto b = p.plan(both, kThingId, kLedger);
+  while (b && !b->next && b->more)
+    b = p.plan(both, kThingId, kLedger);
+  CHECK(b && b->next && b->next->source == Source::Card &&
+        b->queued == kMaxDayFiles);
 }
 
 // #144 upload order, through the real ledger text and LedgerScan.
@@ -4114,6 +4232,878 @@ void test_scratch_wipe() {
   CHECK(scratch_clean(s));
 }
 
+// ---- up. config keys (#144) ------------------------------------------------
+
+namespace cfgtest {
+namespace conf = opensensor::upload::conf;
+
+// NVS osup and /flash/osup in memory. `uncertain` makes the next put of that
+// key land and still report failure, `fail` makes it fail without landing,
+// `blind` makes it land, report failure and leave the key unreadable. A key
+// in `unreadable` reads as Io, and `stuck` will not erase.
+struct MemStore final : conf::Store {
+  std::map<std::string, std::vector<std::uint8_t>> nvs;
+  std::map<int, std::vector<std::uint8_t>> ca;
+  std::vector<std::string> tmp;
+  bool flash = true;
+  std::string uncertain, fail, blind, stuck;
+  std::set<std::string, std::less<>> unreadable;
+  int puts = 0;
+
+  std::expected<std::size_t, conf::StoreError>
+  get(std::string_view key, std::span<std::uint8_t> out) override {
+    if (unreadable.contains(key))
+      return std::unexpected(conf::StoreError::Io);
+    const auto it = nvs.find(std::string(key));
+    if (it == nvs.end())
+      return std::unexpected(conf::StoreError::NotFound);
+    if (it->second.size() > out.size())
+      return std::unexpected(conf::StoreError::Io);
+    std::ranges::copy(it->second, out.begin());
+    return it->second.size();
+  }
+  bool put(std::string_view key, std::span<const std::uint8_t> value) override {
+    ++puts;
+    if (key == fail) {
+      fail.clear();
+      return false;
+    }
+    nvs[std::string(key)] = {value.begin(), value.end()};
+    if (key == uncertain) {
+      uncertain.clear();
+      return false;
+    }
+    if (key == blind) {
+      unreadable.emplace(key);
+      blind.clear();
+      return false;
+    }
+    return true;
+  }
+  bool erase(std::string_view key) override {
+    if (key == stuck)
+      return false;
+    nvs.erase(std::string(key));
+    return true;
+  }
+  bool ca_available() override { return flash; }
+  // As the device store, a volume that is not mounted may still hold a file.
+  bool ca_write(conf::Slot slot, std::span<const std::uint8_t> pem) override {
+    ca[static_cast<int>(slot)] = {pem.begin(), pem.end()};
+    return true;
+  }
+  std::expected<std::size_t, conf::StoreError>
+  ca_read(conf::Slot slot, std::span<std::uint8_t> out) override {
+    const auto it = ca.find(static_cast<int>(slot));
+    if (it == ca.end())
+      return std::unexpected(conf::StoreError::NotFound);
+    if (it->second.size() > out.size())
+      return std::unexpected(conf::StoreError::Io);
+    std::ranges::copy(it->second, out.begin());
+    return it->second.size();
+  }
+  bool ca_remove(conf::Slot slot) override {
+    if (!flash)
+      return false;
+    ca.erase(static_cast<int>(slot));
+    return true;
+  }
+  void ca_clean() override { tmp.clear(); }
+};
+
+struct FakeHost final : conf::Host {
+  std::string owner = "Walkthru.Earth";
+  std::int64_t utc = 1793059200; // 2026-10-27
+  std::uint32_t ble_generation = 1;
+  bool busy = false;
+  int tests = 0, retries = 0, changes = 0;
+
+  bool provider_ok(std::string_view v) override {
+    return !v.empty() && v.size() <= 64 && std::ranges::none_of(v, [](char c) {
+      return static_cast<unsigned char>(c) < 0x20;
+    });
+  }
+  bool url_ok(std::string_view v) override {
+    return v.starts_with("https://") && v.size() > 8 &&
+           v.find_first_of("\"\\ ") == std::string_view::npos;
+  }
+  bool certificate_ok(std::span<const std::uint8_t> der) override {
+    return der.size() > 2 && der[0] == 0x30;
+  }
+  std::size_t owner_provider(std::span<char> out) override {
+    const std::size_t n = std::min(owner.size(), out.size());
+    std::memcpy(out.data(), owner.data(), n);
+    return n;
+  }
+  std::int64_t utc_s() override { return utc; }
+  bool link_open(const conf::Caller &c) override {
+    return c.origin != conf::Origin::Ble || c.generation == ble_generation;
+  }
+  conf::TestStart test() override {
+    ++tests;
+    return busy ? conf::TestStart::Busy : conf::TestStart::Started;
+  }
+  void retry() override { ++retries; }
+  void changed() override { ++changes; }
+};
+
+constexpr conf::Caller kBle{.origin = conf::Origin::Ble,
+                            .peer = 0,
+                            .generation = 1,
+                            .authenticated = true};
+constexpr conf::Caller kBleOpen{.origin = conf::Origin::Ble,
+                                .peer = 0,
+                                .generation = 1,
+                                .authenticated = false};
+constexpr conf::Caller kLan{.origin = conf::Origin::Lan,
+                            .peer = 1,
+                            .generation = 4,
+                            .authenticated = false};
+constexpr conf::Caller kConsole{.origin = conf::Origin::Console};
+
+constexpr std::string_view kKeyId = "AKIAIOSFODNN7EXAMPLE";
+// Its checksum is the zlib CRC-32 of the 30 body bytes in base62, computed
+// by Python's zlib, not by sc_key_ok.
+constexpr std::string_view kScKey = "sck_EXAMPLEEXAMPLEEXAMPLEEXAMPLE0011UUE5";
+// kSas without its se, an expiry kept in a stored access policy instead.
+constexpr std::string_view kPolicySas =
+    "sv=2026-04-06&sr=c&si=upload&spr=https&sig=EXAMPLEsig%3D";
+
+struct Rig {
+  MemStore store;
+  FakeHost host;
+  RefSha256 hash;
+  std::unique_ptr<conf::Config> config =
+      std::make_unique<conf::Config>(store, host, hash);
+  std::uint64_t now = 1'000'000;
+
+  conf::Reply set(const conf::Caller &c, const std::string &body) {
+    now += 1'000'000;
+    return config->set(c, body, now);
+  }
+  std::string page(std::uint8_t n) {
+    std::array<char, conf::kMaxPageJson + 1> out{};
+    const std::size_t size = config->page(n, out, now);
+    return std::string(out.data(), size);
+  }
+  void reboot() {
+    config = std::make_unique<conf::Config>(store, host, hash);
+    config->boot();
+  }
+};
+
+bool ok(const conf::Reply &r) { return r.code == conf::Code::Ok; }
+bool refused(const conf::Reply &r, conf::Code code, std::string_view detail) {
+  if (r.code == code && r.detail == detail)
+    return true;
+  std::fprintf(stderr, "reply %d %.*s, wanted %d %.*s\n",
+               static_cast<int>(r.code), static_cast<int>(r.detail.size()),
+               r.detail.data(), static_cast<int>(code),
+               static_cast<int>(detail.size()), detail.data());
+  return false;
+}
+bool invalid(const conf::Reply &r, std::string_view detail) {
+  return refused(r, conf::Code::Invalid, detail);
+}
+
+std::string base64(std::string_view in) {
+  constexpr std::string_view a =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  std::size_t i = 0;
+  for (; i + 2 < in.size(); i += 3) {
+    const unsigned v = (static_cast<unsigned char>(in[i]) << 16) |
+                       (static_cast<unsigned char>(in[i + 1]) << 8) |
+                       static_cast<unsigned char>(in[i + 2]);
+    out += {a[v >> 18], a[(v >> 12) & 63], a[(v >> 6) & 63], a[v & 63]};
+  }
+  if (in.size() - i == 1) {
+    const unsigned v = static_cast<unsigned char>(in[i]) << 16;
+    out += {a[v >> 18], a[(v >> 12) & 63], '=', '='};
+  } else if (in.size() - i == 2) {
+    const unsigned v = (static_cast<unsigned char>(in[i]) << 16) |
+                       (static_cast<unsigned char>(in[i + 1]) << 8);
+    out += {a[v >> 18], a[(v >> 12) & 63], a[(v >> 6) & 63], '='};
+  }
+  return out;
+}
+
+// A PEM whose blocks hold `der` bytes, which FakeHost accepts when they
+// start with 0x30.
+std::string pem(int blocks, char first = '\x30', std::size_t pad = 240) {
+  std::string out;
+  for (int b = 0; b < blocks; ++b) {
+    std::string der = {
+        first, '\x05', 'E', 'X', 'A', 'M', static_cast<char>('0' + b)};
+    der += std::string(pad, 'x');
+    out += "-----BEGIN CERTIFICATE-----\n" + base64(der) +
+           "\n-----END CERTIFICATE-----\n";
+  }
+  return out;
+}
+
+const std::string kAwsBody = std::string("up.kind=s3\nup.s3.flavor=aws\n") +
+                             "up.s3.region=eu-central-1\n"
+                             "up.s3.bucket=opensensor-test\n"
+                             "up.s3.style=virtual\n"
+                             "up.s3.key_id=" +
+                             std::string(kKeyId) + "\n" +
+                             "up.s3.secret=" + std::string(kSecret) + "\n";
+
+void test_config_empty_and_pages() {
+  Rig rig;
+  rig.config->boot();
+  CHECK(rig.page(8) == "{\"up\":{\"on\":0,\"kind\":null,\"complete\":0,"
+                       "\"draft\":0,\"gen\":0,\"create_only\":\"auto\","
+                       "\"ca_set\":0,\"ca_sha256\":\"\"}}");
+  CHECK(rig.page(9) == "{\"up\":{\"endpoint\":\"\"}}");
+  CHECK(rig.page(10) == "{\"up\":{\"prefix\":\"\",\"source_url\":\"\"}}");
+  CHECK(rig.page(12) == "{\"up\":{\"host_name\":\"\",\"host_url\":\"\"}}");
+  // Page 11 is the task's, and nothing else is a config page.
+  CHECK(rig.page(11).empty() && rig.page(7).empty() && rig.page(13).empty());
+  StoredTarget t;
+  CHECK(rig.config->load(t).error() == LoadError::NoTarget);
+  CHECK(invalid(rig.set(kBle, "up.on=1"), "up.on"));
+  CHECK(invalid(rig.set(kBle, "up.test=1"), "up.test"));
+  CHECK(ok(rig.set(kLan, "up.retry=1")) && rig.host.retries == 1);
+  CHECK(ok(rig.set(kBle, "up.on=0")) && rig.store.puts == 0);
+}
+
+void test_config_s3_commit_and_secrets() {
+  Rig rig;
+  rig.config->boot();
+  const std::string commit = kAwsBody + "up.commit=1\nup.on=1";
+  // Secrets only over an authenticated BLE link.
+  CHECK(refused(rig.set(kLan, commit), conf::Code::NotOnThisLink, "ble-only"));
+  CHECK(refused(rig.set(kConsole, commit), conf::Code::NotOnThisLink,
+                "ble-only"));
+  CHECK(refused(rig.set(kBleOpen, commit), conf::Code::NotOnThisLink,
+                "ble-auth"));
+  CHECK(rig.store.puts == 0 && !rig.config->draft_open());
+  CHECK(ok(rig.set(kBle, commit)));
+  CHECK(rig.config->generation() == 1 && rig.config->on() &&
+        rig.config->complete() && !rig.config->draft_open());
+  CHECK(rig.host.changes == 1);
+  CHECK(rig.store.nvs.contains("cfg") && rig.store.nvs.contains("s3kid_a") &&
+        rig.store.nvs.contains("s3sec_a") && rig.store.nvs.size() == 3);
+  const std::string p8 = rig.page(8);
+  CHECK(p8 == "{\"up\":{\"on\":1,\"kind\":\"s3\",\"complete\":1,\"draft\":0,"
+              "\"gen\":1,\"create_only\":\"auto\",\"ca_set\":0,"
+              "\"ca_sha256\":\"\",\"s3\":{\"flavor\":\"aws\",\"region\":"
+              "\"eu-central-1\",\"bucket\":\"opensensor-test\",\"style\":"
+              "\"virtual\",\"http_lan\":0,\"key_id_set\":1,"
+              "\"secret_set\":1}}}");
+  // No page holds a secret.
+  for (const std::uint8_t n : {8, 9, 10, 12}) {
+    const std::string page = rig.page(n);
+    CHECK(page.find(kKeyId) == std::string::npos &&
+          page.find("EXAMPLEKEY") == std::string::npos);
+  }
+  StoredTarget t;
+  CHECK(rig.config->load(t).has_value());
+  CHECK(t.kind == TargetKind::S3 && t.flavor == S3Flavor::Aws &&
+        t.key_id.view() == kKeyId && t.secret.view() == kSecret &&
+        t.bucket.view() == "opensensor-test" &&
+        t.region.view() == "eu-central-1" &&
+        t.style == AddressStyle::VirtualHost);
+  // The same values again change nothing and write nothing.
+  const int puts = rig.store.puts;
+  CHECK(ok(rig.set(kBle, kAwsBody + "up.commit=1")));
+  CHECK(rig.config->generation() == 1 && rig.store.puts == puts &&
+        rig.host.changes == 1);
+  // A new secret goes to the other slot, then the old one is erased.
+  CHECK(ok(
+      rig.set(kBle, "up.s3.secret=EXAMPLEsecretEXAMPLEsecret\nup.commit=1")));
+  CHECK(rig.config->generation() == 2 && rig.store.nvs.contains("s3sec_b") &&
+        !rig.store.nvs.contains("s3sec_a") &&
+        rig.store.nvs.contains("s3kid_a"));
+  CHECK(rig.config->load(t) && t.secret.view() == "EXAMPLEsecretEXAMPLEsecret");
+  // A reboot reads the same target back.
+  rig.reboot();
+  CHECK(rig.config->generation() == 2 && rig.config->on() &&
+        rig.config->complete() &&
+        rig.page(8).find("\"gen\":2") != std::string::npos);
+  // up.on alone keeps gen and works from any link.
+  CHECK(ok(rig.set(kLan, "up.on=0")) && !rig.config->on() &&
+        rig.config->generation() == 2);
+  // Empty secrets, keys of another kind and bad values name their key.
+  CHECK(invalid(rig.set(kBle, "up.s3.key_id="), "up.s3.key_id"));
+  CHECK(invalid(rig.set(kBle, "up.s3.secret="), "up.s3.secret"));
+  CHECK(invalid(rig.set(kBle, "up.s3.secret=short"), "up.s3.secret"));
+  CHECK(invalid(rig.set(kBle, "up.s3.key_id=a/b"), "up.s3.key_id"));
+  CHECK(
+      invalid(rig.set(kBle, "up.sc.key=" + std::string(kScKey)), "up.sc.key"));
+  CHECK(invalid(rig.set(kBle, "up.endpoint=https://minio.lan"), "up.endpoint"));
+  CHECK(invalid(rig.set(kBle, "up.s3.bucket=192.168.1.10"), "up.s3.bucket"));
+  CHECK(invalid(rig.set(kBle, "up.s3.region="), "up.s3.region"));
+  CHECK(invalid(rig.set(kBle, "up.s3.style=VIRTUAL"), "up.s3.style"));
+  CHECK(invalid(rig.set(kBle, "up.nope=1"), "unknown-key"));
+  // A virtual host bucket with a dot fails at commit, not at the line.
+  CHECK(ok(rig.set(kBle, "up.s3.bucket=open.sensor")));
+  CHECK(invalid(rig.set(kBle, "up.commit=1"), "up.s3.style"));
+  CHECK(ok(rig.set(kBle, "up.discard=1")) && !rig.config->draft_open());
+  CHECK(rig.config->generation() == 2);
+}
+
+void test_config_shapes_and_drafts() {
+  Rig rig;
+  rig.config->boot();
+  CHECK(invalid(rig.set(kBle, "up.on=1\nwifi.on=1"), "up-mixed"));
+  CHECK(invalid(rig.set(kBle, "up.prefix=a\nup.prefix=b"), "up-shape"));
+  CHECK(invalid(rig.set(kBle, "up.prefix=a\nup.kind=s3"), "up-shape"));
+  CHECK(invalid(rig.set(kBle, "up.kind=s3\nup.s3.bucket=abc\nup.s3.flavor=aws"),
+                "up-shape"));
+  CHECK(invalid(rig.set(kBle, "up.test=1\nup.retry=1"), "up-shape"));
+  CHECK(invalid(rig.set(kBle, "up.on=1\nup.prefix=a"), "up-shape"));
+  CHECK(invalid(rig.set(kBle, "up.commit=1\nup.prefix=a"), "up-shape"));
+  CHECK(invalid(rig.set(kBle, "up.on=1\nup.commit=1"), "up-shape"));
+  CHECK(invalid(rig.set(kBle, "up.kind=azure_sas\nup.az.sas=sv\n"
+                              "up.az.sas.add=a\nup.az.sas.add=b"),
+                "up-shape"));
+  CHECK(invalid(rig.set(kBle, "up.retry=0"), "up.retry"));
+  CHECK(invalid(rig.set(kBle, "up.prefix"), "no-equals"));
+  CHECK(invalid(rig.set(kBle, "up.prefix=" + std::string(300, 'a')),
+                "line-too-long"));
+  CHECK(invalid(rig.set(kBle, std::string("up.prefix=a\0b", 13)), "malformed"));
+  CHECK(invalid(rig.set(kBle, "up.commit=1"), "up-no-draft"));
+  CHECK(!rig.config->draft_open() && rig.store.puts == 0);
+  // A draft belongs to its link.
+  CHECK(ok(rig.set(kBle, "up.kind=sourcecoop\nup.sc.account=walkthru-earth")));
+  CHECK(rig.config->draft_open() &&
+        rig.page(8).find("\"draft\":1") != std::string::npos);
+  CHECK(refused(rig.set(kLan, "up.prefix=x"), conf::Code::Busy, "up-draft"));
+  CHECK(refused(rig.set(kLan, "up.commit=1"), conf::Code::Busy, "up-draft"));
+  CHECK(ok(rig.set(kLan, "up.discard=1")) && rig.config->draft_open());
+  CHECK(ok(rig.set(kBle, "up.sc.product=opensensor-space\n"
+                         "up.sc.service_account=example--board")));
+  // The secret line over the same link completes it.
+  CHECK(
+      ok(rig.set(kBle, "up.sc.key=" + std::string(kScKey) + "\nup.commit=1")));
+  CHECK(rig.config->complete() && rig.config->generation() == 1 &&
+        rig.store.nvs.contains("sckey_a"));
+  CHECK(rig.page(8) ==
+        "{\"up\":{\"on\":0,\"kind\":\"sourcecoop\",\"complete\":1,\"draft\":0,"
+        "\"gen\":1,\"create_only\":\"auto\",\"ca_set\":0,\"ca_sha256\":\"\","
+        "\"sc\":{\"account\":\"walkthru-earth\",\"product\":"
+        "\"opensensor-space\",\"service_account\":\"example--board\","
+        "\"key_set\":1}}}");
+  StoredTarget t;
+  CHECK(rig.config->load(t) && t.kind == TargetKind::SourceCoop &&
+        t.sc_key.view() == kScKey && t.region.size == 0 &&
+        t.bucket.view() == "walkthru-earth");
+  // A draft that waited 300 s, or whose link closed, is gone.
+  CHECK(ok(rig.set(kBle, "up.prefix=team")));
+  rig.config->service(rig.now + conf::kDraftIdleUs - 1);
+  CHECK(rig.config->draft_open());
+  rig.config->service(rig.now + conf::kDraftIdleUs);
+  CHECK(!rig.config->draft_open());
+  CHECK(ok(rig.set(kBle, "up.prefix=team")));
+  rig.host.ble_generation = 2;
+  rig.config->service(rig.now);
+  CHECK(!rig.config->draft_open());
+  rig.host.ble_generation = 1;
+  // A kind change wipes the other kind's keys and its secret.
+  CHECK(ok(rig.set(kBle, kAwsBody + "up.commit=1")));
+  CHECK(rig.config->generation() == 2 && !rig.store.nvs.contains("sckey_a") &&
+        rig.store.nvs.contains("s3kid_a") && rig.store.nvs.contains("s3sec_a"));
+  // A kind change needs the new secrets again.
+  CHECK(ok(rig.set(kBle, "up.kind=sourcecoop\nup.sc.account=walkthru-earth\n"
+                         "up.sc.product=opensensor-space\n"
+                         "up.sc.service_account=example--board")));
+  CHECK(invalid(rig.set(kBle, "up.commit=1"), "up.sc.key"));
+  CHECK(ok(rig.set(kBle, "up.discard=1")));
+  // up.test and up.retry go to the task.
+  CHECK(ok(rig.set(kLan, "up.test=1")) && rig.host.tests == 1);
+  rig.host.busy = true;
+  CHECK(refused(rig.set(kLan, "up.test=1"), conf::Code::Busy, "up-test"));
+  // Forget erases the target, its secrets and its CA, from any link.
+  CHECK(ok(rig.set(kLan, "up.forget=1")));
+  CHECK(rig.config->generation() == 3 && !rig.config->on() &&
+        !rig.config->complete() && rig.store.nvs.size() == 1 &&
+        rig.store.nvs.contains("cfg"));
+  CHECK(rig.page(8).find("\"kind\":null") != std::string::npos);
+  CHECK(rig.config->load(t).error() == LoadError::NoTarget);
+}
+
+void test_config_generic_az_ca_and_mirror() {
+  Rig rig;
+  rig.config->boot();
+  // A LAN MinIO over http needs http_lan and a private IPv4 literal.
+  const std::string generic =
+      "up.kind=s3\nup.endpoint=http://192.168.1.20:9000\n"
+      "up.s3.bucket=opensensor\nup.s3.key_id=" +
+      std::string(kKeyId) + "\nup.s3.secret=" + std::string(kSecret) + "\n";
+  CHECK(invalid(rig.set(kBle, generic + "up.commit=1"), "up.s3.http_lan"));
+  // A refused request leaves no draft behind.
+  CHECK(!rig.config->draft_open());
+  CHECK(ok(rig.set(kBle, generic)));
+  CHECK(invalid(rig.set(kBle, "up.commit=1"), "up.s3.http_lan"));
+  CHECK(rig.config->draft_open());
+  CHECK(ok(rig.set(kBle, "up.s3.http_lan=1\nup.commit=1")));
+  CHECK(rig.page(9) == "{\"up\":{\"endpoint\":\"http://192.168.1.20:9000\"}}");
+  CHECK(invalid(rig.set(kBle, "up.endpoint=http://192.168.01.20"),
+                "up.endpoint"));
+  // Azure with the SAS split over two lines, its se on page 8.
+  const std::string az = "up.kind=azure_sas\nup.az.account=acct\n"
+                         "up.az.container=opensensor\nup.az.sas=" +
+                         std::string(kSas.substr(0, 40));
+  CHECK(ok(rig.set(kBle, az)));
+  CHECK(ok(rig.set(kBle, "up.az.sas.add=" + std::string(kSas.substr(40)))));
+  CHECK(ok(rig.set(kBle, "up.commit=1")));
+  CHECK(rig.page(8).ends_with(
+      "\"az\":{\"account\":\"acct\",\"container\":\"opensensor\","
+      "\"sas_set\":1,\"se\":1798761599}}}"));
+  StoredTarget t;
+  CHECK(rig.config->load(t) && t.sas.view() == kSas &&
+        !rig.store.nvs.contains("s3kid_a"));
+  // An .add with no base in the draft names the base key.
+  CHECK(invalid(rig.set(kBle, "up.az.sas.add=x"), "up.az.sas"));
+  // A stored access policy SAS has no se.
+  CHECK(ok(
+      rig.set(kBle, "up.az.sas=" + std::string(kPolicySas) + "\nup.commit=1")));
+  CHECK(rig.page(8).ends_with("\"sas_set\":1,\"se\":null}}}"));
+  // An expired SAS fails at commit with a known clock.
+  rig.host.utc = 1798761600;
+  CHECK(
+      invalid(rig.set(kBle, "up.az.sas=" + std::string(kSas) + "\nup.commit=1"),
+              "up.az.sas"));
+  rig.host.utc = 1793059200;
+  CHECK(ok(rig.set(kBle, "up.discard=1")));
+
+  // A CA for an s3 target, one or two blocks.
+  CHECK(ok(rig.set(kBle, kAwsBody)));
+  const std::string ca = base64(pem(2));
+  CHECK(ca.size() > 3 * conf::kMaxPart);
+  CHECK(ok(rig.set(kBle, "up.ca=" + ca.substr(0, conf::kMaxPart))));
+  for (std::size_t at = conf::kMaxPart; at < ca.size(); at += conf::kMaxPart)
+    CHECK(ok(rig.set(kBle, "up.ca.add=" + ca.substr(at, conf::kMaxPart))));
+  CHECK(ok(rig.set(kBle, "up.commit=1")));
+  CHECK(rig.page(8).find("\"ca_set\":1,\"ca_sha256\":\"") != std::string::npos);
+  CHECK(rig.config->load(t) && t.ca_pem.view() == pem(2) &&
+        rig.store.ca.contains(1));
+  // A third block, a bad certificate and a CA with no flash are refused.
+  CHECK(invalid(
+      rig.set(kBle, "up.ca=" + base64(pem(1, '\x31', 0)) + "\nup.commit=1"),
+      "up.ca"));
+  CHECK(ok(rig.set(kBle, "up.discard=1")));
+  const std::string three = base64(pem(3, '\x30', 0));
+  CHECK(three.size() > conf::kMaxPart && three.size() <= 2 * conf::kMaxPart);
+  CHECK(ok(rig.set(kBle, "up.ca=" + three.substr(0, conf::kMaxPart))));
+  CHECK(ok(rig.set(kBle, "up.ca.add=" + three.substr(conf::kMaxPart))));
+  CHECK(invalid(rig.set(kBle, "up.commit=1"), "up.ca"));
+  CHECK(ok(rig.set(kBle, "up.discard=1")));
+  // The header line must end in a line break, as the TLS client reads it.
+  const std::string header = "-----BEGIN CERTIFICATE-----";
+  std::string joined = pem(1, '\x30', 0);
+  joined.erase(header.size(), 1);
+  CHECK(invalid(rig.set(kBle, "up.ca=" + base64(joined) + "\nup.commit=1"),
+                "up.ca"));
+  CHECK(ok(rig.set(kBle, "up.discard=1")));
+  std::string crlf = pem(1, '\x30', 0);
+  crlf.insert(header.size(), " \r");
+  CHECK(ok(rig.set(kBle, "up.ca=" + base64(crlf) + "\nup.commit=1")));
+  rig.store.flash = false;
+  CHECK(invalid(rig.set(kBle, "up.ca=" + base64(pem(1, '\x30', 0))), "up.ca"));
+  rig.store.flash = true;
+  // Clearing it removes the file after the commit.
+  CHECK(ok(rig.set(kBle, "up.ca=\nup.commit=1")));
+  CHECK(rig.store.ca.empty() &&
+        rig.page(8).find("\"ca_set\":0,\"ca_sha256\":\"\"") !=
+            std::string::npos);
+
+  // A mirror needs source_url. The owner's own host does not.
+  CHECK(ok(
+      rig.set(kBle, "up.host_name=Other Org\nup.host_url=https://o.example")));
+  CHECK(invalid(rig.set(kBle, "up.commit=1"), "up.source_url"));
+  CHECK(ok(rig.set(kBle, "up.host_name= walkthru.earth \nup.commit=1")));
+  CHECK(invalid(rig.set(kBle, "up.host_url=\nup.commit=1"), "up.host_url"));
+  CHECK(ok(rig.set(kBle, "up.discard=1")));
+  CHECK(rig.page(12) == "{\"up\":{\"host_name\":\" walkthru.earth \","
+                        "\"host_url\":\"https://o.example\"}}");
+}
+
+// GCS has no region or style of its own, page 8 still lists every s3 key.
+void test_config_gcs_page() {
+  Rig rig;
+  rig.config->boot();
+  CHECK(ok(rig.set(kBle,
+                   "up.kind=s3\nup.s3.flavor=gcs\nup.s3.bucket=opensensor-gcs\n"
+                   "up.s3.key_id=GOOGEXAMPLEEXAMPLE\nup.s3.secret=" +
+                       std::string(kSecret) + "\nup.commit=1")));
+  CHECK(rig.page(8).ends_with(
+      "\"s3\":{\"flavor\":\"gcs\",\"region\":\"us-east-1\",\"bucket\":"
+      "\"opensensor-gcs\",\"style\":\"path\",\"http_lan\":0,"
+      "\"key_id_set\":1,\"secret_set\":1}}}"));
+  CHECK(invalid(rig.set(kBle, "up.s3.style=virtual"), "up.s3.style"));
+  CHECK(invalid(rig.set(kBle, "up.s3.http_lan=1"), "up.s3.http_lan"));
+}
+
+void test_config_persistence() {
+  Rig rig;
+  rig.config->boot();
+  CHECK(ok(rig.set(kBle, kAwsBody + "up.commit=1\nup.on=1")));
+  // A cfg write that lands but reports failure is a commit.
+  rig.store.uncertain = "cfg";
+  CHECK(ok(rig.set(kBle, "up.s3.bucket=opensensor-two\nup.commit=1")));
+  CHECK(rig.config->generation() == 2 &&
+        rig.page(8).find("opensensor-two") != std::string::npos);
+  // One that never lands keeps the old target and drops the new slot.
+  rig.store.fail = "cfg";
+  CHECK(invalid(rig.set(kBle, "up.s3.secret=EXAMPLEsecretEXAMPLEsecret\n"
+                              "up.commit=1"),
+                "nvs"));
+  CHECK(rig.config->generation() == 2 && !rig.store.nvs.contains("s3sec_b") &&
+        rig.config->complete());
+  // A failed slot write changes nothing.
+  rig.store.fail = "s3sec_b";
+  CHECK(invalid(rig.set(kBle, "up.s3.secret=EXAMPLEsecretEXAMPLEsecret\n"
+                              "up.commit=1"),
+                "nvs"));
+  CHECK(rig.config->generation() == 2 && rig.config->complete());
+  // Boot erases what cfg does not name.
+  rig.store.nvs["s3kid_b"] = {1, 2, 3};
+  rig.store.nvs["sckey_a"] = {1, 2, 3};
+  rig.store.ca[2] = {1};
+  rig.store.tmp = {"ca_a.pem.tmp"};
+  rig.reboot();
+  CHECK(!rig.store.nvs.contains("s3kid_b") &&
+        !rig.store.nvs.contains("sckey_a") && rig.store.ca.empty() &&
+        rig.store.tmp.empty() && rig.config->complete());
+  // A slot that fails its CRC makes the target incomplete, nothing uploads
+  // and nothing is erased, not even a slot cfg does not name.
+  rig.store.nvs["s3sec_a"][0] ^= 1;
+  rig.store.nvs["sckey_b"] = {1, 2, 3};
+  rig.reboot();
+  StoredTarget t;
+  CHECK(rig.store.nvs.contains("sckey_b"));
+  CHECK(!rig.config->complete() && rig.config->on() &&
+        rig.config->load(t).error() == LoadError::Damaged &&
+        rig.page(8).find("\"complete\":0") != std::string::npos);
+  // A damaged cfg erases nothing and loads nothing.
+  rig.store.nvs["cfg"][5] ^= 1;
+  const auto before = rig.store.nvs;
+  rig.reboot();
+  CHECK(rig.store.nvs == before &&
+        rig.config->load(t).error() == LoadError::Damaged &&
+        rig.page(8).find("\"kind\":null") != std::string::npos);
+  // Forget recovers it.
+  CHECK(ok(rig.set(kBle, "up.forget=1")) && rig.store.nvs.size() == 1);
+
+  // An unreadable cfg at boot leaves its slots unknown. A commit, up.on and
+  // up.forget answer nvs and touch nothing until cfg reads again.
+  CHECK(ok(rig.set(kBle, kAwsBody + "up.commit=1")) && rig.config->complete());
+  auto kept = rig.store.nvs;
+  rig.store.unreadable = {"cfg"};
+  rig.reboot();
+  const std::string other_body =
+      std::string("up.kind=s3\nup.s3.flavor=aws\n") +
+      "up.s3.region=eu-central-1\nup.s3.bucket=opensensor-test\n"
+      "up.s3.style=virtual\nup.s3.key_id=" +
+      std::string(kKeyId) + "\nup.s3.secret=EXAMPLEotherSecret0123\n";
+  CHECK(invalid(rig.set(kBle, other_body + "up.commit=1"), "nvs"));
+  CHECK(invalid(rig.set(kBle, "up.on=0"), "nvs"));
+  CHECK(invalid(rig.set(kBle, "up.forget=1"), "nvs"));
+  CHECK(rig.store.nvs == kept);
+  rig.store.unreadable.clear();
+  CHECK(ok(rig.set(kBle, other_body + "up.commit=1")) &&
+        rig.config->complete());
+  // A cfg write that lands but cannot be read back leaves cfg unknown the
+  // same way. The next commit reads it again before it picks a slot, so the
+  // slots the landed cfg names survive.
+  rig.store.blind = "cfg";
+  CHECK(invalid(rig.set(kBle, kAwsBody + "up.commit=1"), "nvs"));
+  CHECK(invalid(rig.set(kBle, other_body + "up.commit=1"), "nvs"));
+  rig.store.unreadable.clear();
+  rig.reboot();
+  CHECK(rig.config->complete() && rig.config->load(t).has_value() &&
+        t.secret.view() == kSecret);
+  CHECK(ok(rig.set(kBle, other_body + "up.commit=1")) &&
+        rig.config->complete());
+  rig.reboot();
+  CHECK(rig.config->complete() && rig.config->load(t).has_value() &&
+        t.secret.view() == "EXAMPLEotherSecret0123");
+
+  // A slot that would not read at boot comes back when the same commit is
+  // sent again, with no reboot.
+  const std::string held =
+      rig.store.nvs.contains("s3sec_a") ? "s3sec_a" : "s3sec_b";
+  rig.store.unreadable = {held};
+  rig.reboot();
+  CHECK(!rig.config->complete());
+  rig.store.unreadable.clear();
+  CHECK(ok(rig.set(kBle, other_body + "up.commit=1")) &&
+        rig.config->complete());
+
+  // A forget whose slot will not erase still drops the target, answers nvs
+  // and erases it when sent again.
+  rig.store.stuck = held;
+  CHECK(invalid(rig.set(kBle, "up.forget=1"), "nvs"));
+  CHECK(rig.page(8).find("\"kind\":null") != std::string::npos &&
+        rig.store.nvs.contains(held));
+  rig.store.stuck.clear();
+  CHECK(ok(rig.set(kBle, "up.forget=1")) && rig.store.nvs.size() == 1);
+
+  // The cfg record round trips and its widest form fits kCfgMax.
+  conf::Record r{};
+  r.on = true;
+  r.gen = 0xffffffffU;
+  r.plain.kind = conf::Kind::S3;
+  r.plain.flavor = S3Flavor::Generic;
+  r.plain.style = AddressStyle::VirtualHost;
+  r.plain.create_only = CreateOnlyMode::Off;
+  r.plain.http_lan = true;
+  CHECK(r.plain.endpoint.set(std::string(kMaxEndpoint, 'e')) &&
+        r.plain.region.set(std::string(kMaxRegion, 'r')) &&
+        r.plain.bucket.set(std::string(kMaxBucket, 'b')) &&
+        r.plain.prefix.set(std::string(kMaxTargetPrefix, 'p')) &&
+        r.plain.source_url.set(std::string(conf::kMaxSourceUrl, 's')) &&
+        r.plain.host_name.set(std::string(conf::kMaxHostName, 'h')) &&
+        r.plain.host_url.set(std::string(conf::kMaxHostUrl, 'u')));
+  r.secrets[0] = {.slot = conf::Slot::B, .size = 128, .crc = 0x01020304};
+  r.ca = {.slot = conf::Slot::A, .size = 4096, .crc = 7, .sha256 = {9}};
+  std::array<std::uint8_t, conf::kCfgMax> bytes{};
+  const std::size_t n = conf::encode_record(r, bytes);
+  CHECK(n == 683);
+  conf::Record back{};
+  CHECK(conf::decode_record(std::span(bytes).first(n), back));
+  CHECK(back.gen == r.gen && back.on && back.plain.style == r.plain.style &&
+        back.plain.create_only == CreateOnlyMode::Off && back.plain.http_lan &&
+        back.plain.host_url.view() == r.plain.host_url.view() &&
+        back.secrets[0].crc == 0x01020304 && back.ca.sha256[0] == 9);
+  bytes[n - 1] ^= 1;
+  CHECK(!conf::decode_record(std::span(bytes).first(n), back));
+}
+
+// The verify-284 review points.
+void test_config_review_284() {
+  // 1. The review's probe. A slot fails its read at boot, so the engine
+  // stops with err config. The same commit once the slot reads again and
+  // up.retry move the engine on with no reboot.
+  {
+    Rig rig;
+    rig.config->boot();
+    CHECK(ok(rig.set(kBle, kAwsBody + "up.commit=1\nup.on=1")));
+    struct Source final : TargetSource {
+      explicit Source(Rig &r) : rig(r) {}
+      Rig &rig;
+      std::uint32_t generation() const override {
+        return rig.config->generation();
+      }
+      std::uint32_t reloads() const override { return rig.config->reloads(); }
+      bool on() const override { return rig.config->on(); }
+      std::expected<void, LoadError> load(StoredTarget &out) override {
+        return rig.config->load(out);
+      }
+    };
+    const std::string held =
+        rig.store.nvs.contains("s3sec_a") ? "s3sec_a" : "s3sec_b";
+    rig.store.unreadable = {held};
+    rig.reboot();
+    CHECK(!rig.config->complete());
+    RefSha256 hash;
+    MemFs fs;
+    FakeCloud cloud;
+    FakeStorage storage(fs);
+    Source source(rig);
+    Engine e(kDevConfig, source, hash, cloud, storage);
+    Environment offline = running();
+    offline.network_up = false;
+    CHECK(e.step(offline).state == State::Stopped &&
+          e.status().err == ErrClass::Config);
+    rig.store.unreadable.clear();
+    const std::uint32_t gen = rig.config->generation();
+    CHECK(ok(rig.set(kBle, kAwsBody + "up.commit=1")));
+    CHECK(rig.config->generation() == gen && rig.config->complete());
+    CHECK(ok(rig.set(kBle, "up.retry=1")) && rig.host.retries == 1);
+    e.request_retry();
+    CHECK(e.step(offline).state == State::WaitNetwork &&
+          e.status().err == ErrClass::None);
+    CHECK(cloud.sts_calls == 0 && cloud.put_calls == 0);
+  }
+
+  // 2. A BLE request is judged by the link it arrived on.
+  CHECK(conf::ble_link_authenticated(5, 5, true, 5, true));
+  // A newer link answers for none of the old link's requests.
+  CHECK(!conf::ble_link_authenticated(5, 6, true, 6, true));
+  // A link that changed while its state was read.
+  CHECK(!conf::ble_link_authenticated(5, 5, true, 6, true));
+  CHECK(!conf::ble_link_authenticated(5, 4, true, 5, true));
+  CHECK(!conf::ble_link_authenticated(5, 5, false, 5, true));
+  // No PIN pairing mode, no secrets.
+  CHECK(!conf::ble_link_authenticated(5, 5, true, 5, false));
+
+  // 3. A generic S3 endpoint that moves over a link that may not carry
+  // secrets drops key_id and secret in the same commit (lead decision
+  // 2026-12-17). Authenticated BLE keeps them.
+  {
+    Rig rig;
+    rig.config->boot();
+    const std::string keys = "up.s3.key_id=" + std::string(kKeyId) +
+                             "\nup.s3.secret=" + std::string(kSecret) + "\n";
+    CHECK(ok(rig.set(kBle, "up.kind=s3\nup.endpoint=https://minio.example.org"
+                           "\nup.s3.bucket=opensensor\n" +
+                               keys + "up.commit=1\nup.on=1")));
+    CHECK(rig.config->complete());
+    CHECK(
+        ok(rig.set(kBle, "up.endpoint=https://two.example.org\nup.commit=1")));
+    CHECK(rig.config->complete() &&
+          rig.page(8).find("\"key_id_set\":1,\"secret_set\":1") !=
+              std::string::npos);
+    const auto slots = [&] {
+      return std::ranges::count_if(rig.store.nvs, [](const auto &entry) {
+        return entry.first.starts_with("s3kid") ||
+               entry.first.starts_with("s3sec");
+      });
+    };
+    CHECK(slots() == 2);
+    // up.on=1 in the same request would turn on a target with no keys.
+    CHECK(invalid(rig.set(kLan, "up.endpoint=https://three.example.org\n"
+                                "up.commit=1\nup.on=1"),
+                  "up.on"));
+    CHECK(rig.config->complete() && slots() == 2);
+    for (const conf::Caller &caller : {kLan, kConsole, kBleOpen}) {
+      const std::uint32_t gen = rig.config->generation();
+      CHECK(ok(rig.set(caller,
+                       "up.endpoint=https://three.example.org\nup.commit=1")));
+      CHECK(rig.config->generation() == gen + 1 && !rig.config->complete() &&
+            rig.config->on() && slots() == 0);
+      const std::string page = rig.page(8);
+      CHECK(page.find("\"complete\":0") != std::string::npos &&
+            page.find("\"key_id_set\":0,\"secret_set\":0") !=
+                std::string::npos);
+      CHECK(rig.page(9).find("three.example.org") != std::string::npos);
+      StoredTarget t;
+      CHECK(rig.config->load(t).error() == LoadError::Damaged);
+      // With no keys, a commit from that link that keeps the endpoint
+      // names the missing key.
+      CHECK(invalid(rig.set(caller, "up.s3.bucket=opensensor-two\nup.commit=1"),
+                    "up.s3.key_id"));
+      // The keys over authenticated BLE complete it again.
+      CHECK(ok(rig.set(kBle, keys + "up.commit=1")));
+      CHECK(rig.config->complete() && slots() == 2);
+      CHECK(ok(rig.set(kBle, "up.endpoint=https://minio.example.org\n"
+                             "up.commit=1")));
+      CHECK(rig.config->complete());
+    }
+  }
+
+  // 4. A forget while the flash volume is not mounted answers nvs, as the
+  // CA file may still be there. It drops the target all the same.
+  {
+    Rig rig;
+    rig.config->boot();
+    CHECK(ok(rig.set(kBle, kAwsBody + "up.ca=" + base64(pem(1, '\x30', 0)) +
+                               "\nup.commit=1")));
+    CHECK(!rig.store.ca.empty());
+    rig.store.flash = false;
+    CHECK(invalid(rig.set(kBle, "up.forget=1"), "nvs"));
+    CHECK(rig.page(8).find("\"kind\":null") != std::string::npos &&
+          !rig.store.ca.empty());
+    rig.store.flash = true;
+    CHECK(ok(rig.set(kBle, "up.forget=1")) && rig.store.ca.empty());
+  }
+}
+
+void test_config_values_and_worst_pages() {
+  CHECK(conf::sc_key_ok(kScKey));
+  std::string bad(kScKey);
+  bad.back() = bad.back() == '5' ? '6' : '5';
+  CHECK(!conf::sc_key_ok(bad) && !conf::sc_key_ok(kScKey.substr(1)) &&
+        !conf::sc_key_ok("<sck-key>"));
+  CHECK(conf::service_account_ok("example--board") &&
+        !conf::service_account_ok("example-board") &&
+        !conf::service_account_ok("e--board") &&
+        !conf::service_account_ok("example---board") &&
+        !conf::service_account_ok("Example--board"));
+  CHECK(conf::secret_ok("12345678") && !conf::secret_ok("1234567") &&
+        !conf::secret_ok(std::string(129, 'a')) &&
+        !conf::secret_ok("1234 5678"));
+  CHECK(conf::known_detail("up.s3.secret") && conf::known_detail("up-draft") &&
+        !conf::known_detail("up.s3.secretX") && !conf::known_detail("psk"));
+  CHECK(conf::slot_key(conf::SecretId::Sas, conf::Slot::B) == "azsas_b" &&
+        conf::slot_key(conf::SecretId::KeyId, conf::Slot::None).empty());
+
+  // Worst cases, the protocol doc's numbers.
+  Rig rig;
+  rig.config->boot();
+  const std::string account(kMaxScAccount, 'a');
+  const std::string product(kMaxProduct, 'p');
+  const std::string service =
+      std::string(40, 'o') + "--" + std::string(40, 'n');
+  CHECK(ok(rig.set(kBle, "up.kind=sourcecoop\nup.sc.account=" + account +
+                             "\nup.sc.product=" + product +
+                             "\nup.sc.service_account=" + service)));
+  const std::string prefix = std::string(63, 'p') + "/" + std::string(64, 'q');
+  CHECK(prefix.size() == kMaxTargetPrefix);
+  const std::string url = "https://" + std::string(88, 'u');
+  const std::string name(conf::kMaxHostName, '"');
+  rig.host.owner = name;
+  CHECK(ok(rig.set(kBle, "up.prefix=" + prefix + "\nup.source_url=" + url)));
+  CHECK(ok(rig.set(kBle, "up.host_name=" + name + "\nup.host_url=" + url)));
+  CHECK(ok(rig.set(kBle, "up.create_only=header\nup.sc.key=" +
+                             std::string(kScKey) + "\nup.commit=1")));
+  CHECK(rig.page(8).size() < 392 && rig.page(10).size() == 260 &&
+        rig.page(12).size() == 261);
+  // gen at its widest.
+  conf::Record wide{};
+  std::array<std::uint8_t, conf::kCfgMax> bytes{};
+  const auto cfg = rig.store.nvs["cfg"];
+  CHECK(conf::decode_record(cfg, wide));
+  wide.gen = 4294967295U;
+  wide.on = true;
+  const std::size_t n = conf::encode_record(wide, bytes);
+  rig.store.nvs["cfg"].assign(bytes.begin(), bytes.begin() + n);
+  rig.reboot();
+  CHECK(ok(rig.set(kBle, "up.prefix=x")));
+  // 392 less the 16 hex of ca_sha256, as only an s3 target takes a CA.
+  CHECK(rig.page(8).size() == 392 - 16);
+  Rig s3;
+  s3.config->boot();
+  const std::string endpoint = "https://" + std::string(63, 'e') + "." +
+                               std::string(kMaxEndpoint - 72, 'f');
+  CHECK(endpoint.size() == kMaxEndpoint);
+  CHECK(ok(s3.set(kBle, "up.kind=s3\nup.endpoint=" + endpoint +
+                            "\nup.s3.bucket=opensensor\nup.s3.key_id=" +
+                            std::string(kKeyId) + "\nup.s3.secret=" +
+                            std::string(kSecret) + "\nup.commit=1")));
+  CHECK(s3.page(9).size() == 150);
+}
+
+// The ledger id names the destination, never a secret (decision 0006).
+void test_ledger_id() {
+  const std::uint32_t aws = target_ledger(kAwsTarget);
+  CHECK(aws == target_ledger(kAwsTarget));
+  Target t = kAwsTarget;
+  t.bucket = "opensensor-other";
+  CHECK(target_ledger(t) != aws);
+  t = kAwsTarget;
+  t.prefix = "team";
+  CHECK(target_ledger(t) != aws);
+  // An AWS bucket name is global, so a region fix keeps the ledger.
+  t = kAwsTarget;
+  t.region = "us-east-1";
+  CHECK(target_ledger(t) == aws);
+  CHECK(target_ledger(kMinioTarget) != target_ledger(kGcsTarget));
+  t = kMinioTarget;
+  t.endpoint = "http://192.168.1.21:9000";
+  CHECK(target_ledger(t) != target_ledger(kMinioTarget));
+  t = kMinioTarget;
+  t.endpoint = "http://192.168.1.20:9001";
+  CHECK(target_ledger(t) != target_ledger(kMinioTarget));
+  t = kAwsTarget;
+  t.create_only = CreateOnlyMode::Off;
+  CHECK(target_ledger(t) == aws);
+  t = kAwsTarget;
+  t.style = AddressStyle::Path;
+  CHECK(target_ledger(t) == aws);
+  CHECK(target_ledger(kCoopTarget) != target_ledger(kAzureTarget) &&
+        target_ledger(kGcsTarget) != aws);
+  Target coop = kCoopTarget;
+  coop.product = "other";
+  CHECK(target_ledger(coop) != target_ledger(kCoopTarget));
+}
+} // namespace cfgtest
+
 int main(int argc, char **argv) {
   test_header_safe();
   test_scratch_wipe();
@@ -4151,6 +5141,15 @@ int main(int argc, char **argv) {
   test_engine_flash_source();
   test_engine_own_thing_only();
   test_engine_test_probe();
+  cfgtest::test_config_empty_and_pages();
+  cfgtest::test_config_s3_commit_and_secrets();
+  cfgtest::test_config_shapes_and_drafts();
+  cfgtest::test_config_generic_az_ca_and_mirror();
+  cfgtest::test_config_gcs_page();
+  cfgtest::test_config_persistence();
+  cfgtest::test_config_review_284();
+  cfgtest::test_config_values_and_worst_pages();
+  cfgtest::test_ledger_id();
   std::printf("upload: %d checks passed\n", checks);
   return 0;
 }

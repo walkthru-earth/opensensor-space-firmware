@@ -8,6 +8,7 @@
 #include <esp_http_client.h>
 #include <esp_log.h>
 #include <esp_tls_errors.h>
+#include <mbedtls/x509_crt.h>
 #include <psa/crypto.h>
 
 #include <algorithm>
@@ -295,6 +296,15 @@ HttpsTransport::send(const HttpRequest &request, std::span<char> body_out) {
   esp_http_client_close(client);
   esp_http_client_cleanup(client);
   return response;
+}
+
+bool certificate_ok(std::span<const std::uint8_t> der) {
+  mbedtls_x509_crt crt;
+  mbedtls_x509_crt_init(&crt);
+  const bool ok = !der.empty() &&
+                  mbedtls_x509_crt_parse_der(&crt, der.data(), der.size()) == 0;
+  mbedtls_x509_crt_free(&crt);
+  return ok;
 }
 
 } // namespace opensensor::upload

@@ -333,7 +333,13 @@ def check_target(build: Path, board: boards.Board, variant: str) -> tuple[str, d
                      "CONFIG_ESP32S3_UNIVERSAL_MAC_ADDRESSES_TWO=y",
                      "CONFIG_ESP_MAC_UNIVERSAL_MAC_ADDRESSES=2",
                      "# CONFIG_BT_NIMBLE_SM_LEGACY is not set",
-                     "# CONFIG_BT_NIMBLE_SM_SC_DEBUG_KEYS is not set"]
+                     "# CONFIG_BT_NIMBLE_SM_SC_DEBUG_KEYS is not set",
+                     # Upload is on in every telemetry image (owner decision
+                     # 2026-12-17, #144), with the common CA bundle plus the
+                     # two Microsoft roots. Bench diagnostics have no network.
+                     "CONFIG_OS_UPLOAD_ENABLE=y",
+                     "CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y",
+                     "CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE=y"]
     # Every image saves a panic core dump to the coredump partition below.
     required += COREDUMP_SETTINGS
     for setting in required:
