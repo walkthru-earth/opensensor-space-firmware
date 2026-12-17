@@ -1271,10 +1271,11 @@ async def run_lan_bye():
 GOLDEN_OTA_STATE = bytes.fromhex("50" "01" "04030201" "0d0c0b0a" "00006000" "fb01")
 
 
-def ota_image(size=1300, project=b"opensensor_cores3"):
+def ota_image(size=1300, project=b"opensensor_cores3", version=b"v1.2.0"):
     image = bytearray(size)
     image[0] = 0xE9
     struct.pack_into("<I", image, 32, 0xABCD5432)
+    image[48:48 + len(version)] = version
     image[80:80 + len(project)] = project
     for i in range(112, size):
         image[i] = i % 251
@@ -1362,6 +1363,8 @@ async def run_ota():
     result = await session.ota_push(image, lambda done, total: seen.append(done))
     assert result["phase"] == "ready" and result["size"] == len(image)
     assert result["sha256"] == hashlib.sha256(image).hexdigest()
+    assert result["project"] == "opensensor_cores3" and result["version"] == "v1.2.0"
+    assert ble.ota_image_version(ota_image(version=b"v1.2.0-3-gabc1234-dirty")) == "v1.2.0-3-gabc1234-dirty"
     assert bytes(fake.received) == image
     assert fake.requests == [ble.OP_OTA_BEGIN] + [ble.OP_OTA_WRITE] * 5 + [ble.OP_OTA_END]
     assert seen == [300, 600, 900, 1200, 1300]
