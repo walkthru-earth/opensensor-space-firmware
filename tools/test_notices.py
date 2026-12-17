@@ -41,6 +41,33 @@ def check_screen_wiring(root: Path) -> None:
             raise SystemExit(f"FAIL {relative} waits to redraw a new notice")
 
 
+# The worker mirrors where the next commit goes on every path that updates
+# rows_writable, and notices() hands it to derive_notices() (#216). Without
+# them bit 4 never rises and the host tests of derive_notices() still pass.
+FLASH_FALLBACK_WIRING = (
+    (r"rows_writable = can_commit\(storage_ready\);\s*"
+     r"rows_to_flash = commit_to_flash\(\);\s*\+\+dropped;\s*continue;",
+     "the dropped row path mirrors rows_to_flash beside rows_writable"),
+    (r"rows_writable = can_commit\(storage_ready\);\s*"
+     r"rows_to_flash = commit_to_flash\(\);\s*storage_decided = true;",
+     "the worker pass mirrors rows_to_flash beside rows_writable"),
+    (r"opensensor::notice::Set notices\(\) \{[\s\S]{0,600}?"
+     r"\.rows_to_flash = rows_to_flash\.load\(\)",
+     "notices() passes rows_to_flash to derive_notices()"),
+)
+
+
+def check_flash_fallback_wiring(root: Path) -> None:
+    relative = "firmware/common/logger/src/os_logger.cpp"
+    source = (root / relative).read_text(encoding="utf-8")
+    for pattern, what in FLASH_FALLBACK_WIRING:
+        if len(re.findall(pattern, source)) != 1:
+            raise SystemExit(f"FAIL {relative}: {what}")
+    if len(re.findall(r"(?<![.\w])rows_to_flash = ", source)) != 2:
+        raise SystemExit(f"FAIL {relative}: rows_to_flash is written only by "
+                         "the two worker mirrors")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sanitize", action="store_true")
@@ -48,6 +75,7 @@ def main() -> None:
     root = Path(__file__).resolve().parent.parent
     common = root / "firmware/common"
     check_screen_wiring(root)
+    check_flash_fallback_wiring(root)
     with tempfile.TemporaryDirectory(prefix="os-notices-") as directory:
         executable = Path(directory) / "notices-test"
         command = ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror",
@@ -60,7 +88,7 @@ def main() -> None:
         subprocess.run(command, check=True)
         subprocess.run([str(executable)], check=True)
     print("Notices: fixed bits, priority order, idempotent raise, screen "
-          "copy and screen wiring passed")
+          "copy, screen wiring and flash fallback wiring passed")
 
 
 if __name__ == "__main__":

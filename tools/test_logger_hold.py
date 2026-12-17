@@ -36,9 +36,11 @@ LOGGER_PINS = {
         r"first = first_anchor;",
     "the drain keeps a stamp made at capture":
         r"if \(row\.data\[clock_epoch\] == 0\)",
-    # The worker mirrors writability before it drops an unfitted row too.
+    # The worker mirrors writability, and where rows go (#216), before it
+    # drops an unfitted row too.
     "the worker publishes writability on the early drop":
-        r"rows_writable = can_commit\(storage_ready\);\s*\+\+dropped;\s*continue;",
+        r"rows_writable = can_commit\(storage_ready\);\s*"
+        r"rows_to_flash = commit_to_flash\(\);\s*\+\+dropped;\s*continue;",
 }
 
 

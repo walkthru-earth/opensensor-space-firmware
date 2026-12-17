@@ -37,6 +37,24 @@ def footer_slugs(root: Path) -> list[str]:
     return slugs
 
 
+# The transport refuses an unsafe header before esp_http_client sees it (#258).
+HEADER_GUARD = re.compile(
+    r"for \(const Header &header : request\.headers\) \{[\s\S]{0,400}?"
+    r"if \(!text::header_safe\(header\.name, header\.value\) \|\|[\s\S]{0,300}?"
+    r"esp_http_client_set_header\(client,[\s\S]{0,120}?"
+    r"return fail\(TransportError::Body\);")
+
+
+def check_header_guard(root: Path) -> None:
+    relative = "firmware/common/upload/src/os_upload_device.cpp"
+    source = (root / relative).read_text(encoding="utf-8")
+    if len(HEADER_GUARD.findall(source)) != 1:
+        raise SystemExit(f"FAIL {relative}: every header must pass "
+                         "text::header_safe() before esp_http_client_set_header")
+    if source.count("esp_http_client_set_header(") != 1:
+        raise SystemExit(f"FAIL {relative}: one guarded set_header call only")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sanitize", action="store_true")
@@ -44,6 +62,7 @@ def main() -> None:
     root = Path(__file__).resolve().parent.parent
     upload = root / "firmware/common/upload/src"
     slugs = footer_slugs(root)
+    check_header_guard(root)
     with tempfile.TemporaryDirectory(prefix="os-upload-") as directory:
         executable = Path(directory) / "upload-test"
         command = ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror",

@@ -33,6 +33,9 @@
 - The transport scratch is static. `ScratchLease` allows one request at a
   time and wipes every buffer on every exit. The STS body holds the key, so
   never read or log the scratch outside a lease.
+- The transport refuses a header that fails `text::header_safe()` (a token
+  name and a printable ASCII value, never CR, LF or another control byte)
+  before `esp_http_client_set_header`, so no value can split the request.
 - esp_http_client copies header values, the session token and the
   Authorization header among them, to its own heap and frees them without
   zeroing. That is outside our code, so never claim full zeroing on device.

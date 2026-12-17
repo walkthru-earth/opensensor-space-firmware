@@ -180,7 +180,15 @@ def check_deployment(logger: str, labels: str, footer: str) -> None:
     assert "row.deployment = " not in function_body(
         logger, "bool fits_batch(const Sample &row, std::size_t count)"), \
         "fits_batch() never rewrites a sample's deployment id"
-    assert logger.count("row.deployment =") == 1, "only collect() assigns row.deployment"
+    # The hold ring (#260) keeps each held row's labels apart and puts back
+    # exactly what HeldLabels::of() copied from that row, never a new value.
+    held = function_body(logger, "struct HeldLabels {")
+    assert held.count(".deployment = row.deployment}") == 1, \
+        "HeldLabels::of() copies the held row's own deployment id"
+    assert held.count("row.deployment = deployment;") == 1, \
+        "HeldLabels::apply() restores only the copied deployment id"
+    assert logger.count("row.deployment =") == 2, \
+        "only collect() and the HeldLabels restore assign row.deployment"
     collect = function_body(logger, COLLECT)
     for separate in ("::config::get()", "::config::deployment_id()",
                      "::config::location_settings()"):

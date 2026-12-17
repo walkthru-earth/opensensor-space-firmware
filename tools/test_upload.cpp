@@ -17,6 +17,7 @@
 #include "../firmware/common/upload/src/os_upload_session.h"
 #include "../firmware/common/upload/src/os_upload_sigv4.h"
 #include "../firmware/common/upload/src/os_upload_sts.h"
+#include "../firmware/common/upload/src/os_upload_text.h"
 
 #include <algorithm>
 #include <array>
@@ -1640,6 +1641,34 @@ int leased_send(TransportScratch &s, int exit_at) {
   return 3;
 }
 
+// The transport refuses a header that could split the request (#258 L5).
+void test_header_safe() {
+  using text::header_safe;
+  static_assert(header_safe("x-amz-date", "20261217T000000Z"));
+  static_assert(header_safe("authorization",
+                            "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/x, "
+                            "SignedHeaders=host, Signature=ab"));
+  static_assert(header_safe("x-amz-security-token", ""));
+  CHECK(!header_safe("", "v"));
+  CHECK(!header_safe("x amz", "v"));
+  CHECK(!header_safe("x:amz", "v"));
+  CHECK(!header_safe("x-amz\r", "v"));
+  CHECK(!header_safe("x", "a\r\nx-evil: 1"));
+  CHECK(!header_safe("x", "a\nb"));
+  CHECK(!header_safe("x", "a\rb"));
+  CHECK(!header_safe("x", "a\tb"));
+  CHECK(!header_safe("x", std::string_view{"a\0b", 3}));
+  CHECK(!header_safe("x", "a\x7f"));
+  CHECK(!header_safe("x", "a\x80"));
+  CHECK(!header_safe("x", "\xff"));
+  // Every byte the rule admits in a value, and only those.
+  for (int c = 0; c < 256; ++c) {
+    const char byte = static_cast<char>(c);
+    CHECK(header_safe("x", std::string_view{&byte, 1}) ==
+          (c >= 0x20 && c <= 0x7e));
+  }
+}
+
 void test_scratch_wipe() {
   static TransportScratch s;
   for (int exit_at = 0; exit_at <= 3; ++exit_at) {
@@ -1662,6 +1691,7 @@ void test_scratch_wipe() {
 }
 
 int main(int argc, char **argv) {
+  test_header_safe();
   test_scratch_wipe();
   test_sha256_and_hmac();
   test_sigv4_vectors();
