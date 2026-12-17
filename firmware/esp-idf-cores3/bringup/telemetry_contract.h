@@ -371,7 +371,7 @@ static constexpr std::string_view kTemplateKeywords[] = {
 constexpr const char *kTemplateHref =
     "https://raw.githubusercontent.com/walkthru-earth/"
     "opensensor-space-firmware/"
-    "f64f5ed2e98470433ddf74bc982e276018c5f581/"
+    "9f6c16ed7f11bd8dd5f4c52bf229dacfa18f17f8/"
     "docs/shared/templates/m5stack-cores3/"
     "336d7e6c887e32ec5f6c8daf707883a3da584868dae01a9ce310f8745fe50309.json";
 static_assert(opensensor::pinned::names_template(kTemplateHref,
