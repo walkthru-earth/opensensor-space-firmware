@@ -394,7 +394,7 @@
         ".iram0.text": 129792,
         ".dram0.data": 37120,
         ".dram0.bss": 61440,
-        ".flash.text": 1343232,
+        ".flash.text": 1377792,
         ".flash.rodata": 475904,
         ".noinit": 256
       },
@@ -402,7 +402,7 @@
         ".iram0.text": 127031,
         ".dram0.data": 36373,
         ".dram0.bss": 60200,
-        ".flash.text": 1316874,
+        ".flash.text": 1350534,
         ".flash.rodata": 466324,
         ".noinit": 3
       }
