@@ -49,9 +49,10 @@ void report_battery(std::int64_t now_us) {
       battery_monitor.update({.now_ms = now_us / 1000,
                               .vcell_ok = supply.battery_mv.has_value(),
                               .millivolts = supply.battery_mv.value_or(0)});
-  oslogger::report_battery(opensensor::battery::with_external_power(
-                               assessment.state, supply.vbus_good),
-                           supply.battery_mv.value_or(-1));
+  oslogger::report_battery(
+      opensensor::battery::with_external_power(
+          assessment.state, power::external_power_of(supply)),
+      supply.battery_mv.value_or(-1));
 }
 
 void collect(oslogger::Row &row, std::int64_t now, std::int64_t, void *) {

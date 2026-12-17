@@ -66,6 +66,21 @@ constexpr Reading off = decode({.status = ok(0),
 static_assert(off.vbus_mv == 0 && off.battery_percent == 0 &&
               off.external_5v == false && off.usb_output == false &&
               off.vbus_good == false);
+// External power for the battery stop (#167). VBUS good counts only with the
+// USB OTG output read as off, since that output drives VBUS from the cell.
+static_assert(external_power_of(normal) == std::nullopt);
+static_assert(external_power_of(off) == false);
+static_assert(external_power_of(decode({.status = ok(kVbusGood),
+                                        .vbus = {},
+                                        .battery = {},
+                                        .level = {},
+                                        .port0 = ok(kExternal5vBit)})) == true);
+static_assert(external_power_of(decode({.status = ok(kVbusGood),
+                                        .vbus = {},
+                                        .battery = {},
+                                        .level = {},
+                                        .port0 = {}})) == std::nullopt);
+static_assert(external_power_of(failed) == std::nullopt);
 // VBUS good stays known when only its ADC read failed (#167).
 static_assert(decode({.status = ok(kVbusGood),
                       .vbus = {},

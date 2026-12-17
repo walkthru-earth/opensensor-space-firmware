@@ -132,11 +132,12 @@ battery_percent_of(const Byte &level) {
 }
 
 // REG 62H code for a charge current, the largest datasheet step at or below
-// `milliamps`, from 0 to 1000 mA. Below 100 mA the steps are 25 mA, so the
-// codes 1 to 3 (25 to 75 mA) are valid too.
+// `milliamps`, from 0 to 1000 mA. The datasheet table lists 0 mA and codes 4
+// (100 mA) to 16 and marks the others reserved, and M5Unified treats code 4
+// as the lowest step, so a request below 100 mA gives 0 mA, never code 1 to 3.
 [[nodiscard]] constexpr std::uint8_t
 charge_current_code(std::int32_t milliamps) {
-  if (milliamps <= 0)
+  if (milliamps < 100)
     return 0;
   if (milliamps <= 200)
     return static_cast<std::uint8_t>(milliamps / 25);
@@ -145,10 +146,15 @@ charge_current_code(std::int32_t milliamps) {
   return static_cast<std::uint8_t>(8 + (milliamps - 200) / 100);
 }
 
-// The current a REG 62H byte selects, or null for a reserved code.
+// The current a REG 62H byte selects, or null for a reserved code, 1 to 3
+// or above 16.
 [[nodiscard]] constexpr std::optional<std::int32_t>
 charge_current_ma(std::uint8_t value) {
   const auto code = static_cast<std::int32_t>(value & kChargeCurrentMask);
+  if (code == 0)
+    return 0;
+  if (code < 4)
+    return std::nullopt;
   if (code <= 8)
     return code * 25;
   if (code <= 16)
@@ -159,12 +165,28 @@ static_assert(charge_current_code(200) == 0x08 &&
                   charge_current_code(300) == 0x09 &&
                   charge_current_code(250) == 0x08 &&
                   charge_current_code(1000) == 0x10 &&
-                  charge_current_code(100) == 0x04,
+                  charge_current_code(100) == 0x04 &&
+                  charge_current_code(99) == 0 && charge_current_code(0) == 0,
               "REG 62H codes from the AXP2101 datasheet table");
 static_assert(charge_current_ma(0x08) == 200 &&
                   charge_current_ma(0x09) == 300 &&
-                  charge_current_ma(0x10) == 1000 && !charge_current_ma(0x11),
+                  charge_current_ma(0x10) == 1000 && !charge_current_ma(0x11) &&
+                  charge_current_ma(0x00) == 0 &&
+                  charge_current_ma(0x04) == 100 && !charge_current_ma(0x01) &&
+                  !charge_current_ma(0x03),
               "REG 62H currents from the AXP2101 datasheet table");
+
+// Whether USB power counts as external power for the battery stop (#167).
+// With the USB OTG output on (AW9523 P0_5) the board's own boost drives VBUS
+// from the cell, so VBUS good says nothing about a charger. Only VBUS good
+// read with that output known to be off counts. Anything else is null, and
+// the cell voltage alone decides. The firmware never turns OTG on today.
+[[nodiscard]] constexpr std::optional<bool>
+external_power_of(const Reading &reading) {
+  if (reading.usb_output != false)
+    return std::nullopt;
+  return reading.vbus_good;
+}
 
 // Text for the DIAG power line and the device page (#199). An absent value
 // prints as `null` on the serial line and `--` on the screen, never as 0.
