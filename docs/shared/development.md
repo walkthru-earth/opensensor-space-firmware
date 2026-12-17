@@ -43,7 +43,10 @@ a board `dependencies.lock`, a `dependencies.env` version or its
 `THIRD_PARTY_NOTICES.md` row, when a lock lacks mDNS or the H3 library, or
 when the H3 or LZ4 notice row names another tag, commit or version. It also
 fails on a `dependencies.env` line that is not blank, a `#` comment or a plain
-`NAME=value`, and on a notices row for a component no lock holds. The location
+`NAME=value`, and on a notices row for a component no lock holds.
+`pixi run version-drift-test` fails when the root README status table or a
+current doc names a firmware identity, schema, dictionary, column count,
+ESP-IDF version or component pin that the code does not have. The location
 component pins [embedded-h3-location](https://github.com/walkthru-earth/embedded-h3-location)
 **v2.1.0** as a git dependency, and each board `dependencies.lock` records its
 commit. The library vendors official H3 **4.6.0** with exact source and license
