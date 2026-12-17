@@ -49,6 +49,7 @@ To add a board or a new sensor set, start with
 | Upload to any object storage, provider setup and least privilege keys | [Decision 0006](shared/decisions/0006-upload-to-any-object-storage.md), [Upload providers](shared/upload-providers.md), [Upload target keys](shared/ble-sync-protocol.md#upload-target) |
 | Security and production-hardening boundary | [Security hardening](shared/security-hardening.md) |
 | Mobile app workflows, architecture, board options and other proposals (not implemented) | [Product notes](../product/) |
+| Dated text moved out of current docs, such as the Arduino era app notes | [History](history/README.md) |
 
 ## Boards
 
