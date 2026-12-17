@@ -66,7 +66,7 @@ def check_file(path: Path, dictionary: dict, anchored: bool, compressed: bool, l
         "source": "max17048-vcell", "external_power_mv": 4240, "external_power_hysteresis_mv": 20,
         "low_enter_mv": 3500, "critical_enter_mv": 3350, "hysteresis_mv": 75,
         "debounce_samples": 3, "settling_minutes": 60, "calibration": "uncalibrated-defaults",
-        "critical_action": "finalize-open-file-once"}, "battery health thresholds")
+        "critical_action": "finalize-and-pause-until-recovery"}, "battery health thresholds")
     group = parquet.metadata.row_group(0)
     require(parquet.metadata.num_row_groups == 1 and group.num_rows == 90, "row groups")
     by_name = {field["name"]: i for i, field in enumerate(fields)}

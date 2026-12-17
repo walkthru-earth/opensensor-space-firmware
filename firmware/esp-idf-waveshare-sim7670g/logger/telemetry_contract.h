@@ -53,9 +53,12 @@ static_assert(opensensor::pinned::names(
                   kDictionaryUri, "firmware/esp-idf-waveshare-sim7670g/logger/"
                                   "telemetry_fields.inc"),
               "kDictionaryUri is the raw field table at a full commit");
-constexpr const char *kConfigurationId = "waveshare-sim7670g-acquisition-v3";
+constexpr const char *kConfigurationId = "waveshare-sim7670g-acquisition-v4";
 // Uncalibrated starting point. Change only with a dated discharge run and a
-// new configuration id; kConfiguration embeds the same numbers.
+// new configuration id, kConfiguration embeds the same numbers. A critical
+// entry finalizes the open file once and pauses recording until the cell
+// reads Ok or external power again (#167, v4). The MAX17048 has no VBUS
+// input, so only the voltage ends the pause.
 constexpr opensensor::battery::Thresholds kBatteryThresholds{};
 constexpr std::int64_t kPmsWarmupUs = 30000000;
 constexpr std::uint32_t kPmsStaleAfterMs = 5000;
@@ -87,7 +90,7 @@ constexpr const char *kConfiguration =
     "\"low_enter_mv\":3500,\"critical_enter_mv\":3350,"
     "\"hysteresis_mv\":75,\"debounce_samples\":3,\"settling_minutes\":60,"
     "\"calibration\":\"uncalibrated-defaults\","
-    "\"critical_action\":\"finalize-open-file-once\"}}";
+    "\"critical_action\":\"finalize-and-pause-until-recovery\"}}";
 constexpr const char *kUnknown = "unknown";
 constexpr const char *kTimeSemantics =
     "event_time_utc_us estimates snapshot start; collection_completed_mono_us "

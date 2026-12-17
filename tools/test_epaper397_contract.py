@@ -72,6 +72,12 @@ def check_file(path: Path, dictionary: dict, anchored: bool, compressed: bool, l
             config["stale_after_us"] == 3000000, "configuration")
     require((config["sen6x_i2c_sda"], config["sen6x_i2c_scl"], config["sen6x_address"], config["sen6x_i2c_hz"]) ==
             (43, 44, 0x6B, 100000), "board I2C mapping")
+    require(config["battery_health"] == {
+        "source": "tg28-vbat-adc", "external_power": "tg28-vbus-good", "poll_ms": 30000,
+        "external_power_mv": 4240, "external_power_hysteresis_mv": 20,
+        "low_enter_mv": 3500, "critical_enter_mv": 3350, "hysteresis_mv": 75,
+        "debounce_samples": 3, "settling_minutes": 60, "calibration": "uncalibrated-defaults",
+        "critical_action": "finalize-and-pause-until-recovery"}, "battery health thresholds")
     group = parquet.metadata.row_group(0)
     require(parquet.metadata.num_row_groups == 1 and group.num_rows == 90, "row groups")
     by_name = {field["name"]: i for i, field in enumerate(fields)}

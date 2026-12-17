@@ -9,6 +9,53 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Battery stop, CoreS3 power line and charge current (fix/power-reporting, #199, #167)
+
+**STATUS notice bit, footer config and serial lines.** Needs a reflash of
+every board and a matched app build. Firmware identities move to
+`idf-cores3-parquet-v6.36`, `idf-waveshare-parquet-v2.29`,
+`idf-crowpanel-parquet-v0.4` and `idf-epaper397-parquet-v0.4`. Configuration
+ids move to `cores3-acquisition-v7`, `waveshare-sim7670g-acquisition-v4` and
+`waveshare-epaper-397-acquisition-v2`. No column, field id, LIVE key,
+decimals, dictionary, digest or schema string changes.
+
+**What changed.**
+
+- A critical battery on no external power now stops recording, after the
+  existing close of the open file. Rows are still sent on LIVE and STATUS but
+  are not stored, held or counted in `drop`. Recording resumes when the cell
+  reads ok again or external power returns. CoreS3 and the ePaper-3.97 now
+  run the battery classifier from their PMIC, with VBUS good as external
+  power. Waveshare V2 already did, from the MAX17048 voltage only. The
+  CrowPanel has no battery gauge and never stops.
+- STATUS `nt` gains bit 4 `battery_low`, which outranks every other bit.
+  Priority is now bit 4, 0, 1, 3, 2. The widest STATUS stays within 480 bytes.
+- The logging state text reads `battery low` during the stop.
+- The footer `acquisition.config` of CoreS3 and the ePaper-3.97 gains a
+  `battery_health` object like Waveshare V2's, and CoreS3 adds
+  `charge_current_ma` 200. `battery_health.critical_action` is now
+  `finalize-and-pause-until-recovery` on all three, where Waveshare V2 said
+  `finalize-open-file-once`.
+- Serial lines. `POWER STATE ... action=resume` ends a stop. `PARQUET ROW ...
+  state=battery` marks a row not stored. The CoreS3 boot `DIAG power` line
+  prints `battery_current_ma=null` always and takes `charging` from the same
+  checked read as the `charging_status` column, so a failed read shows
+  `unknown`. A new CoreS3 boot line `DIAG charger register=0x62
+  before_ma=<n|null> after_ma=<n|null> target_ma=200 applied=<bool>` records
+  the charge current write.
+
+**Why.** Issue #167 asks that a dying cell never leaves a file open or keeps
+writing, and #199 that the CoreS3 DIAG line and device page stop showing
+library values after a failed PMIC read.
+
+**What the app must do.**
+
+- Show `battery_low` as the top banner with the board line "Battery low,
+  not recording, connect power". Expect no new rows while it is raised.
+- Accept the new configuration ids and the `battery_health` object on
+  CoreS3 and the ePaper-3.97 footers, and the new `critical_action` text.
+- A log parser that reads `battery_current_ma` must accept `null`.
+
 ## Managed component refresh (chore/component-pins, #261)
 
 **Needs a matched reflash of every board. The app needs no code change unless
