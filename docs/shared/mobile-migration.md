@@ -9,6 +9,101 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Cloud upload to any object storage (docs/upload-contract, decision 0006)
+
+**Contract only. No firmware behaviour changes yet.** No identity, column,
+field id, LIVE key, dictionary, digest, schema string or `proto` moves in
+this change. The firmware PRs under #144 build it, each with its own entry
+and firmware identities. Build the app side now against
+[Upload target](ble-sync-protocol.md#upload-target). Until a board runs that
+firmware, `GET_CONFIG` page 8 answers `ERROR` 1 `detail="page"` and every
+`up.` key answers `ERROR` 12 `detail="unknown-key"`. Show the Cloud upload
+screen only when page 8 answers `CONFIG`.
+
+**What changed.**
+
+- A Thing will upload its own finalized Parquet files, their STAC File Items
+  and its Thing Collection straight to one object store over Wi-Fi, as soon
+  as each file is ready. Targets are `s3` (any S3 compatible store), source.coop
+  and Azure Blob with a container SAS.
+- New `SET_CONFIG` keys under `up.`, written into a draft and saved with
+  `up.commit`, plus the actions `up.on`, `up.discard`, `up.forget`,
+  `up.test` and `up.retry`. New `GET_CONFIG` pages 8 (target), 9 (endpoint),
+  10 (prefix and public URL) and 11 (status and test result).
+- New ERROR details `up-mixed`, `ble-auth`, `up-draft`, `up-no-draft`,
+  `up-test` and each `up.` key name. `nvs` now covers upload saves too.
+- Secrets (access key id, secret key, session token, `sck_` key, SAS) are
+  accepted only over a bonded BLE link in pairing mode `random` or `fixed`,
+  and never read back.
+
+**Why.** The owner made upload mandatory on 2026-12-17 (#81, #144, #261),
+to any object storage on premises or in the cloud, set only from the app.
+
+**What the app must do.**
+
+- **Per device Cloud upload screen** in that device's settings, never a
+  global one. It reads pages 8 to 11 and shows the target, `on`, `complete`,
+  the `*_set` flags (as "saved", never the value), the SAS expiry from
+  `az.se`, and the status from page 11 (`state`, `err`, `code`, `queued`,
+  `done`, `kib`, `last_ok`, `last_err`). Poll page 11 at most every 2 s
+  while the screen is open.
+- **Provider presets** prefill these fields and leave the rest to the owner.
+  The owner can edit every prefilled value.
+
+  | Preset | `up.kind`, `up.s3.flavor` | `up.endpoint` | `up.s3.region` | `up.s3.style` | `up.create_only` |
+  | --- | --- | --- | --- | --- | --- |
+  | AWS S3 | `s3`, `aws` | `https://s3.<region>.amazonaws.com` | owner picks | `virtual`, or `path` when the bucket has a `.` | `auto` |
+  | Cloudflare R2 | `s3`, `generic` | `https://<account id>.r2.cloudflarestorage.com`, with `.eu` or `.fedramp` before `.r2` for those jurisdictions | `auto` | `path` | `auto` |
+  | Backblaze B2 | `s3`, `generic` | `https://s3.<region>.backblazeb2.com` | owner picks, such as `us-west-004` | `path` | `off` |
+  | Wasabi | `s3`, `generic` | `https://s3.<region>.wasabisys.com` | owner picks | `path` | `auto` |
+  | DigitalOcean Spaces | `s3`, `generic` | `https://<region>.digitaloceanspaces.com` | owner picks, such as `fra1` | `path` | `auto` |
+  | Hetzner | `s3`, `generic` | `https://<location>.your-objectstorage.com` | `fsn1`, `nbg1` or `hel1` | `virtual` | `auto` |
+  | MinIO | `s3`, `generic` | owner URL | `us-east-1` | `path` | `auto` |
+  | Ceph RGW | `s3`, `generic` | owner URL | `default` | `path` | `auto` |
+  | Garage | `s3`, `generic` | owner URL | `garage` | `path` | `off` |
+  | SeaweedFS | `s3`, `generic` | owner URL | `us-east-1` | `path` | `auto` |
+  | RustFS | `s3`, `generic` | owner URL | `us-east-1` | `path` | `auto` |
+  | Google Cloud Storage (HMAC) | `s3`, `gcs` | `https://storage.googleapis.com` | `auto` | `path` | `auto` |
+  | Azure Blob (SAS) | `azure_sas` | none, built from the account | none | none | `auto` |
+  | source.coop | `sourcecoop` | none | none | none | `auto` |
+
+  For an owner URL of type `http://`, offer `up.s3.http_lan` only when the
+  host is a private IPv4 literal, and say the link is not encrypted.
+- **Secrets only over BLE.** Show the secret fields only on a BLE link that
+  is bonded in pairing mode `random` or `fixed`. Over LAN, show them disabled
+  with a line that says to connect over Bluetooth. Keep each secret in memory
+  only, send it, then zero the buffer. Never store, sync, back up, log, copy
+  to the clipboard or include it in a crash report. Use a secure screen that
+  blocks screenshots and screen recording. Send `up.az.sas` and `up.s3.token`
+  in 256 byte parts with `.add`, one part per request, and restart from the
+  first part if any part fails.
+- **Order.** Send the draft keys (non secret keys first), then
+  `up.commit=1`, read pages 8 to 10, run `up.test=1` and poll page 11 until
+  `test.state` is `done`, then ask for consent and send `up.on=1`. On `ERROR`
+  12 from `up.commit` highlight the field named by `detail` and keep the
+  draft. On `ERROR` 7 `up-draft` say another phone or session is editing.
+- **Test result.** Show `ok`, or the failing step with a plain reason per
+  `err`. When `create_only` is `ignored` or `off`, say the store cannot refuse
+  an overwrite, so a retried file is written again with the same bytes. When
+  `overwrite` is `denied`, say the Collection cannot be updated and the key
+  needs overwrite rights.
+- **Consent before `up.on=1`.** Off by default per device. One confirmation
+  lists what the device will upload, every 10 s row of the Parquet files,
+  the H3 res 8 cell, the Thing UUID in object paths and Items, the footer
+  fields including `device_id` (the factory MAC until #172 lands), the sensor
+  serial, and the owner title, provider, URL and description. It says the
+  data is labelled CC BY 4.0 and that a public bucket cannot be taken back.
+  "Stop uploading" sends `up.on=0`. "Remove target" sends `up.forget=1` and
+  says the owner should also revoke the key at the provider.
+- **Boundary change.** The phone now carries write credentials for a moment
+  on their way to the board. This replaces the rule in
+  `devices-and-discovery.md` that the phone never holds source.coop write
+  credentials. Update the mobile docs, `PublishGate` and `UploadConsent` to
+  match.
+- **Provider help.** Link each preset to its section of
+  [upload providers](upload-providers.md), which shows the owner how to make a
+  least privilege key.
+
 ## Record only with a real time and after setup (feat/time-and-setup-gate, decision 0005)
 
 **STATUS key, advert meaning and recording rule.** Needs a reflash of every
