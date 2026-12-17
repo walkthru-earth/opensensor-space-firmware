@@ -550,6 +550,44 @@ void assert_row_equality() {
   assert(failed.data[gauge_status] == kGaugeNotInstalled &&
          !failed.valid[battery_health_state]);
 }
+// Module inits (#17). init_all runs the two inits of the table, max17048
+// then battery_health, the bring-up order of init_board before modules. A
+// gauge bus the board could not start skips the reset check, and bad
+// thresholds fail battery_health alone.
+std::array<char, 4> init_order{};
+std::size_t init_count = 0;
+bool fake_thresholds_ok = true;
+void fake_check_gauge_reset() { init_order[init_count++] = 'g'; }
+bool fake_check_thresholds() {
+  init_order[init_count++] = 't';
+  return fake_thresholds_ok;
+}
+constinit board_modules::Sources init_sources{
+    .check_gauge_reset = fake_check_gauge_reset,
+    .check_thresholds = fake_check_thresholds};
+constexpr auto kInitModules = board_modules::table(init_sources);
+void assert_module_inits() {
+  init_sources.gauge_bus_ready = true;
+  ossensor::init_all(kInitModules);
+  assert(init_count == 2 && init_order[0] == 'g' && init_order[1] == 't');
+  init_count = 0;
+  assert(ossensor::init_module(kInitModules[0]).has_value() &&
+         ossensor::init_module(kInitModules[1]).has_value() &&
+         ossensor::init_module(kInitModules[2]).has_value() && init_count == 1);
+  init_count = 0;
+  init_sources.gauge_bus_ready = false;
+  fake_thresholds_ok = false;
+  const auto gauge = ossensor::init_module(kInitModules[2]);
+  assert(!gauge &&
+         gauge.error() == ossensor::init_error(
+                              ossensor::max17048::InitError::bus_unavailable));
+  const auto health = ossensor::init_module(kInitModules[3]);
+  assert(!health &&
+         health.error() ==
+             ossensor::init_error(
+                 ossensor::battery_health::InitError::invalid_thresholds));
+  assert(init_count == 1 && init_order[0] == 't');
+}
 // A PMSA003 style frame, 32 bytes like a PMS5003T, with the counts above 5
 // and 10 um where the PMS5003T keeps temperature and RH. The six counts are
 // cumulative, so none rises as the size threshold rises.
@@ -778,6 +816,7 @@ void assert_gates() {
   assert(!unsynced.valid[event_time_utc_us]);
   assert_battery_gates();
   assert_row_equality();
+  assert_module_inits();
 }
 } // namespace
 

@@ -15,11 +15,13 @@
 //     run past the declared size.
 //   - The first chunk carries the whole image and app description header. Its
 //     magic words, chip id and project name must match the running app, so a
-//     CoreS3 image never lands on a Waveshare board. This is checked before
-//     the first byte reaches flash.
+//     CoreS3 image never lands on a Waveshare board. Its version must pass
+//     the version rule below. This is checked before the first byte reaches
+//     flash.
 //   - OTA_END needs every declared byte. ESP-IDF verifies the image first,
 //     then the SHA-256 read back from flash must equal the declared one, then
-//     the boot partition moves to the new slot.
+//     the version rule runs again on the app description read from the slot,
+//     then the boot partition moves to the new slot.
 //   - An owner that sends nothing for kStallMs while Receiving, or whose
 //     session closed, loses the upload, so it cannot block other sessions.
 //   - Only the session that staged an image may cancel it while that session
@@ -27,19 +29,29 @@
 //   - OTA_END reads the whole image back on the worker. The optional Sink
 //     progress callback runs on both sides of each long step and once per
 //     kProgressBytes of read back, so the worker heartbeat keeps moving.
-//   - There is no version rule. esp_app_desc_t::version is a git describe
-//     string, not an ordered number, so an older image is accepted.
+//   - The version rule. esp_app_desc_t::version of the image and of the
+//     running app are `git describe --always --tags --dirty` output. A tag is
+//     Semantic Versioning 2.0.0 with an optional leading 'v', and a build N
+//     commits after it ranks above it, by N. An image older than the running
+//     app is refused, an equal one is allowed, and an image version that
+//     does not parse is refused. A running version that does not parse (an
+//     untagged build holds a bare commit hash) turns the rule off, so such a
+//     board still takes a LAN image. Images are not signed, so this stops a
+//     mistaken downgrade, not a token holder who writes any version into an
+//     image.
 //   - Any rule broken by the owner aborts the upload and returns to Idle.
 //   - Nothing here touches NVS or the SD archive. Reboot is a separate REBOOT
 //     request.
 
 #include <array>
+#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <optional>
 #include <span>
+#include <string_view>
 
 namespace opensensor::ota {
 
@@ -70,11 +82,61 @@ inline constexpr std::uint8_t kImageMagic = 0xE9;
 inline constexpr std::size_t kChipIdOffset = 12;
 inline constexpr std::size_t kAppDescOffset = 24 + 8;
 inline constexpr std::uint32_t kAppDescMagic = 0xABCD5432;
+// esp_app_desc_t::version, NUL padded. ESP-IDF fills it from PROJECT_VER,
+// which for these boards is `git describe --always --tags --dirty`, so a
+// build of a release tag holds the tag, for example "v1.2.0".
+inline constexpr std::size_t kVersionOffset = kAppDescOffset + 16;
+inline constexpr std::size_t kVersionBytes = 32;
 inline constexpr std::size_t kProjectNameOffset = kAppDescOffset + 48;
 inline constexpr std::size_t kProjectNameBytes = 32;
+static_assert(kVersionOffset + kVersionBytes == kProjectNameOffset);
 inline constexpr std::size_t kHeaderBytes =
     kProjectNameOffset + kProjectNameBytes;
 static_assert(kHeaderBytes <= kMaxChunk, "first chunk must hold the header");
+
+// An app version as `git describe --always --tags --dirty` writes it for a
+// tag that is Semantic Versioning 2.0.0 (https://semver.org) with an
+// optional leading 'v'.
+//   v1.2.0                     the tag itself
+//   v1.2.0-3-gabc1234          3 commits after the tag, abbreviated hash
+//   v1.2.0-3-gabc1234-dirty    the same with uncommitted changes
+// The "-N-g<hash>" suffix needs N without leading zeros and 4 to 64
+// lowercase hex digits, as git writes them. Anything else after '-' is a
+// Semantic Versioning pre-release, so "v1.2.0-3-gxyz" is a pre-release.
+// "-dirty" at the end is dropped. MAJOR, MINOR, PATCH and N each fit a u32.
+struct Version {
+  std::array<std::uint32_t, 3> core{}; // MAJOR, MINOR, PATCH
+  // The dot separated identifiers after '-', empty for a release. A view
+  // into the parsed text, valid only while that text is.
+  std::string_view pre_release{};
+  // Commits after the tag, N of a git describe suffix, 0 for the tag.
+  std::uint32_t commits = 0;
+};
+using VersionField = std::array<char, kVersionBytes>;
+
+enum class [[nodiscard]] VersionError : std::uint8_t {
+  Unterminated, // a version field with no NUL in its 32 bytes
+  Syntax,       // not [v]MAJOR.MINOR.PATCH[-pre-release][+build]
+  Overflow,     // MAJOR, MINOR, PATCH or the commit count above UINT32_MAX
+};
+
+// Build metadata after '+' must be well formed and is then dropped, as
+// Semantic Versioning ranks it equal.
+[[nodiscard]] std::expected<Version, VersionError>
+parse_version(std::string_view text);
+// A NUL padded esp_app_desc_t::version field. The text ends at the first NUL.
+[[nodiscard]] std::expected<Version, VersionError>
+parse_version_field(std::span<const char, kVersionBytes> field);
+// Precedence per Semantic Versioning 2.0.0 section 11, then by commits after
+// the tag. The hash and the dirty mark never count, so two builds the same
+// number of commits after one tag rank equal.
+[[nodiscard]] std::strong_ordering compare_versions(const Version &a,
+                                                    const Version &b);
+
+// Whether the version rule applies. Off when the running app's version does
+// not parse, so no image can be ordered against it.
+enum class VersionRule : std::uint8_t { On, OffRunningUntagged };
+[[nodiscard]] VersionRule version_rule(std::span<const char> running);
 
 // Where a control request goes. OTA ops run only on an authenticated LAN
 // session. BLE gets ERROR not-on-this-link, since 1.6 MB over BLE would hold
@@ -123,6 +185,8 @@ struct Target {
   std::uint16_t chip_id = 0;    // esp_chip_id_t, 0x0009 on ESP32-S3
   // esp_app_desc_t::project_name of the running app, without its NUL.
   std::span<const char> project_name{};
+  // esp_app_desc_t::version of the running app, without its NUL.
+  std::span<const char> version{};
 };
 
 enum class Phase : std::uint8_t {
@@ -156,6 +220,8 @@ enum class Error : std::uint8_t {
   Flash,         // the sink could not begin, write or read back
   Verify,        // esp_ota_end rejected the image
   Activate,      // the boot partition could not be set or restored
+  Version,       // the image's version does not parse
+  Downgrade,     // the image's version is older than the running app's
 };
 
 // Error to the wire ERROR frame. Codes match ble::Error, checked in ota_lan.
@@ -179,6 +245,10 @@ struct Sink {
   // SHA-256 of the first `size` bytes of the slot, read back from flash.
   std::expected<Digest, SinkError> (*digest)(void *context,
                                              std::uint32_t size) = nullptr;
+  // esp_app_desc_t::version of the image in the slot, read back from flash
+  // with esp_ota_get_partition_description.
+  std::expected<VersionField, SinkError> (*staged_version)(void *context) =
+      nullptr;
   // esp_ota_end, which also verifies the image.
   std::expected<void, SinkError> (*finish)(void *context) = nullptr;
   // esp_ota_set_boot_partition on the new slot.
@@ -285,6 +355,9 @@ public:
   [[nodiscard]] Progress progress() const;
   [[nodiscard]] bool active() const { return phase_ != Phase::Idle; }
   [[nodiscard]] Owner owner() const { return owner_; }
+  [[nodiscard]] VersionRule version_rule() const {
+    return ota::version_rule(target_.version);
+  }
 
 private:
   std::expected<Progress, Error> begin(std::span<const std::uint8_t> body,
@@ -294,6 +367,8 @@ private:
   std::expected<Progress, Error> cancel();
   [[nodiscard]] std::expected<void, Error>
   check_header(std::span<const std::uint8_t> first) const;
+  [[nodiscard]] std::expected<void, Error>
+  check_version(std::span<const char, kVersionBytes> staged) const;
   Error fail(Error error);
   void reset();
   void note_progress() const;

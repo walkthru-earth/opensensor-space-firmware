@@ -9,6 +9,7 @@
 
 namespace ossensor::sen63c {
 inline constexpr std::string_view kProcedure = "sen63c";
+enum class [[nodiscard]] InitError : std::uint8_t { bus_unavailable, absent };
 enum class Column : std::uint8_t {
   sen6x_status,
   sen6x_device_status,

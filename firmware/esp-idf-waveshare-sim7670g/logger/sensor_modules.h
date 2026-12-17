@@ -11,12 +11,19 @@
 // Pure and host tested. The board passes its hardware reads in as Sources
 // callbacks, so tools/test_waveshare_contract.cpp runs the same table with
 // fakes and compares its rows with the pre-module collect.
+//
+// The board owns the buses. init_board starts the gauge I2C bus, then runs
+// every Module::init in table order through ossensor::init_all, then starts
+// the PMS UART. Only max17048 and battery_health have an init. The PMS5003T
+// streams frames on the UART the board owns and the identity module reads
+// NVS, so neither has a bring-up of its own.
 
 #include "telemetry_contract.h"
 #include <array>
 #include <battery_health/battery_health_module.h>
 #include <cstdint>
 #include <device_config.h>
+#include <expected>
 #include <max17048/max17048_module.h>
 #include <os_sensor_module.h>
 #include <pms5003t/pms5003t_module.h>
@@ -45,6 +52,15 @@ struct Sources {
   // The max17048 module stores its read here for battery_health, which runs
   // after it in the table.
   contract::BatteryHealth gauge{};
+  // Boot only, on the board task before logging starts. The board sets it
+  // once it has started the gauge I2C bus and added the device.
+  bool gauge_bus_ready = false;
+  // The max17048 init. Reads the gauge reset indicator once, logs it and
+  // clears it, check_gauge_reset on the device.
+  void (*check_gauge_reset)() = nullptr;
+  // The battery_health init. False after it logged invalid thresholds,
+  // check_thresholds on the device.
+  bool (*check_thresholds)() = nullptr;
 };
 
 inline constexpr auto kPmsSlots =
@@ -56,26 +72,15 @@ inline constexpr auto kGaugeSlots =
 inline constexpr auto kHealthSlots =
     ossensor::resolve(battery_health::kColumns, std::span{contract::kFields});
 
-// The board status enums name the same codes as the generated constants,
-// because telemetry_classes.inc spells its CLASS rows with the enums.
-static_assert(contract::kPmsMissing == pms5003t::kStatusMissing &&
-              int(plantower::Reading::Missing) == pms5003t::kStatusMissing &&
+// The shared Plantower rule returns the generated pms_status codes. The
+// board enums in telemetry_contract.h take their values from the generated
+// constants, so they need no check here.
+static_assert(int(plantower::Reading::Missing) == pms5003t::kStatusMissing &&
               int(plantower::Reading::Warming) == pms5003t::kStatusWarming &&
               int(plantower::Reading::Stale) == pms5003t::kStatusStale &&
               int(plantower::Reading::SensorError) ==
                   pms5003t::kStatusSensorError &&
-              int(plantower::Reading::Valid) == pms5003t::kStatusValid &&
-              contract::kPmsWarming == pms5003t::kStatusWarming &&
-              contract::kPmsStale == pms5003t::kStatusStale &&
-              contract::kPmsSensorError == pms5003t::kStatusSensorError &&
-              contract::kPmsValid == pms5003t::kStatusValid &&
-              contract::kPmsModelMismatch == pms5003t::kStatusModelMismatch &&
-              contract::kPmsSleeping == pms5003t::kStatusSleeping);
-static_assert(contract::kGaugeNotInstalled ==
-                  max17048::kStatusBatteryNotInstalledOrDisabled &&
-              contract::kGaugeReadError ==
-                  max17048::kStatusReadErrorOrImplausible &&
-              contract::kGaugeValid == max17048::kStatusValid);
+              int(plantower::Reading::Valid) == pms5003t::kStatusValid);
 
 // The latest frame with its age at `now`, saturated so a sensor that went
 // silent 49.7 days ago stays stale (#169).
@@ -159,12 +164,12 @@ inline void write_identity(oslogger::Row &row, const contract::PmsSnapshot &pms,
   if (code)
     out.counter<sensor_serial_code>(code);
   const auto candidate =
-      !sensor.batch_candidate            ? contract::kBatchDisabled
-      : !contract::exact_batch(sensor)   ? contract::kBatchIdentityMismatch
-      : status != pms5003t::kStatusValid ? contract::kBatchSourceUnavailable
-                                         : contract::kBatchCandidate;
+      !sensor.batch_candidate            ? waveshare::kStatusDisabled
+      : !contract::exact_batch(sensor)   ? waveshare::kStatusIdentityMismatch
+      : status != pms5003t::kStatusValid ? waveshare::kStatusPMSUnavailable
+                                         : waveshare::kStatusCandidateOnly;
   out.integer<pm25_batch_candidate_status>(candidate);
-  if (candidate == contract::kBatchCandidate)
+  if (candidate == waveshare::kStatusCandidateOnly)
     out.number<pm25_batch_candidate_ug_m3>(0.003964F *
                                            pms.frame.particle_counts[0]);
 }
@@ -246,9 +251,31 @@ inline void collect_health(oslogger::Row &row, std::int64_t, void *context) {
   write_health(row, static_cast<const Sources *>(context)->gauge);
 }
 
+// Module::init entries. Boot only, on the board task, in table order. The
+// board read logs its own result, so a failed init adds no line and leaves
+// the module columns to collect, which writes them null or invalid.
+// cppcheck-suppress constParameterCallback
+inline std::expected<void, ossensor::InitErrorCode> init_gauge(void *context) {
+  const auto &sources = *static_cast<const Sources *>(context);
+  if (!sources.gauge_bus_ready)
+    return std::unexpected(
+        ossensor::init_error(max17048::InitError::bus_unavailable));
+  sources.check_gauge_reset();
+  return {};
+}
+// cppcheck-suppress constParameterCallback
+inline std::expected<void, ossensor::InitErrorCode> init_health(void *context) {
+  const auto &sources = *static_cast<const Sources *>(context);
+  if (!sources.check_thresholds())
+    return std::unexpected(
+        ossensor::init_error(battery_health::InitError::invalid_thresholds));
+  return {};
+}
+
 // The module table in board.json order of first use. max17048 runs before
-// battery_health, which reads its stored gauge read. None has an init yet,
-// init_board still owns the UART and I2C bring-up.
+// battery_health, which reads its stored gauge read. Only max17048 and
+// battery_health have an init, so the init order is the order of the old
+// init_board.
 [[nodiscard]] consteval std::array<ossensor::Module, 4>
 table(Sources &sources) {
   return {{
@@ -261,11 +288,11 @@ table(Sources &sources) {
        .collect = collect_identity,
        .context = &sources},
       {.procedure = max17048::kProcedure,
-       .init = nullptr,
+       .init = init_gauge,
        .collect = collect_gauge,
        .context = &sources},
       {.procedure = battery_health::kProcedure,
-       .init = nullptr,
+       .init = init_health,
        .collect = collect_health,
        .context = &sources},
   }};

@@ -11,10 +11,15 @@
 // with fake snapshots. reading_of() is the one place that decides the status
 // and which values are good. The row and the e-paper both use it, so the
 // screen never shows a value the file holds as null (#165).
+//
+// The board owns the sensor I2C bus. init_board starts it, sets
+// Sources::bus_ready and runs the init entry through ossensor::init_all,
+// which probes and starts the SEN63C through the board.
 
 #include "telemetry_contract.h"
 #include <array>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <os_sen6x.h>
 #include <os_sensor_module.h>
@@ -172,6 +177,12 @@ struct Sources {
   Sen63cSnapshot *sensor = nullptr;
   // The reading of the last row, kept for the screen.
   Sen63cReading last{};
+  // Boot only, on the board task before logging starts. The board sets it
+  // once it has started the sensor I2C bus.
+  bool bus_ready = false;
+  // The sen63c init. Probes the sensor and starts its measurement, true when
+  // it answered, start_sen63c on the device. It logs its own result.
+  bool (*start_sensor)() = nullptr;
 };
 
 // Module::collect entry. Writes the row from the snapshot, keeps the
@@ -184,13 +195,27 @@ inline void collect_sen63c(oslogger::Row &row, std::int64_t now,
   sources.sensor->device_status = sources.sensor->device_status_latest;
 }
 
-// The module table in board.json order. The board task owns the I2C
-// bring-up, so the module has no init.
+// Module::init entry. Boot only, on the board task. The board logs the
+// probe, so a failed init adds no line, and the board poll keeps probing
+// with its back-off.
+// cppcheck-suppress constParameterCallback
+inline std::expected<void, ossensor::InitErrorCode> init_sen63c(void *context) {
+  const auto &sources = *static_cast<const Sources *>(context);
+  if (!sources.bus_ready)
+    return std::unexpected(
+        ossensor::init_error(sen63c::InitError::bus_unavailable));
+  if (!sources.start_sensor())
+    return std::unexpected(ossensor::init_error(sen63c::InitError::absent));
+  return {};
+}
+
+// The module table in board.json order. The board task owns the I2C bus,
+// the module init probes and starts the sensor on it.
 [[nodiscard]] consteval std::array<ossensor::Module, 1>
 table(Sources &sources) {
   return {{
       {.procedure = sen63c::kProcedure,
-       .init = nullptr,
+       .init = init_sen63c,
        .collect = collect_sen63c,
        .context = &sources},
   }};

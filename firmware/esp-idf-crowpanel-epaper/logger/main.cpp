@@ -68,8 +68,12 @@ constexpr opensensor::Sen6xIo kSensorIo{.context = nullptr,
 constinit Sen6x sen6x{kSensorIo};
 constinit Sen63cSnapshot snapshot{};
 
+// The sen63c module init, defined after probe and start below.
+bool start_sen63c();
+
 // The sensor modules of board.json (#17 step 5).
-constinit board_modules::Sources sources{.sensor = &snapshot};
+constinit board_modules::Sources sources{.sensor = &snapshot,
+                                         .start_sensor = start_sen63c};
 static constexpr auto kModules = board_modules::table(sources);
 
 // The SEN63C makes one result per second. Polling twice as often keeps the
@@ -334,6 +338,18 @@ void start(std::int64_t now) {
                board::sensor_last_error());
   sensor_failed("start", started.error(), now);
   back_off(now);
+}
+
+// The sen63c module init. Boot only, on the board task, once init_board
+// started the sensor bus. Finds the sensor and starts its measurement. The
+// board poll keeps probing when it did not answer.
+bool start_sen63c() {
+  const auto now = esp_timer_get_time();
+  probe(now);
+  if (snapshot.present)
+    start(esp_timer_get_time());
+  control.next_poll_us = esp_timer_get_time() + kSensorPollUs;
+  return snapshot.present;
 }
 
 void measure(std::int64_t now) {
@@ -1308,13 +1324,9 @@ bool init_board() {
                "pullups=internal external_10k_required=1\n",
                bus_ok, board::kSensorSda, board::kSensorScl, Sen6x::kAddress,
                static_cast<unsigned long>(board::kSensorI2cHz));
-  if (bus_ok) {
-    const auto now = esp_timer_get_time();
-    probe(now);
-    if (snapshot.present)
-      start(esp_timer_get_time());
-    control.next_poll_us = esp_timer_get_time() + kSensorPollUs;
-  }
+  // The board owns the bus, the sen63c init probes and starts the sensor.
+  sources.bus_ready = bus_ok;
+  ossensor::init_all(kModules);
   const bool mounted = board::mount_card();
   oslog.printf(
       "OS TF mounted=%u size_bytes=%llu dma_buffer=%u mosi=%d "

@@ -7,6 +7,9 @@
   "buses": [
     "uart"
   ],
+  "status": {
+    "column": "pm25_batch_candidate_status"
+  },
   "segments": {
     "pms_identity": [
       {

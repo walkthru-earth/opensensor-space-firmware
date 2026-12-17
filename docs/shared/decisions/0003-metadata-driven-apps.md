@@ -111,28 +111,37 @@ move in lockstep (owner decision 14). Portolan adoption comes later.
 The four board templates (CoreS3, Waveshare V2, CrowPanel e-paper and
 Waveshare ePaper-3.97) are mirrored to stac-opensensor `templates/` and
 re-bundled in the app by hand, after the matching firmware PR lands. The
-mirror is not done yet. It waits on the order in
-[#184](https://github.com/walkthru-earth/opensensor-space-firmware/issues/184),
+mirror of the four templates on main is
+[stac-opensensor #33](https://github.com/walkthru-earth/stac-opensensor/pull/33)
+([#184](https://github.com/walkthru-earth/opensensor-space-firmware/issues/184)),
 and a mirrored file must keep the bytes whose SHA-256 is the board `desc`.
 
 ## Open questions for the owner
 
-1. **CrowPanel air bands.** The CrowPanel screen colours PM2.5 with the US
-   EPA 2024 AQI bands in
-   `firmware/common/epaper_ui/include/epaper_ui/air_band.h`, applied to the
-   live value. The stac-opensensor scales and the app use WHO 2021 guideline
-   and interim targets, and each scale now carries a `period`, `P1D` for the
-   WHO PM2.5 and PM10 scales, so neither is meant for a single live value.
-   Pick one for the panel, or publish both as scales.
-   No display code changes until then.
+1. **E-paper air bands.** Resolved 2026-12-17 (#184, owner delegated). The
+   e-paper screens follow WHO 2021, the scale the app and every
+   stac-opensensor template publish, so the screen and the app name the same
+   step. `firmware/common/epaper_ui/include/epaper_ui/air_band.h` holds the
+   `who-2021-pm25` steps, the 24 hour guideline 15 and interim targets 4 to 1
+   at 25, 37.5, 50 and 75 µg/m³ from table 0.1 of the
+   [WHO global air quality guidelines](https://www.who.int/publications/i/item/9789240034228)
+   (2021). An upper bound is inclusive, as in the app, on the value rounded
+   to the one decimal the panel shows. The pill shows short forms of the
+   scale labels, because the full labels do not fit it. The scale is for a
+   24 hour mean (`P1D`), the panel applies it to the live value as a guide
+   and its status page footer says so. The US EPA 2024 AQI bands are gone
+   and no second scale is published.
 2. Translation shape. Resolved, the generator follows stac-opensensor
    [#16](https://github.com/walkthru-earth/stac-opensensor/pull/16).
 3. Board settings page and `setup_v`. Resolved as page 7 and the rule in the
    table above. The CrowPanel keys are `panel.*` and `sen6x.*`, listed in
    the [sync protocol](../ble-sync-protocol.md#board-keys-page-7).
-4. A CO2 scale is missing. The registry has a PM4 label. Bitfields are
-   resolved, the generator emits them for `sen6x_device_status`,
-   `imu_fresh_mask` and `gauge_status_flags`.
+4. No CO2 scale. Resolved 2026-12-17 (#184, owner delegated). No template
+   and no stac-opensensor registry defines one, so CO2 stays a plain ppm
+   value on the screen and in the app until the owner picks a scale and its
+   source. The registry has a PM4 label. Bitfields are resolved, the
+   generator emits them for `sen6x_device_status`, `imu_fresh_mask` and
+   `gauge_status_flags`.
 5. CoreS3 `als` is gated on `light_status`. Resolved, `light_status` is LIVE
    as `lst` from dictionary `cores3-telemetry-v8`, so a phone can check the
    gate and show `als`.

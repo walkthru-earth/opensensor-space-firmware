@@ -9,6 +9,7 @@
 
 namespace ossensor::max17048 {
 inline constexpr std::string_view kProcedure = "max17048";
+enum class [[nodiscard]] InitError : std::uint8_t { bus_unavailable };
 enum class Column : std::uint8_t {
   gauge_status,
   battery_mv,

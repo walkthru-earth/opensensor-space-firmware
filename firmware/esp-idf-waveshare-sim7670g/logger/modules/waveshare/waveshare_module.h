@@ -27,5 +27,10 @@ inline constexpr std::array<Segment, 3> kColumnSegments{
     Segment::pms_identity,
     Segment::pms_identity,
 };
+inline constexpr Column kStatusColumn = Column::pm25_batch_candidate_status;
+inline constexpr std::int32_t kStatusDisabled = 0;
+inline constexpr std::int32_t kStatusIdentityMismatch = 1;
+inline constexpr std::int32_t kStatusPMSUnavailable = 2;
+inline constexpr std::int32_t kStatusCandidateOnly = 3;
 } // namespace ossensor::waveshare
 // clang-format on
