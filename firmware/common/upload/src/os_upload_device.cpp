@@ -7,9 +7,11 @@
 #include <esp_crt_bundle.h>
 #include <esp_http_client.h>
 #include <esp_log.h>
+#include <esp_tls_errors.h>
 #include <psa/crypto.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <climits>
 #include <new>
 
@@ -68,6 +70,43 @@ esp_err_t on_event(esp_http_client_event_t *event) {
     response.etag_bytes = value.size();
   }
   return ESP_OK;
+}
+
+// The contract class of a failed open (dns, connect, tls or timeout), from
+// the esp-tls error the client kept. Only the error code is read, never a
+// message, so nothing of the request reaches a log.
+TransportError open_error(esp_http_client_handle_t client, esp_err_t opened) {
+  if (opened == ESP_ERR_HTTP_EAGAIN)
+    return TransportError::Timeout;
+  int tls_code = 0;
+  int tls_flags = 0;
+  const esp_err_t last = esp_http_client_get_and_clear_last_tls_error(
+      client, &tls_code, &tls_flags);
+  switch (last) {
+  case ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME:
+    return TransportError::Dns;
+  case ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT:
+  case ESP_ERR_ESP_TLS_SERVER_HANDSHAKE_TIMEOUT:
+    return TransportError::Timeout;
+  case ESP_ERR_ESP_TLS_CANNOT_CREATE_SOCKET:
+  case ESP_ERR_ESP_TLS_UNSUPPORTED_PROTOCOL_FAMILY:
+  case ESP_ERR_ESP_TLS_FAILED_CONNECT_TO_HOST:
+  case ESP_ERR_ESP_TLS_SOCKET_SETOPT_FAILED:
+  case ESP_ERR_ESP_TLS_TCP_CLOSED_FIN:
+  case ESP_OK:
+    return TransportError::Connect;
+  default:
+    // The mbedtls handshake and certificate errors.
+    return TransportError::Tls;
+  }
+}
+
+// A write or read that failed after the connection opened. A socket
+// timeout is the contract's `timeout`, anything else a broken connection.
+TransportError io_error(esp_http_client_handle_t client) {
+  const int error = esp_http_client_get_errno(client);
+  return error == EAGAIN || error == ETIMEDOUT ? TransportError::Timeout
+                                               : TransportError::Io;
 }
 
 // Buffers for one request. Static, so send() adds no large stack frame to
@@ -167,11 +206,19 @@ HttpsTransport::send(const HttpRequest &request, std::span<char> body_out) {
   config.event_handler = on_event;
   config.transport_type =
       https ? HTTP_TRANSPORT_OVER_SSL : HTTP_TRANSPORT_OVER_TCP;
-  // The request line holds the encoded path and the SAS query. A contract
-  // worst case key (kMaxObjectKey parts) with a 512 byte SAS passes 1024.
-  config.buffer_size_tx = 2048;
+  // The request line holds the encoded path and the SAS query, and every
+  // header line must fit too (kTxBufferBytes in os_upload_scratch.h).
+  config.buffer_size_tx = static_cast<int>(kTxBufferBytes);
   config.user_data = &response;
-  config.crt_bundle_attach = esp_crt_bundle_attach;
+  if (!request.ca_pem.empty()) {
+    // up.ca. The owner's CA alone, never the bundle as well. The PEM sits
+    // in a NUL terminated TargetText, and cert_len counts the NUL as
+    // esp_tls wants for PEM.
+    config.cert_pem = request.ca_pem.data();
+    config.cert_len = request.ca_pem.size() + 1;
+  } else {
+    config.crt_bundle_attach = esp_crt_bundle_attach;
+  }
   config.keep_alive_enable = false;
   esp_http_client_handle_t client = esp_http_client_init(&config);
   if (client == nullptr)
@@ -198,8 +245,9 @@ HttpsTransport::send(const HttpRequest &request, std::span<char> body_out) {
   text::secure_zero(scratch.value);
 
   const int length = static_cast<int>(request.body_bytes);
-  if (esp_http_client_open(client, length) != ESP_OK)
-    return fail(TransportError::Connect);
+  if (const esp_err_t opened = esp_http_client_open(client, length);
+      opened != ESP_OK)
+    return fail(open_error(client, opened));
   std::uint64_t offset = 0;
   while (offset < request.body_bytes) {
     const auto got = request.body->read(offset, scratch.chunk);
@@ -214,14 +262,15 @@ HttpsTransport::send(const HttpRequest &request, std::span<char> body_out) {
           reinterpret_cast<const char *>(scratch.chunk.data()) + written,
           want - written);
       if (n <= 0)
-        return fail(TransportError::Io);
+        return fail(io_error(client));
       written += n;
     }
     offset += static_cast<std::uint64_t>(want);
   }
 
-  if (esp_http_client_fetch_headers(client) < 0)
-    return fail(TransportError::Io);
+  if (const auto fetched = esp_http_client_fetch_headers(client); fetched < 0)
+    return fail(fetched == -ESP_ERR_HTTP_EAGAIN ? TransportError::Timeout
+                                                : io_error(client));
   response.status = esp_http_client_get_status_code(client);
   // The body is kept for the caller and never logged.
   while (response.body_bytes < body_out.size()) {
@@ -230,7 +279,7 @@ HttpsTransport::send(const HttpRequest &request, std::span<char> body_out) {
         static_cast<int>(std::min<std::size_t>(
             body_out.size() - response.body_bytes, INT_MAX)));
     if (n < 0)
-      return fail(TransportError::Io);
+      return fail(io_error(client));
     if (n == 0)
       break;
     response.body_bytes += static_cast<std::size_t>(n);

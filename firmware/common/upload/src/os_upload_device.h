@@ -1,11 +1,11 @@
 #pragma once
 
-// Device glue for the uploader (#81). A PSA SHA-256 and an HTTPS transport
-// on esp_http_client with the certificate bundle. Compiled on both boards
-// and unused until the integration PR wires a Session into the storage
-// worker. No task is created here. Off unless CONFIG_OS_UPLOAD_ENABLE.
+// Device glue for the uploader (#81, #144). A PSA SHA-256 and an HTTPS
+// transport on esp_http_client with the certificate bundle, or the owner's
+// up.ca when one is set. The upload task (os_upload_task.h) owns both. Off
+// unless CONFIG_OS_UPLOAD_ENABLE.
 
-#include "os_upload_session.h"
+#include "os_upload_engine.h"
 #include "os_upload_sigv4.h"
 
 #include <cstdint>
@@ -38,7 +38,8 @@ private:
 // One HTTPS request per send(). The response body is never logged.
 class HttpsTransport final : public Transport {
 public:
-  explicit HttpsTransport(int timeout_ms = 15000) : timeout_ms_(timeout_ms) {}
+  // 30 s per request, the contract's `timeout` class.
+  explicit HttpsTransport(int timeout_ms = 30000) : timeout_ms_(timeout_ms) {}
 
   [[nodiscard]] std::expected<HttpResponse, TransportError>
   send(const HttpRequest &request, std::span<char> body_out) override;

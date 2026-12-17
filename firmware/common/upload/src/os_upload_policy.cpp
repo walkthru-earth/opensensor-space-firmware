@@ -6,6 +6,7 @@
 #include <sync_codec.h>
 
 #include <algorithm>
+#include <utility>
 
 namespace opensensor::upload {
 namespace {
@@ -85,12 +86,13 @@ bool thing_id(std::string_view id) {
          std::ranges::all_of(id, thing_id_char);
 }
 
-// "thing=<id>/collection.json" with a well formed id, the id returned.
-std::optional<std::string_view> collection_thing(std::string_view name) {
+// "thing=<id>/<file>" with a well formed id, the id returned.
+std::optional<std::string_view> thing_file(std::string_view name,
+                                           std::string_view file) {
   std::string_view rest = name;
-  if (!take(rest, "thing=") || !rest.ends_with(kCollectionFile))
+  if (!take(rest, "thing=") || !rest.ends_with(file))
     return std::nullopt;
-  rest.remove_suffix(kCollectionFile.size());
+  rest.remove_suffix(file.size());
   if (!rest.ends_with('/'))
     return std::nullopt;
   rest.remove_suffix(1);
@@ -153,15 +155,27 @@ struct Admitted {
 admit(std::string_view name, std::string_view own_thing, std::span<char> stem) {
   if (const auto time = finalized_dated(name))
     return Admitted{.kind = ObjectKind::Parquet, .stem_size = 0, .time = *time};
-  if (const auto id = collection_thing(name)) {
-    if (!thing_id(own_thing) || *id != own_thing)
-      return std::unexpected(NameError::OtherThing);
-    return Admitted{.kind = ObjectKind::Collection};
+  constexpr std::array<std::pair<std::string_view, ObjectKind>, 3> kThingFiles =
+      {{{kCollectionFile, ObjectKind::Collection},
+        {kReadmeFile, ObjectKind::Readme},
+        {kAgentsFile, ObjectKind::Agents}}};
+  for (const auto &[file, kind] : kThingFiles) {
+    if (const auto id = thing_file(name, file)) {
+      if (!thing_id(own_thing) || *id != own_thing)
+        return std::unexpected(NameError::OtherThing);
+      return Admitted{.kind = kind};
+    }
   }
   if (const auto s = sidecar_stem(name, stem))
     return Admitted{
         .kind = ObjectKind::Sidecar, .stem_size = s->size, .time = s->time};
   return std::unexpected(NameError::NotAdmitted);
+}
+
+// True when `name` sits below "thing=<own_thing>/".
+bool own_thing_file(std::string_view name, std::string_view own_thing) {
+  std::string_view rest = name;
+  return take(rest, "thing=") && take(rest, own_thing) && take(rest, "/");
 }
 
 } // namespace
@@ -242,9 +256,16 @@ tree_root(const Destination &dest, std::string_view root, std::span<char> out) {
     return std::unexpected(KeyError::BadBoard);
   if (dest.tree == Tree::Prod && !prefix_ok(dest.prod_prefix))
     return std::unexpected(KeyError::BadPrefix);
-  if (dest.tree == Tree::Dev && !dest.prod_prefix.empty())
+  if (dest.tree != Tree::Prod && !dest.prod_prefix.empty())
     return std::unexpected(KeyError::BadPrefix);
   text::Writer w(out.size() > kMaxObjectKey ? out.first(kMaxObjectKey) : out);
+  if (dest.tree == Tree::Root) {
+    // The key root alone, empty when the owner prefix is empty.
+    w.put(root);
+    if (!w.ok())
+      return std::unexpected(KeyError::Overflow);
+    return w.size();
+  }
   if (!root.empty()) {
     w.put(root);
     w.put('/');
@@ -273,7 +294,9 @@ std::expected<std::size_t, KeyError> object_key(const Destination &dest,
   if (!admit_object(name, dest.thing))
     return std::unexpected(KeyError::BadName);
   text::Writer w(bounded.subspan(*base));
-  w.put('/');
+  // No leading '/' when the Root tree has an empty key root.
+  if (*base > 0)
+    w.put('/');
   w.put(name);
   if (!w.ok())
     return std::unexpected(KeyError::Overflow);
@@ -291,6 +314,8 @@ bool key_within_target(const Destination &dest, std::string_view root,
   std::string_view rest = key;
   if (!root.empty() && (!take(rest, root) || !take(rest, "/")))
     return false;
+  if (dest.tree == Tree::Root)
+    return admit_object(rest, dest.thing).has_value();
   if (dest.tree == Tree::Dev)
     return take(rest, kDevPrefix) && take(rest, dest.board) &&
            take(rest, "/") && admit_object(rest, dest.thing).has_value();
@@ -305,11 +330,17 @@ std::optional<NextObject> plan_next(const LedgerView &ledger,
   PlanKey key;
   const Candidate *collection = nullptr;
   std::array<char, kMaxArchiveName> stem{};
+  if (!thing_id(in.own_thing))
+    return std::nullopt;
   for (const Candidate &c : candidates) {
+    if (!own_thing_file(c.name, in.own_thing))
+      continue;
     const auto a = admit(c.name, in.own_thing, stem);
     if (!a || c.bytes == 0)
       continue;
     const ObjectKind kind = a->kind;
+    if (kind == ObjectKind::Readme || kind == ObjectKind::Agents)
+      continue;
     if (kind == ObjectKind::Collection) {
       collection = &c;
       continue;

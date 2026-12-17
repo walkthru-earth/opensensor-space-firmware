@@ -1,0 +1,187 @@
+#pragma once
+
+// Upload status for GET_CONFIG page 11 and the error classes of the Upload
+// target contract (ble-sync-protocol.md "Upload status (page 11)", #144).
+// Pure, so every state, class and the page JSON are host tests. The upload
+// task owns the live Status. The config side reads a copy through
+// status_snapshot() (os_upload_task.h) and renders it with
+// format_status_json, which never holds a secret, a SAS or a signed URL.
+
+#include "os_upload_http.h"
+#include "os_upload_target.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <string_view>
+
+namespace opensensor::upload {
+
+// Page 11 `state`, in the order the upload task decides them. The first that
+// holds wins: off, no_target, stopped, wait_network, wait_clock,
+// wait_storage, backoff, then uploading or idle.
+enum class State : std::uint8_t {
+  Off,
+  NoTarget,
+  WaitNetwork,
+  WaitClock,
+  WaitStorage,
+  Backoff,
+  Stopped,
+  Uploading,
+  Idle,
+};
+
+// Page 11 `collection`.
+enum class CollectionState : std::uint8_t {
+  Ok,
+  NoTarget,
+  NoProvider,
+  NoHostUrl,
+  NoSourceUrl,
+};
+
+// Page 11 `err` and `test.err`. None is JSON null.
+enum class ErrClass : std::uint8_t {
+  None,
+  // Stop classes.
+  Config,
+  Auth,
+  Expired,
+  NotFound,
+  Region,
+  Rejected,
+  HttpRefused,
+  // Backoff classes.
+  Skew,
+  Conflict,
+  Throttled,
+  Server,
+  Sts,
+  Dns,
+  Connect,
+  Tls,
+  Timeout,
+  Io,
+  // test.err only.
+  Offline,
+  Clock,
+};
+
+enum class TestState : std::uint8_t { Idle, Running, Done };
+enum class TestResult : std::uint8_t { Untested, Ok, Failed };
+enum class CreateOnlyResult : std::uint8_t {
+  Untested,
+  Honoured,
+  Ignored,
+  Off,
+  Rejected,
+};
+enum class OverwriteResult : std::uint8_t { Untested, Ok, Denied };
+
+[[nodiscard]] std::string_view state_name(State state);
+[[nodiscard]] std::string_view collection_state_name(CollectionState state);
+// Empty for ErrClass::None.
+[[nodiscard]] std::string_view err_name(ErrClass err);
+[[nodiscard]] std::string_view test_state_name(TestState state);
+[[nodiscard]] std::string_view test_result_name(TestResult result);
+[[nodiscard]] std::string_view create_only_result_name(CreateOnlyResult r);
+[[nodiscard]] std::string_view overwrite_result_name(OverwriteResult r);
+
+// True for the classes that wait for a new commit or up.retry.
+[[nodiscard]] constexpr bool stops(ErrClass err) {
+  return err >= ErrClass::Config && err <= ErrClass::HttpRefused;
+}
+
+// The provider error code page 11 shows, at most 40 bytes of [A-Za-z0-9.].
+inline constexpr std::size_t kMaxErrCode = 40;
+struct ErrCode {
+  std::array<char, kMaxErrCode> text{};
+  std::uint8_t size = 0;
+
+  // Keeps `code` when it is 1 to 40 bytes of [A-Za-z0-9.], else clears.
+  void set(std::string_view code);
+  void clear() { size = 0; }
+  [[nodiscard]] std::string_view view() const { return {text.data(), size}; }
+};
+
+struct TestStatus {
+  TestState state = TestState::Idle;
+  TestResult result = TestResult::Untested;
+  CreateOnlyResult create_only = CreateOnlyResult::Untested;
+  OverwriteResult overwrite = OverwriteResult::Untested;
+  ErrClass err = ErrClass::None;
+  ErrCode code{};
+  // 0 is null.
+  int http = 0;
+  // Unix seconds, 0 is null.
+  std::int64_t at = 0;
+};
+
+// queued is null before the first complete walk of the boot.
+inline constexpr std::uint32_t kQueuedUnknown = UINT32_MAX;
+
+struct Status {
+  State state = State::Off;
+  CollectionState collection = CollectionState::NoTarget;
+  ErrClass err = ErrClass::None;
+  ErrCode code{};
+  // 0 is null.
+  int http = 0;
+  // Meaningful only while state is Backoff, at most 3600.
+  std::uint32_t retry_s = 0;
+  std::uint32_t queued = kQueuedUnknown;
+  std::uint32_t done = 0;
+  std::uint32_t kib = 0;
+  // Unix seconds, 0 is null.
+  std::int64_t last_ok = 0;
+  std::int64_t last_err = 0;
+  TestStatus test{};
+};
+
+// The longest page 11 document format_status_json writes. Under the 480 byte
+// GET_CONFIG page cap.
+inline constexpr std::size_t kStatusJsonMax = 470;
+
+enum class [[nodiscard]] StatusJsonError : std::uint8_t { Overflow };
+
+// Writes {"up":{...}} as page 11 shows it, keys in the contract order.
+[[nodiscard]] std::expected<std::size_t, StatusJsonError>
+format_status_json(const Status &status, std::span<char> out);
+
+// How the upload task reads one PUT reply.
+enum class Verdict : std::uint8_t {
+  // 2xx.
+  Created,
+  // 412, or Azure 409 BlobAlreadyExists, on a PUT that sent a create only
+  // header. Already uploaded, recorded like a success.
+  Exists,
+  // source.coop ExpiredToken. New STS credentials, then the same PUT. Not an
+  // error.
+  Refresh,
+  Failed,
+};
+
+struct Reply {
+  Verdict verdict = Verdict::Failed;
+  ErrClass err = ErrClass::None;
+};
+
+// The contract's error class table for one PUT reply. `create_only_sent`
+// says whether the PUT carried the create only header, so a 412 without one
+// is a refusal and never a success.
+[[nodiscard]] Reply classify_reply(TargetKind kind, int status,
+                                   std::string_view code,
+                                   bool create_only_sent);
+
+// A failed source.coop STS exchange that got an answer. InvalidIdentityToken
+// and any 4xx but 408 and 429 is auth, throttling is throttled, everything
+// else, a 2xx body that did not parse included, is sts.
+[[nodiscard]] ErrClass classify_sts(int status, std::string_view code);
+
+// A request that never got a reply.
+[[nodiscard]] ErrClass transport_err(TransportError error);
+
+} // namespace opensensor::upload

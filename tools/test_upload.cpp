@@ -11,12 +11,15 @@
 //
 // Never put a real or realistic API key, PSK, PIN or token in this file.
 
+#include "../firmware/common/upload/src/os_upload_engine.h"
+#include "../firmware/common/upload/src/os_upload_extent.h"
 #include "../firmware/common/upload/src/os_upload_ledger.h"
+#include "../firmware/common/upload/src/os_upload_planner.h"
 #include "../firmware/common/upload/src/os_upload_policy.h"
 #include "../firmware/common/upload/src/os_upload_request.h"
 #include "../firmware/common/upload/src/os_upload_scratch.h"
-#include "../firmware/common/upload/src/os_upload_session.h"
 #include "../firmware/common/upload/src/os_upload_sigv4.h"
+#include "../firmware/common/upload/src/os_upload_status.h"
 #include "../firmware/common/upload/src/os_upload_sts.h"
 #include "../firmware/common/upload/src/os_upload_target.h"
 #include "../firmware/common/upload/src/os_upload_text.h"
@@ -983,11 +986,20 @@ void test_admission() {
   CHECK(admit_object(own, kThingId) == ObjectKind::Collection);
   CHECK(content_type_of(ObjectKind::Parquet) ==
         "application/vnd.apache.parquet");
-  CHECK(content_type_of(ObjectKind::Sidecar) == "application/json");
+  // Decision 0006 "Object layout".
+  CHECK(content_type_of(ObjectKind::Sidecar) == "application/geo+json");
   CHECK(content_type_of(ObjectKind::Collection) == "application/json");
+  CHECK(content_type_of(ObjectKind::Readme) == "text/markdown; charset=utf-8");
+  CHECK(content_type_of(ObjectKind::Agents) == "text/markdown; charset=utf-8");
+  CHECK(content_type_of(ObjectKind::CreateProbe) == "application/json");
+  CHECK(content_type_of(ObjectKind::OverwriteProbe) == "application/json");
   CHECK(create_only(ObjectKind::Parquet));
   CHECK(create_only(ObjectKind::Sidecar));
+  CHECK(create_only(ObjectKind::CreateProbe));
   CHECK(!create_only(ObjectKind::Collection));
+  CHECK(!create_only(ObjectKind::Readme));
+  CHECK(!create_only(ObjectKind::Agents));
+  CHECK(!create_only(ObjectKind::OverwriteProbe));
 
   std::array<char, kMaxArchiveName> out{};
   const auto n = sidecar_parquet(sidecar, out);
@@ -1797,10 +1809,12 @@ void test_requests() {
   };
   for (const KindCase &c :
        {KindCase{ObjectKind::Parquet, "application/vnd.apache.parquet", true},
-        KindCase{ObjectKind::Sidecar, "application/json", true},
+        KindCase{ObjectKind::Sidecar, "application/geo+json", true},
         KindCase{ObjectKind::Collection, "application/json", false},
-        KindCase{ObjectKind::Readme, "text/markdown", false},
-        KindCase{ObjectKind::Agents, "text/markdown", false}}) {
+        KindCase{ObjectKind::Readme, "text/markdown; charset=utf-8", false},
+        KindCase{ObjectKind::Agents, "text/markdown; charset=utf-8", false},
+        KindCase{ObjectKind::CreateProbe, "application/json", true},
+        KindCase{ObjectKind::OverwriteProbe, "application/json", false}}) {
     CHECK(create_only(c.kind) == c.create_only);
     CHECK(content_type_of(c.kind) == c.type);
     PutParams p = base;
@@ -1941,46 +1955,18 @@ void test_requests() {
   CHECK(classify_response(S3, 429, "") == PutClass::Transient);
 }
 
-// ---- Session against fakes ----------------------------------------------
+// ---- Engine against fakes -------------------------------------------------
 
-struct FakeArchive final : Archive {
-  std::map<std::string, std::string> files;
-  bool fail_list = false;
-  int reads = 0;
-  bool list(NextFile &next) override {
-    if (fail_list)
-      return false;
-    for (const auto &[name, data] : files)
-      next.offer(name, data.size());
-    return true;
-  }
-  std::expected<std::size_t, IoError>
-  read(std::string_view name, std::uint64_t offset,
-       std::span<std::uint8_t> out) override {
-    ++reads;
-    const auto it = files.find(std::string(name));
-    if (it == files.end() || offset > it->second.size())
-      return std::unexpected(IoError::Failed);
-    const std::size_t n =
-        std::min<std::size_t>(out.size(), it->second.size() - offset);
-    std::memcpy(out.data(), it->second.data() + offset, n);
-    return n;
-  }
-};
-
-// Stores the ledger as the real text format and scans it like the device.
-struct FakeLedger final : Ledger {
+// The ledger text format, scanned like the device scans a day file.
+struct FakeLedger final : LedgerView {
   std::string text;
-  bool fail_append = false;
   bool contains(std::string_view name) const override {
     LedgerScan scan(name);
     scan.feed(text);
     scan.finish();
     return scan.found();
   }
-  bool append(const LedgerEntry &entry) override {
-    if (fail_append)
-      return false;
+  bool append(const LedgerEntry &entry) {
     if (!text.empty() && text.back() != '\n')
       text += '\n';
     std::array<char, kLedgerLineMax> line{};
@@ -1994,9 +1980,9 @@ struct FakeLedger final : Ledger {
 
 constexpr std::string_view kApiKey = "<sck-key>";
 
-// Signatures of every PUT the session tests make. They were computed by a
-// separate Python SigV4 written from the AWS spec, not by this signer. The
-// first one also matches the independent review of #129.
+// Signatures of every PUT the source.coop engine tests make. They were
+// computed by a separate Python SigV4 written from the AWS spec, not by this
+// signer. The first one also matches the independent review of #129.
 std::string_view expected_signature(std::string_view tail,
                                     std::string_view date) {
   constexpr std::string_view kName =
@@ -2012,6 +1998,7 @@ std::string_view expected_signature(std::string_view tail,
   return {};
 }
 
+// data.source.coop, the STS and the PUTs, with every PUT signature pinned.
 struct FakeCloud final : Transport {
   int signatures_checked = 0;
   std::map<std::string, std::string> objects;
@@ -2021,20 +2008,22 @@ struct FakeCloud final : Transport {
   std::string sts_body = std::string(kStsOk);
   int put_status = 0; // 0 means behave like S3
   std::string put_body;
-  bool fail_transport = false;
+  // Answers the next PUTs with put_status, then behaves again.
+  int put_status_times = -1;
+  std::optional<TransportError> fail_transport{};
   std::vector<std::string> seen; // every path and header value sent
 
   std::expected<HttpResponse, TransportError>
   send(const HttpRequest &r, std::span<char> out) override {
     if (fail_transport)
-      return std::unexpected(TransportError::Connect);
+      return std::unexpected(*fail_transport);
     seen.emplace_back(r.path);
     for (const Header &h : r.headers) {
       seen.emplace_back(h.name);
       seen.emplace_back(h.value);
     }
     CHECK(r.host == "data.source.coop" && r.scheme == Scheme::Https &&
-          r.port == 0 && r.query.empty());
+          r.port == 0 && r.query.empty() && r.ca_pem.empty());
     std::string body{};
     std::array<std::uint8_t, 7> buf{};
     while (body.size() < r.body_bytes) {
@@ -2055,6 +2044,8 @@ struct FakeCloud final : Transport {
       ++sts_calls;
       CHECK(r.path == "/.sts");
       CHECK(body.find("WebIdentityToken=%3Csck-key%3E") != std::string::npos);
+      CHECK(body.find("RoleArn=arn%3Aaws%3Aiam%3A%3Aexample--board%3Arole%"
+                      "2FFullAccess") != std::string::npos);
       return reply(sts_status, sts_body);
     }
     ++put_calls;
@@ -2090,8 +2081,11 @@ struct FakeCloud final : Transport {
                               "Signature=") +
                       std::string(signature));
     ++signatures_checked;
-    if (put_status != 0)
+    if (put_status != 0 && put_status_times != 0) {
+      if (put_status_times > 0)
+        --put_status_times;
       return reply(put_status, put_body);
+    }
     if (objects.contains(std::string(r.path)))
       return reply(412, "<Error><Code>PreconditionFailed</Code></Error>");
     objects[std::string(r.path)] = body;
@@ -2103,42 +2097,1592 @@ struct FakeCloud final : Transport {
   }
 };
 
+// Records every request of the non source.coop kinds and answers like the
+// store would, created_status for a new key and exists_status after.
+struct RecordingCloud final : Transport {
+  struct Sent {
+    std::string method;
+    Scheme scheme = Scheme::Https;
+    std::string host;
+    std::uint16_t port = 0;
+    std::string path;
+    std::string query;
+    std::string ca;
+    std::vector<std::pair<std::string, std::string>> headers{};
+    std::string body{};
+
+    [[nodiscard]] std::optional<std::string> header(std::string_view n) const {
+      for (const auto &[name, value] : headers)
+        if (name == n)
+          return value;
+      return std::nullopt;
+    }
+  };
+  std::vector<Sent> sent;
+  std::map<std::string, std::string> objects;
+  int created_status = 200;
+  int exists_status = 412;
+  std::string exists_body = "<Error><Code>PreconditionFailed</Code></Error>";
+  // A store that ignores the create only header and overwrites.
+  bool ignore_header = false;
+  // A store that refuses the header (B2 style).
+  int header_status = 0;
+  std::string header_body;
+  // Overwrites refused, a create only key.
+  bool deny_overwrite = false;
+  int put_status = 0;
+  std::string put_body;
+
+  std::expected<HttpResponse, TransportError>
+  send(const HttpRequest &r, std::span<char> out) override {
+    Sent x{.method = std::string(r.method),
+           .scheme = r.scheme,
+           .host = std::string(r.host),
+           .port = r.port,
+           .path = std::string(r.path),
+           .query = std::string(r.query),
+           .ca = std::string(r.ca_pem)};
+    for (const Header &h : r.headers)
+      x.headers.emplace_back(h.name, h.value);
+    std::array<std::uint8_t, 11> buf{};
+    while (x.body.size() < r.body_bytes) {
+      const auto got = r.body->read(x.body.size(), buf);
+      if (!got || *got == 0)
+        return std::unexpected(TransportError::Body);
+      x.body.append(reinterpret_cast<const char *>(buf.data()), *got);
+    }
+    sent.push_back(x);
+    HttpResponse resp;
+    const auto reply = [&](int status, std::string_view text) {
+      resp.status = status;
+      resp.body_bytes = std::min(text.size(), out.size());
+      std::memcpy(out.data(), text.data(), resp.body_bytes);
+      return resp;
+    };
+    if (put_status != 0)
+      return reply(put_status, put_body);
+    const bool conditional =
+        x.header("if-none-match") || x.header("x-goog-if-generation-match");
+    if (conditional && header_status != 0)
+      return reply(header_status, header_body);
+    const std::string where = x.host + x.path;
+    if (objects.contains(where)) {
+      if (conditional && !ignore_header)
+        return reply(exists_status, exists_body);
+      if (!conditional && deny_overwrite)
+        return reply(403, "<Error><Code>AccessDenied</Code></Error>");
+    }
+    objects[where] = x.body;
+    return reply(created_status, "");
+  }
+};
+
+// An archive in memory. The card and the flash fallback root hold archive
+// relative names, the ledger files are card paths.
+struct MemFs final : ArchiveFs {
+  std::map<std::string, std::string> card;
+  std::map<std::string, std::string> flash;
+  std::map<std::string, std::string> ledgers;
+  bool fail_list = false;
+
+  std::expected<void, StorageError>
+  list(Source source, std::string_view relative, EntrySink &sink) override {
+    if (fail_list)
+      return std::unexpected(StorageError::Io);
+    const auto &files = source == Source::Card ? card : flash;
+    const std::string prefix = std::string(relative) + "/";
+    std::vector<std::string> dirs;
+    for (const auto &[name, data] : files) {
+      if (!name.starts_with(prefix))
+        continue;
+      const std::string rest = name.substr(prefix.size());
+      const auto slash = rest.find('/');
+      if (slash == std::string::npos)
+        sink.entry({.name = rest, .directory = false, .bytes = data.size()});
+      else if (std::ranges::find(dirs, rest.substr(0, slash)) == dirs.end())
+        dirs.push_back(rest.substr(0, slash));
+    }
+    for (const auto &d : dirs)
+      sink.entry({.name = d, .directory = true});
+    return {};
+  }
+
+  std::expected<std::size_t, StorageError>
+  read_ledger(std::string_view path, std::span<char> out) override {
+    const auto it = ledgers.find(std::string(path));
+    if (it == ledgers.end())
+      return 0;
+    if (it->second.size() > out.size())
+      return std::unexpected(StorageError::Io);
+    std::memcpy(out.data(), it->second.data(), it->second.size());
+    return it->second.size();
+  }
+
+  [[nodiscard]] std::string ledger_of(const std::string &name) const {
+    std::array<char, 512> path{};
+    const auto n = ledger_day_path(name, path);
+    CHECK(n.has_value());
+    const auto it = ledgers.find(std::string(path.data(), n ? *n : 0));
+    return it == ledgers.end() ? std::string() : it->second;
+  }
+};
+
+// The storage worker over MemFs, with the real Planner.
+struct FakeStorage final : StoragePort {
+  explicit FakeStorage(MemFs &f) : fs(f) {}
+
+  MemFs &fs;
+  std::vector<Candidate> candidates = std::vector<Candidate>(kMaxDayFiles);
+  std::vector<Source> sources = std::vector<Source>(kMaxDayFiles);
+  std::vector<char> names = std::vector<char>(kDayNameBytes);
+  std::vector<char> ledger = std::vector<char>(kDayLedgerBytes);
+  std::vector<std::string_view> recorded =
+      std::vector<std::string_view>(kMaxDayFiles);
+  Planner planner{{.candidates = candidates,
+                   .sources = sources,
+                   .names = names,
+                   .ledger = ledger,
+                   .recorded = recorded}};
+  bool ready = true;
+  bool fail_record = false;
+  std::optional<RenderError> render_error{};
+  std::string collection = "{\"type\":\"Collection\",\"id\":\"x\"}";
+  std::string readme = "# Thing\n";
+  std::string agents = "# Agents\n";
+  std::vector<ObjectKind> rendered;
+  std::string host_name, host_url, source_url;
+  std::vector<LedgerEntry> entries;
+  std::vector<std::string> entry_names;
+  int reads = 0;
+
+  std::expected<PlanReply, StorageError>
+  plan(std::string_view own_thing) override {
+    if (!ready)
+      return std::unexpected(StorageError::NotReady);
+    return planner.plan(fs, own_thing);
+  }
+  std::expected<std::size_t, StorageError>
+  read(const PlannedObject &object, std::uint64_t offset,
+       std::span<std::uint8_t> out) override {
+    ++reads;
+    if (!ready)
+      return std::unexpected(StorageError::NotReady);
+    const auto &files = object.source == Source::Card ? fs.card : fs.flash;
+    const auto it = files.find(std::string(object.view()));
+    if (it == files.end())
+      return std::unexpected(StorageError::Gone);
+    if (offset > it->second.size())
+      return std::unexpected(StorageError::Io);
+    const std::size_t n =
+        std::min<std::size_t>(out.size(), it->second.size() - offset);
+    std::memcpy(out.data(), it->second.data() + offset, n);
+    return n;
+  }
+  std::expected<void, StorageError> record(const LedgerEntry &entry) override {
+    if (!ready)
+      return std::unexpected(StorageError::NotReady);
+    if (fail_record)
+      return std::unexpected(StorageError::Io);
+    std::array<char, 512> path{};
+    const auto p = ledger_day_path(entry.name, path);
+    CHECK(p.has_value());
+    std::string &text = fs.ledgers[std::string(path.data(), *p)];
+    // The appender starts a new line after a torn tail.
+    if (!text.empty() && text.back() != '\n')
+      text += '\n';
+    std::array<char, kLedgerLineMax> line{};
+    const auto n = format_ledger_line(entry, line);
+    CHECK(n.has_value());
+    text.append(line.data(), *n);
+    entry_names.emplace_back(entry.name);
+    entries.push_back(entry);
+    entries.back().name = entry_names.back();
+    planner.recorded();
+    return {};
+  }
+  std::expected<std::span<const char>, RenderError>
+  render(ObjectKind kind, const CollectionContext &context) override {
+    CHECK(context.target != nullptr);
+    host_name = context.host_name;
+    host_url = context.host_url;
+    source_url = context.source_url;
+    if (render_error)
+      return std::unexpected(*render_error);
+    rendered.push_back(kind);
+    const std::string &bytes = kind == ObjectKind::Collection ? collection
+                               : kind == ObjectKind::Readme   ? readme
+                                                              : agents;
+    return std::span<const char>(bytes.data(), bytes.size());
+  }
+};
+
+// The committed target the config side would store.
+struct FakeTarget final : TargetSource {
+  std::uint32_t gen = 1;
+  bool enabled = true;
+  std::optional<LoadError> error{};
+  Target t = kCoopTarget;
+  std::string key_id, secret, service_account = "example--board",
+                              sc_key = std::string(kApiKey), sas, source_url,
+                              host_name, host_url, ca;
+  int loads = 0;
+
+  std::uint32_t generation() const override { return gen; }
+  bool on() const override { return enabled; }
+  std::expected<void, LoadError> load(StoredTarget &out) override {
+    ++loads;
+    if (error)
+      return std::unexpected(*error);
+    out.kind = t.kind;
+    out.flavor = t.flavor;
+    out.style = t.style;
+    out.create_only = t.create_only;
+    out.http_lan = t.allow_http_lan;
+    bool ok = out.endpoint.set(t.endpoint) && out.region.set(t.region) &&
+              out.bucket.set(t.bucket) && out.product.set(t.product) &&
+              out.account.set(t.account) && out.prefix.set(t.prefix) &&
+              out.source_url.set(source_url) && out.host_name.set(host_name) &&
+              out.host_url.set(host_url) && out.key_id.set(key_id) &&
+              out.secret.set(secret) &&
+              out.service_account.set(service_account) &&
+              out.sc_key.set(sc_key) && out.sas.set(sas) && out.ca_pem.set(ca);
+    CHECK(ok);
+    return {};
+  }
+};
+
+FakeTarget static_target(const Target &target) {
+  FakeTarget f;
+  f.t = target;
+  f.service_account.clear();
+  f.sc_key.clear();
+  f.key_id = std::string(kStaticKeyId);
+  f.secret = std::string(kStaticSecret);
+  return f;
+}
+
+constexpr std::string_view kBootId = "0123456789abcdef0123456789abcdef";
 // The board segment stays "cores3" here and in FakeCloud above. It is part
 // of the signed path, so the footer slug would move the pinned signatures.
-// test_policy, test_admission and test_board_slugs use the footer slugs.
-const SessionConfig kConfig{
-    .target = kCoopTarget,
-    .destination = {.tree = Tree::Dev, .board = "cores3", .prod_prefix = ""},
-    .role_arn = "arn:aws:iam::example--board:role/FullAccess",
-    .session_name = "cores3",
-    .secrets = {.api_key = kApiKey},
-};
+const EngineConfig kDevConfig{.thing = kThingId,
+                              .board = "cores3",
+                              .tree = Tree::Dev,
+                              .boot_id = kBootId,
+                              .firmware = "opensensor-space-firmware-0.3"};
+const EngineConfig kRootConfig{.thing = kThingId,
+                               .board = "cores3",
+                               .tree = Tree::Root,
+                               .boot_id = kBootId,
+                               .firmware = "opensensor-space-firmware-0.3"};
 
 // 2026-10-27T09:05:07Z, inside the STS credential lifetime above.
 constexpr std::int64_t kNow = 1793091907;
 
-Inputs running(std::uint64_t mono_ms = 1000, std::uint32_t generation = 1) {
-  return {.enabled = true,
+Environment running(std::uint64_t mono_ms = 1000, std::int64_t utc = kNow) {
+  return {.network_up = true,
           .clock = ClockSource::Network,
-          .network_up = true,
+          .utc_s = utc,
           .mono_ms = mono_ms,
-          .key_generation = generation};
+          .storage_ready = true,
+          .owner_provider = "Walkthru Earth",
+          .owner_url = "https://walkthru.earth"};
 }
 
-FakeArchive sample_archive() {
-  FakeArchive a;
-  a.files[dated(27, 905)] = std::string(3000, 'b');
-  a.files[dated(26, 2300)] = std::string(2500, 'a');
-  a.files[std::string(kThing) + "/unsynced/boot=ab/data_unsynced_ab_0-3-0."
+void sample_archive(MemFs &fs) {
+  fs.card[dated(27, 905)] = std::string(3000, 'b');
+  fs.card[dated(26, 2300)] = std::string(2500, 'a');
+  fs.card[std::string(kThing) + "/unsynced/boot=ab/data_unsynced_ab_0-3-0."
                                 "parquet"] = "u";
-  a.files[std::string(kThing) +
+  fs.card[std::string(kThing) +
           "/year=2026/month=10/day=27/data_1000_ab_1-2-ab-00000001.partial"] =
       "p";
-  return a;
+}
+
+// Steps until a request for an object went out or the engine settles. The
+// census and empty days take steps that send nothing.
+StepResult put_step(Engine &e, const Environment &env) {
+  for (int i = 0; i < 200; ++i) {
+    const StepResult r = e.step(env);
+    if (r.attempted || r.state != State::Uploading)
+      return r;
+  }
+  CHECK(false);
+  return {};
+}
+
+// A File Item with an extent, as os_stac_item writes it.
+std::string item_json(std::string_view start, std::string_view end) {
+  return "{\"type\":\"Feature\",\"stac_version\":\"1.1.0\",\"id\":\"x\","
+         "\"bbox\":[31.2,30.0,31.25,30.05],\"geometry\":null,"
+         "\"properties\":{\"datetime\":null,\"start_datetime\":\"" +
+         std::string(start) + "\",\"end_datetime\":\"" + std::string(end) +
+         "\",\"note\":{\"bbox\":[1,2]}},\"links\":[],\"assets\":{}}";
+}
+
+void test_engine_happy_and_rerun() {
+  RefSha256 hash;
+  MemFs fs;
+  sample_archive(fs);
+  const auto before = fs.card;
+  FakeCloud cloud;
+  FakeTarget target;
+  {
+    FakeStorage storage(fs);
+    storage.render_error = RenderError::NoFile;
+    Engine e(kDevConfig, target, hash, cloud, storage);
+    CHECK(e.status().queued == kQueuedUnknown);
+    auto r = put_step(e, running());
+    CHECK(r.attempted && r.verdict == Verdict::Created &&
+          r.kind == ObjectKind::Parquet && r.bytes == 2500);
+    // The census ran first, so queued has a value.
+    CHECK(e.status().queued == 1);
+    CHECK(e.status().state == State::Uploading);
+    CHECK(cloud.sts_calls == 1 && cloud.put_calls == 1);
+    // Oldest first.
+    CHECK(cloud.objects.begin()->first.ends_with(
+        "day%3D26/data_2300_0123456789abcdef0123456789abcdef_0-59-0.parquet"));
+    CHECK(cloud.objects.begin()->second == std::string(2500, 'a'));
+    r = put_step(e, running(2000, kNow + 60));
+    CHECK(r.verdict == Verdict::Created);
+    CHECK(cloud.sts_calls == 1 && cloud.put_calls == 2);
+    CHECK(e.status().queued == 0 && e.status().done == 2 &&
+          e.status().kib == 5 && e.status().last_ok == kNow + 60);
+    r = put_step(e, running(3000, kNow + 120));
+    CHECK(!r.attempted && r.state == State::Idle);
+    CHECK(e.status().state == State::Idle);
+    CHECK(cloud.put_calls == 2 && cloud.signatures_checked == 2);
+  }
+  CHECK(fs.ledger_of(dated(26, 2300)).find(dated(26, 2300) + " 2500 ") == 0);
+  CHECK(fs.ledger_of(dated(26, 2300))
+            .find(" 9b2cf535f27731c974343645a3985328 ") != std::string::npos);
+  // A re-run, even after a reboot, uploads nothing new.
+  {
+    FakeStorage storage(fs);
+    storage.render_error = RenderError::NoFile;
+    Engine again(kDevConfig, target, hash, cloud, storage);
+    const auto r = put_step(again, running());
+    CHECK(!r.attempted && r.state == State::Idle);
+    CHECK(again.status().queued == 0);
+    CHECK(cloud.put_calls == 2 && cloud.sts_calls == 1);
+  }
+  // The archive is never deleted, renamed or relabelled.
+  CHECK(fs.card == before);
+  // The API key only ever travels in the STS body.
+  for (const std::string &s : cloud.seen)
+    CHECK(s.find("sck") == std::string::npos);
+}
+
+void test_engine_lost_ledger_records_412() {
+  RefSha256 hash;
+  MemFs fs;
+  sample_archive(fs);
+  FakeCloud cloud;
+  FakeTarget target;
+  {
+    FakeStorage storage(fs);
+    Engine a(kDevConfig, target, hash, cloud, storage);
+    CHECK(put_step(a, running()).verdict == Verdict::Created);
+  }
+  // The ledger is gone. The server says 412 and the ledger learns it.
+  fs.ledgers.clear();
+  {
+    FakeStorage storage(fs);
+    storage.render_error = RenderError::NoFile;
+    Engine b(kDevConfig, target, hash, cloud, storage);
+    const auto r = put_step(b, running());
+    CHECK(r.verdict == Verdict::Exists && r.err == ErrClass::None);
+    CHECK(b.status().done == 1 && b.status().err == ErrClass::None);
+    const std::string day26 = fs.ledger_of(dated(26, 2300));
+    CHECK(day26.find(dated(26, 2300) + " 2500 ") == 0);
+    CHECK(day26.find(" - ") != std::string::npos);
+    CHECK(put_step(b, running(2000)).verdict == Verdict::Created);
+    CHECK(put_step(b, running(3000)).state == State::Idle);
+  }
+  // A failed append backs off with io, and the retry is a 412.
+  fs.ledgers.clear();
+  {
+    FakeStorage storage(fs);
+    storage.fail_record = true;
+    Engine c(kDevConfig, target, hash, cloud, storage);
+    const auto r = put_step(c, running());
+    CHECK(r.state == State::Backoff && r.err == ErrClass::Io);
+    CHECK(c.status().err == ErrClass::Io && c.status().retry_s == 30);
+    storage.fail_record = false;
+    CHECK(c.step(running(2000)).state == State::Backoff);
+    CHECK(put_step(c, running(1000 + 30000)).verdict == Verdict::Exists);
+  }
+  // A torn last line is fenced off by the next append.
+  fs.ledgers.clear();
+  {
+    std::array<char, 512> path{};
+    const auto p = ledger_day_path(dated(26, 2300), path);
+    CHECK(p.has_value());
+    fs.ledgers[std::string(path.data(), *p)] =
+        std::string(kThing) + "/year=2026/month=10/day=26/data_23";
+    FakeStorage storage(fs);
+    Engine d(kDevConfig, target, hash, cloud, storage);
+    CHECK(put_step(d, running()).verdict == Verdict::Exists);
+    FakeLedger check;
+    check.text = fs.ledger_of(dated(26, 2300));
+    CHECK(check.contains(dated(26, 2300)));
+  }
+}
+
+void test_engine_gates() {
+  RefSha256 hash;
+  MemFs fs;
+  sample_archive(fs);
+  FakeCloud cloud;
+  FakeTarget target;
+  FakeStorage storage(fs);
+  Engine e(kDevConfig, target, hash, cloud, storage);
+  target.enabled = false;
+  CHECK(e.step(running()).state == State::Off);
+  target.enabled = true;
+  Environment in = running();
+  in.clock = ClockSource::Rtc;
+  CHECK(e.step(in).state == State::WaitClock);
+  in.clock = ClockSource::None;
+  CHECK(e.step(in).state == State::WaitClock);
+  in = running();
+  in.network_up = false;
+  CHECK(e.step(in).state == State::WaitNetwork);
+  // Network before clock, as the page 11 list reads.
+  in.clock = ClockSource::Rtc;
+  CHECK(e.step(in).state == State::WaitNetwork);
+  in = running();
+  in.storage_ready = false;
+  CHECK(e.step(in).state == State::WaitStorage);
+  // A card that leaves during the plan also waits, without an error.
+  storage.ready = false;
+  CHECK(e.step(running()).state == State::WaitStorage);
+  CHECK(e.status().state == State::WaitStorage &&
+        e.status().err == ErrClass::None);
+  CHECK(cloud.sts_calls == 0 && cloud.put_calls == 0 && storage.reads == 0);
+  storage.ready = true;
+  // No committed target.
+  target.error = LoadError::NoTarget;
+  ++target.gen;
+  CHECK(e.step(running()).state == State::NoTarget);
+  CHECK(e.status().collection == CollectionState::NoTarget);
+  // A damaged one stops with config.
+  target.error = LoadError::Damaged;
+  ++target.gen;
+  CHECK(e.step(running()).state == State::Stopped);
+  CHECK(e.status().err == ErrClass::Config);
+  CHECK(cloud.sts_calls == 0 && cloud.put_calls == 0);
+  // The same generation is not loaded again.
+  const int loads = target.loads;
+  CHECK(e.step(running()).state == State::Stopped);
+  CHECK(target.loads == loads);
+  target.error.reset();
+  ++target.gen;
+  CHECK(put_step(e, running()).verdict == Verdict::Created);
+  CHECK(e.status().err == ErrClass::None);
+}
+
+void test_engine_stops_and_retry() {
+  RefSha256 hash;
+  {
+    // A revoked key, STS says InvalidIdentityToken.
+    MemFs fs;
+    sample_archive(fs);
+    FakeCloud cloud;
+    cloud.sts_status = 400;
+    cloud.sts_body = std::string(kStsDenied);
+    FakeTarget target;
+    FakeStorage storage(fs);
+    Engine e(kDevConfig, target, hash, cloud, storage);
+    auto r = put_step(e, running());
+    CHECK(r.state == State::Stopped && r.err == ErrClass::Auth);
+    CHECK(e.status().code.view() == "InvalidIdentityToken" &&
+          e.status().http == 400);
+    for (int i = 0; i < 50; ++i)
+      CHECK(e.step(running(1000 + i * 3600000ULL)).state == State::Stopped);
+    CHECK(cloud.sts_calls == 1 && cloud.put_calls == 0);
+    // up.retry runs once more and stops again.
+    e.request_retry();
+    CHECK(put_step(e, running(5000)).state == State::Stopped);
+    CHECK(cloud.sts_calls == 2);
+    // A new commit resumes.
+    cloud.sts_status = 200;
+    cloud.sts_body = std::string(kStsOk);
+    ++target.gen;
+    CHECK(put_step(e, running(6000)).verdict == Verdict::Created);
+    CHECK(cloud.sts_calls == 3);
+  }
+  {
+    // A refused credential stops and drops the session.
+    MemFs fs;
+    sample_archive(fs);
+    FakeCloud cloud;
+    cloud.put_status = 403;
+    cloud.put_body = "<Error><Code>AccessDenied</Code></Error>";
+    FakeTarget target;
+    FakeStorage storage(fs);
+    Engine e(kDevConfig, target, hash, cloud, storage);
+    const auto r = put_step(e, running());
+    CHECK(r.state == State::Stopped && r.err == ErrClass::Auth);
+    CHECK(!e.has_credentials());
+    CHECK(e.step(running(1ULL << 40)).state == State::Stopped);
+    CHECK(cloud.put_calls == 1);
+  }
+  {
+    // ExpiredToken renews the source.coop session at once and puts again.
+    MemFs fs;
+    sample_archive(fs);
+    FakeCloud cloud;
+    cloud.put_status = 400;
+    cloud.put_status_times = 1;
+    cloud.put_body = "<Error><Code>ExpiredToken</Code></Error>";
+    FakeTarget target;
+    FakeStorage storage(fs);
+    Engine e(kDevConfig, target, hash, cloud, storage);
+    const auto r = put_step(e, running());
+    CHECK(r.verdict == Verdict::Created && r.err == ErrClass::None);
+    CHECK(cloud.sts_calls == 2 && cloud.put_calls == 2);
+    // Twice in a row is an sts backoff, never a loop.
+    cloud.put_status_times = 2;
+    const auto twice = put_step(e, running(2000));
+    CHECK(twice.state == State::Backoff && twice.err == ErrClass::Sts);
+  }
+  {
+    // A 400 the server will never accept stops instead of looping, and so
+    // do the other stop classes.
+    struct Case {
+      int status;
+      std::string_view code;
+      ErrClass err;
+    };
+    for (const Case c : {Case{400, "BadDigest", ErrClass::Rejected},
+                         Case{404, "NoSuchBucket", ErrClass::NotFound},
+                         Case{301, "PermanentRedirect", ErrClass::Region},
+                         Case{501, "NotImplemented", ErrClass::Rejected}}) {
+      MemFs fs;
+      sample_archive(fs);
+      FakeCloud cloud;
+      cloud.put_status = c.status;
+      cloud.put_body =
+          "<Error><Code>" + std::string(c.code) + "</Code></Error>";
+      FakeTarget target;
+      FakeStorage storage(fs);
+      Engine e(kDevConfig, target, hash, cloud, storage);
+      const auto r = put_step(e, running());
+      CHECK(r.state == State::Stopped && r.err == c.err);
+      CHECK(e.status().code.view() == c.code);
+      CHECK(e.step(running(1ULL << 40)).state == State::Stopped);
+    }
+  }
+}
+
+void test_engine_backoff() {
+  RefSha256 hash;
+  MemFs fs;
+  sample_archive(fs);
+  FakeCloud cloud;
+  FakeTarget target;
+  FakeStorage storage(fs);
+  Engine e(kDevConfig, target, hash, cloud, storage);
+  // Each transport failure maps to its contract class.
+  struct Case {
+    TransportError error;
+    ErrClass err;
+  };
+  std::uint64_t now = 1000;
+  std::uint32_t failures = 0;
+  for (const Case c : {Case{TransportError::Connect, ErrClass::Connect},
+                       Case{TransportError::Dns, ErrClass::Dns},
+                       Case{TransportError::Tls, ErrClass::Tls},
+                       Case{TransportError::Timeout, ErrClass::Timeout},
+                       Case{TransportError::Io, ErrClass::Connect}}) {
+    cloud.fail_transport = c.error;
+    const auto r = put_step(e, running(now));
+    CHECK(r.state == State::Backoff && r.err == c.err);
+    ++failures;
+    const std::uint32_t delay = backoff_ms(failures);
+    CHECK(e.status().retry_s == delay / 1000);
+    CHECK(e.step(running(now + delay - 1)).state == State::Backoff);
+    now += delay;
+  }
+  cloud.fail_transport.reset();
+  cloud.put_status = 503;
+  cloud.put_body = "<Error><Code>ServiceUnavailable</Code></Error>";
+  CHECK(put_step(e, running(now)).err == ErrClass::Server);
+  now += backoff_ms(++failures);
+  cloud.put_body = "<Error><Code>SlowDown</Code></Error>";
+  CHECK(put_step(e, running(now)).err == ErrClass::Throttled);
+  now += backoff_ms(++failures);
+  cloud.put_status = 403;
+  cloud.put_body = "<Error><Code>RequestTimeTooSkewed</Code></Error>";
+  CHECK(put_step(e, running(now)).err == ErrClass::Skew);
+  // The cap, 1 h.
+  CHECK(e.status().retry_s <= 3600);
+  now += backoff_ms(++failures);
+  // up.retry clears a backoff too.
+  cloud.put_status = 0;
+  e.request_retry();
+  CHECK(put_step(e, running(now - 1)).verdict == Verdict::Created);
+  CHECK(e.status().err == ErrClass::None);
+  // Close to expiry the credentials refresh before the next PUT. The fresh
+  // STS reply expires too soon as well, which is an sts backoff.
+  const int sts = cloud.sts_calls;
+  CHECK(put_step(e, running(now + 1, 1793095200 - 200)).err == ErrClass::Sts);
+  CHECK(cloud.sts_calls == sts + 1);
+  // A listing that fails is io.
+  fs.fail_list = true;
+  e.request_retry();
+  CHECK(put_step(e, running(now + 2)).err == ErrClass::Io);
+}
+
+void test_engine_config_guard() {
+  RefSha256 hash;
+  MemFs fs;
+  sample_archive(fs);
+  FakeCloud cloud;
+  // A target that fails validation sends nothing, the key included.
+  for (const std::string_view endpoint :
+       {"https://sts.example.org", "http://data.source.coop"}) {
+    FakeTarget target;
+    target.t.endpoint = endpoint;
+    FakeStorage storage(fs);
+    Engine m(kDevConfig, target, hash, cloud, storage);
+    const auto r = put_step(m, running());
+    CHECK(r.state == State::Stopped && r.err == ErrClass::Config);
+  }
+  CHECK(cloud.sts_calls == 0 && cloud.put_calls == 0);
+  // Plain http to a public address, or with http_lan off, is http_refused.
+  RecordingCloud lan;
+  for (const bool flag : {true, false}) {
+    FakeTarget target = static_target(kMinioTarget);
+    target.t.endpoint =
+        flag ? "http://8.8.8.8:9000" : "http://192.168.1.20:9000";
+    target.t.allow_http_lan = !flag ? false : true;
+    FakeStorage storage(fs);
+    Engine e(kDevConfig, target, hash, lan, storage);
+    const auto r = put_step(e, running());
+    CHECK(r.state == State::Stopped && r.err == ErrClass::HttpRefused);
+  }
+  // No key, or a key id no store could parse, sends nothing.
+  for (const std::string_view id : {"", "thing/01", "thing,01"}) {
+    FakeTarget target = static_target(kAwsTarget);
+    target.key_id = id;
+    FakeStorage storage(fs);
+    Engine e(kDevConfig, target, hash, lan, storage);
+    CHECK(put_step(e, running()).err == ErrClass::Config);
+  }
+  CHECK(lan.sent.empty());
+}
+
+const std::string kFirstObject =
+    "dev/opensensor-space-firmware/cores3/"
+    "thing%3D8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10/year%3D2026/month%3D10/"
+    "day%3D26/data_2300_0123456789abcdef0123456789abcdef_0-59-0.parquet";
+
+// Static keys, no STS and no token. Each Authorization is pinned by the
+// separate Python SigV4 that reproduces expected_signature() above.
+void test_engine_static_keys() {
+  struct Case {
+    Target target;
+    Scheme scheme;
+    std::string_view host;
+    std::uint16_t port;
+    std::string path;
+    std::string_view authorization;
+    std::string_view precondition;
+  };
+  const Case cases[] = {
+      {kAwsTarget, Scheme::Https,
+       "opensensor-test.s3.eu-central-1.amazonaws.com", 0,
+       "/air/" + kFirstObject,
+       "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261027/"
+       "eu-central-1/s3/aws4_request, SignedHeaders=content-type;host;"
+       "if-none-match;x-amz-content-sha256;x-amz-date, Signature="
+       "8bfd4eded529da43ada7c691c66c5ae357de75a295ee677ed7fea2f081dd69c2",
+       "if-none-match"},
+      {kMinioTarget, Scheme::Http, "192.168.1.20", 9000,
+       "/opensensor/" + kFirstObject,
+       "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261027/us-east-1/"
+       "s3/aws4_request, SignedHeaders=content-type;host;if-none-match;"
+       "x-amz-content-sha256;x-amz-date, Signature="
+       "486d91667c050b399c5d69dcbb7c3263d2a03bf9161d7941107115d26759e7d1",
+       "if-none-match"},
+      {kGcsTarget, Scheme::Https, "storage.googleapis.com", 0,
+       "/opensensor-gcs/air/" + kFirstObject,
+       "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261027/auto/s3/"
+       "aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;"
+       "x-amz-date;x-goog-if-generation-match, Signature="
+       "95228c1358dc9c9c8d6307d398ae70e49db9fe6148d0f0f2a8e6868b45851c77",
+       "x-goog-if-generation-match"},
+  };
+  for (const Case &c : cases) {
+    RefSha256 hash;
+    MemFs fs;
+    sample_archive(fs);
+    RecordingCloud cloud;
+    FakeTarget target = static_target(c.target);
+    {
+      FakeStorage storage(fs);
+      Engine e(kDevConfig, target, hash, cloud, storage);
+      CHECK(put_step(e, running()).verdict == Verdict::Created);
+      CHECK(cloud.sent.size() == 1);
+      const auto &put = cloud.sent.front();
+      CHECK(put.method == "PUT" && put.scheme == c.scheme &&
+            put.host == c.host && put.port == c.port && put.path == c.path &&
+            put.query.empty() && put.ca.empty());
+      CHECK(put.header("authorization") == c.authorization);
+      CHECK(put.header(c.precondition).has_value());
+      CHECK(!put.header("x-amz-security-token"));
+      CHECK(put.body == std::string(2500, 'a'));
+    }
+    // A lost ledger learns the upload from the store's 412.
+    fs.ledgers.clear();
+    FakeStorage storage(fs);
+    Engine again(kDevConfig, target, hash, cloud, storage);
+    CHECK(put_step(again, running()).verdict == Verdict::Exists);
+    CHECK(cloud.sent.size() == 2);
+  }
+  {
+    // A static key never sends a token. An ExpiredToken reply to an s3
+    // target waits for the phone, the device cannot renew it.
+    RefSha256 hash;
+    MemFs fs;
+    sample_archive(fs);
+    RecordingCloud cloud;
+    FakeTarget target = static_target(kAwsTarget);
+    FakeStorage storage(fs);
+    Engine e(kDevConfig, target, hash, cloud, storage);
+    CHECK(put_step(e, running()).verdict == Verdict::Created);
+    cloud.put_status = 400;
+    cloud.put_body = "<Error><Code>ExpiredToken</Code></Error>";
+    const auto r = put_step(e, running(2000));
+    CHECK(r.state == State::Stopped && r.err == ErrClass::Auth);
+  }
+  {
+    // The owner CA reaches the transport, nothing else changes.
+    RefSha256 hash;
+    MemFs fs;
+    sample_archive(fs);
+    RecordingCloud cloud;
+    FakeTarget target = static_target(kMinioTarget);
+    target.ca =
+        "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
+    FakeStorage storage(fs);
+    Engine e(kDevConfig, target, hash, cloud, storage);
+    CHECK(put_step(e, running()).verdict == Verdict::Created);
+    CHECK(cloud.sent.front().ca == target.ca);
+  }
+}
+
+void test_engine_azure() {
+  RefSha256 hash;
+  MemFs fs;
+  sample_archive(fs);
+  RecordingCloud cloud;
+  cloud.created_status = 201;
+  cloud.exists_status = 409;
+  cloud.exists_body = "<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>"
+                      "BlobAlreadyExists</Code></Error>";
+  FakeTarget target;
+  target.t = kAzureTarget;
+  target.service_account.clear();
+  target.sc_key.clear();
+  target.sas = std::string(kSas);
+  {
+    FakeStorage storage(fs);
+    Engine e(kDevConfig, target, hash, cloud, storage);
+    CHECK(put_step(e, running()).verdict == Verdict::Created);
+    CHECK(cloud.sent.size() == 1);
+    const auto &put = cloud.sent.front();
+    CHECK(put.method == "PUT" && put.scheme == Scheme::Https &&
+          put.host == "acct.blob.core.windows.net" && put.port == 0 &&
+          put.path == "/opensensor/" + kFirstObject && put.query == kSas);
+    CHECK(put.header("x-ms-blob-type") == "BlockBlob");
+    CHECK(put.header("x-ms-date") == "Tue, 27 Oct 2026 09:05:07 GMT");
+    CHECK(put.header("if-none-match") == "*");
+    CHECK(!put.header("authorization"));
+    for (const auto &[name, value] : put.headers)
+      CHECK(value.find("EXAMPLEsig") == std::string::npos);
+    CHECK(put.path.find("EXAMPLEsig") == std::string::npos);
+    // The status never holds the SAS.
+    std::array<char, kStatusJsonMax> json{};
+    const auto n = format_status_json(e.status(), json);
+    CHECK(n && std::string_view(json.data(), *n).find("sig") ==
+                   std::string_view::npos);
+  }
+  fs.ledgers.clear();
+  {
+    FakeStorage storage(fs);
+    Engine again(kDevConfig, target, hash, cloud, storage);
+    CHECK(put_step(again, running()).verdict == Verdict::Exists);
+    CHECK(fs.ledger_of(dated(26, 2300)).find(dated(26, 2300) + " 2500 ") == 0);
+  }
+  // A refused SAS stops until the phone sends a new one.
+  cloud.put_status = 403;
+  cloud.put_body = "<Error><Code>AuthenticationFailed</Code></Error>";
+  {
+    MemFs other;
+    sample_archive(other);
+    FakeStorage storage(other);
+    Engine refused(kDevConfig, target, hash, cloud, storage);
+    CHECK(put_step(refused, running()).err == ErrClass::Auth);
+  }
+  // An expired SAS sends nothing and stops with expired.
+  const std::size_t before = cloud.sent.size();
+  {
+    FakeStorage storage(fs);
+    Engine late(kDevConfig, target, hash, cloud, storage);
+    // 2027-01-01, after the SAS se.
+    const auto r = put_step(late, running(1000, 1798761600));
+    CHECK(r.state == State::Stopped && r.err == ErrClass::Expired);
+  }
+  // No SAS, or one that cannot write, sends nothing.
+  for (const std::string_view sas :
+       {std::string_view{},
+        std::string_view{
+            "sv=2026-04-06&sr=c&sp=r&se=2026-12-31&sig=EXAMPLEsig"}}) {
+    target.sas = sas;
+    ++target.gen;
+    FakeStorage storage(fs);
+    Engine none(kDevConfig, target, hash, cloud, storage);
+    CHECK(put_step(none, running()).err == ErrClass::Config);
+  }
+  CHECK(cloud.sent.size() == before);
+}
+
+// The object path the request carries for an archive name, '=' encoded.
+std::string encoded(std::string name) {
+  for (auto at = name.find('='); at != std::string::npos;
+       at = name.find('=', at))
+    name.replace(at, 1, "%3D");
+  return name;
+}
+
+// Parquet, then its File Item with the extent in the ledger, then README.md,
+// AGENTS.md and the Collection last, on a Root tree with a prefix.
+void test_engine_items_and_collection() {
+  RefSha256 hash;
+  MemFs fs;
+  const std::string p1 = dated(26, 2300);
+  const std::string s1 = sidecar_of(p1);
+  fs.card[p1] = std::string(100, 'a');
+  fs.card[s1] = item_json("2026-10-26T23:00:00Z", "2026-10-26T23:59:50.5Z");
+  RecordingCloud cloud;
+  FakeTarget target = static_target(kAwsTarget);
+  FakeStorage storage(fs);
+  Engine e(kRootConfig, target, hash, cloud, storage);
+  CHECK(e.step(running()).state == State::Uploading);
+  CHECK(e.status().collection == CollectionState::Ok);
+  std::vector<StepResult> steps;
+  for (int i = 0; i < 50 && e.status().state != State::Idle; ++i) {
+    const auto r = e.step(running(1000 + i));
+    if (r.attempted)
+      steps.push_back(r);
+  }
+  // One step each for the Parquet and the Item. The three Collection files
+  // go in one step, the Collection last.
+  CHECK(steps.size() == 3 && cloud.sent.size() == 5);
+  CHECK(steps[2].kind == ObjectKind::Collection);
+  const std::array kinds = {ObjectKind::Parquet, ObjectKind::Sidecar,
+                            ObjectKind::Readme, ObjectKind::Agents,
+                            ObjectKind::Collection};
+  const std::string root = "/air/thing%3D" + std::string(kThingId) + "/";
+  const std::array paths = {"/air/" + encoded(p1), "/air/" + encoded(s1),
+                            root + "README.md", root + "AGENTS.md",
+                            root + "collection.json"};
+  for (std::size_t i = 0; i < cloud.sent.size(); ++i) {
+    CHECK(steps[std::min<std::size_t>(i, 2)].verdict == Verdict::Created);
+    CHECK(cloud.sent[i].path == paths[i]);
+    CHECK(cloud.sent[i].header("content-type") == content_type_of(kinds[i]));
+    CHECK(cloud.sent[i].header("if-none-match").has_value() == (i < 2));
+  }
+  CHECK(cloud.sent[1].header("content-type") == "application/geo+json");
+  CHECK(cloud.sent[2].header("content-type") == "text/markdown; charset=utf-8");
+  CHECK(cloud.sent[4].body == storage.collection);
+  CHECK(storage.rendered ==
+        std::vector<ObjectKind>(kinds.begin() + 2, kinds.end()));
+  // The ledger holds the Parquet and the Item with its extent, never the
+  // Collection files.
+  CHECK(storage.entries.size() == 2);
+  CHECK(!storage.entries[0].extent);
+  CHECK(storage.entries[1].extent.has_value());
+  const ItemExtent x = *storage.entries[1].extent;
+  CHECK(x.start_us == 1793055600LL * 1000000 &&
+        x.end_us == 1793059190LL * 1000000 + 500000);
+  CHECK(x.bbox == (std::array{31.2, 30.0, 31.25, 30.05}));
+  const std::string day = fs.ledger_of(p1);
+  CHECK(day.find(" 1793055600000000 1793059190500000 31.2 30 31.25 30.05 ") !=
+        std::string::npos);
+  CHECK(day.find("collection") == std::string::npos);
+  // Nothing new, no new Collection. A new file brings all three again.
+  CHECK(put_step(e, running(5000)).state == State::Idle);
+  CHECK(cloud.sent.size() == 5);
+  const std::string p2 = dated(27, 905);
+  fs.card[p2] = std::string(10, 'c');
+  storage.planner.changed(p2, true);
+  CHECK(e.step(running(6000)).attempted);
+  CHECK(e.status().queued == 0);
+  for (int i = 0; i < 20 && e.status().state != State::Idle; ++i)
+    (void)e.step(running(6001 + i));
+  CHECK(cloud.sent.size() == 9);
+  CHECK(cloud.sent.back().path == root + "collection.json");
+  // An Item that cannot be read still uploads, without an extent.
+  const std::string s2 = sidecar_of(p2);
+  fs.card[s2] = "{\"type\":\"Feature\"}";
+  storage.planner.changed(s2, true);
+  CHECK(e.step(running(7000)).attempted);
+  for (int i = 0; i < 20 && e.status().state != State::Idle; ++i)
+    (void)e.step(running(7001 + i));
+  CHECK(cloud.sent.size() == 13);
+  CHECK(e.step(running(8000)).state == State::Idle);
+  CHECK(storage.entries.size() == 4 && !storage.entries[3].extent);
+  // The Collection context carries the host and mirror keys.
+  CHECK(storage.host_name.empty() && storage.source_url.empty());
+}
+
+void test_engine_collection_state() {
+  RefSha256 hash;
+  MemFs fs;
+  RecordingCloud cloud;
+  struct Case {
+    std::string_view provider;
+    std::string_view owner_url;
+    std::string_view host_name;
+    std::string_view host_url;
+    std::string_view source_url;
+    CollectionState want;
+  };
+  const Case cases[] = {
+      {"Walkthru Earth", "https://walkthru.earth", "", "", "",
+       CollectionState::Ok},
+      {"", "https://walkthru.earth", "", "", "", CollectionState::NoProvider},
+      {"Walkthru Earth", "", "", "", "", CollectionState::NoHostUrl},
+      // A host that is the owner, case and space folded, needs no via.
+      {"Walkthru Earth", "", " walkthru EARTH ", "https://walkthru.earth", "",
+       CollectionState::Ok},
+      {"Walkthru Earth", "", "Source Cooperative", "", "",
+       CollectionState::NoHostUrl},
+      {"Walkthru Earth", "", "Source Cooperative", "https://source.coop", "",
+       CollectionState::NoSourceUrl},
+      {"Walkthru Earth", "", "Source Cooperative", "https://source.coop",
+       "https://walkthru.earth/data", CollectionState::Ok},
+  };
+  for (const Case &c : cases) {
+    FakeTarget target = static_target(kAwsTarget);
+    target.host_name = c.host_name;
+    target.host_url = c.host_url;
+    target.source_url = c.source_url;
+    FakeStorage storage(fs);
+    Engine e(kRootConfig, target, hash, cloud, storage);
+    Environment env = running();
+    env.owner_provider = c.provider;
+    env.owner_url = c.owner_url;
+    (void)e.step(env);
+    CHECK(e.status().collection == c.want);
+    // Not ok publishes no Collection files at all.
+    const auto r = put_step(e, env);
+    CHECK(r.state == State::Idle);
+    CHECK(storage.rendered.empty() == (c.want != CollectionState::Ok));
+    if (c.want == CollectionState::Ok) {
+      CHECK(storage.host_name == c.host_name &&
+            storage.host_url == c.host_url &&
+            storage.source_url == c.source_url);
+    }
+  }
+}
+
+// The worst case of a power cut, between the Parquet PUT and its ledger line
+// or between the Parquet and its sidecar. The ledger resumes and no object
+// goes twice as a new object.
+void test_engine_power_loss() {
+  RefSha256 hash;
+  const std::string p1 = dated(26, 2300);
+  const std::string s1 = sidecar_of(p1);
+  const auto count_puts = [](const RecordingCloud &c, std::string_view tail) {
+    return std::ranges::count_if(
+        c.sent, [&](const auto &s) { return s.path.ends_with(tail); });
+  };
+  for (const bool record_lost : {false, true}) {
+    MemFs fs;
+    fs.card[p1] = std::string(100, 'a');
+    fs.card[s1] = item_json("2026-10-26T23:00:00Z", "2026-10-26T23:59:50Z");
+    RecordingCloud cloud;
+    FakeTarget target = static_target(kAwsTarget);
+    {
+      FakeStorage storage(fs);
+      Engine e(kRootConfig, target, hash, cloud, storage);
+      storage.fail_record = record_lost;
+      const auto r = put_step(e, running());
+      CHECK(r.kind == ObjectKind::Parquet);
+      // The power goes here, the engine and the planner with it.
+    }
+    FakeStorage storage(fs);
+    Engine e(kRootConfig, target, hash, cloud, storage);
+    for (int i = 0; i < 50 && e.status().state != State::Idle; ++i)
+      (void)e.step(running(1000 + i));
+    CHECK(e.status().state == State::Idle);
+    // One create of each object. A lost line comes back as a 412.
+    CHECK(cloud.objects.size() == 5);
+    CHECK(count_puts(cloud, ".parquet") == (record_lost ? 2 : 1));
+    CHECK(count_puts(cloud, "0-59-0.json") == 1);
+    FakeLedger check;
+    check.text = fs.ledger_of(p1);
+    CHECK(check.contains(p1) && check.contains(s1));
+    // The Parquet line is first, the sidecar never goes before it.
+    CHECK(check.text.find(p1) < check.text.find(s1));
+  }
+}
+
+// Files spooled to the flash fallback root are planned from there, and the
+// card copy wins once there is one.
+void test_engine_flash_source() {
+  RefSha256 hash;
+  MemFs fs;
+  const std::string p1 = dated(26, 2300);
+  const std::string p2 = dated(27, 905);
+  fs.flash[p1] = std::string(100, 'f');
+  fs.flash[p2] = std::string(20, 'f');
+  fs.card[p2] = std::string(20, 'c');
+  RecordingCloud cloud;
+  FakeTarget target = static_target(kAwsTarget);
+  FakeStorage storage(fs);
+  storage.render_error = RenderError::NoFile;
+  Engine e(kRootConfig, target, hash, cloud, storage);
+  CHECK(put_step(e, running()).verdict == Verdict::Created);
+  CHECK(cloud.sent.back().body == std::string(100, 'f'));
+  // The name on both roots counts once.
+  CHECK(e.status().queued == 1);
+  CHECK(put_step(e, running(2000)).verdict == Verdict::Created);
+  CHECK(cloud.sent.back().body == std::string(20, 'c'));
+  // A flash file copied to the card between the plan and the read is
+  // planned again, with no backoff.
+  const std::string p3 = dated(28, 100);
+  fs.flash[p3] = std::string(30, 'g');
+  storage.planner.changed(p3, true);
+  // The copy back moves it during the first read.
+  struct Mover final : StoragePort {
+    FakeStorage &inner;
+    std::string name;
+    explicit Mover(FakeStorage &s, std::string n)
+        : inner(s), name(std::move(n)) {}
+    std::expected<PlanReply, StorageError> plan(std::string_view t) override {
+      return inner.plan(t);
+    }
+    std::expected<std::size_t, StorageError>
+    read(const PlannedObject &o, std::uint64_t off,
+         std::span<std::uint8_t> out) override {
+      if (inner.fs.flash.contains(name)) {
+        inner.fs.card[name] = inner.fs.flash[name];
+        inner.fs.flash.erase(name);
+        inner.planner.changed(name, false);
+      }
+      return inner.read(o, off, out);
+    }
+    std::expected<void, StorageError> record(const LedgerEntry &x) override {
+      return inner.record(x);
+    }
+    std::expected<std::span<const char>, RenderError>
+    render(ObjectKind k, const CollectionContext &c) override {
+      return inner.render(k, c);
+    }
+  };
+  Mover mover(storage, p3);
+  Engine moved(kRootConfig, target, hash, cloud, mover);
+  // The census of the new engine sees p3 on flash.
+  auto r = put_step(moved, running(3000));
+  CHECK(r.attempted && r.err == ErrClass::None && r.state == State::Uploading &&
+        moved.status().err == ErrClass::None);
+  r = put_step(moved, running(3001));
+  CHECK(r.verdict == Verdict::Exists || r.verdict == Verdict::Created);
+  CHECK(cloud.sent.back().body == std::string(30, 'g'));
+  CHECK(put_step(moved, running(3002)).state == State::Idle);
+}
+
+// Only the own Thing uploads, from any listing, card or flash.
+void test_engine_own_thing_only() {
+  RefSha256 hash;
+  MemFs fs;
+  const std::string other =
+      replace(dated(25, 100), kThing, "thing=" + std::string(kOtherThingId));
+  fs.card[other] = "x";
+  fs.card[sidecar_of(other)] =
+      item_json("2026-10-25T01:00:00Z", "2026-10-25T01:59:50Z");
+  fs.flash[other] = "x";
+  fs.card[dated(26, 2300)] = "y";
+  RecordingCloud cloud;
+  FakeTarget target = static_target(kAwsTarget);
+  FakeStorage storage(fs);
+  storage.render_error = RenderError::NoFile;
+  Engine e(kRootConfig, target, hash, cloud, storage);
+  for (int i = 0; i < 50 && e.status().state != State::Idle; ++i)
+    (void)e.step(running(1000 + i));
+  CHECK(cloud.sent.size() == 1);
+  CHECK(cloud.sent[0].path.find(kOtherThingId) == std::string::npos);
+}
+
+void test_engine_test_probe() {
+  RefSha256 hash;
+  MemFs fs;
+  const auto run = [&](RecordingCloud &cloud, FakeTarget &target,
+                       const Environment &env) {
+    FakeStorage storage(fs);
+    Engine e(kRootConfig, target, hash, cloud, storage);
+    CHECK(e.request_test());
+    CHECK(e.status().test.state == TestState::Running);
+    CHECK(!e.request_test());
+    const auto r = e.step(env);
+    CHECK(r.tested && !r.attempted);
+    CHECK(e.status().test.state == TestState::Done);
+    return e.status().test;
+  };
+  const std::string create = "/air/_probe/thing=" + std::string(kThingId) +
+                             "/create/" + std::string(kBootId) + "-1.json";
+  const std::string overwrite = "/air/_probe/thing=" + std::string(kThingId) +
+                                "/overwrite/" + std::string(kBootId) +
+                                "-1.json";
+  {
+    // A store that honours If-None-Match.
+    RecordingCloud cloud;
+    FakeTarget target = static_target(kAwsTarget);
+    const TestStatus t = run(cloud, target, running());
+    CHECK(t.result == TestResult::Ok && t.err == ErrClass::None);
+    CHECK(t.create_only == CreateOnlyResult::Honoured);
+    CHECK(t.overwrite == OverwriteResult::Ok);
+    CHECK(t.http == 200 && t.at == kNow);
+    CHECK(cloud.sent.size() == 4);
+    CHECK(replace(cloud.sent[0].path, "%3D", "=") == create &&
+          replace(cloud.sent[1].path, "%3D", "=") == create);
+    CHECK(replace(cloud.sent[2].path, "%3D", "=") == overwrite &&
+          replace(cloud.sent[3].path, "%3D", "=") == overwrite);
+    CHECK(cloud.sent[0].header("if-none-match") == "*");
+    CHECK(!cloud.sent[2].header("if-none-match"));
+    CHECK(cloud.sent[0].body ==
+          "{\"probe\":1,\"thing\":\"" + std::string(kThingId) +
+              "\",\"fw\":\"opensensor-space-firmware-0.3\",\"utc_s\":" +
+              std::to_string(kNow) + "}");
+    CHECK(cloud.sent[0].body.size() <= kProbeBodyMax);
+    CHECK(cloud.sent[0].header("content-type") == "application/json");
+  }
+  {
+    // A store that ignores the header.
+    RecordingCloud cloud;
+    cloud.ignore_header = true;
+    FakeTarget target = static_target(kAwsTarget);
+    const TestStatus t = run(cloud, target, running());
+    CHECK(t.result == TestResult::Ok &&
+          t.create_only == CreateOnlyResult::Ignored);
+  }
+  {
+    // A store that refuses the header, create_only rejected.
+    RecordingCloud cloud;
+    cloud.header_status = 501;
+    cloud.header_body = "<Error><Code>NotImplemented</Code></Error>";
+    FakeTarget target = static_target(kAwsTarget);
+    const TestStatus t = run(cloud, target, running());
+    CHECK(t.result == TestResult::Failed &&
+          t.create_only == CreateOnlyResult::Rejected &&
+          t.err == ErrClass::Rejected && t.code.view() == "NotImplemented" &&
+          t.http == 501);
+    CHECK(cloud.sent.size() == 1);
+    // And a 400 the same way.
+    RecordingCloud b2;
+    b2.header_status = 400;
+    b2.header_body = "<Error><Code>InvalidRequest</Code></Error>";
+    CHECK(run(b2, target, running()).create_only == CreateOnlyResult::Rejected);
+  }
+  {
+    // create_only off sends no header and says off.
+    RecordingCloud cloud;
+    FakeTarget target = static_target(kAwsTarget);
+    target.t.create_only = CreateOnlyMode::Off;
+    const TestStatus t = run(cloud, target, running());
+    CHECK(t.result == TestResult::Ok && t.create_only == CreateOnlyResult::Off);
+    CHECK(cloud.sent.size() == 3 && !cloud.sent[0].header("if-none-match"));
+  }
+  {
+    // A create only key cannot overwrite the Collection.
+    RecordingCloud cloud;
+    cloud.deny_overwrite = true;
+    FakeTarget target = static_target(kAwsTarget);
+    const TestStatus t = run(cloud, target, running());
+    CHECK(t.result == TestResult::Failed &&
+          t.overwrite == OverwriteResult::Denied && t.err == ErrClass::Auth &&
+          t.http == 403);
+  }
+  {
+    // No network, no clock, no target.
+    RecordingCloud cloud;
+    FakeTarget target = static_target(kAwsTarget);
+    Environment env = running();
+    env.network_up = false;
+    CHECK(run(cloud, target, env).err == ErrClass::Offline);
+    env = running();
+    env.clock = ClockSource::Rtc;
+    const TestStatus t = run(cloud, target, env);
+    CHECK(t.err == ErrClass::Clock && t.at == 0);
+    target.error = LoadError::NoTarget;
+    CHECK(run(cloud, target, running()).err == ErrClass::Config);
+    CHECK(cloud.sent.empty());
+  }
+  // probe_key rules.
+  std::array<char, kMaxObjectKey> key{};
+  const auto k = probe_key("", kThingId, true, kBootId, 7, key);
+  CHECK(k && std::string_view(key.data(), *k) ==
+                 "_probe/thing=" + std::string(kThingId) + "/create/" +
+                     std::string(kBootId) + "-7.json");
+  CHECK(!probe_key("air", kThingId, true, "ABC", 1, key));
+  CHECK(!probe_key("air", "", true, kBootId, 1, key));
+  CHECK(!probe_key("air", "a/b", true, kBootId, 1, key));
+  CHECK(!probe_key("air", kThingId, true, kBootId, 0, key));
+}
+
+// Page 11 JSON, the reply classes and the worst case size.
+void test_status() {
+  Status s;
+  std::array<char, kStatusJsonMax> out{};
+  auto n = format_status_json(s, out);
+  CHECK(n.has_value());
+  CHECK(std::string_view(out.data(), *n) ==
+        "{\"up\":{\"state\":\"off\",\"collection\":\"no_target\",\"err\":null,"
+        "\"code\":\"\",\"http\":null,\"retry_s\":null,\"queued\":null,"
+        "\"done\":0,\"kib\":0,\"last_ok\":null,\"last_err\":null,\"test\":{"
+        "\"state\":\"idle\",\"result\":\"untested\",\"create_only\":"
+        "\"untested\",\"overwrite\":\"untested\",\"err\":null,\"code\":\"\","
+        "\"http\":null,\"at\":null}}}");
+  // The contract example.
+  s.state = State::Uploading;
+  s.collection = CollectionState::Ok;
+  s.http = 201;
+  s.queued = 12;
+  s.done = 40;
+  s.kib = 610;
+  s.last_ok = 1797465600;
+  s.test = {.state = TestState::Done,
+            .result = TestResult::Ok,
+            .create_only = CreateOnlyResult::Honoured,
+            .overwrite = OverwriteResult::Ok,
+            .http = 200,
+            .at = 1797465000};
+  n = format_status_json(s, out);
+  CHECK(n &&
+        std::string_view(out.data(), *n) ==
+            "{\"up\":{\"state\":\"uploading\",\"collection\":\"ok\","
+            "\"err\":null,\"code\":\"\",\"http\":201,\"retry_s\":null,"
+            "\"queued\":12,\"done\":40,\"kib\":610,\"last_ok\":1797465600,"
+            "\"last_err\":null,\"test\":{\"state\":\"done\",\"result\":"
+            "\"ok\",\"create_only\":\"honoured\",\"overwrite\":\"ok\","
+            "\"err\":null,\"code\":\"\",\"http\":200,\"at\":1797465000}}}");
+  // The longest value of every field fits kStatusJsonMax.
+  Status w;
+  w.state = State::WaitStorage;
+  w.collection = CollectionState::NoSourceUrl;
+  w.err = ErrClass::HttpRefused;
+  w.code.set(std::string(40, 'A'));
+  w.http = 599;
+  w.retry_s = 3600;
+  w.queued = UINT32_MAX - 1;
+  w.done = UINT32_MAX;
+  w.kib = UINT32_MAX;
+  w.last_ok = 4102444799;
+  w.last_err = 4102444799;
+  w.test = {.state = TestState::Running,
+            .result = TestResult::Untested,
+            .create_only = CreateOnlyResult::Untested,
+            .overwrite = OverwriteResult::Untested,
+            .err = ErrClass::HttpRefused,
+            .http = 599,
+            .at = 4102444799};
+  w.test.code.set(std::string(40, 'B'));
+  n = format_status_json(w, out);
+  CHECK(n.has_value() && *n <= kStatusJsonMax);
+  w.state = State::Backoff;
+  CHECK(format_status_json(w, out).has_value());
+  // A code outside [A-Za-z0-9.] or over 40 bytes is dropped.
+  ErrCode c;
+  c.set("Access\"Denied");
+  CHECK(c.view().empty());
+  c.set(std::string(41, 'A'));
+  CHECK(c.view().empty());
+  c.set("x.Y9");
+  CHECK(c.view() == "x.Y9");
+  // Every class has its contract name, and only the stop ones stop.
+  const std::array<std::pair<ErrClass, std::string_view>, 19> names = {{
+      {ErrClass::Config, "config"},
+      {ErrClass::Auth, "auth"},
+      {ErrClass::Expired, "expired"},
+      {ErrClass::NotFound, "not_found"},
+      {ErrClass::Region, "region"},
+      {ErrClass::Rejected, "rejected"},
+      {ErrClass::HttpRefused, "http_refused"},
+      {ErrClass::Skew, "skew"},
+      {ErrClass::Conflict, "conflict"},
+      {ErrClass::Throttled, "throttled"},
+      {ErrClass::Server, "server"},
+      {ErrClass::Sts, "sts"},
+      {ErrClass::Dns, "dns"},
+      {ErrClass::Connect, "connect"},
+      {ErrClass::Tls, "tls"},
+      {ErrClass::Timeout, "timeout"},
+      {ErrClass::Io, "io"},
+      {ErrClass::Offline, "offline"},
+      {ErrClass::Clock, "clock"},
+  }};
+  for (std::size_t i = 0; i < names.size(); ++i) {
+    CHECK(err_name(names[i].first) == names[i].second);
+    CHECK(stops(names[i].first) == (i < 7));
+  }
+  for (const auto [state, name] :
+       std::array<std::pair<State, std::string_view>, 9>{{
+           {State::Off, "off"},
+           {State::NoTarget, "no_target"},
+           {State::WaitNetwork, "wait_network"},
+           {State::WaitClock, "wait_clock"},
+           {State::WaitStorage, "wait_storage"},
+           {State::Backoff, "backoff"},
+           {State::Stopped, "stopped"},
+           {State::Uploading, "uploading"},
+           {State::Idle, "idle"},
+       }})
+    CHECK(state_name(state) == name);
+
+  using enum TargetKind;
+  struct Case {
+    TargetKind kind;
+    int status;
+    std::string_view code;
+    bool header;
+    Verdict verdict;
+    ErrClass err;
+  };
+  const Case cases[] = {
+      {S3, 200, "", true, Verdict::Created, ErrClass::None},
+      {AzureSas, 201, "", true, Verdict::Created, ErrClass::None},
+      {S3, 412, "PreconditionFailed", true, Verdict::Exists, ErrClass::None},
+      {S3, 412, "PreconditionFailed", false, Verdict::Failed,
+       ErrClass::Rejected},
+      {AzureSas, 409, "BlobAlreadyExists", true, Verdict::Exists,
+       ErrClass::None},
+      {S3, 409, "BlobAlreadyExists", true, Verdict::Failed, ErrClass::Rejected},
+      {S3, 409, "ConditionalRequestConflict", true, Verdict::Failed,
+       ErrClass::Conflict},
+      {S3, 403, "RequestTimeTooSkewed", true, Verdict::Failed, ErrClass::Skew},
+      {S3, 503, "SlowDown", true, Verdict::Failed, ErrClass::Throttled},
+      {S3, 429, "", true, Verdict::Failed, ErrClass::Throttled},
+      {AzureSas, 503, "ServerBusy", true, Verdict::Failed, ErrClass::Throttled},
+      {SourceCoop, 400, "ExpiredToken", true, Verdict::Refresh, ErrClass::None},
+      {S3, 400, "ExpiredToken", true, Verdict::Failed, ErrClass::Auth},
+      {S3, 403, "AccessDenied", true, Verdict::Failed, ErrClass::Auth},
+      {AzureSas, 403, "AuthorizationPermissionMismatch", true, Verdict::Failed,
+       ErrClass::Auth},
+      {S3, 401, "", true, Verdict::Failed, ErrClass::Auth},
+      {S3, 404, "NoSuchBucket", true, Verdict::Failed, ErrClass::NotFound},
+      {AzureSas, 404, "ContainerNotFound", true, Verdict::Failed,
+       ErrClass::NotFound},
+      {S3, 404, "", true, Verdict::Failed, ErrClass::NotFound},
+      {S3, 301, "", true, Verdict::Failed, ErrClass::Region},
+      {S3, 400, "AuthorizationHeaderMalformed", true, Verdict::Failed,
+       ErrClass::Region},
+      {S3, 501, "NotImplemented", true, Verdict::Failed, ErrClass::Rejected},
+      {S3, 400, "InvalidRequest", true, Verdict::Failed, ErrClass::Rejected},
+      {S3, 408, "", true, Verdict::Failed, ErrClass::Timeout},
+      {S3, 500, "InternalError", true, Verdict::Failed, ErrClass::Server},
+      {S3, 502, "", true, Verdict::Failed, ErrClass::Server},
+  };
+  for (const Case &c : cases) {
+    const Reply r = classify_reply(c.kind, c.status, c.code, c.header);
+    CHECK(r.verdict == c.verdict && r.err == c.err);
+  }
+  CHECK(classify_sts(400, "InvalidIdentityToken") == ErrClass::Auth);
+  CHECK(classify_sts(403, "") == ErrClass::Auth);
+  CHECK(classify_sts(429, "") == ErrClass::Throttled);
+  CHECK(classify_sts(408, "") == ErrClass::Sts);
+  CHECK(classify_sts(500, "") == ErrClass::Sts);
+  CHECK(transport_err(TransportError::Dns) == ErrClass::Dns);
+  CHECK(transport_err(TransportError::Tls) == ErrClass::Tls);
+  CHECK(transport_err(TransportError::Timeout) == ErrClass::Timeout);
+  CHECK(transport_err(TransportError::Body) == ErrClass::Io);
+  CHECK(transport_err(TransportError::Connect) == ErrClass::Connect);
+}
+
+std::expected<ItemExtent, ExtentError> scan_in(std::string_view json,
+                                               std::size_t chunk) {
+  ExtentScan scan;
+  for (std::size_t at = 0; at < json.size(); at += chunk) {
+    const auto part = json.substr(at, chunk);
+    scan.feed(std::span(reinterpret_cast<const std::uint8_t *>(part.data()),
+                        part.size()));
+  }
+  return scan.finish();
+}
+
+void test_extent() {
+  CHECK(parse_item_time("2026-10-26T23:00:00Z") == 1793055600LL * 1000000);
+  CHECK(parse_item_time("2026-10-26T23:00:00.5Z") ==
+        1793055600LL * 1000000 + 500000);
+  CHECK(parse_item_time("2026-10-26T23:00:00.000001Z") ==
+        1793055600LL * 1000000 + 1);
+  CHECK(parse_item_time("1970-01-01T00:00:00Z") == 0);
+  for (const std::string_view bad :
+       {"2026-10-26T23:00:00", "2026-10-26 23:00:00Z", "2026-02-30T00:00:00Z",
+        "2026-13-01T00:00:00Z", "2026-10-26T24:00:00Z", "1969-12-31T23:59:59Z",
+        "2026-10-26T23:00:00.Z", "2026-10-26T23:00:00.1234567Z",
+        "2026-10-26T23:00:00+00:00", ""})
+    CHECK(!parse_item_time(bad));
+  const std::string item =
+      item_json("2026-10-26T23:00:00Z", "2026-10-26T23:59:50Z");
+  // Any chunking gives the same extent, a nested "bbox" is not the Item's.
+  for (const std::size_t chunk : {1UL, 3UL, 7UL, 4096UL}) {
+    const auto x = scan_in(item, chunk);
+    CHECK(x && x->bbox == (std::array{31.2, 30.0, 31.25, 30.05}) &&
+          x->start_us == 1793055600LL * 1000000 &&
+          x->end_us == 1793059190LL * 1000000);
+  }
+  // An antimeridian box is kept, a box out of range or upside down is not.
+  CHECK(scan_in(replace(item, "31.2,30.0,31.25", "179.5,30.0,-179.5"), 64));
+  CHECK(!scan_in(replace(item, "31.2,30.0", "181,30.0"), 64));
+  CHECK(!scan_in(replace(item, "30.0,31.25,30.05", "30.5,31.25,30.05"), 64));
+  // End before start, a missing field, a duplicate or broken JSON.
+  CHECK(
+      !scan_in(item_json("2026-10-26T23:00:00Z", "2026-10-26T22:00:00Z"), 64));
+  CHECK(!scan_in(replace(item, "\"start_datetime\"", "\"x\""), 64));
+  CHECK(!scan_in(replace(item, "\"bbox\":[31.2,30.0,31.25,30.05],", ""), 64));
+  CHECK(
+      !scan_in(replace(item, "\"geometry\"", "\"bbox\":[1,2,3,4],\"g\""), 64));
+  CHECK(!scan_in(item.substr(0, item.size() - 1), 64));
+  CHECK(!scan_in("[]", 64));
+
+  // Ledger lines carry the extent on sidecars only, and parse back exactly.
+  const std::string side = sidecar_of(dated(26, 2300));
+  const ItemExtent x{.start_us = 1793055600LL * 1000000,
+                     .end_us = 1793059190LL * 1000000 + 1,
+                     .bbox = {-179.99999999999997, -90, 180, 0.1}};
+  std::array<char, kLedgerLineMax> line{};
+  auto n = format_ledger_line(
+      {.name = side, .bytes = 9, .crc32 = 0xdeadbeef, .etag = "-", .extent = x},
+      line);
+  CHECK(n.has_value());
+  const auto back = parse_ledger_line(std::string_view(line.data(), *n - 1));
+  CHECK(back && back->name == side && back->extent &&
+        back->extent->start_us == x.start_us &&
+        back->extent->end_us == x.end_us && back->extent->bbox == x.bbox);
+  CHECK(
+      std::string_view(line.data(), *n)
+          .find(
+              " 1793055600000000 1793059190000001 -179.99999999999997 -90 180 "
+              "0.1 ") != std::string_view::npos);
+  n = format_ledger_line(
+      {.name = dated(26, 2300), .bytes = 9, .etag = "-", .extent = x}, line);
+  CHECK(!n && n.error() == LedgerError::BadExtent);
+  ItemExtent upside = x;
+  upside.bbox = {0, 10, 1, 5};
+  n = format_ledger_line(
+      {.name = side, .bytes = 9, .etag = "-", .extent = upside}, line);
+  CHECK(!n && n.error() == LedgerError::BadExtent);
+}
+
+// The planner alone. Census counts, day walking and the flash root.
+void test_planner() {
+  MemFs fs;
+  std::vector<Candidate> c(kMaxDayFiles);
+  std::vector<Source> s(kMaxDayFiles);
+  std::vector<char> names(kDayNameBytes);
+  std::vector<char> ledger(kDayLedgerBytes);
+  std::vector<std::string_view> rec(kMaxDayFiles);
+  Planner p({.candidates = c,
+             .sources = s,
+             .names = names,
+             .ledger = ledger,
+             .recorded = rec});
+  // Nothing at all. The census ends at once with 0.
+  auto r = p.plan(fs, kThingId);
+  CHECK(r && !r->next && r->more && r->queued == 0);
+  r = p.plan(fs, kThingId);
+  CHECK(r && !r->next && !r->more && r->queued == 0);
+  // Days across a year boundary, on both roots.
+  const std::string a =
+      replace(dated(31, 2300), "month=10/day=31", "month=12/day=31");
+  const std::string b = replace(
+      replace(dated(1, 100), "year=2026", "year=2027"), "month=10", "month=01");
+  fs.card[a] = "a";
+  fs.card[sidecar_of(a)] = "{}";
+  fs.flash[b] = "b";
+  fs.card[dated(26, 2300) + ".partial"] = "p";
+  p.reset();
+  CHECK(p.queued() == kQueuedUnknown);
+  int census_steps = 0;
+  do {
+    r = p.plan(fs, kThingId);
+    CHECK(r && !r->next);
+    ++census_steps;
+  } while (r->queued == kQueuedUnknown);
+  // Days 2026-10-26 (a partial only), 2026-12-31 and 2027-01-01, then the end.
+  CHECK(census_steps == 4 && r->queued == 3);
+  const auto walk = [&](MemFs &f) {
+    auto x = p.plan(f, kThingId);
+    while (x && !x->next && x->more)
+      x = p.plan(f, kThingId);
+    return x;
+  };
+  r = walk(fs);
+  CHECK(r && r->next && r->next->view() == a &&
+        r->next->source == Source::Card && r->next->bytes == 1);
+  // The next day, from flash, once the day is recorded.
+  FakeLedger day;
+  CHECK(day.append({.name = a, .bytes = 1, .etag = "-"}));
+  CHECK(day.append({.name = sidecar_of(a), .bytes = 2, .etag = "-"}));
+  std::array<char, 512> path{};
+  const auto n = ledger_day_path(a, path);
+  CHECK(n.has_value());
+  fs.ledgers[std::string(path.data(), *n)] = day.text;
+  p.recorded();
+  p.recorded();
+  CHECK(p.queued() == 1);
+  // A new census skips what the ledger holds.
+  p.reset();
+  do
+    r = p.plan(fs, kThingId);
+  while (r && r->queued == kQueuedUnknown);
+  CHECK(r && r->queued == 1);
+  r = walk(fs);
+  CHECK(r && r->next && r->next->view() == b &&
+        r->next->source == Source::Flash);
+  // A file finalized on an earlier day takes the cursor back and counts.
+  const std::string late = dated(26, 2300);
+  fs.card[late] = "l";
+  p.changed(late, true);
+  CHECK(p.queued() == 2);
+  r = p.plan(fs, kThingId);
+  CHECK(r && r->next && r->next->view() == late);
+  // A copy back does not count again.
+  p.changed(late, false);
+  CHECK(p.queued() == 2);
+  // Another Thing and a bad name change nothing.
+  p.changed(replace(late, kThing, "thing=" + std::string(kOtherThingId)), true);
+  p.changed("thing=x/collection.json", true);
+  // An oversized day or ledger is io, never a silent skip.
+  fs.ledgers[std::string(path.data(), *n)] =
+      std::string(kDayLedgerBytes + 1, 'x');
+  p.reset();
+  bool failed = false;
+  for (int i = 0; i < 10 && !failed; ++i)
+    failed = !p.plan(fs, kThingId).has_value();
+  CHECK(failed);
+  fs.ledgers.clear();
+  MemFs full;
+  for (std::size_t i = 0; i <= kMaxDayFiles; ++i)
+    full.card[dated(26, static_cast<int>(i % 24) * 100 +
+                            static_cast<int>(i / 24))] = "z";
+  p.reset();
+  failed = false;
+  for (int i = 0; i < 10 && !failed; ++i)
+    failed = !p.plan(full, kThingId).has_value();
+  CHECK(failed);
+  // A listing error and a card that is not ready pass through.
+  fs.fail_list = true;
+  CHECK(!p.plan(fs, kThingId));
 }
 
 // #144 upload order, through the real ledger text and LedgerScan.
-struct Planner {
+struct PlanCase {
   std::vector<Candidate> files;
   FakeLedger ledger{};
   PlanInputs in{.own_thing = kThingId, .collection_due = true};
@@ -2183,7 +3727,7 @@ void test_plan() {
   std::mt19937 shuffle_rng(144);
   for (int orders = 0; orders < 500; ++orders) {
     std::ranges::shuffle(files, shuffle_rng);
-    Planner plan{.files = files};
+    PlanCase plan{.files = files};
     for (const std::string &want : expected) {
       const auto o = plan.next();
       CHECK(o && o->name == want);
@@ -2201,7 +3745,7 @@ void test_plan() {
   // A sidecar is never returned before its Parquet is recorded, even when
   // the Parquet is missing from the listing.
   {
-    Planner plan{
+    PlanCase plan{
         .files = {{.name = s1, .bytes = 10}, {.name = col, .bytes = 1}}};
     const auto o = plan.next();
     CHECK(o && o->kind == ObjectKind::Collection);
@@ -2211,9 +3755,9 @@ void test_plan() {
   // An older sidecar goes before a newer Parquet, and a newer sidecar waits
   // for its own Parquet.
   {
-    Planner plan{.files = {{.name = s2, .bytes = 1},
-                           {.name = p2, .bytes = 1},
-                           {.name = s1, .bytes = 1}}};
+    PlanCase plan{.files = {{.name = s2, .bytes = 1},
+                            {.name = p2, .bytes = 1},
+                            {.name = s1, .bytes = 1}}};
     CHECK(plan.ledger.append({.name = p1, .bytes = 1, .etag = "-"}));
     auto o = plan.next();
     CHECK(o && o->name == s1);
@@ -2224,9 +3768,9 @@ void test_plan() {
   // Empty files and another Thing's Collection are skipped, and no
   // Collection goes while collection_due is clear.
   {
-    Planner plan{.files = {{.name = p1, .bytes = 0},
-                           {.name = other, .bytes = 5},
-                           {.name = col, .bytes = 0}}};
+    PlanCase plan{.files = {{.name = p1, .bytes = 0},
+                            {.name = other, .bytes = 5},
+                            {.name = col, .bytes = 0}}};
     CHECK(!plan.next());
     plan.files.push_back({.name = col, .bytes = 5});
     plan.in.collection_due = false;
@@ -2242,36 +3786,45 @@ void test_plan() {
   // A sidecar is ordered by its Parquet's file time, so an older Parquet that
   // shows up late goes before a newer sidecar that is already pending.
   {
-    Planner plan{.files = {{.name = s2, .bytes = 1}, {.name = p1, .bytes = 1}}};
+    PlanCase plan{
+        .files = {{.name = s2, .bytes = 1}, {.name = p1, .bytes = 1}}};
     CHECK(plan.ledger.append({.name = p2, .bytes = 1, .etag = "-"}));
     const auto o = plan.next();
     CHECK(o && o->name == p1);
   }
-  // File time decides, not name order. The other Thing's id sorts first, but
-  // its files are newer, so the own Thing's older Parquet goes first, and
-  // only then the other Thing's Parquet and its sidecar.
+  // Only the own Thing uploads (#144 review). Another Thing's files on the
+  // same card are skipped, older or newer, Parquet or sidecar, even when
+  // its Parquet is already in the ledger.
   {
     const std::string own_old = dated(26, 2300);
     const std::string other_new =
         replace(dated(28, 100), kThing, "thing=" + std::string(kOtherThingId));
-    const std::string other_side = sidecar_of(other_new);
+    const std::string other_old =
+        replace(dated(25, 100), kThing, "thing=" + std::string(kOtherThingId));
+    const std::string other_side = sidecar_of(other_old);
     CHECK(other_new < own_old);
-    Planner plan{.files = {{.name = other_new, .bytes = 1},
-                           {.name = other_side, .bytes = 1},
-                           {.name = own_old, .bytes = 1}}};
-    for (const std::string &want : {own_old, other_new, other_side}) {
-      const auto o = plan.next();
-      CHECK(o && o->name == want);
-      plan.record(*o);
-    }
+    PlanCase plan{.files = {{.name = other_new, .bytes = 1},
+                            {.name = other_side, .bytes = 1},
+                            {.name = other_old, .bytes = 1},
+                            {.name = own_old, .bytes = 1}}};
+    CHECK(plan.ledger.append({.name = other_old, .bytes = 1, .etag = "-"}));
+    const auto o = plan.next();
+    CHECK(o && o->name == own_old);
+    plan.record(*o);
     CHECK(!plan.next());
+    // A card of another Thing alone gives nothing.
+    plan.in.own_thing = kOtherThingId;
+    plan.ledger.text.clear();
+    const auto theirs = plan.next();
+    CHECK(theirs && theirs->name.find(kOtherThingId) != std::string_view::npos);
   }
   // A short boot id pair goes like any other, Parquet then sidecar.
   {
     const std::string sp =
         replace(p1, "_0123456789abcdef0123456789abcdef_", "_ab_");
     const std::string ss = sidecar_of(sp);
-    Planner plan{.files = {{.name = ss, .bytes = 1}, {.name = sp, .bytes = 1}}};
+    PlanCase plan{
+        .files = {{.name = ss, .bytes = 1}, {.name = sp, .bytes = 1}}};
     auto o = plan.next();
     CHECK(o && o->name == sp);
     plan.record(*o);
@@ -2284,14 +3837,14 @@ void test_plan() {
   // Torn tail. A power cut stopped the Parquet line before its newline. On
   // reload LedgerScan drops it, so the Parquet goes again (a 412 records it)
   // and its sidecar still waits.
-  const Planner pair{
+  const PlanCase pair{
       .files = {{.name = p1, .bytes = 200}, {.name = s1, .bytes = 10}}};
   std::array<char, kLedgerLineMax> line{};
   const auto n = format_ledger_line(
       {.name = p1, .bytes = 200, .crc32 = 0, .etag = "-"}, line);
   CHECK(n.has_value());
   for (const std::size_t cut : {*n - 1, *n / 2, std::size_t{1}}) {
-    Planner torn = pair;
+    PlanCase torn = pair;
     const std::string bytes(line.data(), cut);
     torn.ledger.text = bytes;
     LedgerScan scan(p1);
@@ -2310,7 +3863,7 @@ void test_plan() {
   }
   // The sidecar line torn instead. The Parquet stays recorded and only the
   // sidecar goes again.
-  Planner torn = pair;
+  PlanCase torn = pair;
   CHECK(torn.ledger.append({.name = p1, .bytes = 200, .etag = "-"}));
   const auto m = format_ledger_line(
       {.name = s1, .bytes = 10, .crc32 = 0, .etag = "-"}, line);
@@ -2318,430 +3871,6 @@ void test_plan() {
   torn.ledger.text.append(line.data(), *m - 1);
   const auto o = torn.next();
   CHECK(o && o->name == s1 && o->if_none_match);
-}
-
-void test_session_happy_and_rerun() {
-  RefSha256 hash;
-  FakeArchive archive = sample_archive();
-  const auto before = archive.files;
-  FakeLedger ledger;
-  FakeCloud cloud;
-  {
-    Session s(kConfig, hash, cloud, archive, ledger);
-    auto r = s.step(running(), kNow);
-    CHECK(r.gate == Gate::Run && r.outcome == Outcome::Uploaded);
-    CHECK(cloud.sts_calls == 1 && cloud.put_calls == 1);
-    // Oldest first.
-    CHECK(cloud.objects.begin()->first.ends_with(
-        "day%3D26/data_2300_0123456789abcdef0123456789abcdef_0-59-0.parquet"));
-    CHECK(cloud.objects.begin()->second == std::string(2500, 'a'));
-    r = s.step(running(2000), kNow + 60);
-    CHECK(r.outcome == Outcome::Uploaded);
-    CHECK(cloud.sts_calls == 1 && cloud.put_calls == 2);
-    r = s.step(running(3000), kNow + 120);
-    CHECK(r.outcome == Outcome::NothingPending);
-    CHECK(cloud.put_calls == 2 && cloud.signatures_checked == 2);
-  }
-  CHECK(ledger.text.find(dated(26, 2300) + " 2500 ") == 0);
-  CHECK(ledger.text.find(" 9b2cf535f27731c974343645a3985328 ") !=
-        std::string::npos);
-  // A re-run, even after a reboot, uploads nothing new.
-  {
-    Session again(kConfig, hash, cloud, archive, ledger);
-    const auto r = again.step(running(), kNow);
-    CHECK(r.outcome == Outcome::NothingPending);
-    CHECK(cloud.put_calls == 2 && cloud.sts_calls == 1);
-  }
-  // The archive is never deleted, renamed or relabelled.
-  CHECK(archive.files == before);
-  // The API key only ever travels in the STS body.
-  for (const std::string &s : cloud.seen)
-    CHECK(s.find("sck") == std::string::npos);
-}
-
-void test_session_lost_ledger_records_412() {
-  RefSha256 hash;
-  FakeArchive archive = sample_archive();
-  FakeLedger first;
-  FakeCloud cloud;
-  Session a(kConfig, hash, cloud, archive, first);
-  CHECK(a.step(running(), kNow).outcome == Outcome::Uploaded);
-  // The ledger is gone. The server says 412 and the ledger learns it.
-  FakeLedger fresh;
-  Session b(kConfig, hash, cloud, archive, fresh);
-  CHECK(b.step(running(), kNow).outcome == Outcome::AlreadyUploaded);
-  CHECK(fresh.text.find(dated(26, 2300) + " 2500 ") == 0);
-  CHECK(fresh.text.find(" - ") != std::string::npos);
-  CHECK(b.step(running(2000), kNow).outcome == Outcome::Uploaded);
-  CHECK(b.step(running(3000), kNow).outcome == Outcome::NothingPending);
-  // A failed append is retried, and the retry is a 412.
-  FakeLedger flaky;
-  flaky.fail_append = true;
-  Session c(kConfig, hash, cloud, archive, flaky);
-  CHECK(c.step(running(), kNow).outcome == Outcome::Transient);
-  flaky.fail_append = false;
-  CHECK(c.step(running(1000 + 30000), kNow).outcome ==
-        Outcome::AlreadyUploaded);
-  // A torn last line is fenced off by the next append.
-  FakeLedger torn;
-  torn.text = "thing=x/year=2026/month=10/day=26/data_23";
-  Session d(kConfig, hash, cloud, archive, torn);
-  CHECK(d.step(running(), kNow).outcome == Outcome::AlreadyUploaded);
-  CHECK(torn.contains(dated(26, 2300)));
-}
-
-void test_session_gates() {
-  RefSha256 hash;
-  FakeArchive archive = sample_archive();
-  FakeLedger ledger;
-  FakeCloud cloud;
-  Session s(kConfig, hash, cloud, archive, ledger);
-  Inputs in = running();
-  in.enabled = false;
-  CHECK(s.step(in, kNow).gate == Gate::Disabled);
-  in = running();
-  in.clock = ClockSource::Rtc;
-  CHECK(s.step(in, kNow).gate == Gate::ClockUntrusted);
-  in = running();
-  in.network_up = false;
-  CHECK(s.step(in, kNow).gate == Gate::Offline);
-  CHECK(cloud.sts_calls == 0 && cloud.put_calls == 0 && archive.reads == 0);
-}
-
-void test_session_auth_stops() {
-  RefSha256 hash;
-  FakeArchive archive = sample_archive();
-  FakeLedger ledger;
-  {
-    // A revoked key, STS says InvalidIdentityToken.
-    FakeCloud cloud;
-    cloud.sts_status = 400;
-    cloud.sts_body = std::string(kStsDenied);
-    Session s(kConfig, hash, cloud, archive, ledger);
-    CHECK(s.step(running(), kNow).outcome == Outcome::AuthRejected);
-    for (int i = 0; i < 50; ++i)
-      CHECK(s.step(running(1000 + i * 3600000ULL), kNow).gate == Gate::Stopped);
-    CHECK(cloud.sts_calls == 1 && cloud.put_calls == 0);
-    // A new key resumes.
-    cloud.sts_status = 200;
-    cloud.sts_body = std::string(kStsOk);
-    CHECK(s.step(running(5000, 2), kNow).outcome == Outcome::Uploaded);
-    CHECK(cloud.sts_calls == 2);
-  }
-  {
-    // S3 refuses the credentials. Stop and drop them.
-    FakeCloud cloud;
-    cloud.put_status = 403;
-    cloud.put_body = "<Error><Code>AccessDenied</Code></Error>";
-    Session s(kConfig, hash, cloud, archive, ledger);
-    CHECK(s.step(running(), kNow).outcome == Outcome::AuthRejected);
-    CHECK(!s.has_credentials());
-    CHECK(s.step(running(1ULL << 40), kNow).gate == Gate::Stopped);
-    CHECK(cloud.put_calls == 1);
-  }
-  {
-    // Expired credentials refresh after a backoff, never stop.
-    FakeCloud cloud;
-    cloud.put_status = 403;
-    cloud.put_body = "<Error><Code>ExpiredToken</Code></Error>";
-    FakeLedger l;
-    Session s(kConfig, hash, cloud, archive, l);
-    CHECK(s.step(running(), kNow).outcome == Outcome::Transient);
-    CHECK(!s.has_credentials());
-    CHECK(s.step(running(2000), kNow).gate == Gate::BackingOff);
-    cloud.put_status = 0;
-    CHECK(s.step(running(1000 + 30000), kNow).outcome == Outcome::Uploaded);
-    CHECK(cloud.sts_calls == 2);
-  }
-  {
-    // A 400 the server will never accept stops instead of looping.
-    FakeCloud cloud;
-    cloud.put_status = 400;
-    cloud.put_body = "<Error><Code>BadDigest</Code></Error>";
-    FakeLedger l;
-    Session s(kConfig, hash, cloud, archive, l);
-    CHECK(s.step(running(), kNow).outcome == Outcome::RequestRejected);
-    CHECK(s.step(running(1ULL << 40), kNow).gate == Gate::Stopped);
-  }
-}
-
-void test_session_transient_and_refresh() {
-  RefSha256 hash;
-  FakeArchive archive = sample_archive();
-  FakeLedger ledger;
-  FakeCloud cloud;
-  Session s(kConfig, hash, cloud, archive, ledger);
-  cloud.fail_transport = true;
-  CHECK(s.step(running(), kNow).outcome == Outcome::Transient);
-  CHECK(s.step(running(2000), kNow).gate == Gate::BackingOff);
-  cloud.fail_transport = false;
-  cloud.put_status = 503;
-  CHECK(s.step(running(31000), kNow).outcome == Outcome::Transient);
-  CHECK(s.state().failures == 2);
-  CHECK(s.step(running(31000 + 59999), kNow).gate == Gate::BackingOff);
-  cloud.put_status = 0;
-  CHECK(s.step(running(31000 + 60000), kNow).outcome == Outcome::Uploaded);
-  CHECK(s.state().failures == 0);
-  const int sts = cloud.sts_calls;
-  // Close to expiry the credentials refresh before the next PUT.
-  CHECK(s.step(running(200000), 1793095200 - 200).outcome ==
-        Outcome::Transient); // the fresh STS reply also expires too soon
-  CHECK(cloud.sts_calls == sts + 1);
-  archive.fail_list = true;
-  CHECK(s.step(running(1ULL << 30), kNow).outcome == Outcome::Transient);
-}
-
-void test_session_config_guard() {
-  RefSha256 hash;
-  FakeArchive archive = sample_archive();
-  FakeLedger ledger;
-  FakeCloud cloud;
-  SessionConfig bad = kConfig;
-  bad.destination.prod_prefix = "elsewhere/";
-  Session s(bad, hash, cloud, archive, ledger);
-  CHECK(s.step(running(), kNow).outcome == Outcome::RequestRejected);
-  CHECK(s.step(running(1ULL << 40), kNow).gate == Gate::Stopped);
-  CHECK(cloud.sts_calls == 0 && cloud.put_calls == 0);
-  // A target that fails validation sends nothing, the key included.
-  for (const std::string_view endpoint :
-       {"https://sts.example.org", "http://data.source.coop"}) {
-    SessionConfig moved = kConfig;
-    moved.target.endpoint = endpoint;
-    Session m(moved, hash, cloud, archive, ledger);
-    CHECK(m.step(running(), kNow).outcome == Outcome::RequestRejected);
-  }
-  CHECK(cloud.sts_calls == 0 && cloud.put_calls == 0);
-}
-
-// Records every request of the non source.coop kinds and answers like the
-// store would, created_status for a new key and exists_status after.
-struct RecordingCloud final : Transport {
-  struct Sent {
-    std::string method;
-    Scheme scheme = Scheme::Https;
-    std::string host;
-    std::uint16_t port = 0;
-    std::string path;
-    std::string query;
-    std::vector<std::pair<std::string, std::string>> headers{};
-    std::string body{};
-
-    [[nodiscard]] std::optional<std::string> header(std::string_view n) const {
-      for (const auto &[name, value] : headers)
-        if (name == n)
-          return value;
-      return std::nullopt;
-    }
-  };
-  std::vector<Sent> sent;
-  std::map<std::string, std::string> objects;
-  int created_status = 200;
-  int exists_status = 412;
-  std::string exists_body = "<Error><Code>PreconditionFailed</Code></Error>";
-  int put_status = 0;
-  std::string put_body;
-
-  std::expected<HttpResponse, TransportError>
-  send(const HttpRequest &r, std::span<char> out) override {
-    Sent x{.method = std::string(r.method),
-           .scheme = r.scheme,
-           .host = std::string(r.host),
-           .port = r.port,
-           .path = std::string(r.path),
-           .query = std::string(r.query)};
-    for (const Header &h : r.headers)
-      x.headers.emplace_back(h.name, h.value);
-    std::array<std::uint8_t, 11> buf{};
-    while (x.body.size() < r.body_bytes) {
-      const auto got = r.body->read(x.body.size(), buf);
-      if (!got || *got == 0)
-        return std::unexpected(TransportError::Body);
-      x.body.append(reinterpret_cast<const char *>(buf.data()), *got);
-    }
-    sent.push_back(x);
-    HttpResponse resp;
-    const auto reply = [&](int status, std::string_view text) {
-      resp.status = status;
-      resp.body_bytes = std::min(text.size(), out.size());
-      std::memcpy(out.data(), text.data(), resp.body_bytes);
-      return resp;
-    };
-    if (put_status != 0)
-      return reply(put_status, put_body);
-    const std::string where = x.host + x.path;
-    if (objects.contains(where))
-      return reply(exists_status, exists_body);
-    objects[where] = x.body;
-    return reply(created_status, "");
-  }
-};
-
-const std::string kFirstObject =
-    "dev/opensensor-space-firmware/cores3/"
-    "thing%3D8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10/year%3D2026/month%3D10/"
-    "day%3D26/data_2300_0123456789abcdef0123456789abcdef_0-59-0.parquet";
-
-SessionConfig static_config(const Target &target) {
-  return {.target = target,
-          .destination = {.tree = Tree::Dev, .board = "cores3"},
-          .secrets = {.access_key_id = kStaticKeyId,
-                      .secret_access_key = kStaticSecret}};
-}
-
-// Static keys, no STS and no token. Each Authorization is pinned by the
-// separate Python SigV4 that reproduces expected_signature() above.
-void test_session_static_keys() {
-  struct Case {
-    Target target;
-    Scheme scheme;
-    std::string_view host;
-    std::uint16_t port;
-    std::string path;
-    std::string_view authorization;
-    std::string_view precondition;
-  };
-  const Case cases[] = {
-      {kAwsTarget, Scheme::Https,
-       "opensensor-test.s3.eu-central-1.amazonaws.com", 0,
-       "/air/" + kFirstObject,
-       "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261027/"
-       "eu-central-1/s3/aws4_request, SignedHeaders=content-type;host;"
-       "if-none-match;x-amz-content-sha256;x-amz-date, Signature="
-       "8bfd4eded529da43ada7c691c66c5ae357de75a295ee677ed7fea2f081dd69c2",
-       "if-none-match"},
-      {kMinioTarget, Scheme::Http, "192.168.1.20", 9000,
-       "/opensensor/" + kFirstObject,
-       "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261027/us-east-1/"
-       "s3/aws4_request, SignedHeaders=content-type;host;if-none-match;"
-       "x-amz-content-sha256;x-amz-date, Signature="
-       "486d91667c050b399c5d69dcbb7c3263d2a03bf9161d7941107115d26759e7d1",
-       "if-none-match"},
-      {kGcsTarget, Scheme::Https, "storage.googleapis.com", 0,
-       "/opensensor-gcs/air/" + kFirstObject,
-       "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261027/auto/s3/"
-       "aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;"
-       "x-amz-date;x-goog-if-generation-match, Signature="
-       "95228c1358dc9c9c8d6307d398ae70e49db9fe6148d0f0f2a8e6868b45851c77",
-       "x-goog-if-generation-match"},
-  };
-  for (const Case &c : cases) {
-    RefSha256 hash;
-    FakeArchive archive = sample_archive();
-    FakeLedger ledger;
-    RecordingCloud cloud;
-    const SessionConfig config = static_config(c.target);
-    Session s(config, hash, cloud, archive, ledger);
-    CHECK(s.step(running(), kNow).outcome == Outcome::Uploaded);
-    CHECK(cloud.sent.size() == 1);
-    const auto &put = cloud.sent.front();
-    CHECK(put.method == "PUT" && put.scheme == c.scheme && put.host == c.host &&
-          put.port == c.port && put.path == c.path && put.query.empty());
-    CHECK(put.header("authorization") == c.authorization);
-    CHECK(put.header(c.precondition).has_value());
-    CHECK(!put.header("x-amz-security-token"));
-    CHECK(put.body == std::string(2500, 'a'));
-    // A lost ledger learns the upload from the store's 412.
-    FakeLedger fresh;
-    Session again(config, hash, cloud, archive, fresh);
-    CHECK(again.step(running(), kNow).outcome == Outcome::AlreadyUploaded);
-    CHECK(cloud.sent.size() == 2);
-  }
-  {
-    // A static key never sends a token. An ExpiredToken reply to an s3
-    // target waits for the phone, the device cannot renew it.
-    RefSha256 hash;
-    FakeArchive archive = sample_archive();
-    FakeLedger ledger;
-    RecordingCloud cloud;
-    SessionConfig config = static_config(kAwsTarget);
-    Session s(config, hash, cloud, archive, ledger);
-    CHECK(s.step(running(), kNow).outcome == Outcome::Uploaded);
-    CHECK(!cloud.sent.front().header("x-amz-security-token"));
-    cloud.put_status = 400;
-    cloud.put_body = "<Error><Code>ExpiredToken</Code></Error>";
-    CHECK(s.step(running(2000), kNow).outcome == Outcome::AuthRejected);
-    CHECK(s.step(running(1ULL << 40), kNow).gate == Gate::Stopped);
-  }
-  {
-    // No key, no request.
-    RefSha256 hash;
-    FakeArchive archive = sample_archive();
-    FakeLedger ledger;
-    RecordingCloud cloud;
-    SessionConfig config = static_config(kAwsTarget);
-    config.secrets.secret_access_key = "";
-    Session s(config, hash, cloud, archive, ledger);
-    CHECK(s.step(running(), kNow).outcome == Outcome::RequestRejected);
-    // A key id no store could parse sends nothing.
-    for (const std::string_view id : {"thing/01", "thing,01"}) {
-      config = static_config(kAwsTarget);
-      config.secrets.access_key_id = id;
-      Session slash(config, hash, cloud, archive, ledger);
-      CHECK(slash.step(running(), kNow).outcome == Outcome::RequestRejected);
-    }
-    // Plain http to a public address never leaves the device.
-    config = static_config(kMinioTarget);
-    config.target.endpoint = "http://8.8.8.8:9000";
-    Session wan(config, hash, cloud, archive, ledger);
-    CHECK(wan.step(running(), kNow).outcome == Outcome::RequestRejected);
-    config.target.endpoint = "http://192.168.1.20:9000";
-    config.target.allow_http_lan = false;
-    Session closed(config, hash, cloud, archive, ledger);
-    CHECK(closed.step(running(), kNow).outcome == Outcome::RequestRejected);
-    CHECK(cloud.sent.empty());
-  }
-}
-
-void test_session_azure() {
-  RefSha256 hash;
-  FakeArchive archive = sample_archive();
-  FakeLedger ledger;
-  RecordingCloud cloud;
-  cloud.created_status = 201;
-  cloud.exists_status = 409;
-  cloud.exists_body = "<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>"
-                      "BlobAlreadyExists</Code></Error>";
-  const SessionConfig config{
-      .target = kAzureTarget,
-      .destination = {.tree = Tree::Dev, .board = "cores3"},
-      .secrets = {.sas = kSas},
-  };
-  Session s(config, hash, cloud, archive, ledger);
-  CHECK(s.step(running(), kNow).outcome == Outcome::Uploaded);
-  CHECK(cloud.sent.size() == 1);
-  const auto &put = cloud.sent.front();
-  CHECK(put.method == "PUT" && put.scheme == Scheme::Https &&
-        put.host == "acct.blob.core.windows.net" && put.port == 0 &&
-        put.path == "/opensensor/" + kFirstObject && put.query == kSas);
-  CHECK(put.header("x-ms-blob-type") == "BlockBlob");
-  CHECK(put.header("x-ms-version") == "2026-04-06");
-  CHECK(put.header("x-ms-date") == "Tue, 27 Oct 2026 09:05:07 GMT");
-  CHECK(put.header("if-none-match") == "*");
-  CHECK(!put.header("authorization"));
-  CHECK(!put.header("x-amz-date"));
-  for (const auto &[name, value] : put.headers)
-    CHECK(value.find("EXAMPLEsig") == std::string::npos);
-  CHECK(put.path.find("EXAMPLEsig") == std::string::npos);
-  FakeLedger fresh;
-  Session again(config, hash, cloud, archive, fresh);
-  CHECK(again.step(running(), kNow).outcome == Outcome::AlreadyUploaded);
-  CHECK(fresh.text.find(dated(26, 2300) + " 2500 ") == 0);
-  // A refused SAS stops until the phone sends a new one.
-  cloud.put_status = 403;
-  cloud.put_body = "<Error><Code>AuthenticationFailed</Code></Error>";
-  FakeLedger other;
-  Session refused(config, hash, cloud, archive, other);
-  CHECK(refused.step(running(), kNow).outcome == Outcome::AuthRejected);
-  // No SAS, or one that cannot write, sends nothing.
-  const std::size_t before = cloud.sent.size();
-  SessionConfig none = config;
-  none.secrets.sas = "";
-  Session empty(none, hash, cloud, archive, other);
-  CHECK(empty.step(running(), kNow).outcome == Outcome::RequestRejected);
-  none.secrets.sas = "sv=2026-04-06&sr=c&sp=r&se=2026-12-31&sig=EXAMPLEsig";
-  Session read_only(none, hash, cloud, archive, other);
-  CHECK(read_only.step(running(), kNow).outcome == Outcome::RequestRejected);
-  CHECK(cloud.sent.size() == before);
 }
 
 } // namespace
@@ -2845,14 +3974,23 @@ int main(int argc, char **argv) {
   test_sas();
   test_requests();
   test_plan();
-  test_session_happy_and_rerun();
-  test_session_lost_ledger_records_412();
-  test_session_gates();
-  test_session_auth_stops();
-  test_session_transient_and_refresh();
-  test_session_config_guard();
-  test_session_static_keys();
-  test_session_azure();
+  test_status();
+  test_extent();
+  test_planner();
+  test_engine_happy_and_rerun();
+  test_engine_lost_ledger_records_412();
+  test_engine_gates();
+  test_engine_stops_and_retry();
+  test_engine_backoff();
+  test_engine_config_guard();
+  test_engine_static_keys();
+  test_engine_azure();
+  test_engine_items_and_collection();
+  test_engine_collection_state();
+  test_engine_power_loss();
+  test_engine_flash_source();
+  test_engine_own_thing_only();
+  test_engine_test_probe();
   std::printf("upload: %d checks passed\n", checks);
   return 0;
 }
