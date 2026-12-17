@@ -175,6 +175,35 @@ def check_hci_timeout_wiring(source: str) -> None:
     assert "BLE_HS_ETIMEOUT_HCI" in body, body
 
 
+def check_auth_deadline_wiring(source: str) -> None:
+    """Issue #258. A central that never pairs cannot keep the one BLE link.
+    CONNECT arms the deadline unless the link is already secure, a shown
+    passkey re-arms it, DISCONNECT and a host reset stop it, and the timer
+    asks NimBLE's live state before it closes as handshake-timeout."""
+    body = case_body(source, "BLE_GAP_EVENT_CONNECT")
+    assert re.search(r"if \(auth_passkey_handle != event->connect\.conn_handle\)\s*"
+                     r"forget_auth_passkey\(\);", body), body
+    assert body.count("forget_auth_passkey()") == 2, "a failed CONNECT forgets it too"
+    assert re.search(r"if \(!confirm_secure\(event->connect\.conn_handle, \"connect\"\)\)\s*"
+                     r"arm_auth_deadline\(auth_connect_us\);", body), body
+    body = case_body(source, "BLE_GAP_EVENT_PASSKEY_ACTION")
+    assert "auth_passkey_us = shown_us" in body and "arm_auth_deadline(shown_us)" in body, body
+    assert "auth_passkey_handle = event->passkey.conn_handle" in body, body
+    for body in (case_body(source, "BLE_GAP_EVENT_DISCONNECT"), gate_body(source, "on_reset")):
+        assert "ble_npl_callout_stop(&auth_callout)" in body and "forget_auth_passkey()" in body, body
+    body = gate_body(source, "auth_deadline_on_host")
+    assert 'confirm_secure(handle, "deadline")' in body, body
+    assert body.index("confirm_secure(") < body.index("auth_check("), body
+    assert "terminate(handle, DisconnectReason::HandshakeTimeout)" in body, body
+    assert "BLE AUTH result=timeout action=disconnect" in body, body
+    assert "ble_npl_callout_init(&auth_callout" in source
+    body = gate_body(source, "clear_bonds")
+    assert "portMAX_DELAY" not in body, "clear_bonds must bound its waits"
+    assert "kClearBondsWaitMs" in body and "operation=clear-bonds" in body, body
+    assert body.index("xSemaphoreTake(clear_done, 0)") < \
+        body.index("ble_npl_eventq_put("), "a late completion must be drained first"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sanitize", action="store_true")
@@ -200,6 +229,7 @@ def main() -> None:
     check_early_subscribe_wiring(transport)
     check_link_sequence_wiring(transport)
     check_hci_timeout_wiring(transport)
+    check_auth_deadline_wiring(transport)
     with tempfile.TemporaryDirectory(prefix="aq-ble-policy-test-") as directory:
         executable = Path(directory) / "ble-policy-test"
         command = ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror",
@@ -218,7 +248,8 @@ def main() -> None:
           "ERROR 14 fallback, no auth code 7, subscribe restored before or with "
           "CONNECT, logged gate refusals, PHY request after central procedures "
           "and skipped on 2M, data length after the latch and skipped when set, "
-          "conn HCI fail once per run, "
+          "conn HCI fail once per run, insecure link deadline, "
+          "bounded clear bonds, "
           "gate table and gate, subscribe, link sequence and HCI timeout "
           "wiring passed")
 

@@ -31,13 +31,15 @@ void ble_store_config_init(void);
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include <optional>
 #include <span>
 
 namespace ble {
 namespace {
 static_assert(BLE_HS_ERR_HCI_BASE == kHciStatusBase, "NimBLE HCI status base");
 constexpr const char *kServiceUuid = "255f595e-0001-47ed-8e0d-59994199b680";
-constexpr std::int64_t kPairingWindowUs = 60LL * 1000000LL;
+// The longest clear_bonds() waits for the host task, per wait.
+constexpr std::uint32_t kClearBondsWaitMs = 5000;
 // send_response() from tasks other than the worker keeps the prior 4 s budget.
 constexpr std::int64_t kSendBudgetUs = 4LL * 1000000LL;
 // Native NimBLE UUID bytes use the same Bluetooth wire order as ADV.
@@ -126,7 +128,18 @@ StallClose stall;     // host task only
 FlagWatch flag_watch; // host task only
 std::atomic<bool> advert_published{false};
 ble_npl_callout retry_callout{}, relax_callout{}, advertise_callout{},
-    link_callout{};
+    link_callout{}, auth_callout{};
+// The insecure link deadline (ble_link_auth.h, #258). Host task only. The
+// passkey time keeps its handle, because NimBLE can show a passkey before it
+// reports CONNECT, as it can restore CCCDs (PendingCccd).
+std::int64_t auth_connect_us = 0;
+std::optional<std::int64_t> auth_passkey_us;
+std::uint16_t auth_passkey_handle = BLE_HS_CONN_HANDLE_NONE;
+
+void forget_auth_passkey() {
+  auth_passkey_us.reset();
+  auth_passkey_handle = BLE_HS_CONN_HANDLE_NONE;
+}
 static_assert(kPhy2M == BLE_GAP_LE_PHY_2M);
 // Where the post-connect link sequence is, see link_on_host().
 LinkStep link_step = LinkStep::Idle; // host task only
@@ -641,6 +654,42 @@ bool confirm_secure(std::uint16_t handle, const char *via) {
   return true;
 }
 
+// Host task. (Re)arms the insecure link deadline for the current link.
+void arm_auth_deadline(std::int64_t now) {
+  const auto due = auth_deadline_us(auth_connect_us, auth_passkey_us);
+  ble_npl_callout_reset(&auth_callout,
+                        ble_npl_time_ms_to_ticks32(auth_wait_ms(now, due)));
+}
+
+// The deadline timer. Closes a link that is still not secure, as
+// handshake-timeout, so a central that never pairs cannot keep the one link
+// (#258). A failed terminate tries again in a second.
+void auth_deadline_on_host(ble_npl_event *) {
+  if (!connected.load())
+    return;
+  const auto handle = conn_handle.load();
+  const auto now = esp_timer_get_time();
+  const auto due = auth_deadline_us(auth_connect_us, auth_passkey_us);
+  const bool secure_now =
+      authenticated.load() || confirm_secure(handle, "deadline");
+  switch (auth_check(true, secure_now, now, due)) {
+  case AuthCheck::Done:
+    return;
+  case AuthCheck::Wait:
+    arm_auth_deadline(now);
+    return;
+  case AuthCheck::Close:
+    break;
+  }
+  oslog.printf("BLE AUTH result=timeout action=disconnect waited_ms=%lld "
+               "passkey=%u\n",
+               static_cast<long long>((now - auth_connect_us) / 1000),
+               unsigned(auth_passkey_us.has_value()));
+  if (terminate(handle, DisconnectReason::HandshakeTimeout) ==
+      CloseStart::Failed)
+    ble_npl_callout_reset(&auth_callout, ble_npl_time_ms_to_ticks32(1000));
+}
+
 bool defer_error(Op op, Error code, const char *detail, std::uint32_t session) {
   const ImmediateError error{op, code, detail, session};
   return immediate_errors && xQueueSend(immediate_errors, &error, 0) == pdTRUE;
@@ -774,6 +823,7 @@ int gap_event(ble_gap_event *event, void *) {
   case BLE_GAP_EVENT_CONNECT:
     if (event->connect.status != 0) {
       early_cccd.clear();
+      forget_auth_passkey();
       if (enabled.load() && host_requested.load())
         start_advertising();
       return 0;
@@ -814,7 +864,12 @@ int gap_event(ble_gap_event *event, void *) {
       oslog.printf("BLE SUBSCRIBE early=%u response=%u\n", held,
                    unsigned(subscribed[Response].load()));
     // Already secure at connect, which ENC_CHANGE would never report.
-    confirm_secure(event->connect.conn_handle, "connect");
+    // Otherwise the link has until its deadline to turn secure (#258).
+    auth_connect_us = esp_timer_get_time();
+    if (auth_passkey_handle != event->connect.conn_handle)
+      forget_auth_passkey();
+    if (!confirm_secure(event->connect.conn_handle, "connect"))
+      arm_auth_deadline(auth_connect_us);
     return 0;
   case BLE_GAP_EVENT_DISCONNECT: {
     const auto local = pending_reason.exchange(DisconnectReason::Unknown);
@@ -840,6 +895,8 @@ int gap_event(ble_gap_event *event, void *) {
     close_responses();
     ble_npl_callout_stop(&relax_callout);
     ble_npl_callout_stop(&link_callout);
+    ble_npl_callout_stop(&auth_callout);
+    forget_auth_passkey();
     oslog.printf("BLE DISCONNECT reason=%s hci=0x%02x\n",
                  disconnect_reason_name(reason), unsigned(hci & 0xff));
     // A phone that just lost the link reconnects fastest from a fast advert.
@@ -915,8 +972,15 @@ int gap_event(ble_gap_event *event, void *) {
     io.passkey = mode == config::PairMode::Fixed ? fixed_passkey
                                                  : esp_random() % 1000000U;
     passkey = io.passkey;
-    pairing_deadline = esp_timer_get_time() + kPairingWindowUs;
+    const auto shown_us = esp_timer_get_time();
+    pairing_deadline = shown_us + kPairingWindowUs;
     pairing_active = true;
+    // The owner gets the whole window to type it (ble_link_auth.h). Before
+    // CONNECT, CONNECT arms the deadline with it.
+    auth_passkey_us = shown_us;
+    auth_passkey_handle = event->passkey.conn_handle;
+    if (connected.load() && event->passkey.conn_handle == conn_handle.load())
+      arm_auth_deadline(shown_us);
     touch_ui();
     if (mode == config::PairMode::Fixed)
       oslog.println("BLE PAIR passkey=fixed");
@@ -1011,6 +1075,8 @@ void on_reset(int reason) {
   close_responses();
   ble_npl_callout_stop(&relax_callout);
   ble_npl_callout_stop(&link_callout);
+  ble_npl_callout_stop(&auth_callout);
+  forget_auth_passkey();
   touch_ui();
   oslog.printf("BLE RESET reason=%d\n", reason);
 }
@@ -1164,6 +1230,8 @@ bool begin(const Identity &identity, config::PairMode pairing_mode,
                        advertise_on_host, nullptr);
   ble_npl_callout_init(&link_callout, nimble_port_get_dflt_eventq(),
                        link_on_host, nullptr);
+  ble_npl_callout_init(&auth_callout, nimble_port_get_dflt_eventq(),
+                       auth_deadline_on_host, nullptr);
   if (xTaskCreate(error_task, "os_ble_error", 4096, nullptr, 4, nullptr) !=
       pdPASS)
     return false;
@@ -1220,12 +1288,25 @@ void clear_bonds() {
     clear_bonds_on_host(nullptr);
     return;
   }
-  xSemaphoreTake(clear_mutex, portMAX_DELAY);
-  // Drain a late completion before scheduling a new host operation.
+  // Both waits are bounded (#258), so a stalled host task cannot hold the
+  // storage worker until the task watchdog resets the board.
+  const TickType_t wait = pdMS_TO_TICKS(kClearBondsWaitMs);
+  if (xSemaphoreTake(clear_mutex, wait) != pdTRUE) {
+    oslog.printf("BLE ERROR operation=clear-bonds waited_ms=%lu state=busy\n",
+                 static_cast<unsigned long>(kClearBondsWaitMs));
+    return;
+  }
+  // Drain a late completion before scheduling a new host operation. A clear
+  // that timed out stays queued and gives clear_done when it runs. NimBLE
+  // never queues one event twice, so a put while it waits adds nothing and
+  // that run answers this call too.
   xSemaphoreTake(clear_done, 0);
   ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &clear_event);
-  xSemaphoreTake(clear_done, portMAX_DELAY);
+  const bool done = xSemaphoreTake(clear_done, wait) == pdTRUE;
   xSemaphoreGive(clear_mutex);
+  if (!done)
+    oslog.printf("BLE ERROR operation=clear-bonds waited_ms=%lu state=queued\n",
+                 static_cast<unsigned long>(kClearBondsWaitMs));
 }
 
 void publish_snapshot(Characteristic which, const char *json,

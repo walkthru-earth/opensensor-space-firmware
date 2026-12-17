@@ -21,7 +21,9 @@
 
 #include "ble_sync.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <utility>
 
@@ -79,6 +81,65 @@ struct Refusal {
   return secure_now ? Refusal{.code = kErrBusy, .detail = "queue-full"}
                     : Refusal{.code = kErrAuth, .detail = "auth"};
 }
+// A link that never proves itself secure (#258). Every characteristic needs
+// an encrypted link, and an authenticated one in the passkey modes, so a
+// central that connects and never pairs reads nothing. But the device takes
+// one BLE link at a time, so such a central kept the owner out of pairing and
+// GET_TOKEN for as long as it stayed. The host task now closes a link that is
+// still not secure at its deadline, as handshake-timeout (2), the reason a
+// LAN client gets for the same thing.
+//
+// A new link has kAuthConnectUs to turn secure or start pairing. A bonded
+// phone encrypts within about a second, and a new phone asks to pair on its
+// first read. Once the passkey is shown the owner gets the whole pairing
+// window from that moment, so a slow typist is never cut off early. Nothing
+// keeps an insecure link past kAuthCapUs from its connect.
+inline constexpr std::int64_t kAuthConnectUs = 30LL * 1000000LL;
+inline constexpr std::int64_t kAuthCapUs = 120LL * 1000000LL;
+// How long a shown passkey stays on the pairing display (PairingState).
+inline constexpr std::int64_t kPairingWindowUs = 60LL * 1000000LL;
+static_assert(kAuthConnectUs + kPairingWindowUs <= kAuthCapUs,
+              "a passkey shown at the connect deadline keeps its whole window");
+
+// When an insecure link closes. `passkey_us` is when the latest passkey was
+// shown on this link, if one was.
+[[nodiscard]] constexpr std::int64_t
+auth_deadline_us(std::int64_t connect_us,
+                 std::optional<std::int64_t> passkey_us) {
+  std::int64_t due = connect_us + kAuthConnectUs;
+  if (passkey_us)
+    due = std::max(due, *passkey_us + kPairingWindowUs);
+  return std::min(due, connect_us + kAuthCapUs);
+}
+
+// What the deadline timer does when it fires.
+enum class [[nodiscard]] AuthCheck : std::uint8_t {
+  Done,  // no link, another link, or the link is secure
+  Wait,  // not secure yet, fire again at the deadline
+  Close, // still not secure at the deadline
+};
+// `secure` is NimBLE's live state through confirm_secure(), so a link whose
+// ENC_CHANGE went missing (#51) is never closed.
+[[nodiscard]] constexpr AuthCheck auth_check(bool current_link, bool secure,
+                                             std::int64_t now_us,
+                                             std::int64_t due_us) {
+  using enum AuthCheck;
+  if (!current_link || secure)
+    return Done;
+  return now_us >= due_us ? Close : Wait;
+}
+
+// The timer delay to `due_us` in whole milliseconds, rounded up so the timer
+// never fires before the deadline, and at least 1.
+[[nodiscard]] constexpr std::uint32_t auth_wait_ms(std::int64_t now_us,
+                                                   std::int64_t due_us) {
+  const std::int64_t left = due_us - now_us;
+  if (left <= 1000)
+    return 1;
+  return static_cast<std::uint32_t>(
+      std::min<std::int64_t>((left + 999) / 1000, kAuthCapUs / 1000));
+}
+
 // Subscriptions that arrive before CONNECT (bench 2026-10-18, Waveshare,
 // macOS with a stored bond). NimBLE 6.1 reports a peripheral's CONNECT only
 // after its remote version and feature reads finish
