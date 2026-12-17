@@ -148,7 +148,7 @@ Base UUID `255f595e-XXXX-47ed-8e0d-59994199b680`; the 16-bit field selects the a
 ### `info` (read)
 
 ```json
-{"proto":3,"fw":"idf-cores3-parquet-v6.36","schema":"cores3-telemetry-v6","cols":81,
+{"proto":3,"fw":"idf-cores3-parquet-v6.37","schema":"cores3-telemetry-v6","cols":81,
  "dict":"<64 hex, SHA-256 of telemetry_fields.inc>","desc":"<first 16 hex of desc>",
  "thing":"<uuid>","dev":"<12 hex device_id>","boot":"<32 hex boot id>","max_read":16384}
 ```
@@ -156,7 +156,7 @@ Base UUID `255f595e-XXXX-47ed-8e0d-59994199b680`; the 16-bit field selects the a
 `schema`, `cols`, `dict` and `fw` describe the consuming board image. The example
 is CoreS3, while Waveshare advertises its own 62-column schema
 `waveshare-sim7670g-telemetry-v6`, dictionary `waveshare-sim7670g-telemetry-v8`
-and firmware `idf-waveshare-parquet-v2.29`. Clients use that identity to interpret shortened LIVE keys. `thing`, `dev`
+and firmware `idf-waveshare-parquet-v2.30`. Clients use that identity to interpret shortened LIVE keys. `thing`, `dev`
 and `boot` match the archive identities. `max_read` is the largest `length` the
 device honours per `READ`. Firmware reports `proto=3` and older framing is incompatible.
 
@@ -195,7 +195,7 @@ Notified after every sample (every 10 s), stored, held or skipped, and after any
 | `part` | retained `.partial` files seen at the last listing |
 | `qf` / `qb` | retained quarantine file count / bytes after startup quarantine; includes earlier boots |
 | `ls` | `LIST_SINCE` mount epoch, the FAT volume serial of the mounted card as a u32 (stepped by one per file copied back from flash, a count kept in NVS over the life of the board), 0 while no card is mounted, the serial is unknown or that count cannot be read. A phone compares it with the `mount_epoch` of its saved cursor to know before listing whether the cursor still applies. Absent on older firmware |
-| `nt` | notice bits, a u16 (decision record 0005, CoreS3 v6.35, Waveshare v2.28, CrowPanel and ePaper-3.97 v0.3). Bit 0 `setup_needed`, nothing is recorded until the setup wizard finishes. Bit 1 `storage_stopped`, rows reach no file. Bit 2 `time_needed`, no UTC anchor yet and rows wait in RAM. Bit 3 `hold_full`, still no UTC and the oldest waiting rows drop, raised only while bit 2 is. Bit 4 `flash_fallback` (#216), new rows go to the internal flash volume because the card cannot take them, raised only once the worker has decided on storage and never beside bit 1. Priority is not bit order, it is bit 0, 1, 3, 2, 4. A board screen shows the raised bit with the highest priority, and a phone should show the same. Bit 1 rises only once the worker has decided on storage, and a board spooling to its flash fallback is not stopped, it raises bit 4. Bits are fixed and never reused, other bits are 0 |
+| `nt` | notice bits, a u16 (decision record 0005, CoreS3 v6.35, Waveshare v2.28, CrowPanel and ePaper-3.97 v0.3). Bit 0 `setup_needed`, nothing is recorded until the setup wizard finishes. Bit 1 `storage_stopped`, rows reach no file. Bit 2 `time_needed`, no UTC anchor yet and rows wait in RAM. Bit 3 `hold_full`, still no UTC and the oldest waiting rows drop, raised only while bit 2 is. Bit 4 `flash_fallback` (#216), new rows go to the internal flash volume because the card cannot take them, raised only once the worker has decided on storage and never beside bit 1. Bit 5 `battery_low` (#167, CoreS3 v6.37, Waveshare v2.30, ePaper-3.97 v0.5), a critical battery on no external power, nothing is recorded until the cell reads ok or external power returns. Priority is not bit order, it is bit 5, 0, 1, 3, 2, 4. A board screen shows the raised bit with the highest priority, and a phone should show the same. Bit 1 rises only once the worker has decided on storage, and a board spooling to its flash fallback is not stopped, it raises bit 4. Bits are fixed and never reused, other bits are 0 |
 | `dc` / `dr` | proto 3. `dc` counts BLE and LAN sessions closed since boot, including refused LAN clients, saturating at 65535. `dr` is the newest [disconnect reason](#disconnect-reasons) code, or null while `dc` is 0 |
 
 A board without an enabled RTC adapter reports `rtc=2`. Each boot starts with
@@ -1069,8 +1069,8 @@ error. Source.coop `ExpiredToken` refreshes the credentials and is not an
 error either.
 
 The notice bits of STATUS `nt` stay as they are for now. The implementation
-PR adds a notice `upload_stopped` that rises while `state` is `stopped`,
-with the next free bit and its own migration entry. Until then the app reads
+PR adds a notice `upload_stopped` on bit 6 that rises while `state` is
+`stopped`, with its own migration entry. Until then the app reads
 page 11.
 
 ### Create only

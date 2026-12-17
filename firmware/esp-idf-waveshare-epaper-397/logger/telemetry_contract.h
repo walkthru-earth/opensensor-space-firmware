@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <iterator>
+#include <os_battery_health.h>
 #include <os_logger.h>
 #include <os_logger_live.h>
 #include <pinned_uri.h>
@@ -25,7 +26,7 @@ namespace contract {
 constexpr std::int32_t kSchemaVersion = 1;
 constexpr const char *kSchemaName = "waveshare-epaper-397-telemetry-v1";
 constexpr const char *kDictionaryVersion = "waveshare-epaper-397-telemetry-v1";
-constexpr const char *kFirmware = "idf-epaper397-parquet-v0.4";
+constexpr const char *kFirmware = "idf-epaper397-parquet-v0.5";
 constexpr const char *kCreatedBy = "opensensor-space-firmware version 0.3";
 // Footer thing.board, the board slug of the template path. The free text name
 // is the template title (stac-opensensor 83787768).
@@ -43,7 +44,21 @@ static_assert(
                               "firmware/esp-idf-waveshare-epaper-397/logger/"
                               "telemetry_fields.inc"),
     "kDictionaryUri is the raw field table at a full commit");
-constexpr const char *kConfigurationId = "waveshare-epaper-397-acquisition-v1";
+constexpr const char *kConfigurationId = "waveshare-epaper-397-acquisition-v2";
+// The battery stop (#167). The TG28 is register compatible with the
+// AXP2101, so the numbers and their sources are those of the CoreS3. The
+// classifier reads the VBAT ADC (34H, 35H) every 30 s through
+// board::poll_power, and VBUS good (STATUS1 00H bit 5) counts as external
+// power. Critical 3350 mV sits 350 mV above VBATLOWV 3.0 V (AXP2101
+// datasheet V1.0, 6.7.3.1) and 750 mV above the 2.6 V default VOFF
+// (6.5.4.3). These are the shared opensensor::battery defaults, uncalibrated
+// until the #61 discharge run. kConfiguration embeds the same numbers.
+constexpr opensensor::battery::Thresholds kBatteryThresholds{};
+// A VBAT word outside this window is not a single Li-ion cell, so the
+// classifier counts it as an invalid read. The CoreS3 battery_mv plausible
+// range, from its telemetry_semantics.inc.
+constexpr std::int32_t kBatteryMinMv = 2500;
+constexpr std::int32_t kBatteryMaxMv = 4500;
 // SEN63C datasheet timing. PM settles 30 s after a start, CO2 conditions for
 // 24 s, and a result older than 3 s is stale. kConfiguration embeds the same
 // numbers.
@@ -56,7 +71,22 @@ constexpr const char *kConfiguration =
     "\"sen6x_i2c_hz\":100000,\"pm_warmup_us\":30000000,"
     "\"co2_warmup_us\":24000000,\"stale_after_us\":3000000,"
     "\"temperature_range_c\":[-40,80],\"humidity_range_percent\":[0,100],"
-    "\"snapshot\":\"latest-available-not-average\"}";
+    "\"snapshot\":\"latest-available-not-average\","
+    "\"battery_health\":{\"source\":\"tg28-vbat-adc\","
+    "\"external_power\":\"tg28-vbus-good\",\"poll_ms\":30000,"
+    "\"external_power_mv\":4240,\"external_power_hysteresis_mv\":20,"
+    "\"low_enter_mv\":3500,\"critical_enter_mv\":3350,"
+    "\"hysteresis_mv\":75,\"debounce_samples\":3,\"settling_minutes\":60,"
+    "\"calibration\":\"uncalibrated-defaults\","
+    "\"critical_action\":\"finalize-and-pause-until-recovery\"}}";
+static_assert(kBatteryThresholds.external_power_mv == 4240 &&
+                  kBatteryThresholds.external_power_hysteresis_mv == 20 &&
+                  kBatteryThresholds.low_enter_mv == 3500 &&
+                  kBatteryThresholds.critical_enter_mv == 3350 &&
+                  kBatteryThresholds.hysteresis_mv == 75 &&
+                  kBatteryThresholds.debounce_samples == 3 &&
+                  kBatteryThresholds.settling_minutes == 60,
+              "kConfiguration embeds these numbers, update both");
 constexpr const char *kUnknown = "unknown";
 constexpr const char *kTimeSemantics =
     "event_time_utc_us estimates snapshot start; collection_completed_mono_us "

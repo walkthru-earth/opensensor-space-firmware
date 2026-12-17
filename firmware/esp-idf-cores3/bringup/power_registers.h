@@ -26,6 +26,12 @@ inline constexpr std::uint8_t kAxpBattery = 0x34; // 14 bit, mV
 inline constexpr std::uint8_t kAxpVbus = 0x38;    // 14 bit, mV
 inline constexpr std::uint8_t kAxpLevel = 0xA4;   // fuel gauge, percent
 inline constexpr std::uint8_t kVbusGood = 0x20;
+// REG 62H ICC charger setting, bits 4:0 the constant current limit (AXP2101
+// datasheet V1.0 section 6.13.2.60). 25 mA steps to 200 mA (code 8), then
+// 100 mA steps to 1000 mA (code 16). The power on value comes from EFUSE,
+// section 6.7.1 lists 300 mA as the default. Bits 7:5 read 0.
+inline constexpr std::uint8_t kAxpChargeCurrent = 0x62;
+inline constexpr std::uint8_t kChargeCurrentMask = 0x1F;
 // AW9523 output port 0, at I2C address 0x58, as M5Unified reads it.
 inline constexpr std::uint8_t kAw9523Address = 0x58;
 inline constexpr std::uint8_t kAwPort0 = 0x02;
@@ -66,6 +72,9 @@ struct Reading {
   std::optional<std::int32_t> battery_percent;
   std::optional<bool> external_5v;
   std::optional<bool> usb_output;
+  // STATUS1 bit 5, the PMIC's own word that USB power is present. Null when
+  // the status read failed. The battery stop uses it for external power.
+  std::optional<bool> vbus_good;
 };
 
 [[nodiscard]] constexpr std::int32_t raw14(const Word14 &word) {
@@ -118,7 +127,65 @@ battery_percent_of(const Byte &level) {
       .battery_percent = battery_percent_of(registers.level),
       .external_5v = port_bit(registers.port0, kExternal5vBit),
       .usb_output = port_bit(registers.port0, kUsbOutputBit),
+      .vbus_good = port_bit(registers.status, kVbusGood),
   };
+}
+
+// REG 62H code for a charge current, the largest datasheet step at or below
+// `milliamps`, from 0 to 1000 mA. The datasheet table lists 0 mA and codes 4
+// (100 mA) to 16 and marks the others reserved, and M5Unified treats code 4
+// as the lowest step, so a request below 100 mA gives 0 mA, never code 1 to 3.
+[[nodiscard]] constexpr std::uint8_t
+charge_current_code(std::int32_t milliamps) {
+  if (milliamps < 100)
+    return 0;
+  if (milliamps <= 200)
+    return static_cast<std::uint8_t>(milliamps / 25);
+  if (milliamps >= 1000)
+    return 16;
+  return static_cast<std::uint8_t>(8 + (milliamps - 200) / 100);
+}
+
+// The current a REG 62H byte selects, or null for a reserved code, 1 to 3
+// or above 16.
+[[nodiscard]] constexpr std::optional<std::int32_t>
+charge_current_ma(std::uint8_t value) {
+  const auto code = static_cast<std::int32_t>(value & kChargeCurrentMask);
+  if (code == 0)
+    return 0;
+  if (code < 4)
+    return std::nullopt;
+  if (code <= 8)
+    return code * 25;
+  if (code <= 16)
+    return 200 + (code - 8) * 100;
+  return std::nullopt;
+}
+static_assert(charge_current_code(200) == 0x08 &&
+                  charge_current_code(300) == 0x09 &&
+                  charge_current_code(250) == 0x08 &&
+                  charge_current_code(1000) == 0x10 &&
+                  charge_current_code(100) == 0x04 &&
+                  charge_current_code(99) == 0 && charge_current_code(0) == 0,
+              "REG 62H codes from the AXP2101 datasheet table");
+static_assert(charge_current_ma(0x08) == 200 &&
+                  charge_current_ma(0x09) == 300 &&
+                  charge_current_ma(0x10) == 1000 && !charge_current_ma(0x11) &&
+                  charge_current_ma(0x00) == 0 &&
+                  charge_current_ma(0x04) == 100 && !charge_current_ma(0x01) &&
+                  !charge_current_ma(0x03),
+              "REG 62H currents from the AXP2101 datasheet table");
+
+// Whether USB power counts as external power for the battery stop (#167).
+// With the USB OTG output on (AW9523 P0_5) the board's own boost drives VBUS
+// from the cell, so VBUS good says nothing about a charger. Only VBUS good
+// read with that output known to be off counts. Anything else is null, and
+// the cell voltage alone decides. The firmware never turns OTG on today.
+[[nodiscard]] constexpr std::optional<bool>
+external_power_of(const Reading &reading) {
+  if (reading.usb_output != false)
+    return std::nullopt;
+  return reading.vbus_good;
 }
 
 // Text for the DIAG power line and the device page (#199). An absent value
