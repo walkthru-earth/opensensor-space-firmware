@@ -190,9 +190,35 @@ void assert_module() {
   }
 }
 
+// The sen63c init (#17). init_all starts the sensor only on a bus the
+// board started, and maps each failure to its manifest init error.
+int sensor_starts = 0;
+bool sensor_answers = true;
+bool fake_start_sensor() {
+  ++sensor_starts;
+  return sensor_answers;
+}
+void assert_module_init() {
+  constinit static board_modules::Sources sources{.start_sensor =
+                                                      fake_start_sensor};
+  static constexpr auto kTable = board_modules::table(sources);
+  const auto no_bus = ossensor::init_module(kTable[0]);
+  assert(!no_bus && sensor_starts == 0 &&
+         no_bus.error() ==
+             ossensor::init_error(sen63c::InitError::bus_unavailable));
+  sources.bus_ready = true;
+  ossensor::init_all(kTable);
+  assert(sensor_starts == 1);
+  sensor_answers = false;
+  const auto absent = ossensor::init_module(kTable[0]);
+  assert(!absent && sensor_starts == 2 &&
+         absent.error() == ossensor::init_error(sen63c::InitError::absent));
+}
+
 void assert_gates() {
   assert_status_gates();
   assert_module();
+  assert_module_init();
   Sample earlier{}, corrected{};
   apply_clock(earlier, 30000000, 15000000, 1788890000000000000LL, 1);
   const auto utc = earlier.data[event_time_utc_us];

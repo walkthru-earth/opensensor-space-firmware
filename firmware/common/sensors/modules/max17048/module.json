@@ -9,6 +9,9 @@
   "buses": [
     "i2c"
   ],
+  "init_errors": [
+    "bus_unavailable"
+  ],
   "status": {
     "column": "gauge_status"
   },
