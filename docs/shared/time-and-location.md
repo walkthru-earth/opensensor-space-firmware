@@ -220,8 +220,8 @@ short word in the header clock slot on every page, dropping the link tags
 where the word needs the room, and the full line in the status page footer,
 in English or Egyptian Arabic. A phone near the board, over BLE, or on the
 same network, over LAN, reads the same bits from STATUS. Each change logs
-`PARQUET NOTICE bits=<n> top=<key>` and posts `OS_NOTICE_EVENT` on the
-ESP-IDF default event loop, so a later consumer can wake on it.
+`PARQUET NOTICE bits=<n> top=<key>`. No event is posted, each screen polls
+`oslogger::notices()` when it redraws (#260).
 
 Since decision record 0005 nothing is recorded while setup is pending, see
 [Recording gate](#recording-gate). A change of the owner cell splits the open

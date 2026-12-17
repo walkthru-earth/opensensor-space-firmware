@@ -52,7 +52,6 @@
 
 #include "os_console.h"
 #include <esp_attr.h>
-#include <esp_event.h>
 #include <esp_heap_caps.h>
 #include <esp_mac.h>
 #include <esp_random.h>
@@ -90,7 +89,6 @@
 #endif
 
 namespace oslogger {
-ESP_EVENT_DEFINE_BASE(OS_NOTICE_EVENT);
 namespace {
 using namespace telemetry;
 using Sample = LocationSample<Row>;
@@ -2235,7 +2233,8 @@ void publish_advert() {
   ble::publish_advert(advert);
 }
 
-// Any task. Logs and posts the notice set when it changed since the last call.
+// Any task. Logs the notice set when it changed since the last call. Screens
+// poll notices(), so nothing is posted (#260).
 std::atomic<std::uint16_t> last_notice_bits{0};
 void publish_notices() {
   const auto set = notices();
@@ -2246,10 +2245,6 @@ void publish_notices() {
       top ? opensensor::notice::key(*top) : std::string_view{"none"};
   oslog.printf("PARQUET NOTICE bits=%u top=%.*s\n", unsigned(set.bits),
                static_cast<int>(key.size()), key.data());
-  std::uint16_t bits = set.bits;
-  // No wait. A missing or busy default loop drops the post, the snapshot stays.
-  static_cast<void>(
-      esp_event_post(OS_NOTICE_EVENT, kNoticeChanged, &bits, sizeof(bits), 0));
 }
 
 void publish_status() {
@@ -3571,13 +3566,26 @@ power::Tracker power_tracker;
 // anchor of the boot wait in one PSRAM block and are dated, in capture order,
 // when it arrives. Main task only, except the two atomics STATUS and
 // notices() read. A reset drops the block, so no undated row is ever stored.
-struct SameLabels {
-  bool operator()(const Sample &a, const Sample &b) const {
-    return same_file_labels(a, b);
+// The file labels of a held row, all a hold slot keeps (#260).
+struct HeldLabels {
+  ::config::LocationSettings location{};
+  ::config::DeploymentId deployment{};
+  static HeldLabels of(const Sample &row) {
+    return {.location = row.location, .deployment = row.deployment};
+  }
+  [[nodiscard]] bool same(const Sample &row) const {
+    return same_file_labels(*this, row);
+  }
+  void apply(Sample &row) const {
+    row.location = location;
+    row.deployment = deployment;
   }
 };
+// A Sample is a Row plus its labels and nothing else. A new label member of
+// LocationSample must join HeldLabels, or a held row would lose it.
+static_assert(sizeof(Sample) == sizeof(Row) + sizeof(HeldLabels));
 struct HoldBlock {
-  hold::Ring<Sample, SameLabels> ring;
+  hold::Ring<Sample, HeldLabels> ring;
   Sample scratch{}; // the drain's row, here so it costs no main task stack
   std::uint32_t drained = 0;
 };
