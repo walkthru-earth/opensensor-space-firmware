@@ -421,9 +421,9 @@
           "budget": 5376
         },
         "os-upload": {
-          "stack_bytes": 8192,
-          "measured": 0,
-          "budget": 7680
+          "stack_bytes": 10240,
+          "measured": 8720,
+          "budget": 9600
         },
         "board": {
           "task_name": "cores3-board",
@@ -572,9 +572,9 @@
           "budget": 5376
         },
         "os-upload": {
-          "stack_bytes": 8192,
-          "measured": 0,
-          "budget": 7680
+          "stack_bytes": 10240,
+          "measured": 8720,
+          "budget": 9600
         },
         "os-gnss": {
           "stack_bytes": 4096,
@@ -729,9 +729,9 @@
           "budget": 5376
         },
         "os-upload": {
-          "stack_bytes": 8192,
-          "measured": 0,
-          "budget": 7680
+          "stack_bytes": 10240,
+          "measured": 8720,
+          "budget": 9600
         },
         "board": {
           "task_name": "os-board",
@@ -825,9 +825,9 @@
           "budget": 5376
         },
         "os-upload": {
-          "stack_bytes": 8192,
-          "measured": 0,
-          "budget": 7680
+          "stack_bytes": 10240,
+          "measured": 8720,
+          "budget": 9600
         },
         "board": {
           "task_name": "os-board",
