@@ -17,6 +17,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -670,6 +671,20 @@ void test_bands() {
   CHECK(pm25_band(75.0F).band == AirBand::Target1);
   CHECK(pm25_band(75.1F).band == AirBand::AboveTargets);
   CHECK(pm25_band(1000.0F).band == AirBand::AboveTargets);
+  // The float just below x.05 prints as x.0 on the hero, so it stays in the
+  // lower step. A float multiply by 10 would round it up to x.05 first.
+  for (const auto &[value, text, band] :
+       {std::tuple{15.0499992F, "15.0", AirBand::Guideline},
+        std::tuple{25.0499992F, "25.0", AirBand::Target4},
+        std::tuple{37.5499992F, "37.5", AirBand::Target3},
+        std::tuple{50.0499992F, "50.0", AirBand::Target2}}) {
+    std::array<char, 16> shown{};
+    CHECK(format_reading(
+              shown, Metric::Pm25,
+              {.value = value, .quality = Quality::Valid, .warm_left_s = 0}) ==
+          text);
+    CHECK(pm25_band(value).band == band);
+  }
   // Every word fits the hero pill left of the 400x300 plot in both
   // languages, the widest is the English last step at 174 px.
   for (const Language lang : {Language::English, Language::Arabic}) {

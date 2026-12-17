@@ -54,11 +54,12 @@ inline constexpr std::array<AirBandRow, 6> kPm25Bands{{
 // reach here, the caller only bands a Valid reading.
 [[nodiscard]] inline const AirBandRow &pm25_band(float ugm3) {
   // Round to the one decimal the hero and LIVE show, so 15.04 that reads
-  // 15.0 stays within the guideline. The small epsilon keeps a value like
-  // 37.5 that float stores a hair off inside its step.
-  const float tenths = std::round(ugm3 * 10.0F) / 10.0F;
+  // 15.0 stays within the guideline. The multiply is in double, where a
+  // float times 10 is exact, so 15.0499992 that the hero prints as 15.0 does
+  // not round up to 15.05 first. Every bound is exact in binary.
+  const double tenths = std::round(static_cast<double>(ugm3) * 10.0) / 10.0;
   const auto row = std::ranges::find_if(kPm25Bands, [&](const AirBandRow &b) {
-    return tenths <= b.upper + 1e-4F;
+    return tenths <= static_cast<double>(b.upper);
   });
   return row == kPm25Bands.end() ? kPm25Bands.back() : *row;
 }

@@ -29,8 +29,9 @@ and `co2`, see the [protocol](../../docs/shared/ble-sync-protocol.md).
 ## Screen
 
 Nine pages. Page 0 is the dashboard, a large PM2.5 value with its WHO 2021
-step (the guideline, interim targets 4 to 1, or above every target) and tiles for CO2, temperature, humidity, PM1, PM4 and PM10, each with a
-2 hour sparkline. Pages 1 to 7 chart one metric each over 24 hours. Page 8 is
+step (the guideline, interim targets 4 to 1, or above every target) and
+tiles for CO2, temperature, humidity, PM1, PM4 and PM10, each with a 2 hour
+sparkline. Pages 1 to 7 chart one metric each over 24 hours. Page 8 is
 the status page with the clock, uptime, sample count, card, Bluetooth,
 Wi-Fi, Thing id, firmware and sensor state.
 
