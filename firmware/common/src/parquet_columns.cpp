@@ -74,7 +74,7 @@ public:
 
   // Next field header. Returns false at STOP or on error. `last` is the
   // previous field id of this struct, as the compact delta needs.
-  bool field(int16_t &last, int16_t &id, uint8_t &type) {
+  [[nodiscard]] bool field(int16_t &last, int16_t &id, uint8_t &type) {
     const uint8_t header = byte();
     if (!ok_ || header == 0)
       return false;
@@ -236,9 +236,10 @@ page_header(std::span<const uint8_t> bytes) {
   return page;
 }
 
-uint64_t little_endian(const uint8_t *bytes, size_t width) {
+// Little endian, at most 8 bytes, with explicit shifts.
+uint64_t little_endian(std::span<const uint8_t> bytes) {
   uint64_t value = 0;
-  for (size_t i = 0; i < width; ++i)
+  for (size_t i = 0; i < bytes.size(); ++i)
     value |= static_cast<uint64_t>(bytes[i]) << (8 * i);
   return value;
 }
@@ -315,7 +316,7 @@ values(std::span<const uint8_t> bytes, PhysicalType type,
         out.int32s[row] = 0;
       continue;
     }
-    const uint64_t bits = little_endian(bytes.data() + at, width);
+    const uint64_t bits = little_endian(bytes.subspan(at, width));
     at += width;
     if (type == PhysicalType::Float)
       out.floats[row] = std::bit_cast<float>(static_cast<uint32_t>(bits));
@@ -528,7 +529,7 @@ page_values(ReadAt read_at, void *context, uint64_t at, const Page &page,
   if (schema.nullable) {
     if (payload.size() < 4)
       return std::unexpected(ColumnError::Levels);
-    const uint64_t level_bytes = little_endian(payload.data(), 4);
+    const uint64_t level_bytes = little_endian(payload.first<4>());
     if (level_bytes > payload.size() - 4)
       return std::unexpected(ColumnError::Levels);
     const auto levels = definition_levels(

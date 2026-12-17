@@ -373,7 +373,18 @@ int run_fuzz(const char *path, unsigned long iterations, uint64_t seed,
       fprintf(stderr, "inconsistent summary at iteration %lu\n", i);
       return 7;
     }
-    telemetry::iceberg_data_file_metrics(state.memory, state.metrics);
+    // A mutated footer may lose or repeat a field_id, so a refusal is fine.
+    // Metrics that are accepted must cover every column and row group.
+    const auto metrics =
+        telemetry::iceberg_data_file_metrics(state.memory, state.metrics);
+    if (metrics.ok &&
+        (state.metrics.column_count != state.memory.column_count ||
+         state.metrics.split_offset_count != state.memory.row_group_count ||
+         state.metrics.record_count != state.memory.num_rows)) {
+      fprintf(stderr, "metrics disagree with the summary at iteration %lu\n",
+              i);
+      return 8;
+    }
   }
   printf("{\"iterations\":%lu,\"accepted\":%lu}\n", iterations, accepted);
   return 0;

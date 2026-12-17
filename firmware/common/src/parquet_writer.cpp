@@ -7,6 +7,7 @@
 #include <limits>
 #include <numeric>
 #include <optional>
+#include <span>
 #include <string.h>
 #include <utility>
 
@@ -112,8 +113,8 @@ public:
       accepted_ += used_;
     used_ = 0;
   }
-  bool ok() const { return ok_; }
-  uint64_t position() const { return position_; }
+  [[nodiscard]] bool ok() const { return ok_; }
+  [[nodiscard]] uint64_t position() const { return position_; }
 
 private:
   Sink sink_;
@@ -231,6 +232,9 @@ size_t definition_levels(const Column &column, size_t rows,
   return length;
 }
 
+// A load of the caller's own native integer or float from a strided byte
+// buffer at any alignment, not a reinterpretation of an object, so memcpy
+// stays. Bytes leave for the file only through explicit little endian shifts.
 uint64_t value_bits(const Column &column, size_t row) {
   const auto *values = static_cast<const uint8_t *>(column.values);
   if (width(column.type) == 8) {
@@ -467,7 +471,7 @@ void payload_bytes(Output &out, const Column &column, size_t rows,
   for (size_t row = 0; row < rows && out.ok(); ++row) {
     if (!present(column, row))
       continue;
-    // memcpy avoids alignment/aliasing assumptions; emit explicitly LE.
+    // value_bits avoids alignment/aliasing assumptions; emit explicitly LE.
     const uint64_t bits = value_bits(column, row);
     if (column.type != PhysicalType::ByteArray) {
       out.little_endian(bits, width(column.type));
@@ -485,15 +489,12 @@ void payload_bytes(Output &out, const Column &column, size_t rows,
   }
 }
 
-uint32_t float_bits(float value) {
-  uint32_t bits;
-  memcpy(&bits, &value, sizeof(bits));
-  return bits;
-}
+uint32_t float_bits(float value) { return std::bit_cast<uint32_t>(value); }
 
 // A Geometry chunk's bounding box, packed as ChunkRecord documents. False
 // when a point lies outside longitude -180..180 or latitude -90..90.
-bool point_statistics(const Column &column, size_t rows, ChunkRecord &record) {
+[[nodiscard]] bool point_statistics(const Column &column, size_t rows,
+                                    ChunkRecord &record) {
   int32_t xmin = 0, ymin = 0, xmax = 0, ymax = 0;
   for (size_t row = 0; row < rows; ++row) {
     if (!present(column, row))
@@ -523,7 +524,8 @@ bool point_statistics(const Column &column, size_t rows, ChunkRecord &record) {
 // values with NaN excluded, then zero signs normalized for the footer. A
 // Uint8 column holds 0..255, where signed and unsigned order agree. False
 // when a value lies outside its logical type's range.
-bool statistics(const Column &column, size_t rows, ChunkRecord &record) {
+[[nodiscard]] bool statistics(const Column &column, size_t rows,
+                              ChunkRecord &record) {
   record.null_count = rows - present_count(column, rows);
   record.nan_count = 0;
   record.has_bounds = false;
@@ -538,9 +540,7 @@ bool statistics(const Column &column, size_t rows, ChunkRecord &record) {
       continue;
     const uint64_t bits = value_bits(column, row);
     if (column.type == PhysicalType::Float) {
-      float value;
-      const uint32_t narrow = static_cast<uint32_t>(bits);
-      memcpy(&value, &narrow, sizeof(value));
+      const auto value = std::bit_cast<float>(static_cast<uint32_t>(bits));
       if (std::isnan(value)) {
         ++record.nan_count;
         continue;
@@ -550,16 +550,13 @@ bool statistics(const Column &column, size_t rows, ChunkRecord &record) {
       if (!record.has_bounds || value > maxf)
         maxf = value;
     } else if (column.type == PhysicalType::Int64) {
-      int64_t value;
-      memcpy(&value, &bits, sizeof(value));
+      const auto value = std::bit_cast<int64_t>(bits);
       if (!record.has_bounds || value < min64)
         min64 = value;
       if (!record.has_bounds || value > max64)
         max64 = value;
     } else {
-      int32_t value;
-      const uint32_t narrow = static_cast<uint32_t>(bits);
-      memcpy(&value, &narrow, sizeof(value));
+      const auto value = std::bit_cast<int32_t>(static_cast<uint32_t>(bits));
       if (column.logical == LogicalType::Uint8 && (value < 0 || value > 255))
         return false;
       if (!record.has_bounds || value < min32)
@@ -576,35 +573,33 @@ bool statistics(const Column &column, size_t rows, ChunkRecord &record) {
     record.min = minf == 0.0F ? float_bits(-0.0F) : float_bits(minf);
     record.max = maxf == 0.0F ? float_bits(0.0F) : float_bits(maxf);
   } else if (column.type == PhysicalType::Int64) {
-    memcpy(&record.min, &min64, sizeof(record.min));
-    memcpy(&record.max, &max64, sizeof(record.max));
+    record.min = std::bit_cast<uint64_t>(min64);
+    record.max = std::bit_cast<uint64_t>(max64);
   } else {
-    uint32_t bits;
-    memcpy(&bits, &min32, sizeof(bits));
-    record.min = bits;
-    memcpy(&bits, &max32, sizeof(bits));
-    record.max = bits;
+    // Zero extended, so the footer writes the 4 low bytes of the pattern.
+    record.min = std::bit_cast<uint32_t>(min32);
+    record.max = std::bit_cast<uint32_t>(max32);
   }
   return true;
 }
 
 struct MemorySink {
-  uint8_t *data = nullptr;
-  size_t capacity = 0;
+  std::span<uint8_t> data;
   size_t used = 0;
 };
-bool memory_sink(void *context, const uint8_t *data, size_t size) {
+[[nodiscard]] bool memory_sink(void *context, const uint8_t *data,
+                               size_t size) {
   auto &memory = *static_cast<MemorySink *>(context);
-  if (size > memory.capacity - memory.used)
+  if (size > memory.data.size() - memory.used)
     return false;
-  memcpy(memory.data + memory.used, data, size);
+  std::copy_n(data, size, memory.data.subspan(memory.used, size).begin());
   memory.used += size;
   return true;
 }
 
-bool page(Output &out, const Column &column, size_t rows, Workspace &workspace,
-          const Compression *compression, IntegerEncoding encoding,
-          ChunkRecord &record) {
+[[nodiscard]] bool page(Output &out, const Column &column, size_t rows,
+                        Workspace &workspace, const Compression *compression,
+                        IntegerEncoding encoding, ChunkRecord &record) {
   const size_t payload = payload_size(column, rows, encoding);
   size_t compressed = payload;
   if (compression) {
@@ -612,7 +607,7 @@ bool page(Output &out, const Column &column, size_t rows, Workspace &workspace,
     out.flush();
     if (!out.ok())
       return false;
-    MemorySink memory{compression->raw, compression->raw_capacity};
+    MemorySink memory{.data = {compression->raw, compression->raw_capacity}};
     size_t scratch_used = 0;
     uint64_t scratch_position = 0, scratch_accepted = 0;
     Output raw(memory_sink, &memory, workspace, scratch_used, scratch_position,
@@ -747,12 +742,14 @@ void column_chunk(Output &out, const Column &column, const ChunkRecord &record,
   chunk.end();
 }
 
-void row_group_metadata(Output &out, const Column *columns, size_t count,
-                        const ChunkRecord *chunks, const GroupRecord &group,
-                        size_t ordinal, Codec codec, IntegerEncoding integers) {
+// chunks holds one record per column, in column order.
+void row_group_metadata(Output &out, std::span<const Column> columns,
+                        std::span<const ChunkRecord> chunks,
+                        const GroupRecord &group, size_t ordinal, Codec codec,
+                        IntegerEncoding integers) {
   Struct row_group(out);
-  row_group.list(1, kStruct, count);
-  for (size_t i = 0; i < count; ++i)
+  row_group.list(1, kStruct, columns.size());
+  for (size_t i = 0; i < columns.size(); ++i)
     column_chunk(out, columns[i], chunks[i], group.rows, codec, integers);
   row_group.number(2, kI64, group.uncompressed_size);
   row_group.number(3, kI64, group.rows);
@@ -770,31 +767,32 @@ void row_group_metadata(Output &out, const Column *columns, size_t count,
   row_group.end();
 }
 
-void footer(Output &out, const Column *columns, size_t count,
+void footer(Output &out, std::span<const Column> columns,
             const Workspace &workspace, size_t groups, uint64_t rows,
-            const KeyValue *metadata, size_t metadata_count, Codec codec,
+            std::span<const KeyValue> metadata, Codec codec,
             IntegerEncoding integers, const char *build,
             const char *created_by) {
   Struct file(out);
   file.number(1, kI32, 1);
-  file.list(2, kStruct, count + 1);
+  file.list(2, kStruct, columns.size() + 1);
   Struct root(out);
   root.string(4, "telemetry");
-  root.number(5, kI32, count);
+  root.number(5, kI32, columns.size());
   root.end();
-  for (size_t i = 0; i < count; ++i)
-    schema_element(out, columns[i]);
+  for (const Column &column : columns)
+    schema_element(out, column);
   file.number(3, kI64, rows);
   file.list(4, kStruct, groups);
   for (size_t g = 0; g < groups; ++g)
-    row_group_metadata(out, columns, count, workspace.chunks[g],
+    row_group_metadata(out, columns,
+                       std::span(workspace.chunks[g]).first(columns.size()),
                        workspace.groups[g], g, codec, integers);
-  if (metadata_count) {
-    file.list(5, kStruct, metadata_count);
-    for (size_t i = 0; i < metadata_count; ++i) {
+  if (!metadata.empty()) {
+    file.list(5, kStruct, metadata.size());
+    for (const KeyValue &entry : metadata) {
       Struct kv(out);
-      kv.string(1, metadata[i].key);
-      kv.string(2, metadata[i].value);
+      kv.string(1, entry.key);
+      kv.string(2, entry.value);
       kv.end();
     }
   }
@@ -806,8 +804,8 @@ void footer(Output &out, const Column *columns, size_t count,
   else
     out.string(created_by);
   // Column orders are required for min_value/max_value to be meaningful.
-  file.list(7, kStruct, count);
-  for (size_t i = 0; i < count; ++i) {
+  file.list(7, kStruct, columns.size());
+  for (size_t i = 0; i < columns.size(); ++i) {
     Struct order(out);
     order.field(1, kStruct); // TYPE_ORDER
     Struct type_defined(out);
@@ -817,7 +815,8 @@ void footer(Output &out, const Column *columns, size_t count,
   file.end();
 }
 
-bool bounded_string(const char *value, size_t limit, bool allow_empty = false) {
+[[nodiscard]] bool bounded_string(const char *value, size_t limit,
+                                  bool allow_empty = false) {
   if (!value || (!allow_empty && !value[0]))
     return false;
   for (size_t i = 0; i <= limit; ++i) {
@@ -997,9 +996,13 @@ Result Writer::finish(const KeyValue *metadata, size_t metadata_count,
   }
   Output out(sink_, context_, *workspace_, used_, position_, accepted_);
   const uint64_t footer_start = out.position();
-  footer(out, columns_, column_count_, *workspace_, groups_, rows_, metadata,
-         metadata_count, compressed_ ? compression_.codec : Codec::Uncompressed,
-         integers_, build, created_by);
+  // finish() checked metadata against metadata_count above, and a zero count
+  // may come with a null pointer, which an empty span holds as well.
+  footer(out, std::span(columns_, column_count_), *workspace_, groups_, rows_,
+         metadata_count ? std::span(metadata, metadata_count)
+                        : std::span<const KeyValue>(),
+         compressed_ ? compression_.codec : Codec::Uncompressed, integers_,
+         build, created_by);
   out.little_endian(out.position() - footer_start, 4);
   out.bytes("PAR1", 4);
   out.flush();
