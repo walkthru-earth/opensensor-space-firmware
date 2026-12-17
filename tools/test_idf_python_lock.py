@@ -1,7 +1,8 @@
 """Host test of the hashed ESP-IDF Python lock and its drift check (#176).
 
 It proves the committed lock in tools/idf-python matches the pinned SDK, the
-Pixi Python and the Pixi platforms, that the parser refuses a malformed lock,
+Pixi Python, the Pixi platforms and the overrides file, that the parser refuses
+a malformed lock or overrides file,
 that `check` reports each kind of drift, that the wheel tag rules pick the
 right files, and that CI and the release run the check. No network and no SDK.
 """
@@ -32,11 +33,17 @@ def pinned_idf() -> tuple[str, str]:
     return version, commit
 
 
+def overrides_file() -> Path:
+    version, _ = pinned_idf()
+    major, minor = version.split(".")[:2]
+    return LOCK_DIR / f"idf{major}.{minor}_overrides.txt"
+
+
 def committed_lock() -> Path:
     version, _ = pinned_idf()
     major, minor = version.split(".")[:2]
     path = LOCK_DIR / f"idf{major}.{minor}_py{PY[0]}.{PY[1]}.txt"
-    others = sorted(p.name for p in LOCK_DIR.iterdir() if p != path)
+    others = sorted(p.name for p in LOCK_DIR.iterdir() if p not in (path, overrides_file()))
     assert path.is_file(), f"no lock for this SDK and Python, run pixi run idf-python-lock: {path}"
     assert not others, f"stale locks in tools/idf-python: {others}"
     return path
@@ -57,6 +64,9 @@ def check_committed() -> str:
     assert re.fullmatch(rf"{lock.REQUIREMENTS} sha256={lock.SHA256.pattern}", header["requirements"])
     for name in ("pip", "setuptools", "esptool", "idf-component-manager"):
         assert name in pins, f"{name} missing from the lock"
+    overrides = overrides_file()
+    wanted = lock.read_overrides(overrides.read_text()) if overrides.is_file() else {}
+    assert lock.header_overrides(header) == wanted, f"lock overrides differ from {overrides.name}, run pixi run idf-python-lock"
     assert lock.render_lock(header, pins) == text, "lock is not in generated form"
     return text
 
@@ -64,6 +74,8 @@ def check_committed() -> str:
 def check_malformed(text: str) -> int:
     first_pin = re.search(r"^[a-z].*==.*$", text, re.M)[0]
     first_hash = re.search(r"^    --hash=sha256:[0-9a-f]{64}.*$", text, re.M)[0]
+    _, pins = lock.parse_lock(text)
+    pip_version, setuptools_version = pins["pip"][0], pins["setuptools"][0]
     mutations = {
         "no header": re.sub(r"^# esp-idf-commit:.*\n", "", text, flags=re.M),
         "repeated header": text.replace("# python:", "# python: 3.0\n# python:", 1),
@@ -79,6 +91,17 @@ def check_malformed(text: str) -> int:
                                        text, flags=re.M),
         "from-source with two hashes": re.sub(r"^# from-source:.*$", "# from-source: pydantic-core",
                                               text, flags=re.M),
+        "no overrides header": re.sub(r"^# overrides:.*\n", "", text, flags=re.M),
+        "unknown override": re.sub(r"^# overrides:.*$", "# overrides: zzz==1.0", text, flags=re.M),
+        "override version differs": re.sub(r"^# overrides:.*$", "# overrides: pip==0.0.1", text, flags=re.M),
+        "override without version": re.sub(r"^# overrides:.*$", "# overrides: pip", text, flags=re.M),
+        "override not canonical": re.sub(r"^# overrides:.*$", f"# overrides: Pip=={pip_version}",
+                                         text, flags=re.M),
+        "unsorted overrides": re.sub(r"^# overrides:.*$",
+                                     f"# overrides: setuptools=={setuptools_version} pip=={pip_version}",
+                                     text, flags=re.M),
+        "repeated override": re.sub(r"^# overrides:.*$", f"# overrides: pip=={pip_version} pip=={pip_version}",
+                                    text, flags=re.M),
         "empty": "",
     }
     for name, mutated in mutations.items():
@@ -91,6 +114,41 @@ def check_malformed(text: str) -> int:
     return len(mutations)
 
 
+def check_overrides(text: str) -> int:
+    """The overrides file reader, its header form, and a lock that carries one."""
+    assert lock.read_overrides("") == {}
+    assert lock.read_overrides("# only a comment\n\n") == {}
+    assert lock.read_overrides("Cryptography==51.0.1  # why\nesptool==5.7.0\n") == {
+        "cryptography": "51.0.1", "esptool": "5.7.0"}
+    assert lock.format_overrides({}) == "none"
+    assert lock.format_overrides({"esptool": "5.7.0", "cryptography": "51.0.1"}) == \
+        "cryptography==51.0.1 esptool==5.7.0"
+    assert lock.header_overrides({"overrides": "none"}) == {}
+    assert lock.header_overrides({"overrides": "cryptography==51.0.1 esptool==5.7.0"}) == {
+        "cryptography": "51.0.1", "esptool": "5.7.0"}
+    bad = {
+        "range": "cryptography>=50\n",
+        "no version": "cryptography\n",
+        "two pins on a line": "cryptography==51.0.1 esptool==5.7.0\n",
+        "option": "--hash=sha256:" + "0" * 64 + "\n",
+        "repeated": "cryptography==51.0.1\nCryptography==50.0.2\n",
+    }
+    for name, body in bad.items():
+        try:
+            lock.read_overrides(body)
+        except lock.LockError:
+            continue
+        raise AssertionError(f"malformed overrides accepted, {name}")
+    # A lock that overrides one of its own pins at that pin's version parses.
+    _, pins = lock.parse_lock(text)
+    name = "pip"
+    carried = re.sub(r"^# overrides:.*$", f"# overrides: {name}=={pins[name][0]}", text, flags=re.M)
+    header, _ = lock.parse_lock(carried)
+    assert lock.header_overrides(header) == {name: pins[name][0]}
+    assert lock.render_lock(header, pins) == carried
+    return len(bad)
+
+
 def check_split(text: str) -> None:
     header, pins = lock.parse_lock(text)
     wheels, built, sources = lock.split_lock(text)
@@ -98,7 +156,8 @@ def check_split(text: str) -> None:
     for name, (version, _) in pins.items():
         part = built if name in sources else wheels
         assert f"\n{name}=={version} \\\n" in part, name
-    names = {line.split("==")[0] for line in (wheels + built).splitlines() if "==" in line}
+    names = {line.split("==")[0] for line in (wheels + built).splitlines()
+             if "==" in line and not line.startswith("#")}
     assert names == set(pins), "split lost or added a package"
     assert lock.BUILD_BACKEND not in sources, "the build backend must come from a wheel"
 
@@ -129,6 +188,10 @@ def check_wheel_tags() -> None:
         "x-1-cp315-cp315t-manylinux_2_17_x86_64.whl": set(),
         "x-1-cp39-abi3-manylinux_2_17_x86_64.whl": {"linux-64"},
         "x-1-cp316-abi3-manylinux_2_17_x86_64.whl": set(),
+        "x-1-cp315-abi3.abi3t-macosx_11_0_arm64.whl": {"osx-arm64"},
+        "x-1-cp315-abi3.abi3t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl": {"linux-64"},
+        "x-1-cp315-abi3t-manylinux_2_17_x86_64.whl": set(),
+        "x-1-cp314-cp314t-manylinux_2_17_x86_64.whl": set(),
         "x-1-cp315-cp315-win_amd64.whl": set(),
         "x-1.tar.gz": set(),
     }
@@ -214,7 +277,7 @@ def check_workflows() -> None:
 
 def main() -> int:
     text = check_committed()
-    mutations = check_malformed(text)
+    mutations = check_malformed(text) + check_overrides(text)
     check_split(text)
     check_drift()
     check_wheel_tags()
