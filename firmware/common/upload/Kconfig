@@ -1,12 +1,31 @@
 menu "OpenSensor uploader"
 
 config OS_UPLOAD_ENABLE
-    bool "Upload finalized archive files to source.coop"
+    bool "Upload finalized archive files to the owner's object store"
     default n
     help
-        Builds the uploader as enabled. Off by default. Nothing uploads
-        until a board is provisioned with an API key and the integration
-        work wires a session into the storage worker. Dev uploads only ever
-        write below dev/opensensor-space-firmware/<board>/ (#81).
+        Builds the uploader as enabled (#144, decision record 0006). Off by
+        default. When on, the logger starts the upload task, which stays in
+        state off until the owner commits an upload target from the app
+        and turns it on. The task stack is 10 KiB of internal RAM. The engine, the
+        planner day buffers (128 KiB) and the render buffers for the
+        Collection, README.md and AGENTS.md (about 89 KiB) are allocated
+        once in PSRAM, at first use. When off, the image links
+        none of the engine and the boot log says UPLOAD task=off.
+
+config OS_UPLOAD_TASK_PRIO
+    int "Upload task priority"
+    depends on OS_UPLOAD_ENABLE
+    range 1 3
+    default 2
+    help
+        Below the storage worker (3), so the worker answers its jobs and
+        keeps its 10 s sampling while the uploader waits on the network.
+
+config OS_UPLOAD_TASK_CORE
+    int "Upload task core (-1 for any)"
+    depends on OS_UPLOAD_ENABLE
+    range -1 1
+    default -1
 
 endmenu

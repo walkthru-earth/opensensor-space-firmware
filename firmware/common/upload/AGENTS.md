@@ -2,25 +2,30 @@
 
 Decision record [0006](../../../docs/shared/decisions/0006-upload-to-any-object-storage.md)
 and [Upload target](../../../docs/shared/ble-sync-protocol.md#upload-target)
-are the contract. This component holds the pure layer of it and the
-transport. The config keys, NVS, the upload task and the wiring land with
-#144, see the end of this file.
+are the contract. This component holds the pure layer of it, the engine,
+the planner, the transport and the upload task. The logger glue is
+`firmware/common/logger/src/os_logger_upload.*`. The config keys, NVS and
+the CA files land in a later #144 PR, see the end of this file.
 
 ## Rules
 
-- Software only. Off by default through `CONFIG_OS_UPLOAD_ENABLE`. No task,
-  no provisioning and no call to any store happens from this component
-  until #144 wires a `Session` into the storage worker. Each board logger
-  component REQUIREs `upload`, so it compiles but never runs.
+- Off by default through `CONFIG_OS_UPLOAD_ENABLE`, and no board turns it
+  on yet. Each board logger component REQUIREs `upload`, so every file
+  compiles in CI. With it off the logger glue calls none of the engine, so
+  the image links none of it and boots with `UPLOAD task=off
+  reason=disabled`. With it on, the task starts and stays in state `off`
+  until a `TargetSource` reports `up.on`. The logger passes `NoTarget`
+  until the config PR replaces it.
 - Never put a real or realistic `sck_` key, PSK, PIN, token, access key,
   secret or SAS in code, tests, logs or docs. Use `<sck key>` style
   placeholders, the public AWS example keys and a SAS with an `EXAMPLEsig`
   signature. The API key is only ever sent in the STS POST body, never in a
   URL, header or log line. A SAS is only ever the PUT query.
 - Pure modules (`sigv4`, `sts`, `policy`, `target`, `request`, `ledger`,
-  `session`, `text`, `http`) have no IO, heap, clocks or board names.
-  `os_upload_device.*` is the only ESP-IDF code, a PSA SHA-256 and an
-  esp_http_client transport with the cert bundle.
+  `extent`, `status`, `engine`, `planner`, `text`, `http`) have no IO, heap,
+  clocks or board names. `os_upload_device.*` (a PSA SHA-256 and an
+  esp_http_client transport with the cert bundle) and `os_upload_task.*`
+  are the only ESP-IDF code.
 
 ## Targets (`os_upload_target.*`)
 
@@ -56,7 +61,7 @@ transport. The config keys, NVS, the upload task and the wiring land with
   `static_assert`s. The STAC Collection builder's `kMaxPrefixBytes` must
   stay at least `kMaxGlobLocation`, `tools/test_upload.py` checks it.
 - `glob_location`, `storage_scheme_type` and `storage_platform` match
-  stac-opensensor `targetOf` at 7af9be2. The glob is `s3://<bucket>`,
+  stac-opensensor `targetOf` at dbcc4a41, unchanged since 7af9be2. The glob is `s3://<bucket>`,
   `gs://<bucket>`, `s3://<account>/<product>` for source.coop or
   `az://<container>`, then the prefix and tree folder.
 - `validate_sas` holds the SAS rules. 1 to 512 bytes of
@@ -141,23 +146,91 @@ first ones. `tools/test_upload.py` also breaks each guard in `MUTATIONS`
 (http refusal, fixed hosts, a token on s3, create only per kind, the SAS
 rules, the contract limits and others) and requires the tests to fail.
 
-## Left for #144
+## Engine (`os_upload_engine.*`)
+
+- One `step()` puts at most one object. It reads the target through
+  `TargetSource` and every file byte, the ledger and the rendered documents
+  through `StoragePort`, and sends through one `Transport`. A host fake of
+  each drives the whole flow for every kind in `tools/test_upload.cpp`.
+- The gate order is fixed and tested. `off`, then `no_target` or a
+  `config` stop, then `wait_network`, `wait_clock` (Host or Network UTC
+  only), `wait_storage`, then a stop or backoff, then work. Stop and backoff
+  classes are exactly the page 11 table, `stops()` in `os_upload_status.h`.
+  Backoff starts at 30 s and doubles to 1 h. A stop clears only on a new
+  `generation()` or `up.retry`.
+- Per file, the Parquet is put and recorded before its sidecar is planned.
+  A sidecar record carries the File Item extent, and the worker folds it into
+  the NVS extent summary `osup/ext` before it appends the ledger line. A failed
+  fold, or a record that cannot be read, leaves the line unwritten, so the
+  file is put again (a 412) and folded again. README.md, AGENTS.md and then the Thing
+  Collection that links them go last in a batch, once something new was
+  recorded, and are never recorded. A 412 or Azure 409 `BlobAlreadyExists` is recorded as
+  uploaded, so a power cut between a put and its record never puts twice.
+- The engine copies the target into its own `StoredTarget` when the
+  generation changes and wipes secrets on change, forget and destruction.
+  The ETag is copied into engine memory before the response buffer is
+  reused. Status and step results never hold a secret.
+- Keys are built with `Tree::Root` on the device, the owner prefix layout of
+  decision 0006. `Tree::Dev` stays for the bench.
+
+## Planner (`os_upload_planner.*`)
+
+- Runs on the storage worker, one plan job per call. It walks the own
+  Thing's `thing=<id>/year=/month=/day=` folders one UTC day at a time on
+  the card and the flash fallback root as one archive, and plans a name
+  found on both from the card, the origin. Another Thing's folder is never
+  walked.
+- The first walk after a reset (boot, card mount) is a census that fills
+  page 11 `queued`, then the upload walk starts at the oldest pending day.
+  `changed()` lowers the cursor when a file is finalized or copied back.
+- A day holds at most `kMaxDayFiles` files and `kDayNameBytes` of names, and
+  its ledger file at most `kDayLedgerBytes`, one `kLedgerLineMax` line per
+  admitted file (about 316 KiB of the planner's PSRAM block), so a 600 s
+  rotation day with every extent always reads. A larger day is `io`, never a
+  partial plan.
+
+## Upload task (`os_upload_task.*`)
+
+- `start_task` creates `os-upload` with the `kTaskStackBytes` constant, so
+  `tools/stack_budget.py` reads it at the call and checks the `os-upload`
+  entry of `tools/stack_budget.json`. Priority and core come from
+  `CONFIG_OS_UPLOAD_TASK_PRIO` (below the storage worker) and
+  `CONFIG_OS_UPLOAD_TASK_CORE`. The engine, transport and hash live in one
+  PSRAM block.
+- The task owns the TLS socket and never opens a file. The logger glue turns
+  each `StoragePort` call into a job in a single slot that the storage
+  worker runs in its idle step, never during a LIST or a copy back, and the
+  task waits for it with a 10 s timeout. A job still pending at the timeout
+  is withdrawn and answers `io`.
+- `task_status()` is the page 11 getter, a copy under a spinlock.
+  `task_retry()` and `task_test()` are `up.retry` and `up.test`.
+- The storage worker renders the Thing Collection with
+  `stac::write_collection` in `logger/src/os_logger_upload_render.cpp`.
+  `storage_fields()` gives the `storage:schemes` entry, the NVS extent
+  `osup/ext` stands in as one `FileSummary`, and the providers are the owner
+  settings plus the data host. README.md and AGENTS.md are rendered from the
+  Collection bytes with `stac::render_markdown`. The buffers are one PSRAM
+  block of about 89 KiB, allocated at the first render and kept. A render
+  without that block or without a readable `osup/ext` is `Unavailable`, the
+  engine backs off and the batch stays due.
+- Log lines start `UPLOAD`, are written only when the state, class or HTTP
+  status changes, and hold only states, classes and counts.
+
+## Left for #144 (config PR)
 
 - The `up.` keys of `SET_CONFIG` with a draft and `up.commit`, the request
-  shapes, the `.add` line split, page 8 (the s3 object always carries every
-  key in aws order, with gcs style `path` and `http_lan` 0), the `*_set`
-  flags and `ERROR` 12 with the key as detail, an empty `key_id`, `secret`
-  or `sc.key` among them.
+  shapes, the `.add` line split, pages 8 to 12 (the s3 object always carries
+  every key in aws order, with gcs style `path` and `http_lan` 0), the
+  `*_set` flags and `ERROR` 12 with the key as detail, an empty `key_id`,
+  `secret` or `sc.key` among them. Page 11 reads `task_status()`.
 - Config in NVS namespace `osup`, two slot keys per secret and the `cfg`
-  record as the commit point. The owner CA (`up.ca`) in two slot files
-  under `/flash/osup/` through the storage worker, never in NVS, and a
+  record as the commit point, behind a `TargetSource` that replaces
+  `NoTarget` in `os_logger_upload.cpp`. The owner CA (`up.ca`) in two slot
+  files under `/flash/osup/` through the storage worker, never in NVS, and a
   transport that then trusts only it. Secrets arrive only over
   authenticated BLE and never read back.
-- An upload task with explicit stack, priority and core
-  (`CONFIG_OS_UPLOAD_TASK_STACK`, `_PRIO`, `_CORE`) owns the TLS socket and
-  esp_http_client. It never opens a file. It posts plan, read (at most 4096
-  bytes into a static buffer) and ledger jobs to the storage worker queue
-  and waits on each reply with a timeout. The worker renders the
-  Collection, README.md and AGENTS.md into a bounded PSRAM buffer. A mirror
-  without `up.source_url` publishes no Collection.
-- Log lines start `UPLOAD` and never hold a secret, a SAS or a signed URL.
+- Turning `CONFIG_OS_UPLOAD_ENABLE` on per board, with the stack budget
+  measured from CI and the flash, RAM and PSRAM figures on each board.
+- A ledger on the flash volume, so a Thing with no card can upload. Today
+  the state is `wait_storage` until a card is mounted, and flash files
+  upload after their copy back.

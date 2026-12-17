@@ -48,11 +48,16 @@ struct HttpRequest {
   std::span<const Header> headers{};
   std::uint64_t body_bytes = 0;
   BodySource *body = nullptr;
+  // up.ca, a PEM the target trusts instead of the certificate bundle. Empty
+  // uses the bundle. Not a secret.
+  std::string_view ca_pem{};
 };
 
 struct HttpResponse {
   int status = 0;
   std::size_t body_bytes = 0;
+  // The body filled body_out before it ended, or could not be read to its
+  // end. The status still holds.
   bool truncated = false;
   std::array<char, kMaxEtag + 4> etag{};
   std::size_t etag_bytes = 0;
@@ -62,7 +67,19 @@ struct HttpResponse {
   }
 };
 
-enum class TransportError : std::uint8_t { Connect, Io, Body, Busy };
+// Why a request got no reply. Dns, Connect, Tls and Timeout are the
+// contract classes of the same names. Io is a connection that broke after it
+// opened, Body a request the transport refused or a body source that failed,
+// Busy a second request while one is in flight.
+enum class TransportError : std::uint8_t {
+  Connect,
+  Io,
+  Body,
+  Busy,
+  Dns,
+  Tls,
+  Timeout,
+};
 
 class Transport {
 public:

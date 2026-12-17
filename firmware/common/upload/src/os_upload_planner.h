@@ -1,0 +1,132 @@
+#pragma once
+
+// The storage worker side of the upload plan (#144, decision 0006 "Storage
+// worker handoff"). Pure, so the host test drives it over an in memory
+// archive. The worker implements ArchiveFs over FatFs and runs one plan()
+// per upload-plan job.
+//
+// The walk goes one UTC day at a time through the own Thing's
+// "thing=<id>/year=YYYY/month=MM/day=DD/" folders, on the card and on the
+// flash fallback root (decision 0004) as one archive. A name on both roots is
+// planned from the card, the origin. Each job opens one folder or file at a
+// time, at most nine in all, and reads one day's ledger file
+// (ledger_day_path), so a job stays bounded however large the card is.
+//
+// After a reset (boot, card mount) the first walk is a census. It counts the
+// Parquet files and File Items still pending, day by day, and returns no
+// object, so page 11 `queued` has a value once the walk ends. Then the upload
+// walk starts at the oldest day with something pending and moves on only
+// when that day is done. A file finalized or copied back lowers the cursor
+// to its day again.
+
+#include "os_upload_engine.h"
+#include "os_upload_policy.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <string_view>
+
+namespace opensensor::upload {
+
+// Files of one day on both roots. A day with more is refused (io), see
+// upload/AGENTS.md. A day holds about 48 at hourly rollover.
+inline constexpr std::size_t kMaxDayFiles = 512;
+// Full archive names of one day, one after another.
+inline constexpr std::size_t kDayNameBytes = 64 * 1024;
+// One day's ledger file. A line per recorded file of the day, each at most
+// kLedgerLineMax, so the largest day the planner admits always reads. A 600 s
+// rotation day alone is 288 lines of about 230 bytes, past 64 KiB (#281).
+inline constexpr std::size_t kDayLedgerBytes = kMaxDayFiles * kLedgerLineMax;
+// The years a walk can see, 2000 to 2127.
+inline constexpr int kFirstYear = 2000;
+inline constexpr int kYears = 128;
+
+struct DirEntry {
+  std::string_view name;
+  bool directory = false;
+  std::uint64_t bytes = 0;
+};
+
+class EntrySink {
+public:
+  virtual void entry(const DirEntry &e) = 0;
+
+protected:
+  ~EntrySink() = default;
+};
+
+class ArchiveFs {
+public:
+  // Lists the folder `relative` (no leading or trailing '/') under the
+  // archive root of `source`. A missing folder or a missing root lists
+  // nothing and is not an error.
+  [[nodiscard]] virtual std::expected<void, StorageError>
+  list(Source source, std::string_view relative, EntrySink &sink) = 0;
+  // Reads the card file `path` (a ledger_day_path) into `out`. A missing
+  // file reads 0 bytes. A file longer than `out` is an error.
+  [[nodiscard]] virtual std::expected<std::size_t, StorageError>
+  read_ledger(std::string_view path, std::span<char> out) = 0;
+
+protected:
+  ~ArchiveFs() = default;
+};
+
+// Caller owned memory, PSRAM on the device.
+struct PlannerBuffers {
+  std::span<Candidate> candidates;
+  std::span<Source> sources;
+  std::span<char> names;
+  std::span<char> ledger;
+  std::span<std::string_view> recorded;
+};
+
+class Planner {
+public:
+  explicit Planner(const PlannerBuffers &buffers) : buffers_(buffers) {}
+
+  [[nodiscard]] std::expected<PlanReply, StorageError>
+  plan(ArchiveFs &fs, std::string_view own_thing);
+
+  // A new card mount or a boot. Starts a new census.
+  void reset();
+  // `name` was finalized on either root, or copied back to the card. A new
+  // file adds to `queued` once it is known, a copy back does not.
+  void changed(std::string_view name, bool new_file);
+  // One more Parquet or File Item is in the ledger.
+  void recorded();
+
+  [[nodiscard]] std::uint32_t queued() const { return queued_; }
+
+private:
+  struct Day {
+    int year = 0;
+    int month = 0;
+    int day = 0;
+    [[nodiscard]] std::uint32_t order() const {
+      return (static_cast<std::uint32_t>(year) << 9) |
+             (static_cast<std::uint32_t>(month) << 5) |
+             static_cast<std::uint32_t>(day);
+    }
+  };
+  struct Loaded {
+    std::size_t files = 0;
+    std::size_t recorded = 0;
+  };
+
+  [[nodiscard]] static std::expected<std::optional<Day>, StorageError>
+  next_day(ArchiveFs &fs, std::string_view thing, std::uint32_t from);
+  [[nodiscard]] std::expected<Loaded, StorageError>
+  load_day(ArchiveFs &fs, std::string_view thing, const Day &day);
+
+  PlannerBuffers buffers_;
+  bool census_ = true;
+  std::uint32_t census_from_ = 0;
+  std::uint32_t census_count_ = 0;
+  std::uint32_t cursor_ = 0;
+  std::uint32_t queued_ = kQueuedUnknown;
+};
+
+} // namespace opensensor::upload

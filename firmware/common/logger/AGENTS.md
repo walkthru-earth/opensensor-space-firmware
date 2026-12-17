@@ -68,6 +68,20 @@ initialization and each board's schema/provenance remain in its own trial.
   sorted `copy_candidates::List` in PSRAM, and every flash commit that
   finalizes or fails, a conflict set aside, a cancel, a mount and a wait clears
   it, so the next step walks again.
+- Upload jobs (#144, decision record 0006). `src/os_logger_upload.cpp` is
+  the only logger code the upload task calls. It holds one job slot (plan,
+  read, record or render) that the worker runs in an idle pass, after the
+  LIST step and before copy back, never while a LIST or a copy back is in
+  progress. A job opens one folder or file at a time, under the bus lock,
+  and stamps the heartbeat per entry and chunk. The ledger append is `a+b`
+  with a torn tail fix, then fflush and fsync, and the ledger lives on the
+  card under `upload/ledger/`. A finalize, a copy back and a remount call
+  `upload_port::finalized`, `copied_back` and `mounted`. With
+  `CONFIG_OS_UPLOAD_ENABLE` off every entry point is a no op.
+  `src/os_logger_upload_render.cpp` keeps the uploaded extent in NVS
+  `osup/ext` and renders the Thing Collection, README.md and AGENTS.md. A
+  record saves its extent there before its ledger line, so a reset between
+  the two leaves the file to upload again and loses no extent.
 - The Thing id loads through `thing_id::load_or_create()` in
   `os_logger_thing_id.h` (#225). It writes only when the key is not found and
   never rewrites a value that failed to read or to match the format. A fault

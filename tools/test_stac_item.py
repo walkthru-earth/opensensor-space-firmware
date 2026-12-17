@@ -3,8 +3,9 @@
 Builds tools/test_stac_item.cpp once per board, with that board's field and
 semantics tables, and proves six things.
 
-1. The vendored stac-opensensor fixtures are the bytes of commit 204365f9
-   (tools/fixtures/stac/SHA256SUMS).
+1. The vendored stac-opensensor fixtures are the bytes of their pinned commit
+   (tools/fixtures/stac/SHA256SUMS and its README), and cases.json came from
+   canonical.mjs at dbcc4a41.
 2. The board statistics table equals the measurement columns of the board's
    published template, with the same opensensor:valid_when gates.
 3. round2, rfc3339 and the Item id match canonical.mjs, and every board error
@@ -12,8 +13,9 @@ semantics tables, and proves six things.
 4. The Item for each fixture file equals the example under the canonical.mjs
    `differences` rules, with the same key order, and each case in cases.json
    gives the Item or the no Item reason canonical.mjs gave.
-5. Every Item the board builds validates against the pinned profile.json and
-   OpenSensor extension schema.json (tools/stac_opensensor/v0.1.0). The core
+5. Every Item the board builds validates against profile.json at dbcc4a41
+   (tools/fixtures/stac/json-schema) and the OpenSensor extension schema.json
+   (tools/stac_opensensor/v0.1.0, the same bytes at dbcc4a41). The core
    STAC and the table, file, grid and anonymized-location schemas are remote
    and not vendored. stac-opensensor CI validates the two examples against
    them, and point 4 proves the board Items equal those examples.
@@ -48,6 +50,10 @@ from h3_library import checkout, compile_library
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tools/fixtures/stac"
 SCHEMAS = ROOT / "tools/stac_opensensor/v0.1.0"
+# profile.json of the pinned builders. The board template and footer gates
+# keep their own copy in SCHEMAS.
+PROFILE = FIXTURES / "json-schema/profile.json"
+CANONICAL_SHA256 = "d79d0d34dd6040ab56abad8decd8dcecc6157f6c8547cca177d9b841f190acc5"
 COMMON = ROOT / "firmware/common"
 # The stac-opensensor fixture file of each board, keyed by its board.json alias
 # (#141). The app directory and the template slug come from the registry.
@@ -210,10 +216,11 @@ def comparator_proofs(example: dict) -> None:
 
 # ---- profile and extension schemas ----
 
-def schema_validators() -> dict[str, Draft7Validator]:
+def schema_validators(profile: Path = PROFILE) -> dict[str, Draft7Validator]:
     """Validators for the pinned profile.json and extension schema.json."""
     require("uri" in FormatChecker().checkers, "format uri is enforced (rfc3986-validator)")
-    loaded = {name: json.loads((SCHEMAS / name).read_text()) for name in ("profile.json", "schema.json")}
+    loaded = {"profile.json": json.loads(profile.read_text()),
+              "schema.json": json.loads((SCHEMAS / "schema.json").read_text())}
     registry = Registry().with_resources(
         [(contents["$id"].rstrip("#"), Resource.from_contents(contents)) for contents in loaded.values()])
     return {name: Draft7Validator(contents, registry=registry, format_checker=FormatChecker())
@@ -237,6 +244,9 @@ def schema_proofs(validators: dict[str, Draft7Validator], example: dict) -> None
     mobility = json.loads(json.dumps(example))
     mobility["properties"]["opensensor:mobility"] = "parked"
     require(list(validators["schema.json"].iter_errors(mobility)), "schema.json misses a bad mobility")
+    untitled = json.loads(json.dumps(example))
+    del untitled["assets"]["data"]["title"]
+    require(list(validators["profile.json"].iter_errors(untitled)), "profile.json misses a data asset with no title")
 
 
 # ---- fixtures ----
@@ -441,6 +451,10 @@ MUTATIONS = [
      "window_matches(*id, accumulator.start_us_,", "window_matches(*id, accumulator.end_us_,", "cores3"),
     ("keep trailing zeros of the fraction", "stac/src/os_stac_item.cpp",
      "while (out[used - 1] == '0')", "while (false)", "cores3"),
+    ("keep the Collection as the Item parent", "stac/src/os_stac_item.cpp",
+     '"../catalog.json",', '"../../../collection.json",', "cores3"),
+    ("drop the data asset title", "stac/src/os_stac_item.cpp",
+     'json.text("title", kDataTitle);\n', "", "waveshare"),
 ]
 
 
@@ -611,8 +625,7 @@ def main() -> None:
     registry_proofs()
     logger_sidecar_proofs()
     cases = json.loads((FIXTURES / "cases.json").read_text())
-    require(cases["canonical_sha256"] == "157821ff8dbc53331b4a035385594badb67ccbd3cb0cff294111049dca37c478",
-            "cases.json is not from canonical.mjs at 204365f9")
+    require(cases["canonical_sha256"] == CANONICAL_SHA256, "cases.json is not from canonical.mjs at dbcc4a41")
     require(cases["h3_js"] == "4.5.0", "cases.json is not from h3-js 4.5.0")
     comparator_proofs(json.loads((FIXTURES / BOARDS["cores3"]["example"]).read_text()))
     validators = schema_validators()

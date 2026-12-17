@@ -225,7 +225,7 @@ precondition_for(const ResolvedTarget &target, ObjectKind kind) {
 
 // The partition:glob location of the Thing Collection builder, the scheme
 // and the text between "<scheme>://" and "/thing=<id>/", as stac-opensensor
-// canonical.mjs targetOf writes it at 7af9be2. s3 with the bucket for Aws
+// canonical.mjs targetOf writes it at dbcc4a41. s3 with the bucket for Aws
 // and Generic, gs with the bucket for Gcs, s3 with the account for
 // SourceCoop (its key root starts with the product) and az with the
 // container for AzureSas. The key root and the tree folder follow
@@ -263,6 +263,25 @@ storage_scheme_type(const ResolvedTarget &target);
 storage_platform(const ResolvedTarget &target, std::span<char> out);
 // The storage account of an AzureSas target, empty for any other kind.
 [[nodiscard]] std::string_view azure_account(const ResolvedTarget &target);
+
+// Every member of the Collection storage:schemes upload entry, as the
+// contract table "Endpoint, style and platform" and canonical.mjs targetOf
+// at dbcc4a41 write it. Empty members are left out. Gcs has none, so every
+// member is empty. `region` is up.s3.region as stored, written only for a
+// Generic target that has one, while Aws writes the region it signs with
+// and SourceCoop us-west-2. `platform` is a view into the caller's buffer.
+struct StorageFields {
+  std::string_view type;
+  std::string_view platform;
+  std::string_view bucket;
+  std::string_view region;
+  std::string_view account;
+  std::string_view container;
+  std::string_view title;
+};
+[[nodiscard]] std::expected<StorageFields, TargetError>
+storage_fields(const ResolvedTarget &target, std::string_view region,
+               std::span<char> platform);
 
 // What a container SAS says about itself.
 struct SasInfo {

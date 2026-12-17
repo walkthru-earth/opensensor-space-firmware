@@ -202,3 +202,7 @@ OS_TEXT(NoticeFlashLine, "Saving to internal memory, check the storage card", "�
 // external power pauses recording.
 OS_TEXT(NoticeBatteryWord, "Battery low", "البطارية فاضية")
 OS_TEXT(NoticeBatteryLine, "Battery low, not recording, connect power", "البطارية فاضية، مش بيسجل، وصل الشاحن")
+// Upload stop (#144), the uploader waits for the app to fix its target. The
+// lowest notice, every row is still on the card.
+OS_TEXT(NoticeUploadWord, "No upload", "الرفع واقف")
+OS_TEXT(NoticeUploadLine, "Upload stopped, fix it in the OpenSensor app", "الرفع واقف، صلحه من تطبيق OpenSensor")

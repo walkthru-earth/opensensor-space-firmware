@@ -70,7 +70,7 @@
     },
     {
       "rel": "parent",
-      "href": "../../../collection.json",
+      "href": "../catalog.json",
       "type": "application/json"
     },
     {
@@ -86,6 +86,8 @@
       "roles": [
         "data"
       ],
+      "title": "Parquet data file",
+      "description": "One rotation window of the Thing samples, one row per sample, with a native GEOMETRY point column.",
       "file:size": 14262,
       "file:checksum": "12206ae96f8e193225668e511f6d420a755414ee885dd1f42294558f7fb2a9665037",
       "table:row_count": 90,

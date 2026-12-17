@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import os
 from pathlib import Path
 import re
 import shutil
@@ -19,12 +21,17 @@ SOURCES = (
     "os_upload_target.cpp",
     "os_upload_request.cpp",
     "os_upload_ledger.cpp",
-    "os_upload_session.cpp",
+    "os_upload_extent.cpp",
+    "os_upload_status.cpp",
+    "os_upload_engine.cpp",
+    "os_upload_planner.cpp",
 )
 
 # Each load bearing guard, broken one at a time. The tests must fail on every
 # mutant (upload round decision 11). (name, file, text that occurs once, new).
 MUTATIONS = (
+    ("write the signing region for a generic target", "os_upload_target.cpp",
+     "      f.region = region;\n", "      f.region = region.empty() ? target.region : region;\n"),
     ("allow http to any host", "os_upload_target.cpp",
      "(!target.allow_http_lan || !rfc1918_ipv4(r.endpoint.host)))",
      "(!target.allow_http_lan))"),
@@ -46,8 +53,10 @@ MUTATIONS = (
      "if (token == params.keys.session_token.empty())",
      "if (token && params.keys.session_token.empty())"),
     ("README and AGENTS.md create only", "os_upload_policy.h",
-     "return kind == ObjectKind::Parquet || kind == ObjectKind::Sidecar;",
-     "return kind != ObjectKind::Collection;"),
+     "return kind == ObjectKind::Parquet || kind == ObjectKind::Sidecar ||\n"
+     "         kind == ObjectKind::CreateProbe;",
+     "return kind != ObjectKind::Collection &&\n"
+     "         kind != ObjectKind::OverwriteProbe;"),
     ("Collection create only", "os_upload_target.h",
      "return create_only(kind) ? target.precondition : Precondition::None;",
      "return create_only(kind) || kind == ObjectKind::Collection\n"
@@ -108,6 +117,43 @@ MUTATIONS = (
     ("STS throttling stops", "os_upload_policy.cpp",
      'if (throttling_code(code) || code == "IDPCommunicationError")\n    return Outcome::Transient;',
      'if (code == "IDPCommunicationError")\n    return Outcome::Transient;'),
+    # The engine (#144).
+    ("upload another Thing's files", "os_upload_policy.cpp",
+     "    if (!own_thing_file(c.name, in.own_thing))",
+     "    if (false && !own_thing_file(c.name, in.own_thing))"),
+    ("412 without a create only header counts as uploaded", "os_upload_status.cpp",
+     "  if (create_only_sent &&", "  if ((create_only_sent || true) &&"),
+    ("a stop class backs off", "os_upload_engine.cpp",
+     "  if (stops(err)) {", "  if (err == ErrClass::Auth) {"),
+    ("wait for the clock before the network", "os_upload_engine.cpp",
+     "  if (!env.network_up)\n    return State::WaitNetwork;\n  if (!utc_trusted(env.clock))\n    return State::WaitClock;",
+     "  if (!utc_trusted(env.clock))\n    return State::WaitClock;\n  if (!env.network_up)\n    return State::WaitNetwork;"),
+    ("an expired SAS goes out", "os_upload_engine.cpp",
+     "    if (!validate_sas(stored_.sas.view(), utc_s))", "    if (!validate_sas(stored_.sas.view(), utc_s * 0))"),
+    ("no extent from a File Item", "os_upload_engine.cpp",
+     "    if (kind == ObjectKind::Sidecar)\n      extent.feed(data);",
+     "    if (false)\n      extent.feed(data);"),
+    ("the Collection before its README", "os_upload_engine.cpp",
+     "      {{ObjectKind::Readme, kReadmeFile},\n       {ObjectKind::Agents, kAgentsFile},\n       {ObjectKind::Collection, kCollectionFile}}};",
+     "      {{ObjectKind::Collection, kCollectionFile},\n       {ObjectKind::Readme, kReadmeFile},\n       {ObjectKind::Agents, kAgentsFile}}};"),
+    ("a refused create only header is not rejected", "os_upload_engine.cpp",
+     'return status == 400 || status == 501 || code == "NotImplemented";',
+     'return status == 599 && code == "NotImplemented";'),
+    ("a moved flash file backs off", "os_upload_engine.cpp",
+     "    if (body.error() == StorageError::Gone) {", "    if (false) {"),
+    ("plan the flash copy over the card", "os_upload_planner.cpp",
+     "        if (b_.sources[i] == Source::Card && b_.candidates[i].name == name)",
+     "        if (false)"),
+    ("count recorded files as queued", "os_upload_planner.cpp",
+     "        pending += ledger.contains(c.name) ? 0 : 1;", "        pending += 1;"),
+    # #281 review.
+    ("a day ledger of 64 KiB", "os_upload_planner.h",
+     "inline constexpr std::size_t kDayLedgerBytes = kMaxDayFiles * kLedgerLineMax;",
+     "inline constexpr std::size_t kDayLedgerBytes = 64 * 1024;"),
+    ("drop the Collection after a render without memory", "os_upload_engine.cpp",
+     "      if (rendered.error() == RenderError::Unavailable) {", "      if (false) {"),
+    ("a bare bucket glob ends in /", "os_upload_target.cpp",
+     "  if (*folder == 0)\n    return GlobLocation", "  if (false)\n    return GlobLocation"),
 )
 
 # The footer thing.board slug in a board's telemetry_contract.h.
@@ -203,10 +249,13 @@ def mutation_proofs(root: Path, directory: Path, slugs: list[str]) -> None:
     objects.mkdir()
     units = {"test_upload.cpp": root / "tools/test_upload.cpp",
              **{source: upload / source for source in SOURCES}}
-    for name, source in units.items():
+
+    def compile_unit(name: str, source: Path) -> None:
         subprocess.run([*compile_flags(root), "-c", str(source), "-o", str(objects / f"{name}.o")],
                        check=True)
-    for index, (name, relative, old, new) in enumerate(MUTATIONS):
+
+    def prove(index: int, name: str, relative: str, old: str, new: str) -> str:
+        # Each mutant has its own folder, so mutants run side by side.
         # test_upload.cpp includes "../firmware/common/upload/src/...", so the
         # mutant keeps the same layout.
         mutant = directory / f"mutant-{index}"
@@ -231,7 +280,14 @@ def mutation_proofs(root: Path, directory: Path, slugs: list[str]) -> None:
         if result.returncode == 0:
             raise SystemExit(f"mutation '{name}' was not caught")
         failed = result.stderr.strip().splitlines()
-        print(f"upload mutation caught: {name} ({failed[-1][-90:] if failed else 'abort'})")
+        return failed[-1][-90:] if failed else "abort"
+
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
+        for done in [pool.submit(compile_unit, *unit) for unit in units.items()]:
+            done.result()
+        futures = [pool.submit(prove, index, *mutation) for index, mutation in enumerate(MUTATIONS)]
+        for (name, *_), future in zip(MUTATIONS, futures):
+            print(f"upload mutation caught: {name} ({future.result()})")
 
 
 def main() -> None:
@@ -252,7 +308,7 @@ def main() -> None:
         if not args.skip_mutations:
             mutation_proofs(root, Path(directory), slugs)
     print("upload SigV4 vectors, STS body and parser, policy, admission, order, "
-          "targets, requests, ledger and session passed, dev keys for "
+          "targets, requests, ledger, status, extent, planner and engine passed, dev keys for "
           f"{len(slugs)} footer slugs"
           + ("" if args.skip_mutations else f", {len(MUTATIONS)} mutations caught"))
 

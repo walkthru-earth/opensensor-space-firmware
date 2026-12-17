@@ -252,6 +252,51 @@
         }
       ]
     },
+    "os-upload": {
+      "about": "Upload task (#144). Runs the upload Engine, which signs and sends each PUT through esp_http_client and mbedTLS and waits on storage worker jobs. It never opens a file.",
+      "entry": [
+        "*opensensor::upload::{anonymous}::upload_task(*"
+      ],
+      "indirect": [
+        {
+          "about": "The Engine reaches its ports, the body sources, the hash and the transport through virtual calls.",
+          "from": [
+            "firmware/common/upload/*::*"
+          ],
+          "to": [
+            "*oslogger::upload_port::{anonymous}::WorkerPort::*",
+            "*oslogger::upload_port::{anonymous}::NoTarget::*",
+            "*opensensor::upload::HttpsTransport::*",
+            "*opensensor::upload::PsaSha256::*",
+            "*opensensor::upload::{anonymous}::FileBody::*",
+            "*opensensor::upload::{anonymous}::SpanBody::*"
+          ]
+        },
+        {
+          "about": "The probes and the log hook the logger passes in TaskConfig.",
+          "from": [
+            "*opensensor::upload::{anonymous}::environment(*",
+            "*opensensor::upload::{anonymous}::log_change(*"
+          ],
+          "to": [
+            "*oslogger::upload_port::{anonymous}::network_up(*",
+            "*oslogger::upload_port::{anonymous}::clock(*",
+            "*oslogger::upload_port::{anonymous}::storage_ready(*",
+            "*oslogger::upload_port::{anonymous}::owner(*",
+            "*oslogger::upload_port::{anonymous}::log_line(*"
+          ]
+        },
+        {
+          "about": "The job call wakes the storage worker through the lambda os_logger.cpp passes.",
+          "from": [
+            "*oslogger::upload_port::{anonymous}::call(*"
+          ],
+          "to": [
+            "firmware/common/logger/src/os_logger.cpp::*oslogger::*::_FUN(*"
+          ]
+        }
+      ]
+    },
     "os-gnss": {
       "about": "GNSS reader task. Polls the receiver on the board UART and keeps the newest cell.",
       "entry": [
@@ -374,6 +419,11 @@
           "stack_bytes": 8192,
           "measured": 4832,
           "budget": 5376
+        },
+        "os-upload": {
+          "stack_bytes": 10240,
+          "measured": 8720,
+          "budget": 9600
         },
         "board": {
           "task_name": "cores3-board",
@@ -520,6 +570,11 @@
           "stack_bytes": 8192,
           "measured": 4832,
           "budget": 5376
+        },
+        "os-upload": {
+          "stack_bytes": 10240,
+          "measured": 8720,
+          "budget": 9600
         },
         "os-gnss": {
           "stack_bytes": 4096,
@@ -673,6 +728,11 @@
           "measured": 4832,
           "budget": 5376
         },
+        "os-upload": {
+          "stack_bytes": 10240,
+          "measured": 8720,
+          "budget": 9600
+        },
         "board": {
           "task_name": "os-board",
           "stack_bytes": 12288,
@@ -763,6 +823,11 @@
           "stack_bytes": 8192,
           "measured": 4832,
           "budget": 5376
+        },
+        "os-upload": {
+          "stack_bytes": 10240,
+          "measured": 8720,
+          "budget": 9600
         },
         "board": {
           "task_name": "os-board",

@@ -5,7 +5,7 @@
 // carry the session token and the signature, so every buffer is zeroed when
 // a lease ends on any exit path.
 
-#include "os_upload_session.h"
+#include "os_upload_engine.h"
 #include "os_upload_text.h"
 
 #include <array>
@@ -13,6 +13,23 @@
 #include <cstdint>
 
 namespace opensensor::upload {
+
+// The body chunk the transport copies into the socket. Smaller than the
+// engine's storage read, so the static scratch stays small in internal RAM.
+inline constexpr std::size_t kTransportChunkBytes = 1024;
+// esp_http_client buffer_size_tx. The request line and each single header
+// line must fit it, else the client cuts the header without an error
+// (esp_http_client.c and lib/http_header.c at the pinned ESP-IDF, unless
+// CONFIG_ESP_HTTP_CLIENT_STRICT_HEADER_BUFFER). The longest header is the
+// source.coop session token.
+inline constexpr std::size_t kTxBufferBytes = 2560;
+inline constexpr std::size_t kHeaderLineSlack = 3;
+static_assert(sizeof("x-amz-security-token: \r\n") - 1 + kSessionTokenMax +
+                      kHeaderLineSlack <=
+                  kTxBufferBytes,
+              "a full STS session token must fit one esp_http_client header");
+// A request line longer than the buffer fails with "Out of buffer" and is
+// never sent cut, so only the header needs the assert above.
 
 struct TransportScratch {
   // The host, path and query, each with its NUL. The client gets them as
@@ -23,8 +40,9 @@ struct TransportScratch {
   std::array<char, kPathMax + 1> path{};
   std::array<char, kMaxSas + 1> query{};
   std::array<char, 64> name{};
-  std::array<char, 2100> value{};
-  std::array<std::uint8_t, kChunkBytes> chunk{};
+  // The longest header value, the STS session token, and its NUL.
+  std::array<char, kSessionTokenMax + 1> value{};
+  std::array<std::uint8_t, kTransportChunkBytes> chunk{};
   std::atomic<bool> busy{false};
 
   void wipe() {
