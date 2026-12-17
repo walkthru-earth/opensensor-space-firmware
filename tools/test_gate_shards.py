@@ -128,7 +128,10 @@ def test_ci(count: int) -> None:
             "the gate step takes its shard from the job index and count")
     require('--shard "${shard}"' in step.get("run", "") and "--keep-going" in step.get("run", ""),
             "the gate step runs its shard with --keep-going")
-    require(step.get("timeout-minutes", 0) >= 20, "each shard keeps a 20 minute step")
+    # Pinned exactly, so raising either limit to hide a slow shard is caught.
+    # Rebalance tools/gate_shards.txt instead.
+    require(step.get("timeout-minutes") == 20, "each shard keeps exactly a 20 minute step")
+    require(job.get("timeout-minutes") == 25, "each shard job keeps exactly a 25 minute limit")
     require("host-gate" in ci["jobs"]["ci-result"]["needs"], "CI result needs every host gate shard")
 
 
