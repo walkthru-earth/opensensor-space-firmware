@@ -133,8 +133,13 @@ initialization and each board's schema/provenance remain in its own trial.
   validation/actions and emit only secret-free acknowledgements/allowlisted
   error keys; never log raw command bodies or decoded credentials.
   The poll() line buffer, the worker copy, the decoded `ControlRequest` and
-  the `enqueue_request` copy are wiped with `wipe_bytes` after use. The
-  FreeRTOS queue slot keeps its copy until a later command overwrites it.
+  the `enqueue_request` copy are wiped with `wipe_bytes` after use. A radio
+  request (SET_CONFIG carries a PSK or PIN) is wiped from the worker
+  `Command` and from `parked.request` once it is served. The FreeRTOS queue
+  slot keeps its copy until `command_queue_depth` more commands pass and one
+  lands in that slot. Keeping the secret in a worker-owned buffer and
+  queueing only a marker is tracked in #171.
+  `logger-provision-test` pins every wipe site.
   `parquet get` builds its `PARQUET DATA offset=` lines with
   `serial_export::data_line()` (`os_logger_export.h`) and writes them with
   `opensensor::console::write`, never `oslog`, so archive bytes stay out of

@@ -3226,6 +3226,7 @@ void storage_worker(void *) {
           // The failed commit may have ended writability, and continue skips
           // the mirror below, so the drain stops before its next row.
           rows_writable = can_commit(storage_ready);
+          rows_to_flash = commit_to_flash();
           ++dropped;
           continue;
         }
@@ -3288,11 +3289,15 @@ void storage_worker(void *) {
       xQueueReceive(commands, &command, 0);
       parked.request = command.control;
       parked.waiting = true;
+      wipe_bytes(command.control);
       continue;
     }
     if (take == listjob::Take::Parked) {
       parked.waiting = false;
       serve_control(parked.request, count, storage_ready);
+      // A SET_CONFIG request holds a PSK or PIN. Wiped like the config-hex
+      // copies, after its answer is sent.
+      wipe_bytes(parked.request);
       continue;
     }
     xQueueReceive(commands, &command, 0);
@@ -3311,6 +3316,7 @@ void storage_worker(void *) {
     }
     if (command.source == Command::Source::Control) {
       serve_control(command.control, count, storage_ready);
+      wipe_bytes(command.control);
       continue;
     }
     if (std::strcmp(command.text, "parquet erase-archive CONFIRM") == 0) {
@@ -3364,6 +3370,7 @@ void storage_worker(void *) {
       xQueueReset(samples);
       xQueueReset(commands);
       parked.waiting = false;
+      wipe_bytes(parked.request);
       if (erased) {
         partials_seen = partials_quarantined = 0;
         quarantine_bytes = 0;
@@ -3411,7 +3418,9 @@ void storage_worker(void *) {
       } else
         oslog.printf("OS CONFIG ok=0 key=%s\n", result.bad_key);
       // The poll() buffer and apply_config_hex() wipe their own copies. The
-      // FreeRTOS queue slot keeps one until a later command overwrites it.
+      // FreeRTOS queue slot keeps one until command_queue_depth more commands
+      // pass and one lands in that slot. Moving the secret out of the queue
+      // is tracked in #171.
       wipe_bytes(command.text);
     } else if (std::strcmp(command.text, "parquet status") == 0) {
       // The deployment id the next footer writes: the open file's snapshot,
