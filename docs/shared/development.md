@@ -9,7 +9,7 @@ OSLogger, OSLocation, `stac`, `gnss`, `gnss_reader`, `power` and `upload`) belon
 ## Host and toolchain
 
 Host dependencies are pinned in root `pixi.toml` and `pixi.lock`. The manifest
-sets `requires-pixi = ">=0.84.1"` and CI runs pixi **0.84.1**, so an older pixi
+sets `requires-pixi = ">=0.87.0"` and CI runs pixi **0.87.0**, so an older pixi
 stops with a clear error. Start with
 `pixi install`; run host and firmware commands through `pixi run`. Add host
 packages with `pixi add`. The SDK is installed separately by the pinned
@@ -146,11 +146,21 @@ requirements name is installed.
 
 A release with no wheel for one of the platforms on the Pixi Python is pinned by
 the SHA-256 of its source archive and named in the lock's `from-source` header.
-On Python 3.15 that is `esptool`, which ships no wheel, and `pyyaml` and
-`tree-sitter`, whose wheels stop at 3.14. pip builds them without build
-isolation, so the build uses only the locked `setuptools` and downloads nothing
-unhashed. `pyyaml` falls back to pure Python, and `tree-sitter` needs the
-host C compiler.
+On Python 3.15 that is `esptool`, which ships no wheel. pip builds it without
+build isolation, so the build uses only the locked `setuptools` and downloads
+nothing unhashed.
+
+`tools/idf-python/idf<X.Y>_overrides.txt` holds exact `name==version` pins that
+replace what the SDK constraints allow, for a security fix the constraints cap
+out. `idf-python-lock` installs them over the SDK installer's set in its
+temporary venv, binary only, runs `pip check`, and hashes the result like any
+other package. The lock's `overrides` header names each one, and
+`idf-python-lock-test` fails when it differs from the file. An override departs
+from the set Espressif tested. The ESP-IDF 6.1 constraints cap `cryptography`
+below 49, so `idf6.1_overrides.txt` pins `cryptography==51.0.1`, the host pin,
+for CVE-2026-69247, CVE-2026-69248 and CVE-2026-69249 (#258). Drop that file at
+the ESP-IDF 6.2 bump and lock against the new constraints. Add an override for
+the new SDK only when its constraints still hold a fix back.
 
 `pixi run idf-python-check` fails when the venv holds any package, or version,
 that the lock does not list. CI runs it after each board build and after the
@@ -159,9 +169,10 @@ release installs the same set as CI. The CI SDK cache key hashes the lock, so a
 changed lock starts from an empty venv.
 
 The lock header records the SDK commit, the Python version, the SHA-256 of the
-SDK's `requirements.core.txt`, and the URL and SHA-256 of the constraints file
-it was resolved against. Refresh it after a change of `ESP_IDF_COMMIT` in
-`tools/idf-dependencies.lock` or of the Pixi Python, or to take package updates.
+SDK's `requirements.core.txt`, the URL and SHA-256 of the constraints file it
+was resolved against, and the overrides. Refresh it after a change of
+`ESP_IDF_COMMIT` in `tools/idf-dependencies.lock` or of the Pixi Python, or to
+take package updates.
 
 ```sh
 pixi run idf-setup          # the pinned SDK clone must exist
@@ -173,8 +184,9 @@ pixi run idf-setup          # rebuilds this checkout's venv from the new lock
 `idf-python-lock` runs the SDK installer in a temporary venv with a temporary
 `IDF_TOOLS_PATH`, so `~/.espressif` and the shared SDK are not touched. It then
 reads each package's files from PyPI and fails on a yanked release. Review the
-lock diff like any dependency bump, then build all three boards. A lock for an
-old SDK or Python is deleted, since `idf-python-lock-test` refuses stale files.
+lock diff like any dependency bump, then build every board. A lock or overrides
+file for an old SDK or Python is deleted, since `idf-python-lock-test` refuses
+stale files.
 
 ### LAN OTA and core dump readback
 

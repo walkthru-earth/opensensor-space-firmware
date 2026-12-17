@@ -140,13 +140,16 @@ pyarrow, DuckDB, bleak, pyserial, esptool, CMake, Ninja, clang-tools and
 cppcheck, are installed by [Pixi](pixi.toml) from conda-forge and PyPI under
 their own licenses and are not redistributed by this repository.
 `pixi.toml` holds the allowed version ranges and `pixi.lock` holds the exact
-resolved versions. As of 2026-11-09 the workspace requires Pixi 0.84.1 and the
-lock resolves Python 3.15.2, pyarrow 26.0.1, DuckDB 2.0.0, bleak 3.1.0,
-pyserial 3.5, esptool 5.6.0, CMake 4.4.5, Ninja 1.13.2, ccache 4.14.3,
-clang-tools, clangxx and compiler-rt 23.1.4, cppcheck 2.22.0, jsonschema
-4.26.0, rfc3986-validator 0.1.1, PyYAML 6.0.3, cryptography 50.0.2, ripgrep
-15.2.0, GNU coreutils 9.12, Git 2.56.0, Rust 1.99.1 and pip 26.2.2. esptool
-5.6.0 no longer pulls in bitstring, and pyarrow 26 now pulls in NumPy.
+resolved versions. As of 2026-12-17 the workspace requires Pixi 0.87.0 and the
+lock resolves Python 3.15.3, pyarrow 26.0.1, NumPy 2.5.5, DuckDB 2.0.1, bleak
+3.1.0, pyserial 3.5, esptool 5.7.0, CMake 4.5.1, Ninja 1.13.2, ccache 4.14.4,
+clang-tools, clangxx and compiler-rt 23.1.7, cppcheck 2.23.0, jsonschema
+4.26.0, rfc3986-validator 0.1.1, PyYAML 6.0.5, cryptography 51.0.1, Pillow
+13.0.0, ripgrep 16.0.0, GNU coreutils 9.12, Git 2.56.1 and pip 26.3.1. The
+opt-in `cad` environment adds text-to-cad `cad` 0.11.30 and uv 0.13.17 from
+PyPI. The ESP-IDF Python venv is a separate hashed lock in
+[`tools/idf-python`](tools/idf-python), see
+[docs/shared/development.md](docs/shared/development.md#idf-python-lock).
 
 The JSON Schemas `template.json`, `profile.json`, `schema.json` and
 `registry.json` in [`tools/stac_opensensor/v0.1.0`](tools/stac_opensensor/v0.1.0),
