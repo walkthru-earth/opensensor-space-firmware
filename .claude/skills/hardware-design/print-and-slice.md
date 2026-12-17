@@ -15,10 +15,14 @@ need their own placement, support or brim.
 
 ## Tools
 
-- OrcaSlicer is not installed. `/Applications/Orca.app` is an unrelated app.
-- Bambu Studio is, version 02.09.02.62. CLI is
-  `/Applications/BambuStudio.app/Contents/MacOS/BambuStudio`. System profiles
-  are in `/Applications/BambuStudio.app/Contents/Resources/profiles/BBL`.
+The method uses the Bambu Studio CLI and its system profiles. Check what the
+machine has before you start. On a Mac the CLI is
+`/Applications/BambuStudio.app/Contents/MacOS/BambuStudio` and the system
+profiles are in `/Applications/BambuStudio.app/Contents/Resources/profiles/BBL`.
+
+On the owner's Mac on 2026-12-08, Bambu Studio 02.09.02.62 was installed and
+OrcaSlicer was not (`/Applications/Orca.app` there is an unrelated app). That
+is a note about that machine on that date, not a rule.
 
 ## 1. Resolve complete presets
 

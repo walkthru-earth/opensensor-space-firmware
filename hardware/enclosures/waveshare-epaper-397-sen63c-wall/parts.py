@@ -72,8 +72,8 @@ def push_rod(x=ROD_X[0]):
     r = cyl(x, ROD_Y, ROD_Z0, ROD_Z1, ROD_D)
     return r.union(cyl(x, ROD_Y, COLLAR_Z0, COLLAR_Z1, COLLAR_D))
 
-def push_rod_print():
-    return place(push_rod(), 90, (0, 1, 0))
+def push_rod_print():   # upright as on the plate, tip up, so the round rod never rests on a line contact
+    return place(push_rod(), 0, (0, 0, 1))
 
 # back plate
 

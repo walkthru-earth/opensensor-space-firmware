@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: CC-BY-4.0. Copyright Walkthru.Earth.
 """Every number of the wall device. Tags: SPEC (SPEC-v1.md), call (my decision), ASSUMED.
-Device frame X right, Y out of the wall (0 = wall face), Z up. Units mm."""
+Internal frame X right, Y out of the wall (0 = wall face), Z up. Units mm.
+parts.mir mirrors every part across X 0 at the end, so in the exported device frame CAD +X is the viewer's left."""
 import math
 
 # ---- overall

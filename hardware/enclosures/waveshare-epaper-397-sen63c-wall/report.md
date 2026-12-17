@@ -2,17 +2,20 @@
 
 # Wall device, CadQuery build report (round 2)
 
-Source is `params.py`, `parts.py`, `chin.py` and `build.py`. Run `uvx --quiet --with cadquery python -I build.py` (about 95 s, add `norender` to skip PNGs). Exports and renders go to `artifacts/enclosures/waveshare-epaper-397-sen63c-wall/`. Parts are modelled in an internal frame and mirrored across X 0 at the end (`parts.mir`), so every exported solid is right handed and physical. USB and TF are on the viewer's left (CAD +X), the rocker, keys and speaker on the right (CAD -X).
+Source is `params.py`, `parts.py`, `chin.py` and `build.py`. Run `uvx --quiet --python 3.13 --with cadquery==2.8.0 python -I build.py` (about 95 s on an idle machine, add `--render` for the PNGs, which need the pixi `cad` env). Exports and renders go to `artifacts/enclosures/waveshare-epaper-397-sen63c-wall/`. Parts are modelled in an internal frame and mirrored across X 0 at the end (`parts.mir`), so every exported solid is right handed and physical. USB and TF are on the viewer's left (CAD +X), the rocker, keys and speaker on the right (CAD -X).
 
-## Parts (eight, each one valid solid)
+## Parts (nine, each one valid solid)
+
+Volumes from the 2026-12-17 build with cadquery 2.8.0 (OCP 7.9.3.1) on Python 3.13.
 
 | Part | Volume mm3 | Print pose |
 | --- | --- | --- |
-| shell | 17270 | front face down |
-| chin | 40734 | on its end, device +X end face on the bed |
-| chin cover (new) | 3153 | flat, inside face up |
+| shell | 16807 | front face down |
+| chin | 40606 | on its end, device +X end face on the bed |
+| chin cover | 3153 | flat, inside face up |
 | back plate | 13250 | flat, inside face up |
-| push rod x2 | 504 | lying flat |
+| speaker plug | 305 | outer face down |
+| push rod x2 | 504 | upright, tip up |
 | rocker boot (TPU) | 409 | cap down |
 | USB plug (TPU) | 514 | flange and strap down |
 
@@ -33,13 +36,14 @@ Source is `params.py`, `parts.py`, `chin.py` and `build.py`. Run `uvx --quiet --
 
 ## Overhang findings, print pose (area mm2, extents mm, clusters with min dimension 5 or more)
 
-- Chin on its end. The 45 degree teardrops pass, no flag. Remaining flags are the cavity far end ceiling (24.0 x 26.4 at height 110), the divider face (26.2 x 9.6 at 31.7), and the speaker cap walls (6.4 x 17.7 and 5.2 x 15.3). The far end ceiling is the main risk. It bridges the whole cavity cross section and needs either an open end with a printed cap or a 45 degree pyramid roof.
-- Shell, unchanged. Keyhole pockets bridge 10 to 24 mm under the 2 mm skin, plus the USB peg hole disc (7.8).
+- Chin on its end. The 45 degree teardrops pass, no flag. Remaining flags are the cavity far end ceiling (24.0 x 26.4 at height 110), the divider face (26.2 x 9.6 at 31.7), and the speaker tunnel walls (6.4 x 20.9 and 5.2 x 21.7). The far end ceiling is the main risk. It bridges the whole cavity cross section and needs either an open end with a printed cap or a 45 degree pyramid roof.
+- Shell. The rectangular keyhole pockets flag four clusters under the 2 mm skin, 14.4 x 23.7, 16.0 x 22.5 and two of 10.4 x 19.3, plus the USB peg hole disc (7.8). The plate supports them under the keyhole blocks.
+- Push rods upright. The only flag is the collar underside at height 28.5, a ring ledge 1.15 wide around the D 4.2 rod. The scan sizes it by its 6.5 bounding box.
 - Rocker boot lip 17.5 x 7.0.
 
 ## Spec changes carried from round 1
 
-Shell back edge R1.5 (not R5, the plate cannot sit flush otherwise). Shell bottom corners square. Acrylic recess not cut (the cavity already holds it). Keyhole blocks fused to the side or top wall, left block raised to Z 94.2. Keyhole pocket top is a rectangle to head centre plus 1 then a 45 degree point. Skirt recess has sloped sides and front. Collar sits in a pocket with a D 9 boss. USB flange 1.8 thick. Rocker lever Z 100.91 measured on the vendor STEP. Hook tab lip points toward the wall side (spec catch direction), now printable because Y is horizontal in the end pose.
+Shell back edge R1.5 (not R5, the plate cannot sit flush otherwise). Shell bottom corners square. Acrylic recess not cut (the cavity already holds it). Keyhole blocks fused to the side or top wall, left block raised to Z 94.2. Keyhole pocket is now a plain rectangle, see the review fixes below. Skirt recess has sloped sides and front. Collar sits in a pocket with a D 9 boss. USB flange 1.8 thick. Rocker lever Z 100.91 measured on the vendor STEP. Hook tab lip points toward the wall side (spec catch direction), now printable because Y is horizontal in the end pose.
 
 ## Left to do
 
@@ -57,3 +61,13 @@ Shell back edge R1.5 (not R5, the plate cannot sit flush otherwise). Shell botto
 - Sensor inlet sizes, the cover cable notch and the snap arms moved into `params.py`. The shell windows come from the same snap arm list.
 - Not done, the keyhole flex tab. See DESIGN.md Open items.
 - Rebuild after the fixes. Nine valid single solids, vendor fit intersections all 0 with the same gaps, snap strain 1.22 percent, every render produced.
+
+## Review fixes, 2026-12-17 (PR #257)
+
+- `build.py` checks that cadquery is 2.8.0 and stops otherwise. Every copy of the run command pins cadquery 2.8.0 and Python 3.13.
+- The assembly STEP is written with `Assembly.export`, since `Assembly.save` is deprecated in cadquery 2.8.0.
+- Renders are opt in with `--render`. The plain build no longer needs the pixi `cad` env or a cad server. `--render` starts the cad server when it is down and stops it after.
+- A fit or pair check the kernel cannot compute gives NaN, which now fails the build with the rows named.
+- Per part STL export uses tolerance 0.01 and angular tolerance 0.05, the SKILL.md rule for curved parts.
+- `push_rod_print()` stands the rod upright, tip up, as the plate does.
+- Rebuild after the fixes. Nine valid single solids, vendor fit intersections all 0 with the same gaps, snap strain 1.22 percent, slot areas 114.7 inlet and 310.5 outlet.
