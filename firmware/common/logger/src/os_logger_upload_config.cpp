@@ -38,6 +38,13 @@ namespace conf = opensensor::upload::conf;
 constexpr const char *kNamespace = "osup";
 // "/flash/osup/ca_a.pem.tmp" and the like.
 constexpr std::size_t kCaPathMax = 48;
+// An image built without the flash volume never mounts /flash, so it never
+// held a CA file.
+#if CONFIG_OS_LOGGER_FLASH_FALLBACK
+constexpr bool kFlashVolume = true;
+#else
+constexpr bool kFlashVolume = false;
+#endif
 
 class ScopedBus {
 public:
@@ -181,8 +188,10 @@ public:
   }
   bool ca_remove(conf::Slot slot) override {
     std::array<char, kCaPathMax> path{};
+    // A volume that is not mounted now may still hold the file, so the
+    // erase failed and up.forget answers nvs (#284 review).
     if (!ca_available())
-      return true;
+      return !kFlashVolume;
     if (!ca_path(path, slot, ""))
       return false;
     ScopedBus bus;
@@ -216,6 +225,7 @@ public:
 };
 
 std::atomic<std::uint32_t> published_generation{0};
+std::atomic<std::uint32_t> published_reloads{0};
 std::atomic<bool> published_on{false};
 
 class DeviceHost final : public conf::Host {
@@ -288,6 +298,7 @@ public:
 void publish() {
   published_on.store(memory->config.on());
   published_generation.store(memory->config.generation());
+  published_reloads.store(memory->config.reloads());
 }
 
 // Storage worker only, under the lock.
@@ -313,6 +324,7 @@ public:
   std::uint32_t generation() const override {
     return published_generation.load();
   }
+  std::uint32_t reloads() const override { return published_reloads.load(); }
   bool on() const override { return published_on.load(); }
   std::expected<void, up::LoadError> load(up::StoredTarget &out) override {
     if (!ready.load(std::memory_order_acquire))
@@ -347,9 +359,14 @@ ossync::UploadReply set(const ble::ControlRequest &request,
   } else {
     caller.origin = conf::Origin::Ble;
     // Bonded, encrypted and authenticated, with a pairing mode that asks
-    // for a PIN, so the link may carry a secret.
-    caller.authenticated = ble::link().authenticated &&
-                           ble::pair_mode() != ::config::PairMode::None;
+    // for a PIN, so the link may carry a secret. The link judged is the one
+    // the request arrived on, not one that connected since (#284 review).
+    const std::uint32_t before = ble::connection_generation();
+    const bool authenticated = ble::link().authenticated;
+    caller.authenticated = conf::ble_link_authenticated(
+        request.link_generation, before, authenticated,
+        ble::connection_generation(),
+        ble::pair_mode() != ::config::PairMode::None);
   }
   caller.generation = request.link_generation;
   conf::Reply reply{};

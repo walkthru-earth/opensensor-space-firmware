@@ -2395,8 +2395,10 @@ struct FakeTarget final : TargetSource {
                               sc_key = std::string(kApiKey), sas, source_url,
                               host_name, host_url, ca;
   int loads = 0;
+  std::uint32_t reload_count = 0;
 
   std::uint32_t generation() const override { return gen; }
+  std::uint32_t reloads() const override { return reload_count; }
   bool on() const override { return enabled; }
   std::expected<void, LoadError> load(StoredTarget &out) override {
     ++loads;
@@ -2683,6 +2685,15 @@ void test_engine_gates() {
   const int loads = target.loads;
   CHECK(e.step(running()).state == State::Stopped);
   CHECK(target.loads == loads);
+  // The config side checked the same target again, so it loads once more
+  // with no new gen (#284 review).
+  target.error.reset();
+  ++target.reload_count;
+  CHECK(e.step(running()).state != State::Stopped);
+  CHECK(target.loads == loads + 1 && e.status().err == ErrClass::None);
+  target.error = LoadError::Damaged;
+  ++target.gen;
+  CHECK(e.step(running()).state == State::Stopped);
   target.error.reset();
   ++target.gen;
   CHECK(put_step(e, running()).verdict == Verdict::Created);
@@ -4276,6 +4287,7 @@ struct MemStore final : conf::Store {
     return true;
   }
   bool ca_available() override { return flash; }
+  // As the device store, a volume that is not mounted may still hold a file.
   bool ca_write(conf::Slot slot, std::span<const std::uint8_t> pem) override {
     ca[static_cast<int>(slot)] = {pem.begin(), pem.end()};
     return true;
@@ -4291,6 +4303,8 @@ struct MemStore final : conf::Store {
     return it->second.size();
   }
   bool ca_remove(conf::Slot slot) override {
+    if (!flash)
+      return false;
     ca.erase(static_cast<int>(slot));
     return true;
   }
@@ -4860,6 +4874,136 @@ void test_config_persistence() {
   CHECK(!conf::decode_record(std::span(bytes).first(n), back));
 }
 
+// The verify-284 review points.
+void test_config_review_284() {
+  // 1. The review's probe. A slot fails its read at boot, so the engine
+  // stops with err config. The same commit once the slot reads again and
+  // up.retry move the engine on with no reboot.
+  {
+    Rig rig;
+    rig.config->boot();
+    CHECK(ok(rig.set(kBle, kAwsBody + "up.commit=1\nup.on=1")));
+    struct Source final : TargetSource {
+      explicit Source(Rig &r) : rig(r) {}
+      Rig &rig;
+      std::uint32_t generation() const override {
+        return rig.config->generation();
+      }
+      std::uint32_t reloads() const override { return rig.config->reloads(); }
+      bool on() const override { return rig.config->on(); }
+      std::expected<void, LoadError> load(StoredTarget &out) override {
+        return rig.config->load(out);
+      }
+    };
+    const std::string held =
+        rig.store.nvs.contains("s3sec_a") ? "s3sec_a" : "s3sec_b";
+    rig.store.unreadable = {held};
+    rig.reboot();
+    CHECK(!rig.config->complete());
+    RefSha256 hash;
+    MemFs fs;
+    FakeCloud cloud;
+    FakeStorage storage(fs);
+    Source source(rig);
+    Engine e(kDevConfig, source, hash, cloud, storage);
+    Environment offline = running();
+    offline.network_up = false;
+    CHECK(e.step(offline).state == State::Stopped &&
+          e.status().err == ErrClass::Config);
+    rig.store.unreadable.clear();
+    const std::uint32_t gen = rig.config->generation();
+    CHECK(ok(rig.set(kBle, kAwsBody + "up.commit=1")));
+    CHECK(rig.config->generation() == gen && rig.config->complete());
+    CHECK(ok(rig.set(kBle, "up.retry=1")) && rig.host.retries == 1);
+    e.request_retry();
+    CHECK(e.step(offline).state == State::WaitNetwork &&
+          e.status().err == ErrClass::None);
+    CHECK(cloud.sts_calls == 0 && cloud.put_calls == 0);
+  }
+
+  // 2. A BLE request is judged by the link it arrived on.
+  CHECK(conf::ble_link_authenticated(5, 5, true, 5, true));
+  // A newer link answers for none of the old link's requests.
+  CHECK(!conf::ble_link_authenticated(5, 6, true, 6, true));
+  // A link that changed while its state was read.
+  CHECK(!conf::ble_link_authenticated(5, 5, true, 6, true));
+  CHECK(!conf::ble_link_authenticated(5, 4, true, 5, true));
+  CHECK(!conf::ble_link_authenticated(5, 5, false, 5, true));
+  // No PIN pairing mode, no secrets.
+  CHECK(!conf::ble_link_authenticated(5, 5, true, 5, false));
+
+  // 3. A generic S3 endpoint that moves over a link that may not carry
+  // secrets drops key_id and secret in the same commit (lead decision
+  // 2026-12-17). Authenticated BLE keeps them.
+  {
+    Rig rig;
+    rig.config->boot();
+    const std::string keys = "up.s3.key_id=" + std::string(kKeyId) +
+                             "\nup.s3.secret=" + std::string(kSecret) + "\n";
+    CHECK(ok(rig.set(kBle, "up.kind=s3\nup.endpoint=https://minio.example.org"
+                           "\nup.s3.bucket=opensensor\n" +
+                               keys + "up.commit=1\nup.on=1")));
+    CHECK(rig.config->complete());
+    CHECK(
+        ok(rig.set(kBle, "up.endpoint=https://two.example.org\nup.commit=1")));
+    CHECK(rig.config->complete() &&
+          rig.page(8).find("\"key_id_set\":1,\"secret_set\":1") !=
+              std::string::npos);
+    const auto slots = [&] {
+      return std::ranges::count_if(rig.store.nvs, [](const auto &entry) {
+        return entry.first.starts_with("s3kid") ||
+               entry.first.starts_with("s3sec");
+      });
+    };
+    CHECK(slots() == 2);
+    // up.on=1 in the same request would turn on a target with no keys.
+    CHECK(invalid(rig.set(kLan, "up.endpoint=https://three.example.org\n"
+                                "up.commit=1\nup.on=1"),
+                  "up.on"));
+    CHECK(rig.config->complete() && slots() == 2);
+    for (const conf::Caller &caller : {kLan, kConsole, kBleOpen}) {
+      const std::uint32_t gen = rig.config->generation();
+      CHECK(ok(rig.set(caller,
+                       "up.endpoint=https://three.example.org\nup.commit=1")));
+      CHECK(rig.config->generation() == gen + 1 && !rig.config->complete() &&
+            rig.config->on() && slots() == 0);
+      const std::string page = rig.page(8);
+      CHECK(page.find("\"complete\":0") != std::string::npos &&
+            page.find("\"key_id_set\":0,\"secret_set\":0") !=
+                std::string::npos);
+      CHECK(rig.page(9).find("three.example.org") != std::string::npos);
+      StoredTarget t;
+      CHECK(rig.config->load(t).error() == LoadError::Damaged);
+      // With no keys, a commit from that link that keeps the endpoint
+      // names the missing key.
+      CHECK(invalid(rig.set(caller, "up.s3.bucket=opensensor-two\nup.commit=1"),
+                    "up.s3.key_id"));
+      // The keys over authenticated BLE complete it again.
+      CHECK(ok(rig.set(kBle, keys + "up.commit=1")));
+      CHECK(rig.config->complete() && slots() == 2);
+      CHECK(ok(rig.set(kBle, "up.endpoint=https://minio.example.org\n"
+                             "up.commit=1")));
+      CHECK(rig.config->complete());
+    }
+  }
+
+  // 4. A forget while the flash volume is not mounted answers nvs, as the
+  // CA file may still be there. It drops the target all the same.
+  {
+    Rig rig;
+    rig.config->boot();
+    CHECK(ok(rig.set(kBle, kAwsBody + "up.ca=" + base64(pem(1, '\x30', 0)) +
+                               "\nup.commit=1")));
+    CHECK(!rig.store.ca.empty());
+    rig.store.flash = false;
+    CHECK(invalid(rig.set(kBle, "up.forget=1"), "nvs"));
+    CHECK(rig.page(8).find("\"kind\":null") != std::string::npos &&
+          !rig.store.ca.empty());
+    rig.store.flash = true;
+    CHECK(ok(rig.set(kBle, "up.forget=1")) && rig.store.ca.empty());
+  }
+}
+
 void test_config_values_and_worst_pages() {
   CHECK(conf::sc_key_ok(kScKey));
   std::string bad(kScKey);
@@ -5003,6 +5147,7 @@ int main(int argc, char **argv) {
   cfgtest::test_config_generic_az_ca_and_mirror();
   cfgtest::test_config_gcs_page();
   cfgtest::test_config_persistence();
+  cfgtest::test_config_review_284();
   cfgtest::test_config_values_and_worst_pages();
   cfgtest::test_ledger_id();
   std::printf("upload: %d checks passed\n", checks);

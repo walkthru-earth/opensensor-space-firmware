@@ -214,6 +214,10 @@ class TargetSource {
 public:
   // The up.gen commit counter. Changes with every commit and forget.
   [[nodiscard]] virtual std::uint32_t generation() const = 0;
+  // Moves each time the config side checks the stored target again, also
+  // when gen stays, such as the same commit sent after a slot failed one
+  // read. The engine loads again when either counter moves (#284 review).
+  [[nodiscard]] virtual std::uint32_t reloads() const = 0;
   // up.on.
   [[nodiscard]] virtual bool on() const = 0;
   // Copies the committed target into `out`.
@@ -325,6 +329,7 @@ private:
 
   bool loaded_ = false;
   std::uint32_t generation_ = 0;
+  std::uint32_t reloads_ = 0;
   std::optional<LoadError> load_error_{};
   StoredTarget stored_{};
   Target target_{};

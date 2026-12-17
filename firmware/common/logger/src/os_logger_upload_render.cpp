@@ -208,6 +208,25 @@ bool save(const up::ItemExtent &e, std::uint32_t ledger) {
   return ok;
 }
 
+// Folds a census union into the stored one. The ledger lines are the durable
+// copy, so a failed save still serves the union from RAM and the next record
+// saves it.
+void adopt(const up::ItemExtent &acc, std::uint32_t ledger) {
+  up::ItemExtent next = acc;
+  if (state == Stored::Loaded && stored_ledger == ledger) {
+    const auto merged = merge(stored, acc);
+    if (!merged || same(*merged, stored))
+      return;
+    next = *merged;
+  }
+  unsaved = !save(next, ledger);
+  if (unsaved)
+    oslog.printf("UPLOAD ERROR operation=extent-save\n");
+  stored = next;
+  stored_ledger = ledger;
+  state = Stored::Loaded;
+}
+
 } // namespace
 
 void begin(const Inputs &in) {
@@ -284,28 +303,15 @@ public:
       return;
     }
     held.reset();
-    up::ItemExtent next = acc_;
-    if (state == Stored::Loaded && stored_ledger == ledger_) {
-      if (!have_)
-        return;
-      const auto merged = merge(stored, acc_);
-      if (!merged || same(*merged, stored))
-        return;
-      next = *merged;
-    } else if (!have_) {
+    if (!have_) {
       // Nothing uploaded to this ledger yet, so no Collection extent.
-      state = Stored::None;
-      stored_ledger = ledger_;
+      if (state != Stored::Loaded || stored_ledger != ledger_) {
+        state = Stored::None;
+        stored_ledger = ledger_;
+      }
       return;
     }
-    // The ledger lines are the durable copy, so a failed save still serves
-    // the union from RAM and the next record saves it.
-    unsaved = !save(next, ledger_);
-    if (unsaved)
-      oslog.printf("UPLOAD ERROR operation=extent-save\n");
-    stored = next;
-    stored_ledger = ledger_;
-    state = Stored::Loaded;
+    adopt(acc_, ledger_);
   }
 
 private:
@@ -327,6 +333,14 @@ render(up::ObjectKind kind, const up::CollectionContext &context) {
   load();
   if (state == Stored::Unread)
     return std::unexpected(up::RenderError::Unavailable);
+  // A census that ended while NVS could not be read. NVS reads again, so its
+  // union goes in now and an idle Thing does not wait for its next File Item
+  // record to show it (#284 review).
+  if (held && held_ledger == context.ledger) {
+    const up::ItemExtent acc = *held;
+    held.reset();
+    adopt(acc, context.ledger);
+  }
   if (state == Stored::None || stored_ledger != context.ledger)
     return std::unexpected(up::RenderError::NoFile);
   if (!context.target)

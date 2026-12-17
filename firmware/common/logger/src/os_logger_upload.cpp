@@ -375,6 +375,7 @@ public:
 class NoTarget final : public up::TargetSource {
 public:
   std::uint32_t generation() const override { return 0; }
+  std::uint32_t reloads() const override { return 0; }
   bool on() const override { return false; }
   std::expected<void, up::LoadError> load(up::StoredTarget &) override {
     return std::unexpected(up::LoadError::NoTarget);

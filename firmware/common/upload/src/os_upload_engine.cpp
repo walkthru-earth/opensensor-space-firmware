@@ -200,14 +200,17 @@ bool Engine::request_test() {
 
 void Engine::reload() {
   const std::uint32_t generation = source_.generation();
-  if (loaded_ && generation == generation_)
+  const std::uint32_t reloads = source_.reloads();
+  if (loaded_ && generation == generation_ && reloads == reloads_)
     return;
-  // A new commit or a forget. The old target, its secrets and the STS
-  // session go, and a stop or backoff of the old target no longer holds.
+  // A new commit, a forget or the stored target checked again. The old
+  // target, its secrets and the STS session go, and a stop or backoff of the
+  // old target no longer holds.
   stored_.wipe();
   creds_.wipe();
   loaded_ = true;
   generation_ = generation;
+  reloads_ = reloads;
   policy_ = PolicyState{};
   stop_err_ = ErrClass::None;
   collection_due_ = true;

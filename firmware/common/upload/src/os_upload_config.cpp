@@ -732,6 +732,9 @@ void Config::load_ca() {
 }
 
 void Config::verify() {
+  // The engine loads again on the next step, so whatever this finds reaches
+  // it without a new gen (#284 review).
+  ++reloads_;
   complete_ = false;
   if (damaged_ || committed_.plain.kind == Kind::None)
     return;
@@ -1021,7 +1024,8 @@ std::optional<std::string_view> Config::check_ca(const Draft &w) {
   return blocks == 0 ? bad : std::nullopt;
 }
 
-std::optional<std::string_view> Config::check(Draft &w, bool at_commit) {
+std::optional<std::string_view> Config::check(Draft &w, bool at_commit,
+                                              bool keys_dropped) {
   const Plain &p = w.plain;
   const auto bad = [](K key) { return std::optional(name_of(key)); };
   if (p.kind == Kind::None)
@@ -1048,9 +1052,9 @@ std::optional<std::string_view> Config::check(Draft &w, bool at_commit) {
          p.bucket.view().find('.') != std::string_view::npos ||
          ipv4_literal(endpoint.host)))
       return bad(K::Style);
-    if (!key_id_ok(w.key_id.view()))
+    if (!keys_dropped && !key_id_ok(w.key_id.view()))
       return bad(K::KeyId);
-    if (!secret_ok(w.secret.view()))
+    if (!keys_dropped && !secret_ok(w.secret.view()))
       return bad(K::Secret);
   }
   se_ = 0;
@@ -1173,16 +1177,30 @@ bool Config::write_cfg(const Record &next, bool &landed) {
   return landed;
 }
 
-Reply Config::commit(Draft &w, std::optional<bool> turn_on) {
+Reply Config::commit(Draft &w, std::optional<bool> turn_on, bool keys_link) {
   const Kind kind = w.plain.kind;
   const bool same_kind = !damaged_ && kind == committed_.plain.kind &&
                          w.plain.flavor == committed_.plain.flavor;
+  // Lead decision 2026-12-17 (#284 review). A generic S3 endpoint that moves
+  // over LAN, the console or an open BLE link drops key_id and secret in the
+  // same commit, so stored keys never sign for a host that was not named on
+  // a link that may carry them. The target is left incomplete until the app
+  // sends the keys over authenticated BLE, which may keep them.
+  const bool drop_keys =
+      same_kind && !keys_link && kind == Kind::S3 &&
+      w.plain.flavor == S3Flavor::Generic &&
+      w.plain.endpoint.view() != committed_.plain.endpoint.view();
+  const auto dropped = [&](SecretId id) {
+    return drop_keys && (id == SecretId::KeyId || id == SecretId::Secret);
+  };
+  if (drop_keys && turn_on.value_or(false))
+    return invalid(K::On);
   // Kept secrets come back from their slots for the check. A slot that no
   // longer reads leaves the value empty, so the check names its key.
   std::array<bool, kSecrets> keep{};
   const auto resolve = [&](SecretId id, auto &text) {
     const auto i = static_cast<std::size_t>(id);
-    if (!uses_secret(kind, id) || w.secret_set[i])
+    if (!uses_secret(kind, id) || w.secret_set[i] || dropped(id))
       return;
     std::size_t size = 0;
     keep[i] =
@@ -1195,7 +1213,7 @@ Reply Config::commit(Draft &w, std::optional<bool> turn_on) {
   resolve(SecretId::Secret, w.secret);
   resolve(SecretId::ScKey, w.sc_key);
   resolve(SecretId::Sas, w.sas);
-  if (const auto bad = check(w, true)) {
+  if (const auto bad = check(w, true, drop_keys)) {
     opensensor::wipe_bytes(pem_);
     return invalid(*bad);
   }
@@ -1211,6 +1229,9 @@ Reply Config::commit(Draft &w, std::optional<bool> turn_on) {
   const auto plan_secret = [&](SecretId id, const auto &text) {
     const auto i = static_cast<std::size_t>(id);
     if (!uses_secret(kind, id))
+      return;
+    // No slot, so cfg names none and step 3 erases both.
+    if (dropped(id))
       return;
     const SecretMeta &old = committed_.secrets[i];
     if (keep[i]) {
@@ -1556,7 +1577,8 @@ Reply Config::set(const Caller &caller, std::string_view body,
     last_us_ = mono_us;
     return {};
   }
-  const Reply r = commit(work_, turn_on);
+  const Reply r = commit(work_, turn_on,
+                         caller.origin == Origin::Ble && caller.authenticated);
   work_.wipe();
   if (r.code == Code::Ok)
     drop_draft();

@@ -156,7 +156,7 @@ rules, the contract limits and others) and requires the tests to fail.
   only), `wait_storage`, then a stop or backoff, then work. Stop and backoff
   classes are exactly the page 11 table, `stops()` in `os_upload_status.h`.
   Backoff starts at 30 s and doubles to 1 h. A stop clears only on a new
-  `generation()` or `up.retry`.
+  `generation()`, a new `reloads()` or `up.retry`.
 - Per file, the Parquet is put and recorded before its sidecar is planned.
   A sidecar record carries the File Item extent, and the worker folds it into
   the NVS extent summary `osup/ext` before it appends the ledger line. A failed
@@ -165,8 +165,11 @@ rules, the contract limits and others) and requires the tests to fail.
   Collection that links them go last in a batch, once something new was
   recorded, and are never recorded. A 412 or Azure 409 `BlobAlreadyExists` is recorded as
   uploaded, so a power cut between a put and its record never puts twice.
-- The engine copies the target into its own `StoredTarget` when the
-  generation changes and wipes secrets on change, forget and destruction.
+- The engine copies the target into its own `StoredTarget` when
+  `generation()` or `reloads()` changes and wipes secrets on change, forget
+  and destruction. `reloads()` moves each time the config side checks the
+  stored target again, so the same commit sent after a slot failed one read
+  reaches the engine with no new gen and no reboot (#284 review).
   The ETag is copied into engine memory before the response buffer is
   reused. Status and step results never hold a secret.
 - Keys are built with `Tree::Root` on the device, the owner prefix layout of
@@ -230,12 +233,20 @@ rules, the contract limits and others) and requires the tests to fail.
   `.add`) are refused off BLE with `ERROR` 13 `ble-only`, and on an
   unauthenticated BLE link with `ble-auth`. Other keys and actions work over
   BLE, LAN and the serial console. No page, detail or log line holds a
-  secret, and every scratch copy is wiped.
+  secret, and every scratch copy is wiped. The logger judges a BLE request
+  by its own link with `conf::ble_link_authenticated`, never by a link that
+  connected since.
+- A commit that changes the `up.endpoint` of an `s3` `generic` target from
+  LAN, serial or an unauthenticated BLE link erases the stored `key_id` and
+  `secret` in the same commit and leaves the target incomplete (lead
+  decision 2026-12-17). Authenticated BLE keeps them.
 - NVS namespace `osup`. `cfg` (magic `OSUP`, version 1, at most 689 B with a
   CRC-32) is the commit point and names one of two slot keys per secret and
   one of two CA files `/flash/osup/ca_<a|b>.pem`. Boot erases what `cfg` does
   not name and every `.tmp`. A damaged `cfg` erases nothing and reports
-  `complete` 0 until `up.forget` or a new commit. Factory reset wipes `osup`
+  `complete` 0 until `up.forget` or a new commit. `Store::ca_remove` fails
+  while the flash volume of an image that has one is not mounted, so
+  `up.forget` answers `nvs` then. Factory reset wipes `osup`
   and `/flash/osup` and restarts the device (#277).
 - The logger keeps `Config` in PSRAM behind a mutex. Every call but `load()`
   runs on the storage worker, which owns NVS writes and the CA files, and

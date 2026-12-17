@@ -59,6 +59,17 @@ inline constexpr std::size_t kMaxPageJson = 480;
 // connection generation.
 enum class Origin : std::uint8_t { Ble, Lan, Console };
 
+// Caller::authenticated for a BLE request. The link the request arrived on
+// (`request`) must still be the open one, read as the connection generation
+// `before` and `after` reading `authenticated`, so a link that closed and a
+// new one that authenticated in between never lends its state. `pin_mode` is
+// a pairing mode that asks for a PIN, random or fixed.
+[[nodiscard]] constexpr bool
+ble_link_authenticated(std::uint32_t request, std::uint32_t before,
+                       bool authenticated, std::uint32_t after, bool pin_mode) {
+  return pin_mode && authenticated && before == request && after == request;
+}
+
 struct Caller {
   Origin origin = Origin::Ble;
   // The LAN session slot, 0 for BLE and the console.
@@ -118,7 +129,8 @@ public:
                                       std::span<const std::uint8_t> pem) = 0;
   [[nodiscard]] virtual std::expected<std::size_t, StoreError>
   ca_read(Slot slot, std::span<std::uint8_t> out) = 0;
-  // A missing file is no error.
+  // A missing file is no error. A flash volume that is not mounted is one,
+  // the file may still be there.
   [[nodiscard]] virtual bool ca_remove(Slot slot) = 0;
   // Removes every .tmp file in /flash/osup/.
   virtual void ca_clean() = 0;
@@ -265,6 +277,9 @@ public:
   void service(std::uint64_t mono_us);
 
   [[nodiscard]] std::uint32_t generation() const { return committed_.gen; }
+  // TargetSource::reloads. Moves each time the stored target is checked
+  // again, so the engine drops a cached Damaged even when gen stays.
+  [[nodiscard]] std::uint32_t reloads() const { return reloads_; }
   [[nodiscard]] bool on() const { return committed_.on; }
   [[nodiscard]] bool complete() const { return complete_; }
   [[nodiscard]] bool draft_open() const { return draft_open_; }
@@ -294,11 +309,15 @@ private:
   void open_draft(Draft &out) const;
   [[nodiscard]] Reply apply_line(Draft &work, std::string_view key,
                                  std::string_view value);
-  [[nodiscard]] Reply commit(Draft &work, std::optional<bool> turn_on);
+  // `keys_link` is an authenticated BLE link, one that may carry secrets.
+  [[nodiscard]] Reply commit(Draft &work, std::optional<bool> turn_on,
+                             bool keys_link);
   [[nodiscard]] Reply set_on(bool turn_on);
   [[nodiscard]] Reply forget();
-  [[nodiscard]] std::optional<std::string_view> check(Draft &work,
-                                                      bool at_commit);
+  // `keys_dropped` lets a generic S3 commit go without key_id and secret,
+  // the endpoint change of a link that may not carry secrets.
+  [[nodiscard]] std::optional<std::string_view>
+  check(Draft &work, bool at_commit, bool keys_dropped = false);
   [[nodiscard]] std::optional<std::string_view> check_ca(const Draft &work);
   [[nodiscard]] bool read_secret(const Record &record, SecretId id,
                                  std::span<char> out, std::size_t &size);
@@ -321,6 +340,8 @@ private:
   // first and answers nvs while it still cannot (#284 review).
   bool unsure_ = false;
   bool complete_ = false;
+  // verify() runs, see reloads().
+  std::uint32_t reloads_ = 0;
 
   bool draft_open_ = false;
   Caller owner_{};
