@@ -287,7 +287,8 @@ cryptography = "==51.0.1"
 # tools/epaper_gen_fonts.py and tools/gen_arabic_fonts.py bake the e-paper
 # bitmap fonts. Their output is
 # committed, so a firmware build needs no Pillow. conda-forge has 13.0.0 on
-# 2026-11-17 for both platforms.
+# 2026-11-17 for both platforms. Rechecked 2026-12-17, 13.0.0 is still the
+# latest stable release on PyPI and conda-forge.
 pillow = "==13.0.0"
 
 [activation.env]
