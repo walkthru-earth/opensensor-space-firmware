@@ -50,7 +50,7 @@ Shell back edge R1.5 (not R5, the plate cannot sit flush otherwise). Shell botto
 - Cavity far end ceiling and divider bridges in the end pose.
 - Sensor back stop beyond the two cover ribs, and cable clip.
 - Rocker boot lip on two sides only.
-- STL tessellation of the lofted chin looks lumpy in renders, the B-rep is smooth.
+- The lofted chin still looks lumpy in the 2026-12-17 renders, with per part STL at tolerance 0.01 and 0.05 and the assembly STL at 0.01 and 0.08. Finer STL did not fix it, so check the loft surface itself next.
 
 ## Round 2 review fixes (PR #257)
 
@@ -70,4 +70,4 @@ Shell back edge R1.5 (not R5, the plate cannot sit flush otherwise). Shell botto
 - A fit or pair check the kernel cannot compute gives NaN, which now fails the build with the rows named.
 - Per part STL export uses tolerance 0.01 and angular tolerance 0.05, the SKILL.md rule for curved parts.
 - `push_rod_print()` stands the rod upright, tip up, as the plate does.
-- Rebuild after the fixes. Nine valid single solids, vendor fit intersections all 0 with the same gaps, snap strain 1.22 percent, slot areas 114.7 inlet and 310.5 outlet.
+- Rebuild after the fixes. Nine valid single solids, vendor fit intersections all 0 with the same gaps, snap strain 1.22 percent, slot areas 114.7 inlet and 310.5 outlet. With `--render` on a machine where the cad server was down, the build started it, made all seven PNGs and stopped it.
