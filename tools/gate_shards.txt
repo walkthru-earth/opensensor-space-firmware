@@ -1,0 +1,116 @@
+# CI shards of the host gate, read by tools/gate.sh.
+#
+# Each line is `<shard> <task> <seconds>`. The task is the pixi task name from
+# the tasks list in tools/gate.sh, without flags. Every gate task sits in
+# exactly one shard, and gate.sh refuses to run, sharded or not, when a task
+# is in no shard or in two, when a line names no gate task or when a shard is
+# empty. CI runs one job per shard (`pixi run gate --shard N/M`, M the number
+# of shards here) and `CI result` needs them all.
+#
+# Seconds are the task's time in CI run 50111922989 (2026-12-17, PR #281),
+# for balance only. The shards were filled longest task first into the
+# lightest shard. Put a new task in the lightest shard, and rebalance from the
+# gate summaries of a fresh CI run when one shard passes 60 percent of the
+# 20 minute step.
+
+# Shard 1
+1 parquet-test 22
+1 geoparquet-test 2
+1 rebuild-partial-test 58
+1 ota-slot-check-test 1
+1 boot-self-test-test 1
+1 board-conditionals-test 6
+1 retired-names-test 4
+1 version-drift-test 1
+1 esp-read-test 3
+1 crowpanel-contract-test 14
+1 published-templates-test 5
+1 sensor-module-test 21
+1 pinned-uris-test 2
+1 sen6x-test 1
+1 epaper-fonts-test 1
+1 text-test 2
+1 control-sync-test 17
+1 disconnect-test 2
+1 ble-advert-test 2
+1 stac-collection-test 173
+1 gnss-test 10
+1 logger-watchdog-test 1
+1 logger-codec-store-test 1
+1 logger-encoding-test 11
+1 logger-footer-test 3
+1 logger-hold-test 2
+1 logger-flash-fallback-test 8
+
+# Shard 2
+2 fmt-check 3
+2 lint 21
+2 json-test 2
+2 sha256-test 2
+2 reader-test 80
+2 bench-power-cut-test 1
+2 analyze-discharge-test 1
+2 size-survey-test 0
+2 compact-test 17
+2 size-report-test 1
+2 coredump-read-test 0
+2 compile-dialect-test 1
+2 repro-paths-test 0
+2 idf-python-lock-test 1
+2 component-pins-test 0
+2 release-identity-test 0
+2 waveshare-contract-test 15
+2 board-template-check-test 0
+2 plugin-contract-test 14
+2 pms-frame-test 1
+2 pms-wake-test 0
+2 ltr553-test 1
+2 epaper-ui-test 39
+2 battery-health-test 0
+2 config-test 10
+2 location-test 6
+2 h3-polygon-test 9
+2 coredump-report-test 2
+2 flash-volume-test 2
+2 logger-work-queue-test 0
+2 logger-status-test 3
+2 logger-rotation-test 0
+2 privacy-test 4
+2 logger-live-test 2
+2 notices-test 0
+2 logger-export-test 1
+2 storage-governor-test 0
+2 sd-transfer-buffer-test 0
+2 boards-test 7
+2 capture-serial-test 3
+2 gate-shards-test 1
+
+# Shard 3
+3 common-test 6
+3 ota-transfer-test 22
+3 stack-budget-test 2
+3 secrets-check-test 22
+3 release-sign-test 15
+3 release-workflow-test 1
+3 telemetry-contract-test 19
+3 epaper397-contract-test 14
+3 column-semantics-test 3
+3 max17048-test 1
+3 text-fonts-test 1
+3 upload-test 111
+3 archive-sync-test 6
+3 frame-ring-test 2
+3 ble-policy-test 1
+3 ble-sync-test 3
+3 wifi-link-test 11
+3 network-time-test 2
+3 stac-item-test 105
+3 debug-log-test 2
+3 logger-bench-stall-test 1
+3 logger-directory-test 3
+3 logger-list-since-test 4
+3 logger-archive-reset-test 2
+3 logger-provision-test 10
+3 logger-power-test 1
+3 crc-cache-test 1
+3 backup-test 2

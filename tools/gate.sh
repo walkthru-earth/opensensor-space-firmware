@@ -16,16 +16,34 @@
 # TIMEOUT by name, and killed 10 s later if it ignores SIGTERM. Anything left
 # in the task's process group is then killed, so no stray process outlives it.
 #
-# Usage: tools/gate.sh [--keep-going]
+# CI splits the list into the shards in tools/gate_shards.txt and runs them
+# as parallel jobs. A local run with no --shard runs every task in list order.
+#
+# Usage: tools/gate.sh [--keep-going] [--shard N/M]
 #   --keep-going  run every task and report all failures at the end
+#   --shard N/M   run only shard N of the M shards in tools/gate_shards.txt,
+#                 in list order. M must equal the number of shards there.
 set -uo pipefail
 
+usage() {
+  printf 'usage: %s [--keep-going] [--shard N/M]\n' "$0" >&2
+  exit 2
+}
 keep_going=0
-case "${1:-}" in
-  "") ;;
-  --keep-going) keep_going=1 ;;
-  *) printf 'usage: %s [--keep-going]\n' "$0" >&2; exit 2 ;;
-esac
+shard=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --keep-going) keep_going=1 ;;
+    --shard)
+      [[ $# -ge 2 ]] || usage
+      shard=$2
+      shift
+      ;;
+    --shard=*) shard=${1#--shard=} ;;
+    *) usage ;;
+  esac
+  shift
+done
 
 tasks=(
   # Formatting and static diagnostics
@@ -141,6 +159,8 @@ tasks=(
   "boards-test"
   # Serial capture send-on-cue with a fake port
   "capture-serial-test"
+  # CI shard map of this list and the CI matrix
+  "gate-shards-test"
 )
 
 # Every *-test task in pixi.toml runs here unless it needs the ESP-IDF SDK.
@@ -157,6 +177,69 @@ done < <(sed -n 's/^\([a-z0-9-]*-test\) = .*/\1/p' "$(dirname "$0")/../pixi.toml
 if [[ ${#unlisted[@]} -gt 0 ]]; then
   printf '!!! pixi test tasks missing from tools/gate.sh, %s\n' "${unlisted[*]}" >&2
   exit 1
+fi
+
+# Every task belongs to exactly one CI shard. Check it on every run, sharded
+# or not, so a local gate catches a task CI would skip or run twice.
+shard_file="$(dirname "$0")/gate_shards.txt"
+if [[ ! -r "${shard_file}" ]]; then
+  printf '!!! cannot read %s\n' "${shard_file}" >&2
+  exit 1
+fi
+shard_report="$(printf '%s\n' "${tasks[@]%% *}" | awk -v file="${shard_file}" '
+  BEGIN {
+    count = 0
+    while ((getline line < file) > 0) {
+      n++
+      sub(/#.*/, "", line)
+      if (line ~ /^[[:space:]]*$/) continue
+      if (split(line, f) != 3 || f[1] !~ /^[1-9][0-9]*$/ || f[3] !~ /^[0-9]+$/) {
+        print "problem line " n " is not <shard> <task> <seconds>"
+        continue
+      }
+      if (f[2] in owner) print "problem " f[2] " is in shard " owner[f[2]] " and shard " f[1]
+      else owner[f[2]] = f[1]
+      used[f[1] + 0] = 1
+      if (f[1] + 0 > count) count = f[1] + 0
+    }
+  }
+  {
+    listed[$1] = 1
+    if (!($1 in owner)) print "problem " $1 " is in no shard"
+  }
+  END {
+    for (t in owner) if (!(t in listed)) print "problem " t " is in a shard but not in the gate"
+    for (i = 1; i <= count; i++) if (!(i in used)) print "problem shard " i " is empty"
+    print "count " count
+    for (t in owner) print "task " owner[t] " " t
+  }')"
+shard_problems="$(sed -n 's/^problem //p' <<<"${shard_report}")"
+if [[ -n "${shard_problems}" ]]; then
+  printf '!!! %s does not match the gate task list\n%s\n' "${shard_file}" "${shard_problems}" >&2
+  exit 1
+fi
+shard_count="$(sed -n 's/^count //p' <<<"${shard_report}")"
+
+if [[ -n "${shard}" ]]; then
+  if [[ ! "${shard}" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]]; then
+    printf '!!! --shard takes N/M, got %s\n' "${shard}" >&2
+    exit 2
+  fi
+  shard_index=${BASH_REMATCH[1]}
+  shard_total=${BASH_REMATCH[2]}
+  if [[ ${shard_total} -ne ${shard_count} || ${shard_index} -gt ${shard_total} ]]; then
+    printf '!!! --shard %s, but %s has %s shards\n' "${shard}" "${shard_file}" "${shard_count}" >&2
+    exit 2
+  fi
+  in_shard=" $(sed -n "s/^task ${shard_index} //p" <<<"${shard_report}" | tr '\n' ' ') "
+  selected=()
+  for entry in "${tasks[@]}"; do
+    if [[ "${in_shard}" == *" ${entry%% *} "* ]]; then
+      selected+=("${entry}")
+    fi
+  done
+  tasks=("${selected[@]}")
+  printf '==> gate shard %s, %d tasks\n' "${shard}" "${#tasks[@]}"
 fi
 
 task_timeout=${OS_GATE_TASK_TIMEOUT:-300}
@@ -202,8 +285,8 @@ for entry in "${tasks[@]}"; do
   fi
 done
 
-printf '\n==> gate summary, %d passed, %d failed, %ds\n' \
-  "${#passed[@]}" "${#failed[@]}" "$((SECONDS - started))"
+printf '\n==> gate summary%s, %d passed, %d failed, %ds\n' \
+  "${shard:+ shard ${shard}}" "${#passed[@]}" "${#failed[@]}" "$((SECONDS - started))"
 for entry in ${passed[@]+"${passed[@]}"}; do printf '  ok    %s\n' "${entry}"; done
 for entry in ${failed[@]+"${failed[@]}"}; do printf '  FAIL  %s\n' "${entry}"; done
 if [[ ${#failed[@]} -gt 0 ]]; then

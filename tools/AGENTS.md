@@ -65,6 +65,7 @@ C++ contract tests and cannot prove behavior on a physical board.
 | A release image names the tag as its app version, matches its build project, pinned ESP-IDF and ELF, and holds only the board `kFirmware`. Writes `<asset>.identity.json`. The release workflow runs it per board with `SOURCE_DATE_EPOCH` at the commit time | `release-identity --board <b> --app <app> --build <dir> --expect-version <tag> --out <json>`, `release-identity-test` |
 | Nothing under `secrets/`, no PEM, PGP or PuTTY private key header, no raw DER private key and no key store name in the index, the changed working tree or untracked files that are not ignored, run by `lint` | `secrets-check`, `secrets-check-test` |
 | Full host gate, same entry point as CI | `gate` (`tools/gate.sh`, add new host test tasks to its list) |
+| CI shards of the gate. `--shard N/M` runs shard N of the M shards in `tools/gate_shards.txt`, balanced by CI seconds. Every run refuses a task in no shard or two, a line naming no gate task, an empty shard and an M that is not the file's shard count, and the CI matrix must list every shard. Put a new task in the lightest shard | `gate --shard N/M`, `gate-shards-test` |
 | CI image size table from `idf.py size --format json2`, absolute sizes with a warning when the baseline is malformed | `size_report.py`, `size-report-test` |
 | App image share of the smallest app slot in the board `partitions.csv`, fail closed over the budget in the tool | `ota-slot-check --label --partitions --build`, `ota-slot-check-test` |
 | Chunked LAN OTA rules (contiguous chunks, slot size cap, chip and project match, SHA-256 before the boot switch, abort on any owner error), the slot generation lookup, stale owner and last seen decisions `ota_lan.cpp` calls (source checked, proved by mutation) and the boot self test verdict and mark plan, host built with sanitizers | `ota-transfer-test`, `boot-self-test-test` |
@@ -104,8 +105,8 @@ C++ contract tests and cannot prove behavior on a physical board.
 - Keep host fixtures deterministic. Record actual hardware evidence only in
   the relevant board's `bench-verified.md` with date, image hash and limits.
 
-- `.github/workflows/ci.yml` runs `pixi run gate` and the board image builds on
-  every pull request. Keep the gate free of tasks that need hardware, Bluetooth,
+- `.github/workflows/ci.yml` runs `pixi run gate` as one job per shard of
+  `tools/gate_shards.txt` and the board image builds on every pull request. Keep the gate free of tasks that need hardware, Bluetooth,
   a LAN peer or the SDK. Each gate task is bounded by `OS_GATE_TASK_TIMEOUT`
   (300 s), and the gate fails if a pixi `*-test` task is missing from its list,
   except the two SDK fixtures `connectivity-build-test` and `logger-build-test`.
