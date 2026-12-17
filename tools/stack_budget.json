@@ -403,8 +403,8 @@
       "tasks": {
         "parquet-sd": {
           "stack_bytes": 24576,
-          "measured": 11216,
-          "budget": 12352
+          "measured": 11280,
+          "budget": 12416
         },
         "nimble_host": {
           "measured": 5744,
@@ -422,7 +422,7 @@
         },
         "os-upload": {
           "stack_bytes": 12288,
-          "measured": 10048,
+          "measured": 10064,
           "budget": 11072
         },
         "board": {
@@ -536,16 +536,16 @@
         ".iram0.text": 131072,
         ".dram0.data": 35584,
         ".dram0.bss": 69120,
-        ".flash.text": 1580544,
-        ".flash.rodata": 532480,
+        ".flash.text": 1615872,
+        ".flash.rodata": 535040,
         ".noinit": 256
       },
       "sections_measured": {
         ".iram0.text": 128347,
-        ".dram0.data": 34645,
-        ".dram0.bss": 67704,
-        ".flash.text": 1549434,
-        ".flash.rodata": 521928,
+        ".dram0.data": 34709,
+        ".dram0.bss": 67736,
+        ".flash.text": 1584042,
+        ".flash.rodata": 524408,
         ".noinit": 3
       }
     },
@@ -554,8 +554,8 @@
       "tasks": {
         "parquet-sd": {
           "stack_bytes": 24576,
-          "measured": 10992,
-          "budget": 12096
+          "measured": 11056,
+          "budget": 12224
         },
         "nimble_host": {
           "measured": 5744,
@@ -573,7 +573,7 @@
         },
         "os-upload": {
           "stack_bytes": 12288,
-          "measured": 10048,
+          "measured": 10064,
           "budget": 11072
         },
         "os-gnss": {
@@ -662,16 +662,16 @@
         ".iram0.text": 123904,
         ".dram0.data": 35840,
         ".dram0.bss": 66048,
-        ".flash.text": 1438208,
-        ".flash.rodata": 481536,
+        ".flash.text": 1473792,
+        ".flash.rodata": 484096,
         ".noinit": 0
       },
       "sections_measured": {
         ".iram0.text": 121275,
-        ".dram0.data": 35012,
-        ".dram0.bss": 64632,
-        ".flash.text": 1409818,
-        ".flash.rodata": 472024,
+        ".dram0.data": 35076,
+        ".dram0.bss": 64664,
+        ".flash.text": 1444854,
+        ".flash.rodata": 474504,
         ".noinit": 0
       }
     },
@@ -711,8 +711,8 @@
       "tasks": {
         "parquet-sd": {
           "stack_bytes": 24576,
-          "measured": 11248,
-          "budget": 12416
+          "measured": 11312,
+          "budget": 12480
         },
         "nimble_host": {
           "measured": 5744,
@@ -730,7 +730,7 @@
         },
         "os-upload": {
           "stack_bytes": 12288,
-          "measured": 10048,
+          "measured": 10064,
           "budget": 11072
         },
         "board": {
@@ -787,18 +787,18 @@
       },
       "sections": {
         ".iram0.text": 129024,
-        ".dram0.data": 35840,
-        ".dram0.bss": 66304,
-        ".flash.text": 1486336,
-        ".flash.rodata": 498688,
+        ".dram0.data": 36096,
+        ".dram0.bss": 66560,
+        ".flash.text": 1521920,
+        ".flash.rodata": 501248,
         ".noinit": 256
       },
       "sections_measured": {
         ".iram0.text": 126459,
-        ".dram0.data": 35089,
-        ".dram0.bss": 65000,
-        ".flash.text": 1457114,
-        ".flash.rodata": 488736,
+        ".dram0.data": 35153,
+        ".dram0.bss": 65048,
+        ".flash.text": 1492046,
+        ".flash.rodata": 491232,
         ".noinit": 3
       }
     },
@@ -807,8 +807,8 @@
       "tasks": {
         "parquet-sd": {
           "stack_bytes": 24576,
-          "measured": 10992,
-          "budget": 12096
+          "measured": 11056,
+          "budget": 12224
         },
         "nimble_host": {
           "measured": 5744,
@@ -826,7 +826,7 @@
         },
         "os-upload": {
           "stack_bytes": 12288,
-          "measured": 10048,
+          "measured": 10064,
           "budget": 11072
         },
         "board": {
@@ -885,16 +885,16 @@
         ".iram0.text": 129024,
         ".dram0.data": 35584,
         ".dram0.bss": 66560,
-        ".flash.text": 1463552,
-        ".flash.rodata": 520960,
+        ".flash.text": 1499136,
+        ".flash.rodata": 523520,
         ".noinit": 0
       },
       "sections_measured": {
         ".iram0.text": 126359,
-        ".dram0.data": 34704,
-        ".dram0.bss": 65056,
-        ".flash.text": 1434662,
-        ".flash.rodata": 510636,
+        ".dram0.data": 34768,
+        ".dram0.bss": 65088,
+        ".flash.text": 1469594,
+        ".flash.rodata": 513132,
         ".noinit": 0
       }
     }
