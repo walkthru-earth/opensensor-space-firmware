@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 
@@ -15,8 +16,98 @@ SOURCES = (
     "os_upload_sigv4.cpp",
     "os_upload_sts.cpp",
     "os_upload_policy.cpp",
+    "os_upload_target.cpp",
+    "os_upload_request.cpp",
     "os_upload_ledger.cpp",
     "os_upload_session.cpp",
+)
+
+# Each load bearing guard, broken one at a time. The tests must fail on every
+# mutant (upload round decision 11). (name, file, text that occurs once, new).
+MUTATIONS = (
+    ("allow http to any host", "os_upload_target.cpp",
+     "(!target.allow_http_lan || !rfc1918_ipv4(r.endpoint.host)))",
+     "(!target.allow_http_lan))"),
+    ("allow http without the owner flag", "os_upload_target.cpp",
+     "(!target.allow_http_lan || !rfc1918_ipv4(r.endpoint.host)))",
+     "(!rfc1918_ipv4(r.endpoint.host)))"),
+    ("transport sends http anywhere", "os_upload_target.cpp",
+     "return scheme == Scheme::Https || rfc1918_ipv4(host);",
+     "return scheme == Scheme::Https || !host.empty();"),
+    ("accept a public octet range", "os_upload_target.cpp",
+     "(a[0] == 172 && a[1] >= 16 && a[1] <= 31)", "(a[0] == 172)"),
+    ("let a fixed host take an endpoint", "os_upload_target.cpp",
+     "  if (!generic && !target.endpoint.empty())\n    return std::unexpected(TargetError::FixedEndpoint);\n",
+     ""),
+    ("let a fixed host take http_lan", "os_upload_target.cpp",
+     "  if (!generic && target.allow_http_lan)\n    return std::unexpected(TargetError::HttpRefused);\n",
+     ""),
+    ("send a token on an s3 target", "os_upload_request.cpp",
+     "if (token == params.keys.session_token.empty())",
+     "if (token && params.keys.session_token.empty())"),
+    ("README and AGENTS.md create only", "os_upload_policy.h",
+     "return kind == ObjectKind::Parquet || kind == ObjectKind::Sidecar;",
+     "return kind != ObjectKind::Collection;"),
+    ("Collection create only", "os_upload_target.h",
+     "return create_only(kind) ? target.precondition : Precondition::None;",
+     "return create_only(kind) || kind == ObjectKind::Collection\n"
+     "             ? target.precondition\n             : Precondition::None;"),
+    ("Azure account with any byte", "os_upload_target.cpp",
+     "         std::ranges::all_of(s, lower_alnum);\n}",
+     "         !s.empty();\n}"),
+    ("source.coop account with --", "os_upload_target.cpp",
+     "product_ok(s) && s.find(\"--\") == std::string_view::npos;", "product_ok(s);"),
+    ("source.coop account past 40", "os_upload_target.cpp",
+     "s.size() <= kMaxScAccount &&\n         product_ok(s)", "product_ok(s)"),
+    ("GCS virtual host", "os_upload_target.cpp",
+     "      if (target.flavor == S3Flavor::Gcs ||\n", "      if (\n"),
+    ("prefix with a dot segment", "os_upload_policy.cpp",
+     'if (segment == "." || segment == "..")', 'if (segment == "..")'),
+    ("prefix segments start with anything", "os_upload_target.cpp",
+     "      if (!text::is_alnum(c))\n        return false;\n      segment_start = false;",
+     "      segment_start = false;"),
+    ("If-None-Match on GCS", "os_upload_target.cpp",
+     "    if (gcs)\n      return Precondition::GenerationMatchZero;\n", ""),
+    ("unsigned port in Host", "os_upload_request.cpp",
+     "  signed_host.put(host_view);\n  if (port_ != 0 && port_ != 80 && port_ != 443) {",
+     "  signed_host.put(host_view);\n  if (false) {"),
+    ("SAS sp in any order", "os_upload_target.cpp",
+     'sp.value != "w" && sp.value != "aw" && sp.value != "cw" &&\n      sp.value != "acw"',
+     'sp.value.find(\'w\') == std::string_view::npos'),
+    ("SAS for a blob or directory", "os_upload_target.cpp",
+     '!sig.seen || sr.value != "c")', '!sig.seen || !sr.seen)'),
+    ("user delegation SAS", "os_upload_target.cpp",
+     'name == "srt" || name == "skoid")', 'name == "srt")'),
+    ("SAS with a raw + or /", "os_upload_target.cpp",
+     "               c == '+' || c == '/' || c == ':';", "               c == ':';"),
+    ("SAS past 512 bytes", "os_upload_target.cpp",
+     "if (sas.empty() || sas.size() > kMaxSas)", "if (sas.empty())"),
+    ("SAS with a repeated name", "os_upload_target.cpp",
+     "if (std::ranges::contains(seen, name) || name_count == names.size())",
+     "if (name_count == names.size())"),
+    ("SAS past its expiry", "os_upload_target.cpp",
+     "(now_utc_s != 0 && *expires <= now_utc_s)", "(now_utc_s != 0 && *expires < 0)"),
+    ("SAS over http", "os_upload_target.cpp",
+     'if (spr.seen && spr.value != "https")', "if (false)"),
+    ("key id with a space or control byte", "os_upload_sigv4.cpp",
+     "return text::is_graph(c) && c != '/' && c != ',';",
+     "return c != '/' && c != ',';"),
+    ("key id with a /", "os_upload_sigv4.cpp",
+     "return text::is_graph(c) && c != '/' && c != ',';",
+     "return text::is_graph(c) && c != ',';"),
+    ("key id with a ,", "os_upload_sigv4.cpp",
+     "return text::is_graph(c) && c != '/' && c != ',';",
+     "return text::is_graph(c) && c != '/';"),
+    ("key id shorter than 3", "os_upload_sigv4.cpp",
+     "return id.size() >= kMinKeyId && id.size() <= kMaxKeyId &&",
+     "return id.size() >= kMinKeyId - 2 && id.size() <= kMaxKeyId &&"),
+    ("Azure 409 as a failure", "os_upload_request.cpp",
+     'if (status == 409 && error_code == "BlobAlreadyExists")', "if (false)"),
+    ("add the STS offset", "os_upload_sts.cpp",
+     "second - offset_s;", "second + offset_s;"),
+    ("STS throttling stops", "os_upload_policy.cpp",
+     'if (throttling_code(code) || code == "IDPCommunicationError")\n    return Outcome::Transient;',
+     'if (code == "IDPCommunicationError")\n    return Outcome::Transient;'),
 )
 
 # The footer thing.board slug in a board's telemetry_contract.h.
@@ -55,27 +146,115 @@ def check_header_guard(root: Path) -> None:
         raise SystemExit(f"FAIL {relative}: one guarded set_header call only")
 
 
+def check_no_url(root: Path) -> None:
+    """No SAS reaches an esp_http_client log (#272 review).
+
+    esp_http_client_set_url logs the whole URL when it cannot parse one, so
+    the transport hands the client host, path and query apart and never a
+    URL. A build with debug logs compiled in also prints every request line
+    and header, so the transport keeps the HTTP_CLIENT tag at INFO there.
+    """
+    relative = "firmware/common/upload/src/os_upload_device.cpp"
+    source = (root / relative).read_text(encoding="utf-8")
+    for banned in ("config.url", "esp_http_client_set_url", "esp_http_client_get_url"):
+        if banned in source:
+            raise SystemExit(f"FAIL {relative}: {banned} would put the SAS in a log")
+    for needed in ("config.host = scratch.host.data();", "config.query =",
+                   'esp_log_level_set("HTTP_CLIENT", ESP_LOG_INFO);'):
+        if source.count(needed) != 1:
+            raise SystemExit(f"FAIL {relative}: expected one {needed}")
+
+
+# The Collection builder takes every glob location an upload target makes.
+GLOB_LIMIT = re.compile(r"static_assert\(kMaxGlobLocation == (\d+)\);")
+STAC_PREFIX = re.compile(r"kMaxPrefixBytes = (\d+);")
+
+
+def check_glob_fits_stac(root: Path) -> None:
+    target = (root / "firmware/common/upload/src/os_upload_target.h").read_text(encoding="utf-8")
+    stac = (root / "firmware/common/stac/src/os_stac_collection.h").read_text(encoding="utf-8")
+    glob = GLOB_LIMIT.findall(target)
+    prefix = STAC_PREFIX.findall(stac)
+    if len(glob) != 1 or len(prefix) != 1:
+        raise SystemExit("FAIL kMaxGlobLocation or stac kMaxPrefixBytes not found")
+    if int(prefix[0]) < int(glob[0]):
+        raise SystemExit(f"FAIL stac kMaxPrefixBytes {prefix[0]} is under the "
+                         f"upload kMaxGlobLocation {glob[0]}")
+
+
+def compile_flags(root: Path) -> list[str]:
+    return ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror", "-I", str(root / "firmware/common/src")]
+
+
+def build(root: Path, tests: Path, upload: Path, executable: Path, sanitize: bool) -> None:
+    command = [*compile_flags(root), str(tests),
+               *(str(upload / source) for source in SOURCES), "-o", str(executable)]
+    if sanitize:
+        command += ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+    subprocess.run(command, check=True)
+
+
+def mutation_proofs(root: Path, directory: Path, slugs: list[str]) -> None:
+    """Each guard in MUTATIONS is load bearing, the tests fail without it."""
+    upload = root / "firmware/common/upload/src"
+    # Plain objects once. A .cpp mutant rebuilds only its own file, a header
+    # mutant rebuilds everything that includes it.
+    objects = directory / "objects"
+    objects.mkdir()
+    units = {"test_upload.cpp": root / "tools/test_upload.cpp",
+             **{source: upload / source for source in SOURCES}}
+    for name, source in units.items():
+        subprocess.run([*compile_flags(root), "-c", str(source), "-o", str(objects / f"{name}.o")],
+                       check=True)
+    for index, (name, relative, old, new) in enumerate(MUTATIONS):
+        # test_upload.cpp includes "../firmware/common/upload/src/...", so the
+        # mutant keeps the same layout.
+        mutant = directory / f"mutant-{index}"
+        shutil.copytree(upload, mutant / "firmware/common/upload/src")
+        (mutant / "tools").mkdir()
+        shutil.copy(root / "tools/test_upload.cpp", mutant / "tools/test_upload.cpp")
+        target = mutant / "firmware/common/upload/src" / relative
+        text = target.read_text()
+        if text.count(old) != 1:
+            raise SystemExit(f"mutation '{name}' text is not in {relative} once")
+        target.write_text(text.replace(old, new))
+        executable = mutant / "upload-test"
+        if relative.endswith(".h"):
+            build(root, mutant / "tools/test_upload.cpp", mutant / "firmware/common/upload/src",
+                  executable, False)
+        else:
+            changed = mutant / f"{relative}.o"
+            subprocess.run([*compile_flags(root), "-c", str(target), "-o", str(changed)], check=True)
+            linked = [str(changed if unit == relative else objects / f"{unit}.o") for unit in units]
+            subprocess.run(["clang++", *linked, "-o", str(executable)], check=True)
+        result = subprocess.run([str(executable), *slugs], capture_output=True, text=True)
+        if result.returncode == 0:
+            raise SystemExit(f"mutation '{name}' was not caught")
+        failed = result.stderr.strip().splitlines()
+        print(f"upload mutation caught: {name} ({failed[-1][-90:] if failed else 'abort'})")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sanitize", action="store_true")
+    parser.add_argument("--skip-mutations", action="store_true")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     upload = root / "firmware/common/upload/src"
     slugs = footer_slugs(root)
     check_header_guard(root)
+    check_no_url(root)
+    check_glob_fits_stac(root)
     with tempfile.TemporaryDirectory(prefix="os-upload-") as directory:
         executable = Path(directory) / "upload-test"
-        command = ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror",
-                   "-I", str(root / "firmware/common/src"),
-                   str(root / "tools/test_upload.cpp"),
-                   *(str(upload / source) for source in SOURCES),
-                   "-o", str(executable)]
-        if args.sanitize:
-            command += ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
-        subprocess.run(command, check=True)
+        build(root, root / "tools/test_upload.cpp", upload, executable, args.sanitize)
         subprocess.run([str(executable), *slugs], check=True)
+        if not args.skip_mutations:
+            mutation_proofs(root, Path(directory), slugs)
     print("upload SigV4 vectors, STS body and parser, policy, admission, order, "
-          f"ledger and session passed, dev keys for {len(slugs)} footer slugs")
+          "targets, requests, ledger and session passed, dev keys for "
+          f"{len(slugs)} footer slugs"
+          + ("" if args.skip_mutations else f", {len(MUTATIONS)} mutations caught"))
 
 
 if __name__ == "__main__":

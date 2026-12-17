@@ -1,8 +1,8 @@
 # CoreS3 native ESP-IDF application
 
 The active M5Stack CoreS3 logger adapter is `bringup/`. Its build and pinned
-dependencies are pinned by the shared ESP-IDF lock and this trial’s manifests; `README.md` has commands and historical
-revisions. Board wiring, power, RTC, SPI/SD arbitration and verified images are
+dependencies are pinned by the shared ESP-IDF lock and this trial’s manifests. `README.md` has commands, and the Arduino era
+revisions are in `../../docs/history/cores3-arduino-app.md`. Board wiring, power, RTC, SPI/SD arbitration and verified images are
 in `../../docs/boards/m5stack-cores3/` (start at its `README.md`).
 
 - Use `pixi run idf-setup`, `pixi run cores3-build` and, after the safety

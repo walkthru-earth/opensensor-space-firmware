@@ -98,6 +98,9 @@ stack-budget-test = "python tools/test_stack_budget.py"
 board-conditionals-test = "python tools/test_board_conditionals.py"
 # No retired AQ wire, NVS, Kconfig or serial name outside history (#93).
 retired-names-test = "python tools/test_retired_names.py"
+# Board versions, ESP-IDF and component pins named in current docs match the code (#111).
+version-drift = "python tools/check_version_drift.py"
+version-drift-test = "python tools/test_version_drift.py"
 # Component versions agree across manifests, board locks, dependencies.env and THIRD_PARTY_NOTICES.md.
 component-pins-test = "python tools/test_component_pins.py"
 pms-frame-test = "clang++ -std=c++23 -Wall -Wextra -Werror -fsanitize=address,undefined tools/test_pms_frame.cpp firmware/common/sensors/src/pms_frame.cpp -o /tmp/aq-pms-frame-test && /tmp/aq-pms-frame-test"
@@ -286,7 +289,8 @@ cryptography = "==51.0.1"
 # tools/epaper_gen_fonts.py and tools/gen_arabic_fonts.py bake the e-paper
 # bitmap fonts. Their output is
 # committed, so a firmware build needs no Pillow. conda-forge has 13.0.0 on
-# 2026-11-17 for both platforms.
+# 2026-11-17 for both platforms. Rechecked 2026-12-17, 13.0.0 is still the
+# latest stable release on PyPI and conda-forge.
 pillow = "==13.0.0"
 
 [activation.env]

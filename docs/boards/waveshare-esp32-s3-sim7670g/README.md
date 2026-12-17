@@ -21,7 +21,8 @@ On 2026-09-28, identification, full backup, diagnostic/full logger boot, TF moun
 - [Logger storage, measurement contract and local sync](storage.md)
 - [Hardware evidence and limitations](bench-verified.md)
 - [Official software resources and V2 adoption limits](software-resources.md)
-- [Native ESP-IDF application and historical image notes](../../../firmware/esp-idf-waveshare-sim7670g/README.md)
+- [Native ESP-IDF application](../../../firmware/esp-idf-waveshare-sim7670g/README.md)
+- [Arduino era app history](../../history/waveshare-sim7670g-arduino-app.md)
 
 The board's product name includes a modem, but local sampling and SD copies must continue to work without a SIM or internet. A later cellular upload path cannot replace the card or local archive.
 

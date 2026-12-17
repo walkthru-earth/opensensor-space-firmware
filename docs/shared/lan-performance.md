@@ -4,8 +4,8 @@ The current applications are pure ESP-IDF 6.1.1 and retain the shared socket,
 worker-queue and diagnostic-ring policies described here. Native board and
 fixture builds and host contracts pass; native throughput and console/radio
 behavior require physical qualification. See [native validation](development.md#native-migration-validation-2026-10-09).
-Dated 2026-10-08 checks and throughput observations below are historical
-Arduino-image evidence; their commands/identities remain for interpretation.
+The dated 2026-10-08 checks and the Arduino image throughput results moved
+to [LAN performance history](../history/lan-performance-2026-10.md).
 
 The 2026-10-08 change removes fixed scheduling delays from the shared firmware
 used by both phone apps. In [wifi_link.cpp](../../firmware/common/connectivity/src/wifi_link.cpp),
@@ -31,28 +31,6 @@ owner. Sampling stays on its 10-second monotonic cadence; finalized files
 remain immutable and downloads require size, CRC-32 and `PAR1` checks. No
 credentials are added to diagnostics. The change removes avoidable waits;
 it does not establish that they explain every observed slow transfer.
-
-## Historical Arduino validation on 2026-10-08
-
-The pinned [Pixi tasks](../../pixi.toml) passed: `wifi-link-test`,
-`logger-work-queue-test`, `archive-sync-test`, `control-sync-test`, `common-test`,
-`logger-status-test`, `logger-provision-test`, `fmt-check` and `lint`. The host
-regressions cover incoming data interrupting an idle socket wait, bounded idle
-waiting, authentication and session isolation, plus deterministic worker
-queue-check/wait races, pre-start signals, coalescing and saturation.
-
-Both `arduino-build` (CoreS3) and `waveshare-build`, and the generic
-`logger-build-test`, compile successfully. Those historical builds used the working
-copy, which also contains unrelated Waveshare configuration/schema work; their
-binary hashes must not be described as isolated scheduling-only images.
-`waveshare-contract-test --sanitize` failed at that historical checkout at
-[its firmware identity assertion](../../tools/test_waveshare_contract.py): it
-expects `arduino-waveshare-parquet-v2`, while the pre-existing working-copy
-identity differs. The scheduling change does not alter that identity.
-
-At completion of the initial host gates, no board had been flashed. Host socket timing and compilation are
-not measured Wi-Fi throughput, coexistence, sampling or SD results on a board.
-Keep Android, iPhone and host-collector results separate.
 
 ## Read-only qualification after an authorized deployment
 
@@ -92,12 +70,7 @@ settings, flush, delete or rewrite sensor archives for a speed comparison.
    `docs/status.md`. Report the measured improvement or remaining bottleneck;
    do not infer an on-board speed gain from the host scheduling regression.
 
-## Shared diagnostic policy and historical Arduino backpressure
-
-The historical CoreS3 build identity for that follow-up was `arduino-cores3-parquet-v6.7`;
-its measurement schema and dictionary remain unchanged, and older finalized
-files retain their original provenance. The Waveshare working-copy identity
-belongs to unrelated configuration/schema work and is unchanged by this fix.
+## Shared diagnostic policy
 
 High-rate Wi-Fi/BLE command and archive OPEN/READ/CLOSE diagnostics now use
 [DebugLog's `record_only()` facade](../../firmware/common/runtime/src/debug_log.h).
@@ -109,30 +82,3 @@ retain their previous console path; no serial TX timeout is changed. Normal
 boot and sampling diagnostics retain their console behavior. Radio diagnostic
 lines are retrieved through LOG_TAIL rather than a serial capture. Pairing
 diagnostics describe random/fixed mode and never record the returned PIN.
-
-The cached Arduino-ESP32 3.3.11 `HWCDC::write` uses a default 100 ms timeout
-and up to 20 consecutive TX-ring retries when the USB host stops draining.
-Two synchronous log writes previously gated each READ window. Availability
-clipping alone would leave a check/write race, so these diagnostic sites use
-no console IO at all. `debug-log-test` compiles the real implementation and
-checks blocked-sink isolation, complete newest-ring retention, successful
-serial forwarding and ring-only behavior even with a writable sink. Normal
-console diagnostics can still encounter SDK backpressure; this change is
-limited to the radio/archive request hot paths.
-
-The follow-up passes `debug-log-test`, `wifi-link-test`, `config-test`,
-`control-sync-test`, `logger-provision-test`, `telemetry-contract-test --sanitize`,
-`fmt-check` and `lint`, and both board builds. The Waveshare identity assertion was a separate historical working-copy
-limitation; the native migration now passes the updated contract gate. Build/test
-results alone do not establish a post-deployment throughput gain. Record actual
-old/new-image measurements separately in the selected board's bench record.
-
-
-## Historical subsequent real-board result
-
-The owner subsequently authorized the CoreS3 v6.7 deployment. The same 87,654-byte
-file transferred without a USB reader in 0.925–1.045 seconds across three short
-host runs; two simultaneous collectors each reached about 57 KB/s. The old-image
-console-drained/undrained comparison supported USB log backpressure. Full image,
-backup, transfer identities, different client counts and qualification limits are
-recorded in the [dated CoreS3 bench result](../boards/m5stack-cores3/bench-verified.md#2026-10-08--cores3-v67-lan-latency-and-usb-backpressure).

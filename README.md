@@ -12,7 +12,8 @@ the first set of measurements the boards ship with.
 ## Status
 
 This table is the single source of truth for board versions. Other docs link
-here instead of repeating them.
+here instead of repeating them. `pixi run version-drift` fails when this table
+or a current doc that still repeats a version disagrees with the code.
 
 | Board app | Firmware | Schema and dictionary | Columns | Sensor set 1 | Hardware evidence |
 | --- | --- | --- | --- | --- | --- |
