@@ -53,7 +53,9 @@ def check_pixi_tasks(directory: Path) -> None:
     assert set(wrapped) == {"chip", "flash-id", "mac", "efuse"}, sorted(wrapped)
     expected = {"chip": "chip-id", "flash-id": "flash-id", "mac": "read-mac"}
     for name, words in wrapped.items():
-        for extra in ([], ["--port", PORT], [f"--port={PORT}"], ["-p", PORT, "--baud", "115200"]):
+        for extra in ([], ["--port", PORT], [f"--port={PORT}"], ["-p", PORT, "--baud", "115200"],
+                      ["--port", "/dev/ttyACM0", "--before", "default-reset"], ["-p", "rfc2217://host:4000"],
+                      ["--port", "socket://10.0.0.5:3333"], ["--port", "COM7"]):
             code, err, calls = run(directory, [*words, *extra])
             assert code == 0, (name, extra, err)
             if name == "efuse":
@@ -90,13 +92,50 @@ def check_refusals(directory: Path) -> None:
         [str(ESPEFUSE), "--virt"],
         [str(ESPEFUSE), "--extend-efuse-table", "t.csv"],
         [str(ESPEFUSE), "--port"],
+        # Both tools expand an @ word into the words of that file before they
+        # parse, so an @ word is refused anywhere, as a value or alone (#262).
+        [str(ESPEFUSE), "--port", "@burn.txt"],
+        [str(ESPEFUSE), "-p", "@burn.txt"],
+        [str(ESPEFUSE), "--port=@burn.txt"],
+        [str(ESPEFUSE), "-b", "@burn.txt"],
+        [str(ESPEFUSE), "@burn.txt"],
+        [str(ESPTOOL), "chip-id", "--port", "@write.txt"],
+        [str(ESPTOOL), "chip-id", "--baud", "@write.txt"],
+        [str(ESPTOOL), "read-mac", "@write.txt"],
+        # One argv word with white space never matches an option, so it
+        # cannot make the guard skip the next word (#262).
+        [str(ESPEFUSE), "-p --baud", "burn-efuse"],
+        [str(ESPTOOL), "chip-id", "-p --baud", "erase-flash"],
+        [str(ESPTOOL), "chip-id", "--no-stub --port", "x"],
+        [str(ESPTOOL), "chip-id", "--port", PORT + " write-flash"],
+        [str(ESPTOOL), "chip-id", "--port", PORT + "\nwrite-flash"],
+        [str(ESPTOOL), "chip-id", "--trace\t"],
+        # A value must have the shape of its option.
+        [str(ESPTOOL), "chip-id", "--port", "write-flash"],
+        [str(ESPTOOL), "chip-id", "--port", "/tmp/args"],
+        [str(ESPTOOL), "chip-id", "--baud", "fast"],
+        [str(ESPTOOL), "chip-id", "--before", "--port"],
+        [str(ESPTOOL), "chip-id", "--connect-attempts", "1x"],
+        [str(ESPEFUSE), "--chip", "esp32s3 burn-efuse"],
+        [str(ESPEFUSE), "--port", ""],
+        # A prefix or a joined name of an allowed option is not that option.
+        [str(ESPTOOL), "chip-id", "--por", PORT],
+        [str(ESPTOOL), "chip-id", "--port-", PORT],
+        [str(ESPTOOL), "chip-id", "port", PORT],
     ]
     for argv in refused:
         code, err, calls = run(directory, argv)
         assert code == 2, (argv, code, err)
         assert calls == [], (argv, calls)
         assert err.strip(), argv
-    print(f"PASS esp read wrappers: {len(refused)} write, unknown or malformed invocations refused before esptool")
+    # The flags each wrapper takes still pass on their own.
+    for argv in ([str(ESPTOOL), "flash-id", "--port", PORT, "--no-stub", "--trace", "-v", "--connect-attempts", "3",
+                  "--after", "no-reset", "--port-filter", "vid=12346"],
+                 [str(ESPEFUSE), "--chip", "esp32s3", "-p", PORT, "-d"]):
+        code, err, calls = run(directory, argv)
+        assert code == 0 and len(calls) == 1, (argv, err)
+    print(f"PASS esp read wrappers: {len(refused)} write, @ file, white space, unknown or malformed invocations "
+          "refused before esptool")
 
 
 def main() -> None:
