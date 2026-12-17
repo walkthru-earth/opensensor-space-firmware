@@ -350,8 +350,8 @@ void test_sigv4_rejects() {
   // thing-01 signs, and the key id never enters the string to sign, so the
   // signature is the vanilla one and only the Credential changes.
   const auto vanilla_signature = signature(hash, vanilla("GET", basic));
-  for (const std::string_view id : {"thing-01", "AKID/EXAMPLE", "abc",
-                                    "!~\"#$%&'()*+,-./:;<=>?@[]^_`{|}"}) {
+  for (const std::string_view id :
+       {"thing-01", "abc", "!~\"#$%&'()*+-.:;<=>?@[]^_`{|}\\"}) {
     r = vanilla("GET", basic);
     r.access_key_id = id;
     CHECK(vanilla_signature && signature(hash, r) == vanilla_signature);
@@ -366,10 +366,17 @@ void test_sigv4_rejects() {
   r.access_key_id = longest_id;
   CHECK(signature(hash, r).has_value());
   for (const std::string_view id :
-       {"", "ab", "AKID EXAMPLE", "thing\x01", "caf\xc3\xa9"}) {
+       {"", "ab", "AKID EXAMPLE", "thing\x01", "caf\xc3\xa9", "AKID/EXAMPLE",
+        "thing,01", "/ab", "ab,"}) {
     r = vanilla("GET", basic);
     r.access_key_id = id;
+    CHECK(!key_id_ok(id));
     CHECK(signature(hash, r).error() == SignError::BadCredentials);
+  }
+  // '/' splits the Credential scope and ',' the Authorization parameters.
+  for (char c = 0x21; c <= 0x7e; ++c) {
+    const std::string id = std::string("ab") + c;
+    CHECK(key_id_ok(id) == (c != '/' && c != ','));
   }
   const std::string long_id(129, 'k');
   r = vanilla("GET", basic);
@@ -2665,6 +2672,13 @@ void test_session_static_keys() {
     config.secrets.secret_access_key = "";
     Session s(config, hash, cloud, archive, ledger);
     CHECK(s.step(running(), kNow).outcome == Outcome::RequestRejected);
+    // A key id no store could parse sends nothing.
+    for (const std::string_view id : {"thing/01", "thing,01"}) {
+      config = static_config(kAwsTarget);
+      config.secrets.access_key_id = id;
+      Session slash(config, hash, cloud, archive, ledger);
+      CHECK(slash.step(running(), kNow).outcome == Outcome::RequestRejected);
+    }
     // Plain http to a public address never leaves the device.
     config = static_config(kMinioTarget);
     config.target.endpoint = "http://8.8.8.8:9000";

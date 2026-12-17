@@ -162,7 +162,7 @@ Outcome Session::put(std::string_view name, std::uint64_t bytes,
             .session_token = creds_.token()};
     break;
   case TargetKind::S3:
-    if (config_.secrets.access_key_id.empty() ||
+    if (!key_id_ok(config_.secrets.access_key_id) ||
         config_.secrets.secret_access_key.empty())
       return Outcome::RequestRejected;
     keys = {.access_key_id = config_.secrets.access_key_id,

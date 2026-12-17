@@ -697,7 +697,7 @@ change only the open [draft](#drafts-and-commit) until `up.commit`. Kinds are
 | `up.s3.bucket` | `s3` | 3 to 63 bytes of `[a-z0-9.-]`, a letter or digit at each end, no `..`, not shaped like an IPv4 address. No `_`, which the profile does not allow | empty | no | yes |
 | `up.s3.style` | `s3` `aws`, `generic` | `path` or `virtual`. `virtual` is refused at commit for a bucket with `.` and for an IPv4 endpoint. `gcs` is always `path` | `path` | no | yes |
 | `up.s3.http_lan` | `s3` `generic` | boolean. Must be 1 for an `http://` endpoint, which must then be an IPv4 literal in 10/8, 172.16/12 or 192.168/16. Checked at commit and again before each connect | `0` | no | yes |
-| `up.s3.key_id` | `s3` | 3 to 128 bytes, printable ASCII without space (`0x21` to `0x7E`) | empty | yes | yes |
+| `up.s3.key_id` | `s3` | 3 to 128 bytes, printable ASCII without space (`0x21` to `0x7E`) except `/` and `,`. `/` separates the SigV4 Credential scope and `,` the Authorization parameters, so a key id with either could never sign | empty | yes | yes |
 | `up.s3.secret` | `s3` | 8 to 128 bytes, printable ASCII without space | empty | yes | yes |
 | `up.sc.account` | `sourcecoop` | the account that owns the product, which the profile treats as the bucket. 3 to 40 bytes of `[a-z0-9-]`, a letter or digit at each end, no `--` | empty | no | yes |
 | `up.sc.product` | `sourcecoop` | the product id, 1 to 64 bytes of `[a-z0-9-]`, a letter or digit at each end | empty | no | yes |

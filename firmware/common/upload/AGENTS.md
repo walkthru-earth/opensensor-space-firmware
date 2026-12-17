@@ -70,9 +70,10 @@ transport. The config keys, NVS, the upload task and the wiring land with
 
 - One PUT per kind. S3 kinds sign SigV4 over the full body SHA-256, with
   the Host value esp_http_client sends (with `:port` for any port but 80
-  and 443). The key id is 3 to 128 bytes of `0x21` to `0x7E` as
-  `up.s3.key_id` says, and goes only in the Credential, never the string to
-  sign.
+  and 443). The key id is 3 to 128 bytes of `0x21` to `0x7E` except `/`
+  and `,` (`key_id_ok`, as `up.s3.key_id` says). It goes only in the
+  Credential, never the string to sign, and either byte would make the
+  Authorization unparseable.
 - Only SourceCoop sends and signs `x-amz-security-token`, from the STS
   credentials in RAM. A token on an s3 target, or SourceCoop without one,
   is `BadToken`. Never add `x-amz-checksum-*`, aws-chunked bodies or
