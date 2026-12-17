@@ -14,6 +14,10 @@
       107
     ]
   },
+  "init_errors": [
+    "bus_unavailable",
+    "absent"
+  ],
   "status": {
     "column": "sen6x_status"
   },

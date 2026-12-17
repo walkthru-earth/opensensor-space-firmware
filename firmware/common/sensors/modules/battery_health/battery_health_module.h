@@ -9,6 +9,7 @@
 
 namespace ossensor::battery_health {
 inline constexpr std::string_view kProcedure = "battery_health";
+enum class [[nodiscard]] InitError : std::uint8_t { invalid_thresholds };
 enum class Column : std::uint8_t {
   battery_health_state,
   battery_minutes_to_empty,
