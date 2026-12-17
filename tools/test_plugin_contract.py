@@ -577,9 +577,36 @@ def main() -> None:
         gate.require(shared.read_bytes() == kept, "a refused header write left the other hard link alone")
         (root / identity_header).unlink()
         (root / identity_header).symlink_to(shared)
-        rejects(lambda: gate.write_header(root / identity_header, b"written\n", identity_header.as_posix()),
+        rejects(lambda: gate.write_header(root, root / identity_header, b"written\n", identity_header.as_posix()),
                 "became a symlink during the run", "a header that became a symlink after the check")
         gate.require(shared.read_bytes() == kept, "a header write never follows a late link")
+        # #258. A folder on the way swapped for a link after the check is
+        # refused too, for a write, a remove and a new board's files, and
+        # nothing lands in or leaves the folder the link points at.
+        (root / identity_header).unlink()
+        (root / identity_header).write_bytes(kept)
+        folder = (root / identity_header).parent
+        moved = outside / "swapped"
+        folder.rename(moved)
+        folder.symlink_to(moved, target_is_directory=True)
+        before = sorted(p.name for p in moved.iterdir())
+        swapped = folder.relative_to(root).as_posix()
+        rejects(lambda: gate.write_header(root, root / identity_header, b"written\n", identity_header.as_posix()),
+                f"{swapped}: a folder became a symlink during the run", "a header folder swapped for a link")
+        rejects(lambda: gate.unlink_beneath(root, root / identity_header),
+                f"{swapped}: a folder became a symlink during the run", "a removal through a swapped folder")
+        rejects(lambda: gate._walk_beneath(root, root / identity_header),
+                f"{swapped}: a folder became a symlink during the run", "a board folder swapped for a link")
+        gate.require(sorted(p.name for p in moved.iterdir()) == before and
+                     (moved / identity_header.name).read_bytes() == kept,
+                     "a refused write through a swapped folder left the link target alone")
+        # The same walk with no link writes and removes as before.
+        folder.unlink()
+        moved.rename(folder)
+        gate.write_header(root, root / identity_header, b"written\n", identity_header.as_posix())
+        gate.require((root / identity_header).read_bytes() == b"written\n", "a header write through the walk")
+        gate.unlink_beneath(root, root / identity_header)
+        gate.require(not (root / identity_header).exists(), "a remove through the walk")
         shutil.rmtree(root)
         shutil.rmtree(outside)
         print("PASS the header write path refuses a symlinked header, board folder or common module, a hard "
