@@ -9,6 +9,48 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Insecure BLE link deadline, bounded bond clear, one LAN handshake per address (fix/258-connectivity, #258)
+
+**Behaviour and log lines, no app code change.** Needs a reflash of every
+board with the matched app build. No column, field id, LIVE key, STATUS key,
+config key, frame layout, opcode, error code, disconnect code, version,
+dictionary or digest changes. Proto stays 3.
+
+**What changed.**
+
+- A BLE link that is still not secure at its deadline is closed. It must be
+  encrypted, and authenticated in the passkey modes, within 30 s of
+  connecting, or within 60 s after the passkey was shown, and never stays
+  insecure past 120 s from connect. The close uses the existing reason
+  `handshake-timeout` (2), so `DIAG` events, the `dr` STATUS key and the
+  reason counters can now show code 2 on the BLE link, where before it was
+  LAN only. A new serial and LOG_TAIL line `BLE AUTH result=timeout
+  action=disconnect waited_ms=N passkey=0|1` comes before `BLE DISCONNECT
+  reason=handshake-timeout`.
+- `ble.clear_bonds=1` waits at most 5 s for the NimBLE host to take the
+  request and 5 s more for it to finish. On a timeout the new line
+  `BLE ERROR operation=clear-bonds waited_ms=5000 state=busy|queued` is
+  logged, `SET_CONFIG` still answers `CONFIG`, and a queued clear runs later.
+  Then `ble.bonds` in that `CONFIG` can still count the old bonds.
+- A second LAN connect from an address whose earlier connection has not sent
+  its token yet is refused with `ERROR` op=0 code 7
+  `detail="handshake-pending"`, then BYE `sessions-full` (4), even with a
+  free slot. A full pool keeps `detail="sessions-full"`. The serial line is
+  `LAN REFUSE peer=<ip> reason=handshake-pending`.
+
+**Why.** #258 review. A stranger in radio range could connect without
+pairing and keep the only BLE link, so the owner could not pair or read the
+token. A stalled NimBLE host could hold the storage worker in the bond clear
+until the 60 s watchdog reset the board. One LAN host could fill all three
+slots with handshakes that never send a token.
+
+**What the app must do.** Nothing in the code. Show `handshake-timeout` on a
+BLE event as "the phone did not finish pairing in time" rather than as a LAN
+only reason. Pair as soon as the link is up, which the app already does. On
+LAN, treat `handshake-pending` like any busy refusal and retry after the
+earlier connection ends, and do not open a second socket to the same device
+before the first one has its `HELLO`.
+
 ## Record only with a real time and after setup (feat/time-and-setup-gate, decision 0005)
 
 **STATUS key, advert meaning and recording rule.** Needs a reflash of every

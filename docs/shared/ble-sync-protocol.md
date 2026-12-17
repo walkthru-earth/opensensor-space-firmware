@@ -93,6 +93,30 @@ fixed mode uses the stored per-device PIN. Pairing UI state is updated in that
 callback. Diagnostics log only the mode and never the numeric PIN. The native
 host also owns submissions, bond clearing and cached snapshot notifications.
 
+A link that does not turn secure is closed (#258). The device has one BLE
+link, so a central that connects and never pairs would otherwise keep the
+owner out of pairing and `GET_TOKEN` for as long as it stayed. The link must
+be encrypted, and in the passkey modes also authenticated, within 30 s of
+connecting. Once a passkey is shown the deadline moves to 60 s after it, the
+time the pairing display shows it, and no link stays insecure past 120 s from
+its connect. At the deadline the device logs `BLE AUTH result=timeout
+action=disconnect waited_ms=N passkey=0|1` and closes the link with
+[`handshake-timeout`](#disconnect-reasons) (2). A bonded phone encrypts within
+about a second and a new phone asks to pair on its first read, so the
+companion app never meets the deadline. Before it closes, the device checks
+NimBLE's live security state, so a secure link whose `ENC_CHANGE` event went
+missing (#51) is kept. The rules are pure and host tested in
+[`ble_link_auth.h`](../../firmware/common/connectivity/src/ble_link_auth.h)
+(`pixi run ble-policy-test`).
+
+`ble.clear_bonds=1` runs on the NimBLE host task. The storage worker waits at
+most 5 s for the host to take the request and 5 s more for it to finish. If
+the host does not answer, the device logs `BLE ERROR operation=clear-bonds
+waited_ms=5000 state=busy|queued`, still answers the `SET_CONFIG` with
+`CONFIG`, and a queued clear runs once the host task frees. `ble.bonds` in
+that `CONFIG` then still counts the old bonds, and a later `GET_CONFIG` shows
+0 once the clear ran.
+
 The historical NimBLE-Arduino 2.5.1 wrapper used `onPassKeyDisplay`; its
 nondefault static `setSecurityPasskey` bypassed that callback. This explains
 older fixed-PIN bench/debug notes and is not a current API requirement.
@@ -590,9 +614,9 @@ firmware encoders and checked by `pixi run disconnect-test`.
 | --- | --- | --- |
 | 0 | `unknown` | BLE controller reason without a mapping. `err` carries the HCI code |
 | 1 | `idle-timeout` | LAN, no bytes from the phone for 300 s |
-| 2 | `handshake-timeout` | LAN, no complete `OSS1` + token within 5 s |
+| 2 | `handshake-timeout` | LAN, no complete `OSS1` + token within 5 s. BLE, the link was still not secure at its [deadline](#pairing-modes), 30 s after connect or 60 s after the passkey was shown, at most 120 s after connect (#258) |
 | 3 | `auth-failed` | LAN token mismatch, or BLE encryption failed |
-| 4 | `sessions-full` | LAN, three slots taken. Sent after `ERROR` op=0 code 7, with `generation` 0 |
+| 4 | `sessions-full` | LAN, three slots taken, or the same address already has a handshake pending. Sent after `ERROR` op=0 code 7 `detail="sessions-full"` or `"handshake-pending"`, with `generation` 0 |
 | 5 | `slow-peer` | LAN peer accepted no byte for `slow_peer_ms` (15 s) while frames were queued, `err` is `EAGAIN`. BLE host accepted no `response` notification for `progress_timeout_ms` (15 s) while one was queued, `err` is 0 |
 | 6 | `tx-overflow` | LAN frame larger than the peer's transmit ring, the session could not be opened in it, or a `queue-full` refusal found the ring full |
 | 7 | `malformed` | LAN framing or length error |
@@ -650,7 +674,8 @@ receive, send or keepalive failed (`recv-error`, `send-error`,
 `keepalive-failed`), because the socket can no longer carry it. The event is still recorded for `DIAG`. A BYE that does not
 fit before the deadline is lost, so a phone must treat EOF without BYE as reason
 `unknown`. A refused client (`sessions-full`) receives `ERROR` op=0 code 7 and
-BYE in one non-blocking send. The phone never sends BYE.
+BYE in one non-blocking send. The `ERROR` detail is `sessions-full` for a full
+pool and `handshake-pending` for a second handshake from one address. The phone never sends BYE.
 
 | Offset | Field | Type |
 | --- | --- | --- |
@@ -934,7 +959,7 @@ The same request bodies and response frames as BLE, carried over **one TCP conne
 | Port | **47390** (unassigned at IANA; deliberately not Meshtastic's 4403). |
 | Framing | Every message in both directions is `len` u16 LE followed by exactly `len` bytes. Phone → device: a control request body (first byte = opcode), ≤ 512 bytes. Device → phone: one response or push frame, ≤ `payload_max` = **1024** bytes, so `CHUNK` carries up to 1017 bytes. |
 | Handshake | Within 5 s of connecting the phone sends `"OSS1"` (4 bytes) + `token` (32 bytes), **unframed**. Device answers a framed `HELLO` (proto, `payload_max`, info JSON). A wrong `OSS1` prefix or token receives a framed `ERROR` op=0 code 14, then a [BYE](#bye) with reason `auth-failed` (3), then the socket closes. No complete handshake within 5 s receives a BYE with reason `handshake-timeout` (2), then the socket closes. Each BYE is best effort. |
-| Sessions | Up to **three authenticated LAN clients per sensor**, plus the single BLE connection. Each socket has its own handshake/parser, generation, file handle and idle deadline. New connections never evict active peers; a full three-slot pool receives `ERROR` op=0 code 7 and closes. Pending unauthenticated handshakes count toward the pool and expire after 5 s. Idle limit: no bytes from that phone for 300 s closes only its session; `STATUS` (0x07) is the cheap ping. Disconnect, malformed framing and send failure affect only the originating socket. Token rotation, Wi-Fi loss and disabling LAN close every LAN session. Device-initiated closes on usable sockets attempt a [BYE](#bye) naming the reason. Peer close, receive/send failure and failed keepalive do not send BYE. |
+| Sessions | Up to **three authenticated LAN clients per sensor**, plus the single BLE connection. Each socket has its own handshake/parser, generation, file handle and idle deadline. New connections never evict active peers; a full three-slot pool receives `ERROR` op=0 code 7 and closes. Pending unauthenticated handshakes count toward the pool and expire after 5 s. One address holds at most one pending handshake (#258). A second connect from it before the first sends its token receives `ERROR` op=0 code 7 `detail="handshake-pending"`, then BYE `sessions-full`, and closes, even when a slot is free. Authenticated sessions from one address are not limited, and the phone that is still in its handshake is not affected. This bounds what one host can hold. Several hosts that connect and never send a token can still keep the pool full in 5 s cycles. That stays inside the trusted LAN threat model in the Security row below, and the owner's answer is to restrict the network or turn `lan.on` off. Idle limit: no bytes from that phone for 300 s closes only its session; `STATUS` (0x07) is the cheap ping. Disconnect, malformed framing and send failure affect only the originating socket. Token rotation, Wi-Fi loss and disabling LAN close every LAN session. Device-initiated closes on usable sockets attempt a [BYE](#bye) naming the reason. Peer close, receive/send failure and failed keepalive do not send BYE. |
 | Pushes | `STATUS` (0x48) and `LIVE` (0x49) frames are pushed to every authenticated socket whenever the device would notify `status`/`live` over BLE. They may arrive **between any two response frames** (the sampling loop does not wait for a transfer); the phone dispatches on the type byte and must not assume `CHUNK`s are contiguous on the wire. Frames are never interleaved within a frame because each peer has one transmit ring. A peer holds at most one queued `STATUS` and one queued `LIVE`, and a newer snapshot waits until the older one was sent. |
 | Transmit | Each peer has a `ring_bytes` (24 KiB, PSRAM when present) ring of whole frames. Only the LAN task writes to sockets, with non-blocking sends, so other phones keep receiving what is queued for them while one phone stalls. While a session is open the task wakes at least every 10 ms, so a queued reply leaves within that. The worker waits in `wait_step_ms` (200 ms) steps while a ring is full and keeps taking samples between steps. A peer that accepts no byte for `slow_peer_ms` (15 s) while frames are queued is closed with `slow-peer`, which bounds that wait. That rule runs in the LAN task, so the worker also gives up a frame after twice `slow_peer_ms` (30 s) with no space wake from the LAN task and logs `LAN ERROR operation=deliver slot=N waited_ms=N`. The request then ends as after any failed send. Requests from other phones run after it, because the worker is serial. Reply bounds a phone uses, matching the app. It waits 15 s for the first frame of a reply, 60 s after OPEN, FLUSH and REBOOT, 20 s after WIFI_SCAN, and 120 s after OTA_END while the device checks the image ([LAN OTA](#lan-ota)). It waits 20 s between two frames of one reply. On a full ring the device holds a frame until 30 s pass with no space wake, and each wake starts that 30 s again, so a phone may time out first and treat the request as failed. These are sync service settings with shared defaults. |
 | Token | 32 random bytes generated at first boot and kept in NVS. Obtainable **only** via `GET_TOKEN` over an authenticated BLE link (`ERROR` 13 over LAN). `lan.rotate_token=1` replaces it. The token is a bearer secret for anyone on the LAN: keep it in app-private storage, never log it. |
