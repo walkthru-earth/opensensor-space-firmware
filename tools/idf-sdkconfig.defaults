@@ -47,9 +47,18 @@ CONFIG_ESP_COREDUMP_STACK_SIZE=2560
 # in the build (esp-protocols 4e62c23d and 6aa13b72). No image registers the
 # mDNS CLI, so it stays off and mDNS does not pull in console.
 CONFIG_MDNS_ENABLE_CONSOLE_CLI=n
-# mDNS 1.16.0 adds a cap on deferred query responses (esp-protocols 00caadf8,
-# issue 1141). 0 keeps the list unbounded, as in 1.15.1. Each board answers
-# for one _ossync._tcp service on one Wi-Fi STA interface, and no bench run
-# has shown the list growing, so the old behaviour stays and is set here
-# explicitly. Pick a bound only with a measured reason.
-CONFIG_MDNS_TX_QUEUE_MAX=0
+# mDNS 1.16.0 can cap its list of deferred query responses (esp-protocols
+# 00caadf8). Its default 0 leaves the list unbounded. The upstream report,
+# https://github.com/espressif/esp-protocols/issues/1141, measured a LAN
+# reflector loop at about 423 packets per second growing the list to 625
+# packets and 3126 answers, about 130 kB of internal RAM, which mDNS uses by
+# default. Our boards are tight on internal RAM next to Wi-Fi and NimBLE, so
+# one bad switch on a field LAN could starve them. 32 is the cap the report
+# proposes, about 7 kB. A deferred reply is due 25 to 100 ms after its query,
+# so a healthy LAN keeps the list near empty. Past the cap a reply is dropped,
+# the asker repeats its query, and probes and announcements still queue.
+CONFIG_MDNS_TX_QUEUE_MAX=32
+# The boards only advertise _ossync._tcp and answer queries. No firmware code
+# calls mdns_browse_* or mdns_query_*, so the browse APIs and their cache
+# (mdns_browser.c, mdns_cache.c) stay out of the image.
+CONFIG_MDNS_ENABLE_BROWSE=n
