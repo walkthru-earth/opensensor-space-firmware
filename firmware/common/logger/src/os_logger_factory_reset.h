@@ -7,16 +7,20 @@
 // checks that the device Steps call the right functions and never touch the
 // archive. The order is
 //
+// clang-format off
 //   finish_file      the open Parquet file finishes under the old Thing id
 //   stop             no new row, request or line from here on
 //   clear_bonds      every BLE bond, through the host or in NVS `nimble_bond`
-//   erase_settings   NVS `oscfg`, `osup` and `nvs.net80211`, and their RAM
-//   copies remove_ca        the upload CA files in /flash/osup/ renew_thing a
-//   new Thing id in NVS `parquet/thing` renew_device     a new device_id salt
-//   in NVS `parquet/devsalt` clear_gate       the PIN failure count report the
-//   `OS FACTORY_RESET` line settle           the line leaves the console
+//   erase_settings   NVS `oscfg`, `osup` and `nvs.net80211`, and the RAM copies
+//   remove_ca        the upload CA files in /flash/osup/
+//   renew_thing      a new Thing id in NVS `parquet/thing`
+//   renew_device     a new device_id salt in NVS `parquet/devsalt`
+//   clear_gate       the PIN failure count
+//   report           the `OS FACTORY_RESET` line
+//   settle           the line leaves the console
 //   release_secrets  the secret slots and the parked request are wiped
 //   restart          the device restarts into first boot setup
+// clang-format on
 //
 // The archive, the flash fallback files and finalized Parquet are not steps,
 // they stay. A step that fails does not stop the later ones, every secret

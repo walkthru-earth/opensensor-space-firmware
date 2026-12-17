@@ -160,6 +160,56 @@ def function_body(text: str, signature: str) -> str:
     return text[start:end]
 
 
+DEFINITION = re.compile(r"^(?:[\w:<>,*& \[\]]+?[\s*&])?([A-Za-z_]\w*)\(([^;{}]*?)\)\s*(?:const\s*)?"
+                        r"(?:noexcept\s*)?\{$", re.M | re.S)
+UNQUALIFIED_CALL = re.compile(r"(?<![.>\w:])([A-Za-z_]\w*)\s*\(")
+NOT_CALLS = {"if", "for", "while", "switch", "return", "sizeof", "static_cast", "reinterpret_cast",
+             "const_cast", "decltype"}
+# What no path from the factory reset may contain: an archive erase, a card
+# format or an NVS partition erase. The writer's own commit path may still
+# remove a STAC sidecar .json.partial and an empty marker folder.
+RESET_NEVER = ("erase_archive(", "remove_empty_flash_directories(", "nvs_flash_erase",
+               "esp_vfs_fat_sdcard_format", "f_mkfs(")
+
+
+def braced(text: str, brace: int) -> str:
+    depth = 0
+    for index in range(brace, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[index], 0)
+        if depth == 0:
+            return text[brace:index + 1]
+    raise AssertionError("unbalanced braces")
+
+
+def reset_reach(logger: str) -> dict[str, str]:
+    """Every function of os_logger.cpp an unqualified call chain reaches from
+    ResetSteps, mapped to the caller it was reached from. Names, not types,
+    so it over-approximates. A qualified call is not followed, its text is
+    in the caller's body, which RESET_NEVER is checked against."""
+    bodies: dict[str, list[str]] = {}
+    for match in DEFINITION.finditer(logger):
+        if match.group(1) not in NOT_CALLS:
+            bodies.setdefault(match.group(1), []).append(braced(logger, match.end() - 1))
+    start = logger.index("struct ResetSteps {")
+    steps = braced(logger, logger.index("{", start))
+    reached: dict[str, str] = {}
+    queue = [(name, "ResetSteps") for name in UNQUALIFIED_CALL.findall(steps)]
+    while queue:
+        name, caller = queue.pop(0)
+        if name in NOT_CALLS or name in reached or name not in bodies:
+            continue
+        reached[name] = caller
+        for body in bodies[name]:
+            queue += [(callee, name) for callee in UNQUALIFIED_CALL.findall(body)]
+    reached["ResetSteps"] = ""
+    bodies["ResetSteps"] = [steps]
+    for name in reached:
+        for body in bodies[name]:
+            for banned in RESET_NEVER:
+                assert banned not in body, f"the factory reset reaches {banned} through {name}"
+    return reached
+
+
 def check_factory_reset() -> None:
     """The device factory reset runs through the seam with the real steps, and
     no step can remove an archive file."""
@@ -189,6 +239,30 @@ def check_factory_reset() -> None:
     for banned in ("erase_archive", "unlink(", "rmdir(", "remove(", "format", "nvs_flash_erase"):
         assert banned not in steps.replace("remove_upload_ca()", "").replace("remove_ca()", ""), \
             f"the factory reset must not call {banned}"
+    reached = reset_reach(logger)
+    assert {"governed_commit", "commit_writable", "remove_upload_ca"} <= set(reached), \
+        "the reset reach walk lost the commit path"
+    # The PIN gate count is cleared by the reset step alone, so a boot or any
+    # other path cannot drop a lockout.
+    assert logger.count("pin_gate_state->clear()") == 1
+    gate_step = re.search(r"static void clear_gate\(\) \{([\s\S]*?)\n  \}\n", steps)
+    assert gate_step and "pin_gate_state->clear()" in gate_step[1]
+    uses = re.findall(r"pin_gate_state(?:->|\.)(\w+)\(", logger)
+    assert uses.count("clear") == 1 and uses.count("emplace") == 1, uses
+    assert set(uses) <= {"clear", "emplace", "failures", "retry_after_s"}, \
+        f"only the reset step clears the PIN gate, found {sorted(set(uses))}"
+    assert not re.search(r"pin_gate_state\s*=", logger), "the PIN gate is never replaced"
+    # Only a host clear or an NVS erase of the bonds is a success. Busy,
+    # Timeout and Error stay failures.
+    bonds = re.search(r"static factory_reset::Step clear_bonds\(\) \{([\s\S]*?)\n  \}\n", steps)
+    assert bonds, "ResetSteps::clear_bonds is missing"
+    assert set(re.findall(r"BondClear::(\w+)", bonds[1])) == {"Cleared", "NotRunning"}, \
+        "the bond step may name only Cleared and NotRunning"
+    assert re.search(r"if \(result == ble::BondClear::Cleared\)\s*return \{\.ok = true, \.name = \"cleared\"\};",
+                     bonds[1])
+    assert re.search(r"if \(result != ble::BondClear::NotRunning\)\s*"
+                     r"return \{\.ok = false, \.name = ble::bond_clear_name\(result\)\};", bonds[1])
+    assert bonds[1].count(".ok = true") == 2, "cleared and erased are the only successes"
     ca = function_body(logger, "CaFiles remove_upload_ca() {")
     assert "opensensor::storage::kFlashUploadDirectory" in ca
     runner = function_body(logger, "void run_factory_reset(std::size_t &count, bool &storage_ready) {")
