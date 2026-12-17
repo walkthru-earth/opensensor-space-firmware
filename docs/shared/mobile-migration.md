@@ -76,12 +76,21 @@ secrets stayed in the FreeRTOS queue storage after use.
   MAC based value, and their `thing_id` still ties them to the Thing.
 - Match LAN devices by computing `thash` from each known Thing id, then
   confirm the Thing id from `HELLO` after the token. Do not read `thing` or
-  `dev` from TXT.
+  `dev` from TXT. The hash input is `opensensor-mdns-thing-v1` followed by
+  the exact `info` `thing` string as ASCII, with no prefix and no NUL.
+  Goldens: `fixture` gives `bb8d19f2`, and
+  `0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f0` gives `7f346482`.
+- Re-pin `dev` only over a bonded BLE link, and only when the Thing id is
+  unchanged and `fw` changed, as on the first boot of this firmware. A
+  changed `dev` under the same `fw`, or one seen over LAN only, is not a
+  reason to re-pin.
 - Expect the BLE name and the mDNS host to change once. Keep matching by
   Thing id and the bond, not by name.
 - After a factory reset the Thing id, `device_id`, PIN and token are new and
-  the bond is gone. Treat the device as a new Thing to pair and set up. Its
-  old files keep the old Thing id.
+  the bond is gone. Treat the device as a new Thing to pair and set up.
+  Files it wrote before the reset stay under `thing=<old>/` with the old
+  Thing id and are never moved or relabelled. Only files written after the
+  reset go under `thing=<new>/`.
 
 ## Insecure BLE link deadline, bounded bond clear, one LAN handshake per address (fix/258-connectivity, #258)
 
