@@ -27,8 +27,9 @@ Ignored files are never read. They cannot reach a commit without `git add -f`,
 and that lands in the index, which is read.
 
 It prints the offending path only, never file contents. Symlinks and gitlinks
-are skipped, by their index mode for staged entries and by O_NOFOLLOW and the
-file type on disk.
+are skipped, by their index mode for staged entries and on disk by O_NOFOLLOW
+on every folder from the root and on the file, then the file type. A FIFO is
+opened without blocking and skipped by its type.
 
 Exit 0 when clean, 1 with one line per finding, 2 when git cannot list the
 files. tools/lint.sh fails on anything but 0.
@@ -87,8 +88,12 @@ def is_der_private_key(data: bytes) -> bool:
     The whole file must be that one element, which random binaries and
     certificates do not match.
 
-    - PKCS#1 RSA and DSA, version INTEGER 0 then an INTEGER.
-    - PKCS#8 PrivateKeyInfo, version INTEGER 0 or 1 then the algorithm SEQUENCE.
+    - PKCS#1 RSA and DSA, version INTEGER 0 then an INTEGER, and multi-prime
+      PKCS#1 RSA, version INTEGER 1 then the modulus INTEGER.
+    - PKCS#8 PrivateKeyInfo, version INTEGER 0 or 1, the algorithm SEQUENCE,
+      then the key OCTET STRING. Explicit ECParameters, which are public,
+      also open with INTEGER 1 and a SEQUENCE but follow it with another
+      SEQUENCE, so they do not match.
     - SEC1 EC, version INTEGER 1 then the key OCTET STRING.
     - PKCS#12 PFX, version INTEGER 3 then the content SEQUENCE.
     - PKCS#8 EncryptedPrivateKeyInfo, a SEQUENCE that opens with a PKCS#5 or
@@ -105,8 +110,11 @@ def is_der_private_key(data: bytes) -> bool:
         return False
     if first[0] == 0x02:
         version = data[first[1]:first[2]]
-        return ((version == b"\x00" and following[0] in (0x02, 0x30))
-                or (version == b"\x01" and following[0] in (0x04, 0x30))
+        if version in (b"\x00", b"\x01") and following[0] == 0x30:
+            key = der_element(data, following[2])
+            return key is not None and key[0] == 0x04
+        return ((version in (b"\x00", b"\x01") and following[0] == 0x02)
+                or (version == b"\x01" and following[0] == 0x04)
                 or (version == b"\x03" and following[0] == 0x30))
     if first[0] == 0x30 and following[0] == 0x04:
         oid = der_element(data, first[1])
@@ -157,11 +165,26 @@ def changed_paths(root: Path) -> tuple[list[str], list[str]]:
 
 def read_on_disk(root: Path, name: str) -> bytes | None:
     """Bytes of a regular file at name below root, or None for a missing
-    file, a symlink or anything that is not a regular file."""
+    file, a symlink anywhere on the path or anything that is not a regular
+    file. Each folder is opened from root with O_NOFOLLOW, so a folder that
+    became a link is never read through, and the leaf opens with O_NONBLOCK,
+    so a FIFO is refused by its type instead of blocking the open."""
+    parts = name.split("/")
     try:
-        fd = os.open(root / name, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
     except OSError:
         return None
+    try:
+        for part in parts[:-1]:
+            folder = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = folder
+        leaf = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    fd = leaf
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
         return None

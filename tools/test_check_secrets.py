@@ -158,6 +158,35 @@ def check_findings(root: Path) -> None:
     assert cs.findings(repo) == []
 
 
+def der(tag: int, content: bytes) -> bytes:
+    """One DER element, short or long form length."""
+    length = len(content)
+    if length < 0x80:
+        return bytes([tag, length]) + content
+    raw = length.to_bytes((length.bit_length() + 7) // 8, "big")
+    return bytes([tag, 0x80 | len(raw)]) + raw + content
+
+
+def integer(value: int) -> bytes:
+    return der(0x02, value.to_bytes(max(1, (value.bit_length() + 8) // 8), "big"))
+
+
+def hand_built() -> dict[str, bytes]:
+    """Shapes no pinned library writes. A three prime PKCS#1 RSA key
+    (RFC 8017 A.1.2, version 1 then the modulus) must fire, explicit
+    ECParameters (RFC 3279, version 1, fieldID, curve, base) must not."""
+    numbers = [integer(n) for n in (0xC5A3 << 1000 | 7, 65537, 3 << 900, 5 << 300, 7 << 300, 11 << 300,
+                                    13 << 300, 17 << 300)]
+    other_prime = der(0x30, integer(19 << 300) + integer(23 << 300) + integer(29 << 300))
+    prime_field = bytes.fromhex("06072a8648ce3d0101")
+    return {
+        "multi-prime-rsa": der(0x30, integer(1) + b"".join(numbers) + der(0x30, other_prime)),
+        "quiet-ec-parameters": der(0x30, integer(1) + der(0x30, prime_field + integer((1 << 255) - 19))
+                                   + der(0x30, der(0x04, b"\x01" * 32) + der(0x04, b"\x02" * 32))
+                                   + der(0x04, b"\x04" + b"\x03" * 64) + integer((1 << 252) + 1) + integer(8)),
+    }
+
+
 def der_keys() -> dict[str, bytes]:
     """Real DER private keys from throwaway keys, one per container the check
     must catch, generated fresh so no key is ever committed."""
@@ -198,7 +227,7 @@ def check_renamed_and_working_tree(root: Path) -> None:
     """#258. Renamed raw DER keys and PuTTY keys fire on content, and the
     working tree and untracked files are read, ignored files are not."""
     repo = fresh_repo(root, "renamed")
-    for kind, data in der_keys().items():
+    for kind, data in (der_keys() | hand_built()).items():
         name = f"{kind}.bin"
         blob = add_blob(repo, data)
         git(repo, "update-index", "--add", "--cacheinfo", f"100644,{blob},{name}")
@@ -256,6 +285,29 @@ def check_renamed_and_working_tree(root: Path) -> None:
     # A tracked file deleted on disk is listed as modified and skipped.
     (repo / "data.bin").unlink()
     assert cs.findings(repo) == []
+    # A tracked file under a folder that became a link to a key outside is
+    # never read through the link (#262).
+    (repo / "d").mkdir()
+    (repo / "d" / "a.txt").write_text("clean\n")
+    git(repo, "add", "d/a.txt")
+    elsewhere = root / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "a.txt").write_text(HEADERS[0])
+    shutil.rmtree(repo / "d")
+    (repo / "d").symlink_to(elsewhere, target_is_directory=True)
+    assert cs.read_on_disk(repo, "d/a.txt") is None
+    assert cs.findings(repo) == [], cs.findings(repo)
+    (repo / "d").unlink()
+    # A tracked file turned into a FIFO is skipped without blocking, in a
+    # child process so a hang fails the test instead of stalling it.
+    (repo / "pipe.txt").write_text("clean\n")
+    git(repo, "add", "pipe.txt")
+    (repo / "pipe.txt").unlink()
+    os.mkfifo(repo / "pipe.txt")
+    result = subprocess.run([sys.executable, str(Path(cs.__file__)), "--root", str(repo)], capture_output=True,
+                            text=True, timeout=30, check=False)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    (repo / "pipe.txt").unlink()
 
 
 def check_gitignore(root: Path) -> None:
