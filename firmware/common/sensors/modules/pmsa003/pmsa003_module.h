@@ -9,7 +9,7 @@
 
 namespace ossensor::pmsa003 {
 inline constexpr std::string_view kProcedure = "pmsa003";
-enum class [[nodiscard]] InitError : std::uint8_t { bus_unavailable, no_valid_frame };
+enum class [[nodiscard]] InitError : std::uint8_t { bus_unavailable, no_valid_frame, sensor_error };
 enum class Column : std::uint8_t {
   pms_status,
   pms_age_ms,
