@@ -7,6 +7,10 @@ walks them from each tracked task's entry and prints the deepest path. Functions
 with no `.ci` (prebuilt newlib, libgcc and the Wi-Fi and Bluetooth blobs) take
 their frame from the `entry a1, N` instruction and their calls from the
 disassembly of the linked ELF. ROM functions have neither and count as zero.
+objdump decodes bytes after a jump from the first byte, so its calls are taken
+only where the decode is in step with the code the function entry reaches,
+and a stretch it decoded out of step is decoded again from the branch target
+(`in_step`, #277).
 
 Calls through a function pointer resolve to the `indirect` rules in
 tools/stack_budget.json. A rule names the callers it applies to and the
@@ -63,15 +67,19 @@ from __future__ import annotations
 
 import argparse
 import ast
+import bisect
 import fnmatch
 import json
 import math
+import os
 import re
 import struct
 import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,9 +97,6 @@ CALL_RE = re.compile(r"\tcall(0|4|8|12)\t[0-9a-f]+ <([^>+]+)>$")
 CALLX_RE = re.compile(r"\tcallx(?:0|4|8|12)\t")
 INSN_RE = re.compile(r"^([0-9a-f]{8}):\t(\S+)")
 TARGET_RE = re.compile(r"[\t ]([0-9a-f]{8}) <[^>]+>$")
-# After these, the next bytes are reached only through a branch, so objdump
-# can start decoding them at the wrong byte.
-UNCONDITIONAL = frozenset({"j", "jx", "ret", "ret.n", "retw", "retw.n"})
 
 
 class BudgetError(RuntimeError):
@@ -181,53 +186,116 @@ def load_ci(paths: list[Path]) -> Graph:
     return graph
 
 
-def desynced(lines: list[tuple[int, str, str]]) -> set[int]:
-    """Addresses of instructions objdump decoded from the wrong byte. Bytes
-    after an unconditional jump are reached only through a branch, and objdump
-    decodes them from the first byte. When a branch of the same function lands
-    inside one of those instructions, the run from the jump up to the first
-    instruction that starts on a branch target is out of step, and a call
-    decoded there is data, not a call. It lands on a function start only by
-    the chance of the image layout (`call8 __bufio_flush_locked` decoded from
-    __d_vfprintf on CrowPanel CI for #277, a branch to +0x355 inside the
-    `addx4` at +0x354, 2026-12-17)."""
-    starts = [address for address, _, _ in lines]
-    targets = {int(match.group(1), 16) for _, mnemonic, line in lines
-               if not mnemonic.startswith("call") and (match := TARGET_RE.search(line))}
-    bad: set[int] = set()
-    run: list[int] = []
-    in_run = broken = False
-    for index, (address, mnemonic, _) in enumerate(lines):
-        if in_run and address in targets:
-            if broken:
-                bad.update(run)
-            in_run = False
-        if in_run:
-            run.append(address)
-            following = starts[index + 1] if index + 1 < len(starts) else address + 1
-            broken |= any(address < target < following for target in targets)
-        if mnemonic in UNCONDITIONAL:
-            if in_run and broken:
-                bad.update(run)
-            in_run, broken, run = True, False, []
-    if in_run and broken:
-        bad.update(run)
-    return bad
+Line = tuple[int, str, str]
+# Decodes `objdump -d` again from a start address up to a stop address, with
+# the same tool and flags as the full listing.
+Redecode = Callable[[int, int], str]
 
 
-def add_disassembly(graph: Graph, listing: str) -> None:
+# No fall-through after these, the next bytes are reached only by a branch,
+# so objdump can start decoding them at the wrong byte.
+NO_FALL_THROUGH = frozenset({"j", "jx", "ret", "ret.n", "retw", "retw.n", "rfe", "rfde", "rfwo", "rfwu",
+                             "rfi", "ill", "ill.n", ".byte"})
+
+
+# A decode from the right byte meets the listing again within a few
+# instructions, and a longer stretch is decoded again where it ends.
+REDECODE_BYTES = 64
+
+
+def instructions(listing: str) -> list[Line]:
+    return [(int(match.group(1), 16), match.group(2), line)
+            for line in listing.splitlines() if (match := INSN_RE.match(line))]
+
+
+def in_step(entry: int, lines: list[Line], redecode: Redecode | None) -> tuple[set[int], list[Line]]:
+    """Calls objdump decoded from the wrong byte, and the calls it missed.
+    Bytes after an unconditional jump are reached only through a branch, and
+    objdump decodes them from the first byte, out of step when padding or data
+    sits there. Only the code the function entry reaches is known to be in
+    step: each instruction's fall-through and the targets of its branches. A
+    target objdump has no instruction at is decoded again from that address.
+    A call of the listing that an in-step instruction overlaps is data, not a
+    call (`call8 __bufio_flush_locked` decoded from __d_vfprintf on CrowPanel
+    CI for #277, a branch to +0x355 inside the `addx4` at +0x354, 2026-12-17),
+    and an in-step call the listing lacks is added. A branch decoded out of
+    step proves nothing, so it never starts a decode. A call the entry does
+    not reach (a jump table case) stays as objdump listed it."""
+    if redecode is None or not lines:
+        return set(), []
+    # In-step code ends with the last listed instruction. A fall-through past
+    # it (after a call that does not return) is the next function or padding.
+    last = lines[-1][0]
+    stop = last + 8
+    decoded: dict[int, tuple[str, str, int]] = {}
+
+    def learn(stream: list[Line]) -> None:
+        for index, (address, mnemonic, line) in enumerate(stream):
+            following = stream[index + 1][0] if index + 1 < len(stream) else address + 3
+            decoded.setdefault(address, (mnemonic, line, following))
+
+    learn(lines)
+    reached: set[int] = set()
+    pending = [entry]
+    while pending:
+        address = pending.pop()
+        if address in reached or not entry <= address <= last:
+            continue
+        if address not in decoded:
+            window = min(stop, address + REDECODE_BYTES)
+            stream = instructions(redecode(address, window))
+            # The last instruction of a cut window has no known length.
+            learn(stream if window == stop else stream[:-1])
+            if address not in decoded:
+                continue
+        reached.add(address)
+        mnemonic, line, following = decoded[address]
+        if mnemonic not in NO_FALL_THROUGH:
+            pending.append(following)
+        if not mnemonic.startswith("call") and mnemonic != "l32r" and (match := TARGET_RE.search(line)):
+            pending.append(int(match.group(1), 16))
+    spans = sorted((address, decoded[address][2]) for address in reached)
+    starts = [start for start, _ in spans]
+
+    def overlapped(address: int, following: int) -> bool:
+        index = bisect.bisect_left(starts, following)
+        return any(start != address and start < following and address < end
+                   for start, end in spans[max(0, index - 3):index])
+
+    listed = {address for address, _, _ in lines}
+    bad = {address for address, _, line in lines
+           if address not in reached and CALL_RE.search(line) and overlapped(address, decoded[address][2])}
+    found = [(address, decoded[address][0], decoded[address][1]) for address in sorted(reached - listed)]
+    return bad, found
+
+
+def add_disassembly(graph: Graph, listing: str, redecode: Redecode | None = None) -> None:
     """Frames and calls for linked code that has no .ci, from `objdump -d`."""
     # A static function's .ci title is `path:symbol`, its ELF symbol is bare.
     known = set(graph.functions) | {title.rsplit(":", 1)[1] for title in graph.functions if ":" in title}
     windowed: set[str] = set()
     call0: list[tuple[Function, str]] = []
 
-    def finish(function: Function | None, lines: list[tuple[int, str, str]]) -> None:
-        if function is None:
-            return
-        bad = desynced(lines)
+    listed: list[tuple[Function, int, list[Line]]] = []
+    current: Function | None = None
+    entry = 0
+    for line in listing.splitlines():
+        if match := FUNC_RE.match(line):
+            entry = int(match.group(1), 16)
+            name = match.group(2)
+            current = None if name in known else Function(name=name, source="disassembly")
+            if current is not None:
+                graph.functions[name] = current
+                listed.append((current, entry, []))
+            continue
+        if current is not None and (match := INSN_RE.match(line)):
+            listed[-1][2].append((int(match.group(1), 16), match.group(2), line))
+    # Each decode again is its own objdump run, so the functions go in parallel.
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
+        steps = list(pool.map(lambda item: in_step(item[1], item[2], redecode), listed))
+    for (function, _, lines), (bad, found) in zip(listed, steps, strict=True):
         frame_seen = False
-        for address, _, line in lines:
+        for address, _, line in lines + found:
             if not frame_seen and (match := ENTRY_RE.search(line)):
                 function.frame = int(match.group(1))
                 frame_seen = True
@@ -241,21 +309,6 @@ def add_disassembly(graph: Graph, listing: str) -> None:
                     function.calls.add(match.group(2))
             elif CALLX_RE.search(line):
                 function.indirect = True
-
-    current: Function | None = None
-    lines: list[tuple[int, str, str]] = []
-    for line in listing.splitlines():
-        if match := FUNC_RE.match(line):
-            finish(current, lines)
-            name = match.group(2)
-            current = None if name in known else Function(name=name, source="disassembly")
-            if current is not None:
-                graph.functions[name] = current
-            lines = []
-            continue
-        if current is not None and (match := INSN_RE.match(line)):
-            lines.append((int(match.group(1), 16), match.group(2), line))
-    finish(current, lines)
     # A call0 cannot enter a windowed function, whose `entry` needs the window
     # a call4, call8 or call12 sets up, and GCC emits only those for the
     # windowed ABI. So a call0 is real only when it targets prebuilt code with
@@ -462,6 +515,14 @@ def sdkconfig(build: Path) -> dict[str, str]:
             key, value = line.split("=", 1)
             values[key] = value.strip('"')
     return values
+
+
+def disassemble(tool: Path, elf: Path, start: int | None = None, stop: int | None = None) -> str:
+    """`objdump -d` of the image, or of one address range with the same flags."""
+    command = [str(tool), "-d", "--no-show-raw-insn"]
+    if start is not None and stop is not None:
+        command += [f"--start-address=0x{start:x}", f"--stop-address=0x{stop:x}"]
+    return subprocess.run(command + [str(elf)], check=True, capture_output=True, text=True).stdout
 
 
 def objdump_path(build: Path) -> Path | None:
@@ -738,9 +799,8 @@ def measure_image(name: str, spec: dict, budgets: dict, require_objdump: bool,
             raise BudgetError(f"{name}: the toolchain objdump named in CMakeCache.txt is missing")
         print(f"warning: {name}: no objdump, prebuilt library frames count as zero", file=sys.stderr)
     else:
-        listing = subprocess.run([str(tool), "-d", "--no-show-raw-insn", str(elf)], check=True,
-                                 capture_output=True, text=True).stdout
-        add_disassembly(graph, listing)
+        listing = disassemble(tool, elf)
+        add_disassembly(graph, listing, lambda start, stop: disassemble(tool, elf, start, stop))
     config = sdkconfig(build)
     scan = scan or SourceScan()
     sites = task_site_findings(graph, spec, budgets, scan.sites)
