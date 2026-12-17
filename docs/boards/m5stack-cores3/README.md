@@ -13,7 +13,7 @@ PMSA003; its wiring is distinct from Waveshare/PMS5003T.
 
 Use the [native build/flash workflow](../../../firmware/esp-idf-cores3/README.md#current-build-and-flash-workflow)
 and [shared development guide](../../shared/development.md) for current source.
-The development guide describes the native workflow; dated Arduino API/build commands and resource figures remain historical.
+The development guide describes the native workflow; dated Arduino API/build commands and resource figures [remain historical](../../history/README.md).
 
 | Topic | File |
 | --- | --- |
