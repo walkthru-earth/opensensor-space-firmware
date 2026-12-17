@@ -1,0 +1,7 @@
+# Compile fixture only, never flashed. It proves the shared components compile
+# and link, so its app slot is sized generously. The SDK single app large table
+# (1500K) failed it on image size, which this fixture does not check (#258).
+# Name,   Type, SubType, Offset,  Size, Flags
+nvs,      data, nvs,     0x9000,  0x6000,
+phy_init, data, phy,     0xf000,  0x1000,
+factory,  app,  factory, 0x10000, 3M,

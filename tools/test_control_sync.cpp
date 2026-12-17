@@ -59,7 +59,8 @@ void reset_abort() {
 }
 // What a transport task does with a request the queue accepted.
 ble::ControlRequest stamped(ble::ControlRequest request) {
-  ossync::abort::stamp(request);
+  if (!ossync::abort::stamp(request))
+    std::abort();
   ossync::abort::commit(request);
   return request;
 }
@@ -89,7 +90,8 @@ struct Peer {
       marker.link = peer.abort_link;
       marker.bytes[0] = ble::kOpAbort;
       marker.length = 1;
-      ossync::abort::stamp(marker);
+      if (!ossync::abort::stamp(marker))
+        std::abort();
       ossync::abort::commit(marker);
     }
     if (peer.attempts == peer.fail_attempt)
@@ -461,7 +463,8 @@ void aborts() {
   Peer refused;
   const auto kept = stamped(request(ble::kOpLogTail, ble::Link::Ble, length));
   auto lost = request(ble::kOpAbort, ble::Link::Ble);
-  ossync::abort::stamp(lost);
+  if (!ossync::abort::stamp(lost))
+    std::abort();
   handle(kept, refused);
   assert(refused.errors.empty() &&
          refused.successful.back().bytes[0] == ble::kFrameLogEnd);

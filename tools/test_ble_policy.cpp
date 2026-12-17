@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -505,6 +506,44 @@ void test_classify_close() {
                     CloseStart::AlreadyClosing,
                 "");
   static_assert(ble::classify_close(7, kAlready) == CloseStart::Failed, "");
+}
+
+// #258. An insecure link closes 30 s after connect, or a whole pairing
+// window after a passkey was shown, and never later than 120 s after connect.
+void test_insecure_link_deadline() {
+  using ble::auth_check;
+  using ble::auth_deadline_us;
+  using ble::auth_wait_ms;
+  using ble::AuthCheck;
+  constexpr std::int64_t t0 = 5 * kSec;
+  static_assert(auth_deadline_us(t0, std::nullopt) == t0 + 30 * kSec);
+  // A passkey early in the link: the owner gets the whole 60 s from it.
+  static_assert(auth_deadline_us(t0, t0 + 2 * kSec) == t0 + 62 * kSec);
+  // A passkey just before the connect deadline still keeps its window.
+  static_assert(auth_deadline_us(t0, t0 + 29 * kSec) == t0 + 89 * kSec);
+  // Repeated passkeys never stretch the link past the cap.
+  static_assert(auth_deadline_us(t0, t0 + 88 * kSec) == t0 + 120 * kSec);
+  static_assert(auth_deadline_us(t0, t0 + 500 * kSec) == t0 + 120 * kSec);
+  // A passkey can only move the deadline later.
+  static_assert(auth_deadline_us(t0, t0) == t0 + 60 * kSec);
+
+  const auto due = auth_deadline_us(t0, std::nullopt);
+  // Secure links and other links are never closed, at any time.
+  static_assert(auth_check(true, true, t0 + 999 * kSec, t0) == AuthCheck::Done);
+  static_assert(auth_check(false, false, t0 + 999 * kSec, t0) ==
+                AuthCheck::Done);
+  assert(auth_check(true, false, due - 1, due) == AuthCheck::Wait);
+  assert(auth_check(true, false, due, due) == AuthCheck::Close);
+  assert(auth_check(true, false, due + kSec, due) == AuthCheck::Close);
+
+  // The timer waits whole milliseconds, never fires early and is at least 1.
+  static_assert(auth_wait_ms(0, 30 * kSec) == 30000);
+  static_assert(auth_wait_ms(0, 30 * kSec + 1) == 30001);
+  static_assert(auth_wait_ms(0, 1500) == 2);
+  static_assert(auth_wait_ms(0, 1000) == 1);
+  static_assert(auth_wait_ms(0, 0) == 1);
+  static_assert(auth_wait_ms(10 * kSec, 0) == 1);
+  static_assert(auth_wait_ms(0, 1000 * kSec) == 120000);
 }
 
 void test_stall_close() {
@@ -1055,6 +1094,7 @@ int main() {
   test_response_subscribe();
   test_classify_close();
   test_stall_close();
+  test_insecure_link_deadline();
   test_flag_watch();
   test_stale_flag_secure_link_is_served();
   test_insecure_link_gets_visible_error_14();
