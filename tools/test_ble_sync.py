@@ -76,6 +76,11 @@ class FakeClient:
         self.callback = None
         self.handle = 0
         self.drop_frame = drop_frame
+        # OPENED declares this size instead of the real one, and READ sends
+        # this many extra bytes in its last CHUNK, as a hostile device would.
+        self.open_size = None
+        self.overrun = 0
+        self.closed = []
         self.mtu_size = 517
         # GET_DESCRIPTOR: served bytes (None answers ERROR 17), the frame
         # budget, offsets whose first reply is lost (or every reply when
@@ -155,7 +160,8 @@ class FakeClient:
                 return
             self.handle += 1
             crc = binascii.crc32(FILE) & 0xFFFFFFFF
-            self.emit(bytes([ble.F_OPENED]) + struct.pack("<HII", self.handle, len(FILE), crc) + name.encode())
+            size = len(FILE) if self.open_size is None else self.open_size
+            self.emit(bytes([ble.F_OPENED]) + struct.pack("<HII", self.handle, size, crc) + name.encode())
         elif op == ble.OP_READ:
             handle, offset, length = struct.unpack_from("<HII", data, 1)
             end = min(len(FILE), offset + length)
@@ -164,10 +170,13 @@ class FakeClient:
                 if self.drop_frame and first:
                     first = False
                     continue  # simulate a lost notification: parser must reject
-                self.emit(bytes([ble.F_CHUNK]) + struct.pack("<HI", handle, position) + FILE[position:min(end, position + self.chunk)])
-            self.emit(bytes([ble.F_READ_END]) + struct.pack("<HIB", handle, end, 0))
+                extra = b"x" * self.overrun if position + self.chunk >= end else b""
+                self.emit(bytes([ble.F_CHUNK]) + struct.pack("<HI", handle, position)
+                          + FILE[position:min(end, position + self.chunk)] + extra)
+            self.emit(bytes([ble.F_READ_END]) + struct.pack("<HIB", handle, end + self.overrun, 0))
         elif op == ble.OP_CLOSE:
             (handle,) = struct.unpack_from("<H", data, 1)
+            self.closed.append(handle)
             self.emit(bytes([ble.F_CLOSED]) + struct.pack("<H", handle))
         elif op == ble.OP_SET_TIME:
             (epoch,) = struct.unpack_from("<q", data, 1)
@@ -298,7 +307,187 @@ async def run_list_since():
     print("PASS ble_sync LIST_SINCE: request and end goldens, cursor per thing, corrupt cursor fallback, ERROR 11 fallback signal")
 
 
+async def run_fetch_bounds():
+    """#258. A device declared size over the serial path's 32 MiB cap is
+    refused before any READ, and a CHUNK past the requested window is
+    refused before it is kept."""
+    assert ble.device.MAX_FILE_BYTES == 32 * 1024 * 1024
+    for size in (ble.device.MAX_FILE_BYTES + 1, 0xFFFFFFFF):
+        client = FakeClient()
+        client.open_size = size
+        session = ble.Session(client)
+        await session.start()
+        writes = client.writes
+        try:
+            await session.fetch(NAME, 250)
+        except ble.ProtocolError as error:
+            assert "over the 33554432 byte host cap" in str(error), error
+        else:
+            raise AssertionError(f"declared size {size} must be refused")
+        # OPEN then CLOSE, no READ was sent.
+        assert client.writes == writes + 2 and client.closed == [client.handle], (client.writes, client.closed)
+    # The cap itself is allowed through to the reads, which then follow the
+    # real file and fail on the short READ_END, not on the size.
+    client = FakeClient()
+    client.open_size = ble.device.MAX_FILE_BYTES
+    session = ble.Session(client)
+    await session.start()
+    try:
+        await session.fetch(NAME, 250)
+    except ble.ProtocolError as error:
+        assert "host cap" not in str(error), error
+    else:
+        raise AssertionError("a size the file does not hold must fail")
+    for overrun in (1, 4096):
+        client = FakeClient()
+        client.overrun = overrun
+        session = ble.Session(client)
+        await session.start()
+        try:
+            await session.fetch(NAME, 250)
+        except ble.ProtocolError as error:
+            assert "runs past the 250 byte window" in str(error), error
+        else:
+            raise AssertionError("a CHUNK past the window must fail")
+    print("PASS ble_sync fetch bounds: declared size over 32 MiB refused before READ, no bytes kept past a window")
+
+
+async def run_token_handling():
+    """#258. The LAN token never reaches argv or stdout, and --save writes it
+    0600 into a regular file with one link."""
+    import os
+    import stat
+
+    secret = TOKEN.hex()
+    # No --token argument, so the secret cannot sit in argv for `ps`.
+    # Not as an abbreviation of --token-file either, which would read the
+    # secret as a path.
+    forms = [["--token", secret, "info"], ["--tok", secret, "info"], [f"--token={secret}", "info"],
+             ["info", "--token", secret], ["info", f"--token={secret}"], ["info", secret.upper()]]
+    for form in forms:
+        flag = form[0]
+        argv = ["ble_sync.py", "--lan", "h", *form]
+        with patch.object(ble, "connect", AsyncMock(side_effect=AssertionError("must not connect"))), \
+                patch.object(sys, "argv", argv), contextlib.redirect_stderr(io.StringIO()) as err:
+            try:
+                await asyncio.to_thread(ble.main)
+            except SystemExit as error:
+                assert error.code == 2, error
+            else:
+                raise AssertionError(f"{flag} must be refused")
+        assert "error:" in err.getvalue(), err.getvalue()
+        # argparse names the bad word in its message, and that word is the
+        # token, so the message is redacted (#262).
+        assert secret not in err.getvalue().lower() and "<redacted>" in err.getvalue(), err.getvalue()
+
+    async def token_command(save):
+        client = FakeClient()
+        client.disconnect = AsyncMock()
+        session = ble.Session(client)
+        await session.start()
+        with patch.object(ble, "connect", AsyncMock(return_value=(client, session))), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            await ble.cmd_token(SimpleNamespace(save=save))
+        assert client.disconnect.await_count == 1
+        return out.getvalue()
+
+    printed = await token_command(None)
+    assert secret not in printed and "token=<masked> sha256=" in printed, printed
+    assert hashlib.sha256(TOKEN).hexdigest()[:8] in printed, printed
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        target = root / "new" / "lan-token.txt"
+        printed = await token_command(target)
+        assert secret not in printed and "mode=0600" in printed, printed
+        assert target.read_text() == secret + "\n"
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600, oct(target.stat().st_mode)
+        assert stat.S_IMODE(target.parent.stat().st_mode) & 0o077 == 0, oct(target.parent.stat().st_mode)
+        # An existing wider file is narrowed to 0600 and replaced whole.
+        wide = root / "wide.txt"
+        wide.write_text("x" * 200)
+        wide.chmod(0o644)
+        await token_command(wide)
+        assert wide.read_text() == secret + "\n" and stat.S_IMODE(wide.stat().st_mode) == 0o600
+        # A symlink and a second hard link are refused and their targets kept.
+        outside = root / "outside.txt"
+        outside.write_text("keep\n")
+        link = root / "link.txt"
+        link.symlink_to(outside)
+        hard = root / "hard.txt"
+        os.link(outside, hard)
+        # A folder on the way that is a link is refused, never followed, and
+        # nothing is written in the folder it points at (#262).
+        linked_folder = root / "linked"
+        linked_folder.symlink_to(root / "real", target_is_directory=True)
+        (root / "real").mkdir()
+        for path in (link, hard, linked_folder / "token.txt", linked_folder / "deeper" / "token.txt"):
+            try:
+                await token_command(path)
+            except SystemExit as error:
+                assert secret not in str(error), error
+            else:
+                raise AssertionError(f"{path.name} must be refused")
+        assert outside.read_text() == "keep\n"
+        assert list((root / "real").iterdir()) == [], list((root / "real").iterdir())
+        # A FIFO is refused without blocking on the open.
+        fifo = root / "fifo.txt"
+        os.mkfifo(fifo)
+        try:
+            await token_command(fifo)
+        except SystemExit as error:
+            assert "not a regular file" in str(error) or "cannot write" in str(error), error
+        else:
+            raise AssertionError("a FIFO must be refused")
+        # Relative and absolute names both walk, nested folders are made.
+        cwd = os.getcwd()
+        os.chdir(root)
+        try:
+            await token_command(Path("rel") / "a" / "token.txt")
+        finally:
+            os.chdir(cwd)
+        assert (root / "rel" / "a" / "token.txt").read_text() == secret + "\n"
+
+        # load_token reads the file, refuses bad content without echoing it,
+        # and warns when the file is open to group or others.
+        assert ble.load_token(SimpleNamespace(token_file=str(target))) == TOKEN
+        for args in (SimpleNamespace(), SimpleNamespace(token_file=None)):
+            try:
+                ble.load_token(args)
+            except SystemExit as error:
+                assert "--token-file" in str(error), error
+            else:
+                raise AssertionError("--lan without a token file must fail")
+        bad = root / "bad.txt"
+        for body in ("zz" * 32, secret[:-2], secret + "00", "SECRETBODY"):
+            bad.write_text(body)
+            bad.chmod(0o600)
+            try:
+                ble.load_token(SimpleNamespace(token_file=str(bad)))
+            except SystemExit as error:
+                assert body not in str(error) and "64 hex" in str(error), error
+            else:
+                raise AssertionError(f"{body!r} must be refused")
+        for missing in (str(root / "missing.txt"), secret):
+            try:
+                ble.load_token(SimpleNamespace(token_file=missing))
+            except SystemExit as error:
+                assert "cannot read" in str(error) and secret not in str(error), error
+            else:
+                raise AssertionError("a missing token file must fail")
+        target.chmod(0o644)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            assert ble.load_token(SimpleNamespace(token_file=str(target))) == TOKEN
+        assert "chmod 600" in err.getvalue() and secret not in err.getvalue(), err.getvalue()
+        target.chmod(0o600)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            ble.load_token(SimpleNamespace(token_file=str(target)))
+        assert err.getvalue() == "", err.getvalue()
+    print("PASS ble_sync token: no --token argument, masked print, --save 0600 with link refusal, file checks")
+
+
 async def run():
+    await run_fetch_bounds()
+    await run_token_handling()
     await run_list_since()
     await run_discovery()
     await run_read_deadlines()

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import contextlib
+from dataclasses import dataclass
 import faulthandler
 import io
 import json
 from pathlib import Path
+import re
 import stat
 import struct
 import sys
@@ -105,7 +107,7 @@ def check_graph(root: Path) -> None:
 
     # A scoped rule reaches only from its callers, and the file filter picks hook_a.
     rules = sb.indirect_rules(graph, [{"from": ["dispatch"], "to": ["firmware/common/*::hook_*"]}])
-    assert rules == [(frozenset({"dispatch"}), ["hook_a"])]
+    assert rules == [(frozenset({"dispatch"}), ["hook_a"], False)]
     result = sb.analyse(graph, ["worker"], rules, 2)
     assert result.worst == 200 + 16 + 500, result.worst
     assert result.unresolved_indirect == 1, "hook_a has a pointer call no rule covers"
@@ -125,7 +127,7 @@ def check_graph(root: Path) -> None:
 
     # A plain string rule applies to every pointer call.
     loose = sb.indirect_rules(graph, ["relay"])
-    assert loose == [(None, ["relay"])]
+    assert loose == [(None, ["relay"], False)]
 
 
 def check_aliases_and_cycles(root: Path) -> None:
@@ -350,9 +352,9 @@ def check_scrub(root: Path) -> None:
     # A pointer call reaches the parse only through the task's indirect rules.
     graph.functions["on_line"].calls.discard("parse")
     graph.functions["on_line"].indirect = True
-    _, findings = sb.scrub_check(graph, "main", spec, [(None, ["parse"])], 2)
+    _, findings = sb.scrub_check(graph, "main", spec, [sb.IndirectRule(None, ["parse"])], 2)
     assert not findings, findings
-    assert sb.analyse(graph, ["on_line"], [(None, ["parse"])], 2).worst == 400
+    assert sb.analyse(graph, ["on_line"], [sb.IndirectRule(None, ["parse"])], 2).worst == 400
 
     # The CLI fails --check when the scrub stops covering.
     budgets["tasks"]["main"]["scrub"]["margin_bytes"] = 256
@@ -530,6 +532,233 @@ def check_logger_hooks_traced(root: Path) -> None:
                 assert title in matched, f"{task_name} does not trace the hook {title}"
 
 
+def check_exact_rules(root: Path) -> None:
+    """An exact rule lists every value a pointer from a constant table can
+    hold, so its calls do not use up the depth, and a pattern that matches
+    nothing fails the check and refuses --write-budgets (#254)."""
+    ci = write_ci(root / "exact.ci", [
+        node("task", "void task(void*)", 16),
+        node("poll", "void poll()", 32),
+        node("hook", "void hook()", 48),
+        node("table", "void table()", 64),
+        node("entry", "void entry()", 80),
+        node("read", "void read()", 1000),
+        edge("task", "poll"), edge("poll", "__indirect_call"), edge("hook", "table"),
+        edge("table", "__indirect_call"), edge("entry", "__indirect_call"),
+    ])
+    graph = sb.load_ci([ci])
+    specs = [{"from": ["poll"], "to": ["hook"]}, {"from": ["table"], "to": ["entry"]},
+             {"from": ["entry"], "to": ["read"]}]
+    counted = sb.analyse(graph, ["task"], sb.indirect_rules(graph, specs), 2)
+    assert counted.worst == 16 + 32 + 48 + 64 + 80 and counted.unresolved_indirect == 1, counted
+    exact = [specs[0], *({**spec, "exact": True} for spec in specs[1:])]
+    rules = sb.indirect_rules(graph, exact)
+    assert rules[1] == (frozenset({"table"}), ["entry"], True), rules
+    result = sb.analyse(graph, ["task"], rules, 2)
+    assert result.worst == 16 + 32 + 48 + 64 + 80 + 1000 and result.unresolved_indirect == 0, result
+    assert sb.analyse(graph, ["task"], rules, 1).worst == result.worst, "exact calls use no depth"
+    # An exact target does not hide a counted call past the depth.
+    mixed = sb.indirect_rules(graph, [*exact, {"from": ["entry"], "to": ["hook"]}])
+    assert sb.analyse(graph, ["task"], mixed, 1).unresolved_indirect == 1
+    assert sb.exact_rule_findings(graph, "board", exact) == []
+    stale = [{"exact": True, "from": ["table"], "to": ["entry", "gone"]}, {"from": ["nothing"], "to": ["read"]}]
+    assert sb.exact_rule_findings(graph, "board", stale) == [
+        "board: the exact rule to pattern gone matches nothing, update it if the function was renamed, "
+        "removed or inlined"]
+
+    build, budgets = make_build(root, {".flash.text": 0, ".dram0.bss": 0})
+    budgets["images"]["fake/app"]["tasks"] = {"main": {"budget": 4096, "indirect": [
+        {"exact": True, "from": ["main_task"], "to": ["gone"]}]}}
+    path = root / "exact.json"
+    path.write_text(json.dumps(budgets))
+    code, out, err = run(["--budgets", str(path), "--check"], sites=[])
+    assert code == 1 and "Exact rule check failed. main: the exact rule to pattern gone" in out, out
+    assert "fake/app indirect rule: main: the exact rule to pattern gone" in err, err
+    code, _, err = run(["--budgets", str(path), "--write-budgets"], sites=[])
+    assert code == 2 and "fix the exact indirect rules" in err, err
+    assert json.loads(path.read_text()) == budgets, "a refused write leaves the file"
+    budgets["images"]["fake/app"]["tasks"]["main"]["indirect"][0]["to"] = ["leaf"]
+    path.write_text(json.dumps(budgets))
+    code, out, err = run(["--budgets", str(path), "--check"], sites=[])
+    assert code == 0 and "Exact rule check" not in out, err
+
+
+# The GCC name and file of the function behind each Sources callback member
+# that a board's module entries call, from the board builds of 2026-12-17. The
+# real build check fails when a rule pattern matches nothing, so a rename
+# shows there.
+M5 = "firmware/esp-idf-cores3/bringup/m5_sources.h"
+SOURCE_READS = {
+    "esp-idf-cores3": {
+        "read_imu": ("board_modules::ImuRead telemetry::m5_sources::read_imu()", M5),
+        "read_light": ("static constexpr board_modules::LightRead telemetry::{anonymous}::<lambda()>::_FUN()",
+                       "firmware/esp-idf-cores3/bringup/telemetry_logger.cpp"),
+        "read_power": ("board_modules::PowerRead telemetry::m5_sources::read_supply()", M5),
+        "read_rtc": ("board_modules::RtcRead telemetry::m5_sources::read_rtc()", M5),
+        "read_touch": ("board_modules::TouchRead telemetry::m5_sources::read_touch()", M5),
+    },
+    "esp-idf-waveshare-sim7670g": {
+        "settings": ("config::Settings config::get()", "firmware/common/runtime/src/device_config.cpp"),
+        "read_gauge": ("telemetry::contract::BatteryHealth {anonymous}::read_gauge(int64_t)",
+                       "firmware/esp-idf-waveshare-sim7670g/logger/main.cpp"),
+    },
+}
+
+
+@dataclass
+class ModuleTable:
+    entries: list[str]  # Module::collect functions in table order
+    calls: dict[str, set[str]]  # entry to the Sources callback members it calls
+    inits: list[str]  # Module::init functions other than nullptr
+    pointers: set[str]  # every Sources callback member
+
+
+def module_table(header: Path) -> ModuleTable:
+    """Every `.collect` and `.init` value of a board table must be a plain
+    function defined in the header, so a lambda or a pointer from elsewhere
+    cannot slip past the rules. Each entry's body is scanned for the Sources
+    callback members it calls."""
+    text = sb.strip_comments(header.read_text())
+    sources = re.search(r"struct Sources \{(.*?)\n\};", text, re.S)
+    pointers = set(re.findall(r"\(\s*\*\s*(\w+)\s*\)\s*\(", sources.group(1))) if sources else set()
+    defined = set(re.findall(r"^(?:inline |static |\[\[nodiscard\]\] )*[A-Za-z_][\w:<>, ]*?[\s*&](\w+)\([^;]*?\)\s*\{",
+                             text, re.M))
+    values: dict[str, list[str]] = {"collect": [], "init": []}
+    for field_name, value in re.findall(r"\.(collect|init)\s*=\s*([^,}]*)", text):
+        value = value.strip()
+        if field_name == "init" and value == "nullptr":
+            continue
+        assert re.fullmatch(r"\w+", value) and value in defined, (
+            f"{header}: .{field_name} = {value} must name a function defined in this header")
+        values[field_name].append(value)
+    calls = {}
+    for entry in values["collect"]:
+        body = re.search(rf"\b{entry}\([^)]*\)\s*\{{(.*?)\n\}}", text, re.S)
+        assert body, f"{header}: no body for {entry}"
+        calls[entry] = pointers & set(re.findall(r"\.\s*(\w+)\s*\(", body.group(1)))
+    return ModuleTable(values["collect"], calls, values["init"], pointers)
+
+
+def check_module_table_parser(root: Path) -> None:
+    """The parser fails on a lambda entry and reports each callback an entry
+    calls, so a second read in one entry is seen (#266 review)."""
+    header = root / "sensor_modules.h"
+    good = """struct Sources {
+  int (*read_a)() = nullptr;
+  int (*read_b)() = nullptr;
+};
+inline void collect_a(oslogger::Row &row, std::int64_t, void *context) {
+  write_a(row, sources_of(context).read_a());
+  write_b(row, sources_of(context).read_b());
+}
+inline std::expected<void, InitErrorCode> init_a(void *) { return {}; }
+table = {{.procedure = a, .init = init_a, .collect = collect_a, .context = &sources},
+         {.procedure = b, .init = nullptr, .collect = collect_a, .context = &sources}};
+"""
+    header.write_text(good)
+    table = module_table(header)
+    assert table.entries == ["collect_a", "collect_a"] and table.inits == ["init_a"], table
+    assert table.calls == {"collect_a": {"read_a", "read_b"}} and table.pointers == {"read_a", "read_b"}, table
+    for bad in (".collect = [](oslogger::Row &, std::int64_t, void *) {}", ".collect = other::collect_b",
+                ".collect = collect_missing", ".init = [](void *) { return ok; }"):
+        header.write_text(good.replace(".collect = collect_a, .context", f"{bad}, .context", 1))
+        try:
+            module_table(header)
+        except AssertionError as error:
+            assert "must name a function defined in this header" in str(error), error
+        else:
+            raise AssertionError(f"the parser accepts {bad}")
+
+
+def check_module_tables_traced(root: Path) -> None:
+    """Each board's board task follows its static constexpr sensor module
+    table and the Sources reads behind it (#254). For every module entry, and
+    for every Sources callback each entry calls, a planted frame of the whole
+    committed budget must be reached through the committed rules, from the
+    board task for an entry and from that same entry for a read. With only the
+    rules main had before (no image rules), the planted entries pass, which is
+    the gap the rules close. A Module::init needs an exact rule from
+    ossensor::init_module the day a board sets one."""
+    budgets = json.loads(sb.DEFAULT_BUDGETS.read_text())
+    headers = sorted((sb.ROOT / "firmware").glob("esp-idf-*/*/sensor_modules.h"))
+    assert len(headers) >= 4, "no board sensor_modules.h found"
+    board_task = budgets["tasks"]["board"]
+    depth = int(board_task.get("indirect_depth", 2))
+    for header in headers:
+        board = header.parent.parent.name
+        relative = header.relative_to(sb.ROOT).as_posix()
+        base = header.parent.relative_to(sb.ROOT).as_posix()
+        images = [name for name, spec in budgets["images"].items()
+                  if spec["build"] == f"{header.parent.parent.relative_to(sb.ROOT).as_posix()}/build/"
+                  f"{header.parent.name}"]
+        assert images, f"{relative}: no image in tools/stack_budget.json builds this table"
+        table = module_table(header)
+        assert table.entries, f"{relative}: no .collect entries"
+        reads = SOURCE_READS.get(board, {})
+        called = set().union(*table.calls.values())
+        assert called == set(reads), (
+            f"{relative}: the entries call the Sources callbacks {sorted(called)}, SOURCE_READS and the board "
+            f"rules in tools/stack_budget.json name {sorted(reads)}")
+        for image in images:
+            spec = budgets["images"][image]["tasks"]["board"]
+            budget = spec["budget"]
+            for rule in spec.get("indirect", []):
+                if any("board_modules::" in pattern for pattern in rule["from"]):
+                    assert rule.get("exact") is True, f"{image}: a module table rule must be exact, {rule['from']}"
+
+            def graph_with(planted: str | None) -> sb.Graph:
+                lines = [
+                    node("board_task", "void {anonymous}::board_task(void*)", 64, where=f"{base}/main.cpp:1:1"),
+                    node("poll", "bool oslogger::poll()", 64, where="firmware/common/logger/src/os_logger.cpp:1:1"),
+                    node("hook", "void {anonymous}::collect(oslogger::Row&, int64_t, int64_t, void*)", 48,
+                         where=f"{base}/main.cpp:2:1"),
+                    node("table", "void board_modules::collect(std::span<const ossensor::Module>, oslogger::Row&, "
+                         "int64_t)", 48, where=f"{relative}:9:1"),
+                    node("init_module", "constexpr std::expected<void, ossensor::InitErrorCode> "
+                         "ossensor::init_module(const ossensor::Module&)", 32,
+                         where="firmware/common/logger/src/os_sensor_module.h:60:1"),
+                    edge("board_task", "poll"), edge("poll", "__indirect_call"), edge("hook", "table"),
+                    edge("table", "__indirect_call"), edge("init_module", "__indirect_call"),
+                ]
+                for entry in dict.fromkeys(table.entries + table.inits):
+                    signature = (f"void board_modules::{entry}(oslogger::Row&, int64_t, void*)"
+                                 if entry in table.calls else
+                                 f"std::expected<void, ossensor::InitErrorCode> board_modules::{entry}(void*)")
+                    lines.append(node(entry, signature, budget if planted == entry else 32, where=f"{relative}:20:1"))
+                    if table.calls.get(entry):
+                        lines.append(edge(entry, "__indirect_call"))
+                for member, (name, where) in reads.items():
+                    lines.append(node(f"read_{member}", name, budget if planted == f"read_{member}" else 48,
+                                      where=f"{where}:1:1"))
+                return sb.load_ci([write_ci(root / f"{board}.ci", lines)])
+
+            def rules(graph: sb.Graph, with_image: bool = True) -> list[sb.IndirectRule]:
+                return sb.indirect_rules(graph, budgets["shared_indirect"] + board_task["indirect"]
+                                         + (spec.get("indirect", []) if with_image else []))
+
+            gaps = 0
+            for entry in dict.fromkeys(table.entries):
+                graph = graph_with(entry)
+                assert sb.exact_rule_findings(graph, "board", spec.get("indirect", [])) == [], (image, entry)
+                worst = sb.analyse(graph, ["board_task"], rules(graph), depth).worst
+                assert worst > budget, f"{image}: a {budget} B frame in {entry} is not traced"
+                blind = sb.analyse(graph, ["board_task"], rules(graph, with_image=False), depth).worst
+                assert blind < budget, f"{image}: the rules before #254 already trace {entry}"
+                gaps += 1
+                # Each callback the entry calls, reached from that entry, so a
+                # second read in one entry needs its own rule.
+                for member in sorted(table.calls[entry]):
+                    graph = graph_with(f"read_{member}")
+                    worst = sb.analyse(graph, [entry], rules(graph), depth).worst
+                    assert worst > budget, f"{image}: {entry} calls Sources.{member}, no exact rule reaches it"
+            for init in dict.fromkeys(table.inits):
+                graph = graph_with(init)
+                worst = sb.analyse(graph, ["init_module"], rules(graph), depth).worst
+                assert worst > budget, (f"{image}: Module::init {init} needs an exact rule from "
+                                        "ossensor::init_module on the task that runs it")
+            assert gaps, f"{image}: no planted frame shows the gap the rules close"
+
+
 def check_committed_budgets() -> None:
     budgets = json.loads(sb.DEFAULT_BUDGETS.read_text())
     policy = budgets["policy"]
@@ -561,6 +790,12 @@ def main() -> None:
     check_committed_budgets()
     with tempfile.TemporaryDirectory() as raw:
         check_logger_hooks_traced(Path(raw))
+    with tempfile.TemporaryDirectory() as raw:
+        check_exact_rules(Path(raw))
+    with tempfile.TemporaryDirectory() as raw:
+        check_module_table_parser(Path(raw))
+    with tempfile.TemporaryDirectory() as raw:
+        check_module_tables_traced(Path(raw))
     print("stack_budget tests passed")
 
 

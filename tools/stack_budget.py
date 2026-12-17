@@ -15,6 +15,12 @@ path takes at most `indirect_depth` pointer calls (2 unless the task says
 otherwise, an event loop calling a library handler that calls our hook). A
 pointer call past that, or one no rule covers, is counted as unresolved and
 adds nothing.
+A rule marked `exact` lists every function its callers' pointer can hold,
+such as a board's `static constexpr` sensor module table behind
+`module.collect` and the `constinit` Sources reads behind it (#254). Its
+calls do not count against `indirect_depth`, and `--check` fails when one of
+its `from` or `to` patterns matches nothing, so a rename cannot drop the
+module frames from the board task unnoticed.
 Recursion is cut where it closes and flagged, and so are frames GCC marks
 dynamic (alloca or a variable length array). Both mean the figure is not a
 bound, so a flagged function in our code needs a reviewed depth cap or an
@@ -66,6 +72,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BUDGETS = ROOT / "tools" / "stack_budget.json"
@@ -238,13 +245,18 @@ class TaskResult:
     unresolved_indirect: int
 
 
-IndirectRule = tuple[frozenset[str] | None, list[str]]
+class IndirectRule(NamedTuple):
+    callers: frozenset[str] | None  # None reaches from any pointer call
+    targets: list[str]
+    exact: bool = False  # the targets are every value the pointer can hold
 
 
 def indirect_rules(graph: Graph, specs: list) -> list[IndirectRule]:
     """A plain pattern is a target any pointer call may reach. An object
     `{"from": [...], "to": [...]}` limits its targets to pointer calls made by
-    the matching callers, so a library's own callbacks stay out of our paths."""
+    the matching callers, so a library's own callbacks stay out of our paths.
+    `"exact": true` marks a closed set, a pointer read from a constant table,
+    whose calls do not use up `indirect_depth`."""
     rules: list[IndirectRule] = []
     loose: set[str] = set()
     for spec in specs:
@@ -253,10 +265,25 @@ def indirect_rules(graph: Graph, specs: list) -> list[IndirectRule]:
             continue
         callers = frozenset(title for pattern in spec["from"] for title in pattern_matches(graph, pattern))
         targets = sorted({title for pattern in spec["to"] for title in pattern_matches(graph, pattern)})
-        rules.append((callers, targets))
+        rules.append(IndirectRule(callers, targets, bool(spec.get("exact", False))))
     if loose:
-        rules.insert(0, (None, sorted(loose)))
+        rules.insert(0, IndirectRule(None, sorted(loose)))
     return rules
+
+
+def exact_rule_findings(graph: Graph, task_name: str, specs: list) -> list[str]:
+    """Each pattern of an exact rule must match a function, so a renamed or
+    inlined module entry or read fails the check instead of dropping its frame."""
+    findings = []
+    for spec in specs:
+        if isinstance(spec, str) or not spec.get("exact"):
+            continue
+        for side in ("from", "to"):
+            for pattern in spec[side]:
+                if not pattern_matches(graph, pattern):
+                    findings.append(f"{task_name}: the exact rule {side} pattern {pattern} matches nothing, "
+                                    "update it if the function was renamed, removed or inlined")
+    return findings
 
 
 def analyse(graph: Graph, entries: list[str], indirect: list[IndirectRule], depth: int) -> TaskResult:
@@ -284,11 +311,18 @@ def analyse(graph: Graph, entries: list[str], indirect: list[IndirectRule], dept
         function = graph.functions[title]
         out = [(graph.resolve(target), level) for target in sorted(function.calls)]
         if function.indirect:
-            targets = sorted({target for callers, rule_targets in indirect
-                              if callers is None or title in callers for target in rule_targets})
-            if targets and level < depth:
-                out += [(target, level + 1) for target in targets]
-            else:
+            exact: set[str] = set()
+            counted: set[str] = set()
+            for rule in indirect:
+                if rule.callers is None or title in rule.callers:
+                    (exact if rule.exact else counted).update(rule.targets)
+            # An exact target keeps the level, the pointer comes from a
+            # reviewed constant table and cannot start a longer hook chain.
+            out += [(target, level) for target in sorted(exact)]
+            counted -= exact
+            if counted and level < depth:
+                out += [(target, level + 1) for target in sorted(counted)]
+            elif counted or not exact:
                 unresolved.add(title)
         return out
 
@@ -399,6 +433,7 @@ class ImageReport:
     task_sites: list[str] = field(default_factory=list)
     scrubs: list[str] = field(default_factory=list)
     scrub_findings: list[str] = field(default_factory=list)
+    rule_findings: list[str] = field(default_factory=list)
 
 
 # NVS and SPI flash writes disable the cache, so a task that writes NVS must
@@ -661,14 +696,16 @@ def measure_image(name: str, spec: dict, budgets: dict, require_objdump: bool,
     tasks = {}
     scrubs: list[str] = []
     scrub_findings: list[str] = []
+    rule_findings: list[str] = []
     for task_name, image_task in spec["tasks"].items():
         task = budgets["tasks"][task_name]
         entries = [title for pattern in image_task.get("entry", task.get("entry", []))
                    for title in pattern_matches(graph, pattern)]
         if not entries:
             raise BudgetError(f"{name}: no function matches the {task_name} entry {task['entry']}")
-        indirect = indirect_rules(graph, budgets.get("shared_indirect", []) + task.get("indirect", [])
-                                  + image_task.get("indirect", []))
+        specs = budgets.get("shared_indirect", []) + task.get("indirect", []) + image_task.get("indirect", [])
+        indirect = indirect_rules(graph, specs)
+        rule_findings += exact_rule_findings(graph, task_name, specs)
         result = analyse(graph, entries, indirect, int(task.get("indirect_depth", 2)))
         if "scrub" in task:
             line, findings = scrub_check(graph, task_name, task["scrub"], indirect,
@@ -678,10 +715,11 @@ def measure_image(name: str, spec: dict, budgets: dict, require_objdump: bool,
         stack = image_task.get("stack_bytes")
         if stack is None and "stack_sdkconfig" in task:
             stack = int(config.get(task["stack_sdkconfig"], "0")) or None
-        tasks[task_name] = {"result": result, "stack": stack, "indirect_targets": len({t for _, targets in indirect for t in targets})}
+        tasks[task_name] = {"result": result, "stack": stack,
+                            "indirect_targets": len({target for rule in indirect for target in rule.targets})}
     sections = elf_sections(elf)
     return ImageReport(name, tasks, sections, stack_memory_findings(config, scan.external),
-                       config.get(EXTERNAL_STACK_CONFIG) == "y", sites, scrubs, scrub_findings)
+                       config.get(EXTERNAL_STACK_CONFIG) == "y", sites, scrubs, scrub_findings, rule_findings)
 
 
 def headroom(value: int, percent: float, step: int) -> int:
@@ -736,6 +774,9 @@ def render(report: ImageReport, spec: dict, budgets: dict, show_path: bool) -> t
     else:
         lines += ["", "Task source check passed. Every xTaskCreate in a file this image links is tracked with its "
                   "stack size."]
+    if report.rule_findings:
+        failures += [f"{report.name} indirect rule: {item}" for item in report.rule_findings]
+        lines += ["", *[f"Exact rule check failed. {item}." for item in report.rule_findings]]
     if report.scrub_findings:
         failures += [f"{report.name} scrub: {item}" for item in report.scrub_findings]
         lines += ["", *[f"Scrub check failed. {item}." for item in report.scrub_findings]]
@@ -836,6 +877,12 @@ def main(argv: list[str] | None = None) -> int:
             print("error: fix the task source findings before writing budgets, the stack cap reads stack_bytes",
                   file=sys.stderr)
             for item in stale:
+                print(f"  {item}", file=sys.stderr)
+            return 2
+        if unmatched := [item for report in reports for item in report.rule_findings]:
+            print("error: fix the exact indirect rules before writing budgets, a rule that matches nothing "
+                  "drops frames from the worst case", file=sys.stderr)
+            for item in unmatched:
                 print(f"  {item}", file=sys.stderr)
             return 2
         write_budgets(args.budgets, budgets, reports)

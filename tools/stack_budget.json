@@ -378,6 +378,68 @@
         "board": {
           "task_name": "cores3-board",
           "stack_bytes": 16384,
+          "indirect": [
+            {
+              "about": "The board Hooks::collect loops over the static constexpr module table that board_modules::table() builds, so module.collect holds one of its collect_* entries (#254).",
+              "exact": true,
+              "from": [
+                "firmware/esp-idf-cores3/bringup/sensor_modules.h::void board_modules::collect(std::span<const ossensor::Module>, oslogger::Row&, int64_t)"
+              ],
+              "to": [
+                "firmware/esp-idf-cores3/bringup/sensor_modules.h::void board_modules::collect_*(oslogger::Row&, int64_t, void*)"
+              ]
+            },
+            {
+              "about": "Each module reads through one member of the constinit Sources in telemetry_logger.cpp. collect_imu calls read_imu.",
+              "exact": true,
+              "from": [
+                "firmware/esp-idf-cores3/bringup/sensor_modules.h::void board_modules::collect_imu(oslogger::Row&, int64_t, void*)"
+              ],
+              "to": [
+                "firmware/esp-idf-cores3/bringup/m5_sources.h::*telemetry::m5_sources::read_imu()"
+              ]
+            },
+            {
+              "about": "collect_light calls the read_light lambda, which reads the LTR-553.",
+              "exact": true,
+              "from": [
+                "firmware/esp-idf-cores3/bringup/sensor_modules.h::void board_modules::collect_light(oslogger::Row&, int64_t, void*)"
+              ],
+              "to": [
+                "firmware/esp-idf-cores3/bringup/telemetry_logger.cpp::*telemetry::{anonymous}::<lambda()>::_FUN()"
+              ]
+            },
+            {
+              "about": "collect_power calls read_supply.",
+              "exact": true,
+              "from": [
+                "firmware/esp-idf-cores3/bringup/sensor_modules.h::void board_modules::collect_power(oslogger::Row&, int64_t, void*)"
+              ],
+              "to": [
+                "firmware/esp-idf-cores3/bringup/m5_sources.h::*telemetry::m5_sources::read_supply()"
+              ]
+            },
+            {
+              "about": "collect_rtc calls read_rtc.",
+              "exact": true,
+              "from": [
+                "firmware/esp-idf-cores3/bringup/sensor_modules.h::void board_modules::collect_rtc(oslogger::Row&, int64_t, void*)"
+              ],
+              "to": [
+                "firmware/esp-idf-cores3/bringup/m5_sources.h::*telemetry::m5_sources::read_rtc()"
+              ]
+            },
+            {
+              "about": "collect_touch calls read_touch.",
+              "exact": true,
+              "from": [
+                "firmware/esp-idf-cores3/bringup/sensor_modules.h::void board_modules::collect_touch(oslogger::Row&, int64_t, void*)"
+              ],
+              "to": [
+                "firmware/esp-idf-cores3/bringup/m5_sources.h::*telemetry::m5_sources::read_touch()"
+              ]
+            }
+          ],
           "measured": 4768,
           "budget": 5248
         },
@@ -437,6 +499,38 @@
         "board": {
           "task_name": "os-board",
           "stack_bytes": 12288,
+          "indirect": [
+            {
+              "about": "The board Hooks::collect loops over the static constexpr module table that board_modules::table() builds, so module.collect holds one of its collect_* entries (#254).",
+              "exact": true,
+              "from": [
+                "firmware/esp-idf-waveshare-sim7670g/logger/sensor_modules.h::void board_modules::collect(std::span<const ossensor::Module>, oslogger::Row&, int64_t)"
+              ],
+              "to": [
+                "firmware/esp-idf-waveshare-sim7670g/logger/sensor_modules.h::void board_modules::collect_*(oslogger::Row&, int64_t, void*)"
+              ]
+            },
+            {
+              "about": "Each module reads through one member of the constinit Sources in main.cpp. collect_identity calls settings, which is config::get.",
+              "exact": true,
+              "from": [
+                "firmware/esp-idf-waveshare-sim7670g/logger/sensor_modules.h::void board_modules::collect_identity(oslogger::Row&, int64_t, void*)"
+              ],
+              "to": [
+                "firmware/common/runtime/src/device_config.cpp::config::Settings config::get()"
+              ]
+            },
+            {
+              "about": "collect_gauge calls read_gauge, one MAX17048 read and classifier update.",
+              "exact": true,
+              "from": [
+                "firmware/esp-idf-waveshare-sim7670g/logger/sensor_modules.h::void board_modules::collect_gauge(oslogger::Row&, int64_t, void*)"
+              ],
+              "to": [
+                "firmware/esp-idf-waveshare-sim7670g/logger/main.cpp::*{anonymous}::read_gauge(int64_t)"
+              ]
+            }
+          ],
           "measured": 4976,
           "budget": 5504
         },
@@ -522,6 +616,18 @@
         "board": {
           "task_name": "os-board",
           "stack_bytes": 12288,
+          "indirect": [
+            {
+              "about": "The board Hooks::collect loops over the static constexpr module table that board_modules::table() builds, so module.collect holds one of its collect_* entries (#254). collect_sen63c reads the snapshot, its Sources hold no callback.",
+              "exact": true,
+              "from": [
+                "firmware/esp-idf-crowpanel-epaper/logger/sensor_modules.h::void board_modules::collect(std::span<const ossensor::Module>, oslogger::Row&, int64_t)"
+              ],
+              "to": [
+                "firmware/esp-idf-crowpanel-epaper/logger/sensor_modules.h::void board_modules::collect_*(oslogger::Row&, int64_t, void*)"
+              ]
+            }
+          ],
           "measured": 4848,
           "budget": 5376
         },
@@ -581,6 +687,18 @@
         "board": {
           "task_name": "os-board",
           "stack_bytes": 12288,
+          "indirect": [
+            {
+              "about": "The board Hooks::collect loops over the static constexpr module table that board_modules::table() builds, so module.collect holds one of its collect_* entries (#254). collect_sen63c reads the snapshot, its Sources hold no callback.",
+              "exact": true,
+              "from": [
+                "firmware/esp-idf-waveshare-epaper-397/logger/sensor_modules.h::void board_modules::collect(std::span<const ossensor::Module>, oslogger::Row&, int64_t)"
+              ],
+              "to": [
+                "firmware/esp-idf-waveshare-epaper-397/logger/sensor_modules.h::void board_modules::collect_*(oslogger::Row&, int64_t, void*)"
+              ]
+            }
+          ],
           "measured": 4848,
           "budget": 5376
         },
