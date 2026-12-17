@@ -668,7 +668,14 @@ bool quarantine_one(const char *root, const char *relative,
   }
   char source[paths::kPathBytes];
   struct stat info{};
-  std::snprintf(source, sizeof(source), "%s/%s", root, relative);
+  const int source_length =
+      std::snprintf(source, sizeof(source), "%s/%s", root, relative);
+  if (source_length < 0 ||
+      static_cast<std::size_t>(source_length) >= sizeof(source)) {
+    ++errors;
+    oslog.printf("PARQUET ERROR operation=quarantine reason=path-too-long\n");
+    return false;
+  }
   if (io.inspect(source, &info) != 0)
     info.st_size = 0;
   char destination[paths::kPathBytes];
@@ -1965,8 +1972,12 @@ void send_file(const char *name) {
   const std::uint32_t size = check.size, expected_crc = check.crc;
   oslog.printf("PARQUET DATA BEGIN name=%s bytes=%lu\n", name,
                static_cast<unsigned long>(size));
-  std::uint8_t block[256];
-  char hex[513];
+  std::array<std::uint8_t, 256> block;
+  // One DATA line, "PARQUET DATA offset=<u32> hex=<512 hex>\n". It goes to
+  // the physical console only, like `wifi-profile`, so archive bytes never
+  // enter the log ring or LOG_TAIL, and no block takes a heap line.
+  constexpr std::string_view kDataPrefix = "PARQUET DATA offset=";
+  std::array<char, kDataPrefix.size() + 10 + 5 + 2 * block.size() + 2> line;
   constexpr char digits[] = "0123456789abcdef";
   std::uint32_t offset = 0;
   bool preempted = false;
@@ -1980,17 +1991,25 @@ void send_file(const char *name) {
     std::size_t count;
     {
       BusLock lock;
-      count = std::fread(block, 1, sizeof(block), file);
+      count = std::fread(block.data(), 1, block.size(), file);
     }
     if (!count)
       break;
+    const int head = std::snprintf(
+        line.data(), line.size(),
+        "PARQUET DATA offset=%lu hex=", static_cast<unsigned long>(offset));
+    // The array is sized for a u32 offset and a full block, so this holds.
+    if (head <= 0 ||
+        static_cast<std::size_t>(head) + 2 * count + 1 > line.size())
+      break;
+    std::size_t length = static_cast<std::size_t>(head);
     for (std::size_t i = 0; i < count; ++i) {
-      hex[2 * i] = digits[block[i] >> 4];
-      hex[2 * i + 1] = digits[block[i] & 15];
+      line[length++] = digits[block[i] >> 4];
+      line[length++] = digits[block[i] & 15];
     }
-    hex[2 * count] = '\0';
-    oslog.printf("PARQUET DATA offset=%lu hex=%s\n",
-                 static_cast<unsigned long>(offset), hex);
+    line[length++] = '\n';
+    opensensor::console::write(
+        reinterpret_cast<const std::uint8_t *>(line.data()), length);
     offset += count;
     // A 1 MiB file is about 3 minutes of hex at 115200 baud, longer than the
     // stall timeout. Each sent block is progress, not a stall.
@@ -3402,7 +3421,9 @@ void storage_worker(void *) {
                                     result.reboot_required ? 1U : 0U);
       } else
         oslog.printf("OS CONFIG ok=0 key=%s\n", result.bad_key);
-      std::memset(command.text, 0, sizeof(command.text));
+      // The poll() buffer and apply_config_hex() wipe their own copies. The
+      // FreeRTOS queue slot keeps one until a later command overwrites it.
+      wipe_bytes(command.text);
     } else if (std::strcmp(command.text, "parquet status") == 0) {
       // The deployment id the next footer writes: the open file's snapshot,
       // else the first buffered row's, else the live owner setting.
@@ -4413,6 +4434,9 @@ void poll() {
       else if (overflow || !work::enqueue(commands, &input, worker_wakeup))
         oslog.println(
             "PARQUET ERROR operation=command reason=too-long-or-busy");
+      // The queue holds its own copy. A `config-hex` line carries a Wi-Fi
+      // PSK or a PIN, so no line stays in this static buffer.
+      wipe_bytes(input.text);
       length = 0;
       overflow = false;
     } else if (byte >= 32 && byte <= 126) {
@@ -4458,7 +4482,10 @@ bool enqueue_request(const ble::ControlRequest &request) {
   command.source = Command::Source::Control;
   command.received_mono_us = request.received_mono_us;
   command.control = request;
-  return work::enqueue(commands, &command, worker_wakeup);
+  const bool queued = work::enqueue(commands, &command, worker_wakeup);
+  // A SET_CONFIG may carry a Wi-Fi PSK or a PIN. The queue holds its own copy.
+  wipe_bytes(command.control);
+  return queued;
 }
 
 void report_battery(opensensor::battery::State state, std::int32_t millivolts) {

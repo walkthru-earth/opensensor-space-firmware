@@ -22,7 +22,7 @@ initialization and each board's schema/provenance remain in its own trial.
   `cadence::valid_sample_interval()` passes), absent-field/type-safe runtime setters,
   no stored row before setup or a real anchor (the PSRAM hold queue of
   `os_logger_hold.h` dates rows taken before the first anchor and a reset drops
-  them, decision record 0005), visible drop/deadline/error counts, and immutable
+  them, decision record 0005, and its label slots keep labels only, #260), visible drop/deadline/error counts, and immutable
   finalized files. Keep 90-row RAM batches (`cadence::kMaxBatchRows`), rows per
   group from `cadence::rows_per_group()` for the rotation window, the
   eight-row-group writer bound (`kMaxRowGroups`) and fsync after each row group.
@@ -132,6 +132,12 @@ initialization and each board's schema/provenance remain in its own trial.
   to the physical UART. `parquet config-hex` must reuse common SET_CONFIG
   validation/actions and emit only secret-free acknowledgements/allowlisted
   error keys; never log raw command bodies or decoded credentials.
+  The poll() line buffer, the worker copy, the decoded `ControlRequest` and
+  the `enqueue_request` copy are wiped with `wipe_bytes` after use. The
+  FreeRTOS queue slot keeps its copy until a later command overwrites it.
+  `parquet get` writes its `PARQUET DATA offset=` lines with
+  `opensensor::console::write`, never `oslog`, so archive bytes stay out of
+  the log ring and LOG_TAIL.
 - The compile fixture is generic ESP32-S3 with no M5 libraries. Compilation is
   not a board measurement. Host/board contract tests and real readback belong to
   the consuming trial's gates and board bench record.

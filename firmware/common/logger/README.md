@@ -256,7 +256,10 @@ retains full `PARQUET FILE` entries, partial summary and `PARQUET LIST END`.
 While a BLE or LAN `LIST` runs, `parquet list` answers
 `PARQUET ERROR operation=list reason=busy-list` instead, because the card
 reserves directory handles for one walk only. Run it again once the radio
-`LIST` ends. `parquet get` reads one file and is not refused.
+`LIST` ends. `parquet get` reads one file and is not refused. Its
+`PARQUET DATA offset=` lines go to the physical console only, like
+`wifi-profile`, so archive bytes never enter the log ring or LOG_TAIL. The
+`PARQUET DATA BEGIN` and `END` lines still go through the log.
 No filesystem ownership, retention or sampling-clock policy changes with this
 output choice.
 
