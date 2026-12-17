@@ -2719,6 +2719,34 @@ void test_engine_stops_and_retry() {
   }
 }
 
+// A 403 whose body could not be read still stops, for STS and for a PUT.
+// The transport keeps the status and marks the body cut short (#281).
+void test_engine_unread_rejection() {
+  RefSha256 hash;
+  struct CutBody final : Transport {
+    FakeCloud inner;
+    bool cut_sts = false;
+    std::expected<HttpResponse, TransportError>
+    send(const HttpRequest &r, std::span<char> out) override {
+      if (r.method == "POST" && !cut_sts)
+        return inner.send(r, out);
+      return HttpResponse{.status = 403, .body_bytes = 0, .truncated = true};
+    }
+  };
+  for (const bool sts : {true, false}) {
+    MemFs fs;
+    sample_archive(fs);
+    CutBody cloud;
+    cloud.cut_sts = sts;
+    FakeTarget target;
+    FakeStorage storage(fs);
+    Engine e(kDevConfig, target, hash, cloud, storage);
+    const auto r = put_step(e, running());
+    CHECK(r.state == State::Stopped && stops(r.err));
+    CHECK(e.status().http == 403);
+  }
+}
+
 void test_engine_backoff() {
   RefSha256 hash;
   MemFs fs;
@@ -4111,6 +4139,7 @@ int main(int argc, char **argv) {
   test_engine_lost_ledger_records_412();
   test_engine_gates();
   test_engine_stops_and_retry();
+  test_engine_unread_rejection();
   test_engine_backoff();
   test_engine_config_guard();
   test_engine_static_keys();
