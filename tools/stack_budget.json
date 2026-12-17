@@ -443,7 +443,7 @@
               "about": "The board runs each Module::init of its static constexpr module table through ossensor::init_all, so the pointer call in ossensor::init_module holds one of the table's init_* entries (#17).",
               "exact": true,
               "from": [
-                "firmware/common/logger/src/os_sensor_module.h::*ossensor::init_module(const ossensor::Module&)"
+                "firmware/common/logger/src/os_sensor_module.h::*ossensor::init_module(const Module&)"
               ],
               "to": [
                 "firmware/esp-idf-cores3/bringup/sensor_modules.h::*board_modules::init_*(void*)"
@@ -564,7 +564,7 @@
               "about": "The board runs each Module::init of its static constexpr module table through ossensor::init_all, so the pointer call in ossensor::init_module holds one of the table's init_* entries (#17).",
               "exact": true,
               "from": [
-                "firmware/common/logger/src/os_sensor_module.h::*ossensor::init_module(const ossensor::Module&)"
+                "firmware/common/logger/src/os_sensor_module.h::*ossensor::init_module(const Module&)"
               ],
               "to": [
                 "firmware/esp-idf-waveshare-sim7670g/logger/sensor_modules.h::*board_modules::init_*(void*)"
@@ -691,7 +691,7 @@
               "about": "The board runs each Module::init of its static constexpr module table through ossensor::init_all, so the pointer call in ossensor::init_module holds one of the table's init_* entries (#17).",
               "exact": true,
               "from": [
-                "firmware/common/logger/src/os_sensor_module.h::*ossensor::init_module(const ossensor::Module&)"
+                "firmware/common/logger/src/os_sensor_module.h::*ossensor::init_module(const Module&)"
               ],
               "to": [
                 "firmware/esp-idf-crowpanel-epaper/logger/sensor_modules.h::*board_modules::init_*(void*)"
@@ -782,7 +782,7 @@
               "about": "The board runs each Module::init of its static constexpr module table through ossensor::init_all, so the pointer call in ossensor::init_module holds one of the table's init_* entries (#17).",
               "exact": true,
               "from": [
-                "firmware/common/logger/src/os_sensor_module.h::*ossensor::init_module(const ossensor::Module&)"
+                "firmware/common/logger/src/os_sensor_module.h::*ossensor::init_module(const Module&)"
               ],
               "to": [
                 "firmware/esp-idf-waveshare-epaper-397/logger/sensor_modules.h::*board_modules::init_*(void*)"

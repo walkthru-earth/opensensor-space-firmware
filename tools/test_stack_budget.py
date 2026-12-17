@@ -733,9 +733,10 @@ def check_module_tables_traced(root: Path) -> None:
                          where=f"{base}/main.cpp:2:1"),
                     node("table", "void board_modules::collect(std::span<const ossensor::Module>, oslogger::Row&, "
                          "int64_t)", 48, where=f"{relative}:9:1"),
-                    node("init_module", "constexpr std::expected<void, ossensor::InitErrorCode> "
-                         "ossensor::init_module(const ossensor::Module&)", 32,
-                         where="firmware/common/logger/src/os_sensor_module.h:60:1"),
+                    # GCC prints the parameter as declared, inside namespace ossensor.
+                    node("init_module", "std::expected<void, ossensor::InitErrorCode> "
+                         "ossensor::init_module(const Module&)", 32,
+                         where="firmware/common/logger/src/os_sensor_module.h:62:1"),
                     edge("board_task", "poll"), edge("poll", "__indirect_call"), edge("hook", "table"),
                     edge("table", "__indirect_call"), edge("init_module", "__indirect_call"),
                 ]
