@@ -56,6 +56,8 @@ tasks=(
   "stack-budget-test"
   "board-conditionals-test"
   "retired-names-test"
+  # Versions in current docs match the code (#111)
+  "version-drift-test"
   "component-pins-test"
   # Local signing key guard and sign task, throwaway keys only
   "secrets-check-test"
