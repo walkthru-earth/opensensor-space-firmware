@@ -257,7 +257,9 @@ sampling. The upload task waits on each reply with a timeout and backs off on
 a timeout. The ledger lives on the card, one folder per destination
 (`upload/ledger/<8 hex id>/`, see
 [Ledger and destination](../ble-sync-protocol.md#ledger-and-destination)), so
-a new target uploads the whole archive again. While no card is usable the
+a new destination uploads every dated file of this Thing again. Files in
+`unsynced/` and files of another Thing stay local, and going back to an
+earlier destination reuses its ledger. While no card is usable the
 uploader waits (`wait_storage`), and files spooled to flash
 ([0004](0004-flash-fallback-archive.md)) upload after their copy back. A
 ledger on flash is a later change.

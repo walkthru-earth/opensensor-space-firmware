@@ -921,7 +921,11 @@ After any of these the device reads `cfg` back from NVS again.
   answers `CONFIG` like a good commit.
 - When it is the old one, the request answers `ERROR` 12 `detail="nvs"`.
 - When `cfg` cannot be read at all, the device erases nothing and answers
-  `ERROR` 12 `detail="nvs"`, and the next boot runs the same check.
+  `ERROR` 12 `detail="nvs"`. It no longer knows which slots `cfg` names, so
+  the next commit, `up.on` or `up.forget` reads `cfg` again first and
+  answers `ERROR` 12 `detail="nvs"`, touching nothing, until that read
+  works. The next boot runs the same check. A boot that cannot read `cfg`
+  is in the same state.
 
 **`up.forget` order.**
 
@@ -932,17 +936,24 @@ After any of these the device reads `cfg` back from NVS again.
 
 A failed or uncertain write in step 2 follows the rule above. When the read
 back still holds the old target, nothing is erased and the request answers
-`ERROR` 12 `detail="nvs"`.
+`ERROR` 12 `detail="nvs"`. When step 3 cannot erase a slot key or CA file,
+the target is gone anyway (page 8 shows no kind) and the request answers
+`ERROR` 12 `detail="nvs"`, so the phone sends `up.forget` again. Boot erases
+what is left too. After a commit, a failed step 3 answers `CONFIG`, the new
+target is in use, and the next boot erases the rest.
 
 **Power loss and boot.** ESP-IDF NVS keeps a key's old value when power fails
 while its new value is written (NVS library docs, error recovery). So a power
 cut before the `cfg` write keeps the old target, and a power cut after it
-boots the new one. Boot reads `cfg`. It erases every slot key and CA file
-that `cfg` does not name, and every `.tmp` in `/flash/osup/`.
+boots the new one. Boot reads `cfg` and every `.tmp` in `/flash/osup/` goes.
+When the target is whole, or there is none, it erases every slot key and CA
+file that `cfg` does not name.
 
 - A slot or CA file whose length or CRC does not match `cfg` makes the
   target incomplete (`complete` 0, status `err` `config`). Then nothing
-  uploads and nothing is erased.
+  uploads and nothing is erased, not even the slots `cfg` does not name.
+  Sending the same commit again reads the slots once more, so a slot that
+  failed one read is back without a reboot.
 - NVS is not encrypted, and an erased value stays readable in flash until
   NVS reclaims its page (#170), see the
   [0006 threat model](decisions/0006-upload-to-any-object-storage.md#threat-model).
@@ -977,10 +988,14 @@ Region, style, `up.create_only` and the credentials do not change where an
 object lands, so a commit that changes only those keeps the ledger.
 
 - A commit that moves the target to another destination starts that
-  destination's ledger. Every dated file then uploads again with create only
-  puts, oldest first, and the first Thing Collection there goes up after
-  that backfill. Switching back finds the old ledger and uploads only what
-  is new.
+  destination's ledger. Every dated file of this Thing on the card then
+  uploads again, oldest first, and the first Thing Collection there goes up
+  after that backfill. Files in `unsynced/` and files of another Thing stay
+  local, as on any destination. The backfill puts follow the target's
+  create only policy like every other put, so with `up.create_only=off`, or
+  a generic Backblaze target in `auto`, they carry no write precondition and
+  can replace an object of the same name. Switching back finds the old
+  ledger and uploads only what is new.
 - `osup/ext`, the uploaded extent the Collection reports, belongs to one
   ledger. Version 2 carries the ledger id, so a switch rebuilds it from the
   File Items recorded in the new ledger during the census, and a record from
@@ -993,7 +1008,12 @@ object lands, so a commit that changes only those keeps the ledger.
   ([Writers](https://github.com/walkthru-earth/stac-opensensor/blob/7af9be2e69a3a546d3012a272567a488331c6ceb/PROFILE.md#writers))
   takes the template link from the file with the latest `end_datetime`.
   Each Parquet keeps its own footer `template.href`, so files from an older
-  template still name it.
+  template still name it. Until the first file of the running firmware is
+  up, for example when a backfill of older files ends right after an
+  update, the Collection names the newer template while the latest uploaded
+  File Item names the older one. Every uploaded object makes the Collection
+  due again, so it is put once more after that first file, within one
+  rotation interval, and then both agree.
 
 #### NVS budget
 

@@ -42,6 +42,13 @@ up::ItemExtent stored{};
 // The ledger `stored` belongs to. Another ledger's union is no union for
 // this one.
 std::uint32_t stored_ledger = 0;
+// `stored` is newer than its NVS record, the last save failed. The next
+// record saves it even when its Item adds nothing (#284 review).
+bool unsaved = false;
+// A census that ended while NVS could not be read. The next record folds it
+// in, so its Items still reach the union.
+std::optional<up::ItemExtent> held;
+std::uint32_t held_ledger = 0;
 
 namespace stac = opensensor::stac;
 
@@ -214,22 +221,29 @@ std::expected<void, up::StorageError> add_extent(const up::ItemExtent &extent,
   if (state == Stored::Unread)
     return std::unexpected(up::StorageError::Io);
   up::ItemExtent next = extent;
+  if (held && held_ledger == ledger)
+    if (const auto merged = merge(next, *held))
+      next = *merged;
   // Another ledger's union starts over. The census of this ledger ran
   // before its first record, so `stored` already holds its earlier Items.
   if (state == Stored::Loaded && stored_ledger == ledger) {
-    const auto merged = merge(stored, extent);
+    const auto merged = merge(stored, next);
     // The ledger parser checked the extent, so this is not expected. The
     // union keeps what it had and the Item still records.
     if (!merged)
       return {};
-    if (same(*merged, stored))
+    if (same(*merged, stored) && !unsaved) {
+      held.reset();
       return {};
+    }
     next = *merged;
   }
   if (!save(next, ledger)) {
     oslog.printf("UPLOAD ERROR operation=extent-save\n");
     return std::unexpected(up::StorageError::Io);
   }
+  held.reset();
+  unsaved = false;
   stored = next;
   stored_ledger = ledger;
   state = Stored::Loaded;
@@ -258,9 +272,18 @@ public:
   }
   void end() override {
     load();
-    // Unreadable NVS. Nothing replaces it, the next census tries again.
-    if (state == Stored::Unread || folding_ != ledger_)
+    if (folding_ != ledger_)
       return;
+    // Unreadable NVS. Nothing replaces it. The union waits for the next
+    // record, and the next census tries again.
+    if (state == Stored::Unread) {
+      if (have_) {
+        held = acc_;
+        held_ledger = ledger_;
+      }
+      return;
+    }
+    held.reset();
     up::ItemExtent next = acc_;
     if (state == Stored::Loaded && stored_ledger == ledger_) {
       if (!have_)
@@ -277,7 +300,8 @@ public:
     }
     // The ledger lines are the durable copy, so a failed save still serves
     // the union from RAM and the next record saves it.
-    if (!save(next, ledger_))
+    unsaved = !save(next, ledger_);
+    if (unsaved)
       oslog.printf("UPLOAD ERROR operation=extent-save\n");
     stored = next;
     stored_ledger = ledger_;

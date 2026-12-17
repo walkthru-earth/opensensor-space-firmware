@@ -1163,7 +1163,8 @@ bool write_sidecar_bytes(void *context, std::span<const char> bytes) {
 // here reads, moves or deletes it. Any failure removes the partial this call
 // created and prints one PARQUET STAC line. Logging goes on either way.
 // `sha256` is the file digest, or null with `sha_error` when hashing failed.
-void write_sidecar(const OutputFile &target, const char *ready,
+// True when the sidecar is on the card under its final name.
+bool write_sidecar(const OutputFile &target, const char *ready,
                    std::uint32_t size,
                    const opensensor::hash::Sha256Digest *sha256,
                    const char *sha_error) {
@@ -1190,7 +1191,7 @@ void write_sidecar(const OutputFile &target, const char *ready,
     oslog.printf("PARQUET STAC result=failed file=%s reason=path-too-long "
                  "errno=0\n",
                  target.stem);
-    return;
+    return false;
   }
   const char *shown = path + root.size() + 1; // below the output root
   const auto skipped = [shown](const char *reason) {
@@ -1204,11 +1205,11 @@ void write_sidecar(const OutputFile &target, const char *ready,
   // canonical.mjs buildItem refuses every file that is not dated first.
   if (!target.dated) {
     skipped(stac::item_error_name(stac::ItemError::NotDated));
-    return;
+    return false;
   }
   if (!sha256) {
     failed(sha_error ? sha_error : "sha256", 0);
-    return;
+    return false;
   }
   const char *name = std::strrchr(ready, '/');
   name = name ? name + 1 : ready;
@@ -1237,7 +1238,7 @@ void write_sidecar(const OutputFile &target, const char *ready,
       skipped(stac::item_error_name(item.error()));
     else
       failed(stac::item_error_name(item.error()), 0);
-    return;
+    return false;
   }
   stamp_heartbeat(); // the outline is traced
   SidecarFile out;
@@ -1249,7 +1250,7 @@ void write_sidecar(const OutputFile &target, const char *ready,
     // Not created here, so not removed here either.
     ++errors;
     failed("open", errno);
-    return;
+    return false;
   }
   // The telemetry file is closed, so its stdio buffer is free. It is internal
   // RAM, which the SD host reads by DMA without a bounce buffer.
@@ -1289,6 +1290,8 @@ void write_sidecar(const OutputFile &target, const char *ready,
     }
   }
   if (reason) {
+    // One already there is still a File Item to upload.
+    const bool present = error == EEXIST && std::strcmp(reason, "exists") == 0;
     int removed;
     {
       BusLock lock;
@@ -1303,7 +1306,7 @@ void write_sidecar(const OutputFile &target, const char *ready,
                    "reason=unlink errno=%d\n",
                    shown, errno);
     }
-    return;
+    return present;
   }
   stamp_heartbeat(); // the sidecar is durable under its final name
   oslog.printf("PARQUET STAC result=written file=%s bytes=%u rows=%u "
@@ -1312,6 +1315,7 @@ void write_sidecar(const OutputFile &target, const char *ready,
                unsigned(stac_state->accumulator.rows()),
                unsigned(item->geometry.polygons.size()),
                static_cast<long long>(esp_timer_get_time() - started));
+  return true;
 }
 
 // Writes the footer, syncs, closes, checks the structure and renames to
@@ -1434,6 +1438,7 @@ bool finalize_file(OutputFile &target) {
           MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL)),
       static_cast<unsigned long>(heap_caps_get_minimum_free_size(
           MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL)));
+  bool item_written = false;
   if (sidecar) {
     std::optional<opensensor::hash::Sha256Digest> digest;
     if (sha) {
@@ -1442,13 +1447,13 @@ bool finalize_file(OutputFile &target) {
       else
         sha_error = opensensor::hash::sha256_error_name(finished.error());
     }
-    write_sidecar(target, ready, size, digest ? &*digest : nullptr, sha_error);
+    item_written = write_sidecar(target, ready, size,
+                                 digest ? &*digest : nullptr, sha_error);
   }
   // The uploader looks at the file's day again (#144). Its sidecar, if any,
-  // is already durable. A sidecar that failed leaves queued one high until
-  // the next census.
+  // is already durable, and a failed one is not counted.
   if (!target.benchmark && target.dated)
-    upload_port::finalized(ready + std::strlen(target.root) + 1, sidecar);
+    upload_port::finalized(ready + std::strlen(target.root) + 1, item_written);
   return true;
 }
 
