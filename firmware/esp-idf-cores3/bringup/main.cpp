@@ -447,7 +447,7 @@ bool start_pms_uart() {
 // The pmsa003 module init, telemetry_logger.cpp calls it through the module
 // table once board_begin installed the UART. Waits up to kPmsProbeDurationMs
 // for the first frame and logs it.
-bool telemetry::probe_pms() {
+std::expected<void, ossensor::pmsa003::InitError> telemetry::probe_pms() {
   const std::uint32_t started = monotonic_ms();
   bool received = false;
 
@@ -475,7 +475,7 @@ bool telemetry::probe_pms() {
         static_cast<unsigned long>(kPmsProbeDurationMs),
         static_cast<unsigned long>(pms_parser.checksum_failures()),
         static_cast<unsigned long>(pms_parser.length_failures()));
-    return false;
+    return std::unexpected(ossensor::pmsa003::InitError::no_valid_frame);
   }
 
   oslog.printf(
@@ -491,7 +491,9 @@ bool telemetry::probe_pms() {
       latest_pms_frame.particle_counts[0], latest_pms_frame.particle_counts[1],
       latest_pms_frame.particle_counts[2], latest_pms_frame.particle_counts[3],
       latest_pms_frame.particle_counts[4], latest_pms_frame.particle_counts[5]);
-  return latest_pms_frame.sensor_error == 0;
+  if (latest_pms_frame.sensor_error != 0)
+    return std::unexpected(ossensor::pmsa003::InitError::sensor_error);
+  return {};
 }
 
 namespace {

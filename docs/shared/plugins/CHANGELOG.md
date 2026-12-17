@@ -2,6 +2,15 @@
 
 Newest first. Versions follow section 7 of the [README](README.md).
 
+## 0.1.10, 2026-12-17
+
+- The pmsa003 manifest appends `sensor_error` to `init_errors` (#17). The
+  CoreS3 pmsa003 init returns it when the first frame reports a nonzero
+  sensor error byte, where it returned `no_valid_frame` before. The earlier
+  values keep their numbers. `init_all` still drops init results, so the
+  device logs, rows and LIVE stay the same.
+- No schema change. No `dict`, `desc` or row moves.
+
 ## 0.1.9, 2026-12-17
 
 - Module init (#17). Every board runs its sensor bring-up through

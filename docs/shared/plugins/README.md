@@ -806,7 +806,7 @@ order of bring-up, and every board keeps its pins, timings and log lines.
 | Board | Init entries | The board keeps |
 | --- | --- | --- |
 | Waveshare V2 | max17048 reads and clears the reset indicator, battery_health checks the thresholds | The gauge I2C bus and its `OS GAUGE` line, the PMS UART after the inits |
-| CoreS3 | pmsa003 waits up to 5 s for the first frame, ltr553 starts the light sensor | `M5.begin`, which starts the internal I2C bus with the IMU, PMIC, RTC and touch on it, and the PMS UART install |
+| CoreS3 | pmsa003 waits up to 5 s for the first frame and fails with `no_valid_frame` when none arrives or `sensor_error` when that frame reports a sensor error, ltr553 starts the light sensor | `M5.begin`, which starts the internal I2C bus with the IMU, PMIC, RTC and touch on it, and the PMS UART install |
 | CrowPanel, ePaper-3.97 | sen63c probes the sensor and starts its measurement | The sensor I2C bus and its `OS SEN6X bus` line |
 
 pms5003t on Waveshare V2 has no init. It is a passive stream on the board
