@@ -28,6 +28,7 @@ manifests in that source tree. Only ESP32-S3 is hardware verified.
 | esp-nimble host patch | [`firmware/common/vendor/esp-nimble`](firmware/common/vendor/esp-nimble) | backport of esp-nimble `d7061976e9` and `79316193f9` onto `544bb66` | Apache-2.0, see [`LICENSE`](firmware/common/vendor/esp-nimble/LICENSE) and [`NOTICE`](firmware/common/vendor/esp-nimble/NOTICE) | Copyright 2015-2022 The Apache Software Foundation, modifications Copyright 2017-2022 Espressif Systems (Shanghai) CO., LTD. |
 | Inter typeface | [`firmware/common/epaper_ui/vendor/inter`](firmware/common/epaper_ui/vendor/inter) | 4.1, baked into glyph bitmaps in `fonts_compact_gen.cpp` and `fonts_large_gen.cpp` | SIL OFL 1.1, see [`OFL.txt`](firmware/common/epaper_ui/vendor/inter/OFL.txt) | Copyright (c) 2016 The Inter Project Authors |
 | Cairo typeface | [`firmware/common/text/vendor/cairo`](firmware/common/text/vendor/cairo) | 3.130, baked into glyph bitmaps in `os_arabic_fonts_s_gen.cpp` and `os_arabic_fonts_l_gen.cpp` | SIL OFL 1.1, see [`OFL.txt`](firmware/common/text/vendor/cairo/OFL.txt) | Copyright 2009 The Cairo Project Authors |
+| Microsoft RSA and ECC Root Certificate Authority 2017 | [`firmware/common/upload/ca/upload_extra_roots.pem`](firmware/common/upload/ca/upload_extra_roots.pem) | copied unchanged from ESP-IDF 6.1.1 `cacrt_all.pem`, Mozilla data of 2026-02-11 | MPL-2.0, as the Mozilla root store data | Public root certificates of Microsoft Corporation |
 
 Notes
 
@@ -74,6 +75,7 @@ in the linked image are listed below.
 | TinyCrypt (used by NimBLE security manager) | `components/bt/common/tinycrypt` | Espressif fork | BSD-3-Clause, ECC files BSD-2-Clause | Copyright (c) 2017 Intel Corporation, ECC code Copyright (c) 2014 Kenneth MacKay, Espressif changes Apache-2.0 |
 | lwIP TCP/IP stack | `components/lwip/lwip` | 2.2.0 | BSD-3-Clause | Copyright (c) 2001, 2002 Swedish Institute of Computer Science and lwIP contributors |
 | Mbed TLS and TF-PSA-Crypto | `components/mbedtls/mbedtls` | 4.1.1, with TF-PSA-Crypto 1.1.1 | Apache-2.0 OR GPL-2.0-or-later, used here under Apache-2.0 | Copyright The Mbed TLS Contributors |
+| Mozilla CA certificate data (common CA bundle) | `components/mbedtls/esp_crt_bundle` | `cacrt_all.pem` of 2026-02-11, filtered by `cmn_crt_authorities.csv` | MPL-2.0 | Mozilla root store data as extracted by curl's mk-ca-bundle |
 | FreeRTOS kernel | `components/freertos/FreeRTOS-Kernel` | 10.5.1 | MIT, Espressif SMP additions Apache-2.0 | Copyright (C) 2021 Amazon.com, Inc. or its affiliates |
 | FatFs | `components/fatfs/src` | R0.16 | FatFs license (1-clause BSD style) | Copyright (C) 2025 ChaN |
 | wpa_supplicant | `components/wpa_supplicant` | 2.10 | BSD-3-Clause | Copyright (c) 2002-2022 Jouni Malinen and contributors |

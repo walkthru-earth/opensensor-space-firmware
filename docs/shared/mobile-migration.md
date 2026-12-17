@@ -31,7 +31,7 @@ lands in a later #144 PR.
   board raises it yet, because no board stores a target.
 - New boot line `UPLOAD task=off reason=disabled` in the serial log and
   `LOG_TAIL`, on every board while `CONFIG_OS_UPLOAD_ENABLE` is off. An
-  image with it on logs `UPLOAD task=started stack=10240`, then
+  image with it on logs `UPLOAD task=started stack=12288`, then
   `UPLOAD state=<page 11 state> err=<class> http=<n> queued=<n> done=<n>`
   on each state change. `UPLOAD ERROR operation=...` lines carry no secret,
   SAS or URL. Treat all of them as text for humans.

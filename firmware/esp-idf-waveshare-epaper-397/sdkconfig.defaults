@@ -33,3 +33,16 @@ CONFIG_ESP_BROWNOUT_DET_LVL_SEL_7=y
 # board.json tooling.sdkconfig is what guards it, check_idf_target fails a
 # build whose resolved level differs.
 CONFIG_ESP_BROWNOUT_DET_LVL=7
+# Upload to object storage (#144, decision record 0006). The task, TLS and
+# the up. config keys are in the image. Nothing uploads until the owner
+# commits a target and sets up.on=1 from the app.
+CONFIG_OS_UPLOAD_ENABLE=y
+# The common CA bundle of the pinned ESP-IDF covers AWS S3, GCS, Azure Blob,
+# Cloudflare R2 and source.coop (chains checked 2026-12-17, see
+# firmware/common/upload/AGENTS.md). It saves about 50 KB of flash against
+# the full bundle. The two Microsoft roots Azure lists that the common list
+# leaves out are added from upload_extra_roots.pem. An on-prem store uses the
+# owner CA (up.ca) instead.
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y
+CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH="../common/upload/ca/upload_extra_roots.pem"

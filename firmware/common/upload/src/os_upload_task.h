@@ -19,8 +19,9 @@ namespace opensensor::upload {
 // The task stack, in internal RAM. A constant and not a Kconfig value, so
 // tools/stack_budget.py reads it at the xTaskCreatePinnedToCore call and
 // checks it against the os-upload entry of tools/stack_budget.json. The
-// mbedTLS handshake runs on it.
-inline constexpr std::uint32_t kTaskStackBytes = 10240;
+// mbedTLS handshake runs on it. 12 KiB since #144, the static worst path
+// with upload on is about 10 KB plus the 512 B reserve.
+inline constexpr std::uint32_t kTaskStackBytes = 12288;
 
 // The owner producer name and url the Collection state needs, copied by the
 // owner probe into the task's own buffers.
