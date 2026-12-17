@@ -534,8 +534,8 @@ void expect_module_inits() {
       std::unexpected(board_modules::pmsa003::InitError::sensor_error);
   const auto faulted = ossensor::init_module(kInitModules[0]);
   if (faulted ||
-      faulted.error() != ossensor::init_error(
-                             board_modules::pmsa003::InitError::sensor_error))
+      faulted.error() !=
+          ossensor::init_error(board_modules::pmsa003::InitError::sensor_error))
     fail("init pmsa003 with a sensor error frame");
   if (ossensor::init_error(board_modules::pmsa003::InitError::sensor_error) ==
       ossensor::init_error(board_modules::pmsa003::InitError::no_valid_frame))
