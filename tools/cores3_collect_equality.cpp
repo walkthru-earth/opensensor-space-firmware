@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <expected>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -491,13 +492,14 @@ Golden golden_valid() {
 
 // The module inits (#17). init_all runs the PMSA003 frame wait and then the
 // LTR-553 start, the bring-up order of board_begin before modules. A PMS
-// UART the board could not install skips the wait.
+// UART the board could not install skips the wait. The probe result passes
+// through, so no frame and a frame with a sensor error stay apart.
 std::string init_calls;
-bool init_pms_ok = true;
+std::expected<void, board_modules::pmsa003::InitError> init_pms_result{};
 bool init_light_ok = true;
-bool fake_probe_pms() {
+std::expected<void, board_modules::pmsa003::InitError> fake_probe_pms() {
   init_calls += 'p';
-  return init_pms_ok;
+  return init_pms_result;
 }
 bool fake_start_light() {
   init_calls += 'l';
@@ -521,12 +523,26 @@ void expect_module_inits() {
                          board_modules::pmsa003::InitError::bus_unavailable))
     fail("init pmsa003 without a UART");
   init_sources.pms_uart_ready = true;
-  init_pms_ok = false;
+  init_pms_result =
+      std::unexpected(board_modules::pmsa003::InitError::no_valid_frame);
   const auto frame = ossensor::init_module(kInitModules[0]);
   if (frame ||
       frame.error() != ossensor::init_error(
                            board_modules::pmsa003::InitError::no_valid_frame))
     fail("init pmsa003 without a frame");
+  init_pms_result =
+      std::unexpected(board_modules::pmsa003::InitError::sensor_error);
+  const auto faulted = ossensor::init_module(kInitModules[0]);
+  if (faulted ||
+      faulted.error() != ossensor::init_error(
+                             board_modules::pmsa003::InitError::sensor_error))
+    fail("init pmsa003 with a sensor error frame");
+  if (ossensor::init_error(board_modules::pmsa003::InitError::sensor_error) ==
+      ossensor::init_error(board_modules::pmsa003::InitError::no_valid_frame))
+    fail("init pmsa003 sensor error shares the no frame code");
+  init_pms_result = {};
+  if (!ossensor::init_module(kInitModules[0]))
+    fail("init pmsa003 with a clean frame");
   const auto light = ossensor::init_module(kInitModules[2]);
   if (light ||
       light.error() !=
@@ -535,7 +551,7 @@ void expect_module_inits() {
   for (const std::size_t index : {1U, 3U, 4U, 5U})
     if (!ossensor::init_module(kInitModules[index]))
       fail("a module without init failed");
-  if (init_calls != "pl")
+  if (init_calls != "pppl")
     fail("init calls " + init_calls);
 }
 } // namespace
