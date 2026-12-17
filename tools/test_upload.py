@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import os
 from pathlib import Path
 import re
 import shutil
@@ -144,6 +146,14 @@ MUTATIONS = (
      "        if (false)"),
     ("count recorded files as queued", "os_upload_planner.cpp",
      "        pending += ledger.contains(c.name) ? 0 : 1;", "        pending += 1;"),
+    # #281 review.
+    ("a day ledger of 64 KiB", "os_upload_planner.h",
+     "inline constexpr std::size_t kDayLedgerBytes = kMaxDayFiles * kLedgerLineMax;",
+     "inline constexpr std::size_t kDayLedgerBytes = 64 * 1024;"),
+    ("drop the Collection after a render without memory", "os_upload_engine.cpp",
+     "      if (rendered.error() == RenderError::Unavailable) {", "      if (false) {"),
+    ("a bare bucket glob ends in /", "os_upload_target.cpp",
+     "  if (*folder == 0)\n    return GlobLocation", "  if (false)\n    return GlobLocation"),
 )
 
 # The footer thing.board slug in a board's telemetry_contract.h.
@@ -239,10 +249,13 @@ def mutation_proofs(root: Path, directory: Path, slugs: list[str]) -> None:
     objects.mkdir()
     units = {"test_upload.cpp": root / "tools/test_upload.cpp",
              **{source: upload / source for source in SOURCES}}
-    for name, source in units.items():
+
+    def compile_unit(name: str, source: Path) -> None:
         subprocess.run([*compile_flags(root), "-c", str(source), "-o", str(objects / f"{name}.o")],
                        check=True)
-    for index, (name, relative, old, new) in enumerate(MUTATIONS):
+
+    def prove(index: int, name: str, relative: str, old: str, new: str) -> str:
+        # Each mutant has its own folder, so mutants run side by side.
         # test_upload.cpp includes "../firmware/common/upload/src/...", so the
         # mutant keeps the same layout.
         mutant = directory / f"mutant-{index}"
@@ -267,7 +280,14 @@ def mutation_proofs(root: Path, directory: Path, slugs: list[str]) -> None:
         if result.returncode == 0:
             raise SystemExit(f"mutation '{name}' was not caught")
         failed = result.stderr.strip().splitlines()
-        print(f"upload mutation caught: {name} ({failed[-1][-90:] if failed else 'abort'})")
+        return failed[-1][-90:] if failed else "abort"
+
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
+        for done in [pool.submit(compile_unit, *unit) for unit in units.items()]:
+            done.result()
+        futures = [pool.submit(prove, index, *mutation) for index, mutation in enumerate(MUTATIONS)]
+        for (name, *_), future in zip(MUTATIONS, futures):
+            print(f"upload mutation caught: {name} ({future.result()})")
 
 
 def main() -> None:
