@@ -34,7 +34,7 @@ pixi run epaper397-build
 | [Waveshare ePaper-3.97](../boards/waveshare-esp32-s3-epaper-397/README.md) | `logger/main.cpp`, board IO adapter, SSD1677 driver and the shared `common/epaper_ui` UI | 16 MB flash, OPI PSRAM, USB Serial/JTAG console, 4-bit SDMMC, SEN63C on I2C, SSD1677 e-paper on SPI3, QMI8658A accelerometer | Flashed, booted and logged SEN63C rows on 2026-11-20. The shared UI is built and host tested only. Panel visuals, keys, orientation, sync and durability remain unqualified, see the [bench record](../boards/waveshare-esp32-s3-epaper-397/bench-verified.md) |
 
 `tools/idf-dependencies.lock` pins ESP-IDF 6.1.1 and its exact source commit.
-Component manifests pin M5Unified **0.3.0**, M5GFX **0.3.0**, mDNS **1.15.1**
+Component manifests pin M5Unified **0.3.1**, M5GFX **0.3.1**, mDNS **1.16.0**
 and Waveshare led_strip **3.1.1**. `pixi run telemetry-contract-test` fails
 when the CoreS3 M5 versions in `dependencies.env`, the `os_cores3` manifest,
 the footer `kConfiguration` and `dependencies.lock` disagree. The location
@@ -47,9 +47,10 @@ through `tools/h3_library.py`, which clones it once per locked commit into
 and fails when the board locks disagree. It reads the locks of every app in
 the board registry.
 Policy is to pin the latest stable release of every dependency. Rechecking on
-**2026-11-21** confirmed mDNS **1.15.1**, led_strip **3.1.1** and ESP-IDF
-**6.1.1** as latest, and M5Unified and M5GFX **0.3.0** as their latest
-releases. H3 **4.6.0**, released 2026-11-18, came in through
+**2026-12-17** moved mDNS to **1.16.0** and M5Unified and M5GFX to **0.3.1**,
+and confirmed led_strip **3.1.1** and embedded-h3-location **v2.1.0** as
+latest. ESP-IDF stays at **6.1.1**, the latest stable release, because 6.2 is
+still a beta. H3 **4.6.0**, released 2026-11-18, came in through
 embedded-h3-location **v2.1.0** (#224). Dated device evidence records which
 component versions each qualified image used. LZ4 is vendored **1.11.0** with checked hashes.
 [LZ4 1.11.1](https://github.com/lz4/lz4/releases/tag/v1.11.1) came out on
