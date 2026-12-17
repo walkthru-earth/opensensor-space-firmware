@@ -3,6 +3,7 @@
 #include "debug_log.h"
 #include "device_config.h"
 #include "disconnect.h"
+#include "mdns_txt.h"
 
 #include <esp_event.h>
 #include <esp_heap_caps.h>
@@ -46,6 +47,8 @@ constexpr std::int64_t kScanReplyStallUs = 15LL * 1000000LL;
 
 char host_label[24]{};
 ble::Identity device_identity{};
+// The TXT `thash` of the Thing id, set once in begin() (#172).
+ossync::mdns::ThingHash thing_hash{};
 ble::RequestHandler request_handler = nullptr;
 Status current;
 esp_netif_t *station_netif = nullptr;
@@ -544,10 +547,12 @@ void start_server() {
   }
   char proto[4];
   std::snprintf(proto, sizeof(proto), "%u", unsigned(kProtocolVersion));
-  mdns_txt_item_t txt[] = {{"proto", proto},
-                           {"thing", device_identity.thing},
-                           {"dev", device_identity.device},
-                           {"fw", device_identity.firmware}};
+  // proto, thash and fw only. No MAC and no Thing id on the LAN (#172).
+  const auto items = ossync::mdns::txt_items(proto, thing_hash.data(),
+                                             device_identity.firmware);
+  mdns_txt_item_t txt[items.size()];
+  for (std::size_t i = 0; i < items.size(); ++i)
+    txt[i] = {.key = items[i].key, .value = items[i].value};
   if (mdns_init() == ESP_OK) {
     if (mdns_hostname_set(host_label) == ESP_OK &&
         mdns_instance_name_set(ble::local_name()) == ESP_OK &&
@@ -1461,6 +1466,9 @@ bool begin(const char *host, const ble::Identity &identity,
     return false;
   }
   device_identity = identity;
+  if (!ossync::mdns::thing_hash(identity.thing ? identity.thing : "",
+                                thing_hash))
+    oslog.record_only().println("LAN ERROR operation=mdns-thing-hash");
   request_handler = handler;
   std::snprintf(host_label, sizeof(host_label), "%s", host);
   esp_err_t result = esp_netif_init();

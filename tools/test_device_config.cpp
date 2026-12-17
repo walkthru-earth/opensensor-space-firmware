@@ -1911,6 +1911,60 @@ void secret_free_details() {
   accept(allowed);
   assert(config::get().pin == other);
 }
+// `parquet factory-reset <pin>` (#170). Every key of `oscfg` goes, `osup`
+// goes only when it exists, the RAM copies hold nothing, and the next boot is
+// a first boot with a new PIN and token.
+void factory_reset() {
+  seed_old_keys(true);
+  assert(config::load(false));
+  accept("wifi.ssid=home\nwifi.psk=secretpsk1\nwifi.on=1\n"
+         "owner.title=Reset me");
+  const auto before = config::get();
+  assert(config::owner_pin() == before.pin && before.pin);
+  assert(config::pair_mode() == before.pair);
+  assert(!fake_platform::nvs.blobs.empty());
+
+  // No `osup` yet. The reset must not create it.
+  const auto commits = fake_platform::nvs.commits;
+  const auto reset = config::factory_reset();
+  assert(reset.has_value());
+  assert(fake_platform::nvs.commits == commits + 1);
+  assert(fake_platform::nvs.erases == 1);
+  assert(
+      fake_platform::nvs.blobs.empty() && fake_platform::nvs.numbers.empty() &&
+      fake_platform::nvs.strings.empty() && fake_platform::nvs.types.empty());
+  const auto wiped = config::get();
+  assert(!wiped.ssid[0] && !wiped.psk[0] && wiped.pin == 0);
+  for (const auto byte : wiped.token)
+    assert(byte == 0);
+  assert(config::owner_pin() == 0);
+
+  // The next boot is a first boot with another PIN and token.
+  assert(config::load(false));
+  const auto after = config::get();
+  assert(after.pin != before.pin && after.pin != config::kFactoryDefaultPin);
+  assert(std::memcmp(after.token, before.token, config::kTokenBytes) != 0);
+  assert(!after.ssid[0] && !after.psk[0] && !after.wifi_on);
+
+  // An existing `osup` is erased too.
+  fake_platform::nvs.other_namespace = "osup";
+  fake_platform::nvs.other.blobs["cred"] = {1, 2, 3};
+  fake_platform::nvs.other.types["cred"] = 9;
+  assert(config::factory_reset().has_value());
+  assert(fake_platform::nvs.other.blobs.empty() &&
+         fake_platform::nvs.other.types.empty());
+
+  // A failed erase is reported, and the RAM copies are wiped anyway.
+  assert(config::load(false));
+  fake_platform::nvs.fail_open = true;
+  const auto failed = config::factory_reset();
+  assert(!failed.has_value() && failed.error() == config::ResetError::Config);
+  assert(std::string_view{config::reset_error_name(failed.error())} ==
+         "config");
+  assert(config::owner_pin() == 0);
+  fake_platform::nvs.fail_open = false;
+  assert(log_text().find("secretpsk1") == std::string::npos);
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -1958,6 +2012,8 @@ int main(int argc, char **argv) {
     board_keys();
   else if (test == "secret-free-details")
     secret_free_details();
+  else if (test == "factory-reset")
+    factory_reset();
   else
     assert(false);
 }

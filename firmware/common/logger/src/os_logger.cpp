@@ -9,6 +9,7 @@
 #include "os_logger_archive_target.h"
 #include "os_logger_codec_store.h"
 #include "os_logger_copy_back.h"
+#include "os_logger_device_id.h"
 #include "os_logger_directory.h"
 #include "os_logger_emergency_close.h"
 #include "os_logger_encoding.h"
@@ -22,10 +23,12 @@
 #include "os_logger_live.h"
 #include "os_logger_location.h"
 #include "os_logger_paths.h"
+#include "os_logger_pin_gate.h"
 #include "os_logger_power.h"
 #include "os_logger_provision.h"
 #include "os_logger_roots.h"
 #include "os_logger_rotation.h"
+#include "os_logger_secret_slot.h"
 #include "os_logger_status.h"
 #include "os_logger_transfer_gate.h"
 #include "os_logger_watchdog.h"
@@ -78,7 +81,6 @@
 #include <expected>
 #include <fcntl.h>
 #include <new>
-#include <numeric>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -205,7 +207,15 @@ static_assert(std::size_t{kMaxRowGroups} * cadence::kMaxBatchRows <=
                   stac::kMaxRows,
               "the STAC accumulator must hold every row of one file");
 struct Command {
-  enum class Source : std::uint8_t { Serial, Control, Network };
+  // SerialSecret and ControlSecret are markers with no payload. Their line or
+  // request waits in serial_secret or control_secret (#171).
+  enum class Source : std::uint8_t {
+    Serial,
+    Control,
+    Network,
+    SerialSecret,
+    ControlSecret
+  };
   Source source = Source::Serial;
   char text[2 * ble::kMaxControlBytes + 32]{};
   std::int64_t received_mono_us = 0;
@@ -215,6 +225,16 @@ struct Command {
 WriterState *writer_state = nullptr;
 QueueHandle_t samples = nullptr;
 QueueHandle_t commands = nullptr;
+// A serial line or a radio request that carries a PIN or a credential waits
+// here, never in the queue, and is wiped once served (#171,
+// os_logger_secret_slot.h).
+using SerialLine = std::array<char, sizeof(Command::text)>;
+SecretSlot<SerialLine> serial_secret;
+SecretSlot<ble::ControlRequest> control_secret;
+// The PIN gate failure count, kept across a chip reset and lost on power-on
+// (os_logger_pin_gate.h). begin() builds the gate, only the worker checks.
+RTC_NOINIT_ATTR pin_gate::Retained pin_retained;
+std::optional<pin_gate::Gate> pin_gate_state;
 SemaphoreHandle_t spi_mutex = nullptr;
 SemaphoreHandle_t worker_wakeup = nullptr;
 // Raised by report_battery() on the main loop, run only by the storage worker.
@@ -356,7 +376,7 @@ static_assert(kWorkerStartWaitMs <
               "the start wait must end before the worker watchdog trips");
 #endif
 char boot_text[33]{};
-char device_text[13]{};
+char device_text[device_id::kTextBytes]{};
 char thing_text[thing_id::kTextBytes]{};
 portMUX_TYPE clock_mutex = portMUX_INITIALIZER_UNLOCKED;
 // Guards the pair sd_state and worker_failed, so logging_view() never pairs a
@@ -559,6 +579,45 @@ std::expected<void, thing_id::Error> thing_identity() {
       [](std::array<std::uint8_t, 16> &id) {
         esp_fill_random(id.data(), id.size());
       });
+}
+
+// NVS behind device_id::load_or_create (#172), the salt blob beside `thing`.
+struct DeviceSaltStore {
+  nvs_handle_t handle{};
+  int open() { return nvs_open(device_id::kNamespace, NVS_READWRITE, &handle); }
+  int get(std::span<std::uint8_t, device_id::kSaltBytes> out,
+          std::size_t &length) {
+    return nvs_get_blob(handle, device_id::kKey, out.data(), &length);
+  }
+  int set(std::span<const std::uint8_t, device_id::kSaltBytes> salt) {
+    return nvs_set_blob(handle, device_id::kKey, salt.data(), salt.size());
+  }
+  int commit() { return nvs_commit(handle); }
+  void close() { nvs_close(handle); }
+};
+static_assert(device_id::kOk == ESP_OK);
+static_assert(device_id::kNotFound == ESP_ERR_NVS_NOT_FOUND);
+
+void fill_salt(device_id::Salt &salt) {
+  esp_fill_random(salt.data(), salt.size());
+}
+
+// The salted device id of this device (#172). The MAC and the salt are wiped
+// before it returns.
+std::expected<std::int64_t, device_id::Error> device_identity() {
+  device_id::Salt salt{};
+  DeviceSaltStore store;
+  if (auto loaded = device_id::load_or_create(store, salt, fill_salt); !loaded)
+    return std::unexpected(loaded.error());
+  device_id::Mac mac{};
+  const esp_err_t read = esp_read_mac(mac.data(), ESP_MAC_WIFI_STA);
+  std::expected<std::int64_t, device_id::Error> id =
+      read == ESP_OK ? device_id::derive(salt, mac)
+                     : std::unexpected(device_id::Error{
+                           .stage = device_id::Stage::Mac, .code = read});
+  wipe_bytes(mac);
+  wipe_bytes(salt);
+  return id;
 }
 
 bool make_directories(const char *path) {
@@ -3087,12 +3146,25 @@ void handle_control_request(const ble::ControlRequest &request,
   }
 }
 
-// The one request the running LIST job holds back, outside the queue.
+// The one request the running LIST job holds back, outside the queue. A
+// held SET_CONFIG stays in control_secret and only `secret` is set, so no
+// secret is copied here (#171).
 struct ParkedRequest {
   ble::ControlRequest request{};
   bool waiting = false;
+  bool secret = false;
 };
 ParkedRequest parked;
+
+// The request a queued command stands for, null for a serial or network one
+// or a marker whose slot is empty.
+const ble::ControlRequest *control_of(Command &command) {
+  if (command.source == Command::Source::Control)
+    return &command.control;
+  if (command.source == Command::Source::ControlSecret)
+    return control_secret.held();
+  return nullptr;
+}
 
 void serve_control(const ble::ControlRequest &request, std::size_t &count,
                    bool &storage_ready) {
@@ -3150,6 +3222,154 @@ void start_flash_root() {
   // The first copy pass finds out whether the root is empty.
   flash_holds_files = true;
   copy_back::start();
+}
+
+// Checks the PIN of the held serial line (#171). Runs `config-hex` itself
+// and returns the verb of an authorised erase or reset. The line, the PIN and
+// the hex are wiped on every exit. A refusal names the command and the
+// reason, never the digits.
+std::optional<secret_command::Verb> serve_secret_line() {
+  struct Release {
+    ~Release() { serial_secret.release(); }
+  } release;
+  auto *line = serial_secret.held();
+  if (!line)
+    return std::nullopt;
+  line->back() = '\0';
+  const auto parsed = secret_command::parse(std::string_view{line->data()});
+  if (!parsed) {
+    oslog.printf("OS PIN ok=0 reason=%s\n",
+                 secret_command::parse_error_name(parsed.error()));
+    return std::nullopt;
+  }
+  const auto name = secret_command::verb_name(parsed->verb);
+  const auto now = esp_timer_get_time();
+  auto pin = ::config::owner_pin();
+  const auto checked = pin_gate_state
+                           ? pin_gate_state->check(parsed->pin, pin, now)
+                           : std::expected<void, pin_gate::Refusal>{
+                                 std::unexpect, pin_gate::Refusal::Locked};
+  wipe_bytes(pin);
+  if (!checked) {
+    oslog.printf(
+        "OS PIN ok=0 command=%.*s reason=%s failures=%lu retry_after_s=%lu\n",
+        static_cast<int>(name.size()), name.data(),
+        pin_gate::refusal_name(checked.error()),
+        static_cast<unsigned long>(pin_gate_state ? pin_gate_state->failures()
+                                                  : 0U),
+        static_cast<unsigned long>(
+            pin_gate_state ? pin_gate_state->retry_after_s(now) : 0U));
+    return std::nullopt;
+  }
+  if (parsed->verb != secret_command::Verb::ConfigHex)
+    return parsed->verb;
+  // The hex runs to the end of the NUL terminated line.
+  const auto result = apply_config_hex(parsed->hex.data());
+  if (result.ok) {
+    publish_advert(); // the setup bit flips now, as after a BLE SET_CONFIG
+    opensensor::console::printf("OS CONFIG ok=1 reboot_required=%u\n",
+                                result.reboot_required ? 1U : 0U);
+  } else
+    oslog.printf("OS CONFIG ok=0 key=%s\n", result.bad_key);
+  return std::nullopt;
+}
+
+// How the factory reset left the upload CA files in /flash/osup/.
+enum class CaFiles : std::uint8_t { None, Removed, Error };
+
+// Removes every regular file in /flash/osup/, the CA slot files and any
+// `.tmp` of NVS `osup` (#170, decision record 0006). The folder stays. No
+// folder, or no mounted flash volume, is None. Bounded, the folder holds at
+// most four files by contract.
+CaFiles remove_upload_ca() {
+  constexpr std::size_t kMaxEntries = 32;
+  BusLock lock;
+  DIR *directory = opendir(opensensor::storage::kFlashUploadDirectory);
+  if (!directory)
+    return errno == ENOENT ? CaFiles::None : CaFiles::Error;
+  bool removed = false, failed = false;
+  char path[64];
+  for (std::size_t seen = 0; seen < kMaxEntries; ++seen) {
+    errno = 0;
+    const dirent *entry = readdir(directory);
+    if (!entry) {
+      failed |= errno != 0;
+      break;
+    }
+    if (entry->d_name[0] == '.')
+      continue;
+    const int length = std::snprintf(path, sizeof(path), "%s/%s",
+                                     opensensor::storage::kFlashUploadDirectory,
+                                     entry->d_name);
+    struct stat info{};
+    if (length <= 0 || static_cast<std::size_t>(length) >= sizeof(path) ||
+        stat(path, &info) != 0 || !S_ISREG(info.st_mode)) {
+      failed = true;
+      continue;
+    }
+    if (std::remove(path) == 0)
+      removed = true;
+    else
+      failed = true;
+  }
+  closedir(directory);
+  if (failed)
+    return CaFiles::Error;
+  return removed ? CaFiles::Removed : CaFiles::None;
+}
+
+[[nodiscard]] constexpr const char *ca_files_name(CaFiles files) {
+  switch (files) {
+  case CaFiles::None:
+    return "none";
+  case CaFiles::Removed:
+    return "removed";
+  case CaFiles::Error:
+    return "error";
+  }
+  return "unknown";
+}
+
+// `parquet factory-reset <pin>` after its PIN check (#170, owner decision
+// 2026-12-17). Never returns, the device restarts. Rows of the old Thing id
+// finish in their own file first. A file that cannot finish stays .partial
+// and the next boot quarantines it. The archive, the flash fallback files and
+// finalized Parquet are never touched.
+void factory_reset(std::size_t &count, bool &storage_ready) {
+  bool finished = true;
+  if (count || writer_state->telemetry.open())
+    finished =
+        commit_writable(count, storage_ready) && governed_commit(count, true);
+  // No new row, request or line from here on.
+  archive_reset = true;
+  copy_back::cancel("reset");
+  ble::clear_bonds();
+  // Erases NVS `oscfg` and `osup`, then the CA files `osup` names.
+  const auto settings = ::config::factory_reset();
+  const auto ca = remove_upload_ca();
+  ThingIdStore thing_store;
+  const auto thing = thing_id::renew(
+      thing_store, std::span<char, thing_id::kTextBytes>{thing_text},
+      [](std::array<std::uint8_t, 16> &id) {
+        esp_fill_random(id.data(), id.size());
+      });
+  DeviceSaltStore salt_store;
+  const auto salt = device_id::renew(salt_store, fill_salt);
+  if (pin_gate_state)
+    pin_gate_state->clear();
+  const bool ok = settings && thing && salt && ca != CaFiles::Error;
+  oslog.printf("OS FACTORY_RESET ok=%u settings=%s ca=%s thing=%s device=%s "
+               "file=%s reboot=1\n",
+               ok ? 1U : 0U,
+               settings ? "erased"
+                        : ::config::reset_error_name(settings.error()),
+               ca_files_name(ca),
+               thing ? "renewed" : thing_id::stage_name(thing.error().stage),
+               salt ? "renewed" : device_id::stage_name(salt.error().stage),
+               finished ? "closed" : "partial");
+  stamp_heartbeat();
+  vTaskDelay(pdMS_TO_TICKS(500));
+  esp_restart();
 }
 
 void storage_worker(void *) {
@@ -3278,10 +3498,10 @@ void storage_worker(void *) {
     // (os_logger_list_job.h).
     const bool listing = archive_session.listing();
     const bool has_head = xQueuePeek(commands, &command, 0) == pdTRUE;
+    const ble::ControlRequest *head = has_head ? control_of(command) : nullptr;
     const auto take =
         listjob::take(listing, parked.waiting, has_head,
-                      has_head && command.source == Command::Source::Control &&
-                          archive_session.must_wait_for_list(command.control));
+                      head && archive_session.must_wait_for_list(*head));
     if (take == listjob::Take::Wait) {
       if (listing) {
         // One tick per step, so a walk of cached entries into a ring with
@@ -3301,17 +3521,26 @@ void storage_worker(void *) {
     }
     if (take == listjob::Take::Park) {
       xQueueReceive(commands, &command, 0);
-      parked.request = command.control;
+      // A held SET_CONFIG stays in its slot, only the flag says so.
+      parked.secret = command.source == Command::Source::ControlSecret;
+      if (!parked.secret)
+        parked.request = command.control;
       parked.waiting = true;
       wipe_bytes(command.control);
       continue;
     }
     if (take == listjob::Take::Parked) {
       parked.waiting = false;
-      serve_control(parked.request, count, storage_ready);
-      // A SET_CONFIG request holds a PSK or PIN. Wiped like the config-hex
-      // copies, after its answer is sent.
-      wipe_bytes(parked.request);
+      if (parked.secret) {
+        parked.secret = false;
+        if (const auto *request = control_secret.held())
+          serve_control(*request, count, storage_ready);
+        // The PSK or PIN is wiped after its answer is sent.
+        control_secret.release();
+      } else {
+        serve_control(parked.request, count, storage_ready);
+        wipe_bytes(parked.request);
+      }
       continue;
     }
     xQueueReceive(commands, &command, 0);
@@ -3333,7 +3562,24 @@ void storage_worker(void *) {
       wipe_bytes(command.control);
       continue;
     }
-    if (std::strcmp(command.text, "parquet erase-archive CONFIRM") == 0) {
+    if (command.source == Command::Source::ControlSecret) {
+      if (const auto *request = control_secret.held())
+        serve_control(*request, count, storage_ready);
+      // The PSK or PIN is wiped after its answer is sent.
+      control_secret.release();
+      continue;
+    }
+    // A PIN checked serial command (#171). config-hex runs inside
+    // serve_secret_line(), erase and reset run below.
+    std::optional<secret_command::Verb> authorised;
+    if (command.source == Command::Source::SerialSecret) {
+      authorised = serve_secret_line();
+      if (!authorised)
+        continue;
+    }
+    if (authorised == secret_command::Verb::FactoryReset) {
+      factory_reset(count, storage_ready);
+    } else if (authorised == secret_command::Verb::EraseArchive) {
       // Physical UART only: radio controls cannot reach this dispatcher.
       // Pause acquisition before closing files or deleting the archive. Stay
       // paused even on failure so a reset cannot be undone by a queued command.
@@ -3383,7 +3629,11 @@ void storage_worker(void *) {
       archive_erase = erased ? ArchiveErase::Erased : ArchiveErase::Failed;
       xQueueReset(samples);
       xQueueReset(commands);
+      // The reset dropped any marker, so wipe the slots it stood for.
+      serial_secret.release();
+      control_secret.release();
       parked.waiting = false;
+      parked.secret = false;
       wipe_bytes(parked.request);
       if (erased) {
         partials_seen = partials_quarantined = 0;
@@ -3404,38 +3654,37 @@ void storage_worker(void *) {
     } else if (std::strcmp(command.text, "parquet owner-pin") == 0) {
       // Physical serial only. Bypass oslog so the PIN never enters LOG_TAIL.
       // Control requests use a separate opcode dispatcher above and cannot
-      // reach this command. No PIN is printed at boot.
-      const auto settings = ::config::get();
-      if (settings.pair == ::config::PairMode::Fixed)
+      // reach this command. No PIN is printed at boot. It stays open in
+      // fixed mode, the way a headless owner learns the PIN the destructive
+      // commands ask for (#171, security-hardening.md).
+      const auto pair = ::config::pair_mode();
+      if (pair == ::config::PairMode::Fixed) {
+        auto pin = ::config::owner_pin();
         opensensor::console::printf("OS OWNER_PIN %06lu\n",
-                                    static_cast<unsigned long>(settings.pin));
-      else
+                                    static_cast<unsigned long>(pin));
+        wipe_bytes(pin);
+      } else
         opensensor::console::printf(
             "OS OWNER_PIN ERROR mode=%s reason=use-pairing-display\n",
-            ::config::pair_name(settings.pair));
+            ::config::pair_name(pair));
     } else if (std::strcmp(command.text, "parquet wifi-profile") == 0) {
+#if CONFIG_OS_LOGGER_SERIAL_WIFI_PROFILE
       // Credential-bearing output never passes through the log ring.
       char profile[256];
+      auto settings = ::config::get();
       const auto length =
-          format_wifi_profile(::config::get(), profile, sizeof(profile));
+          format_wifi_profile(settings, profile, sizeof(profile));
+      wipe_bytes(settings);
       if (length)
         opensensor::console::write(
             reinterpret_cast<const std::uint8_t *>(profile), length);
       else
         oslog.println("OS WIFI_PROFILE ERROR reason=capacity");
-    } else if (std::strncmp(command.text, "parquet config-hex ", 19) == 0) {
-      const auto result = apply_config_hex(command.text + 19);
-      if (result.ok) {
-        publish_advert(); // the setup bit flips now, as after a BLE SET_CONFIG
-        opensensor::console::printf("OS CONFIG ok=1 reboot_required=%u\n",
-                                    result.reboot_required ? 1U : 0U);
-      } else
-        oslog.printf("OS CONFIG ok=0 key=%s\n", result.bad_key);
-      // The poll() buffer and apply_config_hex() wipe their own copies. The
-      // FreeRTOS queue slot keeps one until command_queue_depth more commands
-      // pass and one lands in that slot. Moving the secret out of the queue
-      // is tracked in #171.
-      wipe_bytes(command.text);
+      wipe_bytes(profile);
+#else
+      // The PSK readback is off in every shipped image (#171).
+      oslog.println("OS WIFI_PROFILE ERROR reason=disabled");
+#endif
     } else if (std::strcmp(command.text, "parquet status") == 0) {
       // The deployment id the next footer writes: the open file's snapshot,
       // else the first buffered row's, else the live owner setting.
@@ -4242,6 +4491,9 @@ bool begin(const Config &configuration, const Hooks &board_hooks,
     sensor_check = selftest::Check::Pass;
   }
   self_test_start_us = esp_timer_get_time();
+  // A chip reset keeps the PIN failure count, so a lockout starts again in
+  // full (#171).
+  pin_gate_state.emplace(pin_retained, self_test_start_us);
   // Location columns are optional, but present ones must have the shape
   // apply_cell writes, and a GEOMETRY column needs the location fields.
   geometry_field = field_index("geometry");
@@ -4287,17 +4539,17 @@ bool begin(const Config &configuration, const Hooks &board_hooks,
   else
     oslog.printf("PARQUET CODEC codec=%s source=nvs\n",
                  codec_name(boot_codec.codec));
-  std::uint8_t mac[6]{};
-  if (esp_read_mac(mac, ESP_MAC_WIFI_STA) != ESP_OK) {
-    oslog.println("PARQUET ERROR operation=identity");
+  // Rows, footers, INFO and the BLE name carry the salted id, never the
+  // factory MAC (#172).
+  if (const auto id = device_identity(); !id) {
+    oslog.printf(device_id::kFaultLine, device_id::stage_name(id.error().stage),
+                 id.error().code);
     return false;
+  } else {
+    device = *id;
   }
-  device = std::accumulate(std::begin(mac), std::end(mac), std::int64_t{0},
-                           [](std::int64_t value, std::uint8_t byte) {
-                             return (value << 8) | byte;
-                           });
-  std::snprintf(device_text, sizeof(device_text), "%012llx",
-                static_cast<unsigned long long>(device));
+  device_id::format(device,
+                    std::span<char, device_id::kTextBytes>{device_text});
   std::uint32_t random[4];
   esp_fill_random(random, sizeof(random));
   std::memcpy(&boot_hi, random, 8);
@@ -4372,6 +4624,26 @@ bool begin(const Config &configuration, const Hooks &board_hooks,
   // Releases the worker held in storage_worker() until BEGIN is out.
   xTaskNotifyGive(worker_task);
   return true;
+}
+
+// Queues one serial line. A line that carries the PIN or a credential is
+// copied into serial_secret and the queue gets only a marker (#171).
+bool enqueue_line(const Command &input) {
+  if (!secret_command::carries_secret(input.text))
+    return work::enqueue(commands, &input, worker_wakeup);
+  SerialLine line{};
+  std::memcpy(line.data(), input.text, line.size());
+  const bool held = serial_secret.put(line);
+  wipe_bytes(line);
+  if (!held)
+    return false;
+  Command marker{};
+  marker.source = Command::Source::SerialSecret;
+  marker.received_mono_us = input.received_mono_us;
+  if (work::enqueue(commands, &marker, worker_wakeup))
+    return true;
+  serial_secret.release();
+  return false;
 }
 
 void poll() {
@@ -4462,11 +4734,11 @@ void poll() {
       // Answered here, so the board task reports even while the worker is busy.
       if (!overflow && std::strcmp(input.text, "parquet mem") == 0)
         report_runtime(input.received_mono_us, true);
-      else if (overflow || !work::enqueue(commands, &input, worker_wakeup))
+      else if (overflow || !enqueue_line(input))
         oslog.println(
             "PARQUET ERROR operation=command reason=too-long-or-busy");
-      // The queue holds its own copy. A `config-hex` line carries a Wi-Fi
-      // PSK or a PIN, so no line stays in this static buffer.
+      // A line with a PIN or a credential went to serial_secret, any other
+      // to the queue. No line stays in this static buffer.
       wipe_bytes(input.text);
       length = 0;
       overflow = false;
@@ -4510,11 +4782,23 @@ bool enqueue_request(const ble::ControlRequest &request) {
     return false;
   // BLE and LAN invoke this concurrently; xQueueSend copies this local value.
   Command command{};
-  command.source = Command::Source::Control;
   command.received_mono_us = request.received_mono_us;
+  if (request.bytes[0] == ble::kOpSetConfig) {
+    // A SET_CONFIG may carry a Wi-Fi PSK or a PIN. It waits in
+    // control_secret and the queue gets only a marker (#171). A second one
+    // while the first waits is refused like a full queue.
+    if (!control_secret.put(request))
+      return false;
+    command.source = Command::Source::ControlSecret;
+    if (work::enqueue(commands, &command, worker_wakeup))
+      return true;
+    control_secret.release();
+    return false;
+  }
+  command.source = Command::Source::Control;
   command.control = request;
   const bool queued = work::enqueue(commands, &command, worker_wakeup);
-  // A SET_CONFIG may carry a Wi-Fi PSK or a PIN. The queue holds its own copy.
+  // No secret op reaches here. Wiped anyway, the copy is not needed.
   wipe_bytes(command.control);
   return queued;
 }

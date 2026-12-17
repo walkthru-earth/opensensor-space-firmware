@@ -29,6 +29,7 @@ def main() -> None:
             str(root / "firmware/common/connectivity/src/disconnect.cpp"),
             str(root / "firmware/common/connectivity/src/frame_ring.cpp"),
             str(root / "firmware/common/connectivity/src/archive_sync.cpp"),
+            str(root / "firmware/common/src/sha256_stream.cpp"),
             "-o", str(executable),
         ]
         if args.sanitize:

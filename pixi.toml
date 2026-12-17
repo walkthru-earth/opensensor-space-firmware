@@ -144,6 +144,8 @@ crc-cache-test = "python tools/test_crc_cache.py --sanitize"
 sd-transfer-buffer-test = "python tools/test_sd_transfer_buffer.py --sanitize"
 logger-archive-reset-test = "python tools/test_logger_archive_reset.py --sanitize"
 logger-provision-test = "python tools/test_logger_provision.py --sanitize"
+# Shared wipe, serial PIN gate, secret slot, salted device_id and mDNS TXT (#170, #171, #172)
+privacy-test = "python tools/test_privacy.py --sanitize"
 logger-live-test = "python tools/test_logger_live.py --sanitize"
 logger-power-test = "python tools/test_logger_power.py --sanitize"
 notices-test = "python tools/test_notices.py --sanitize"

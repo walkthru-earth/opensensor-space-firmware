@@ -128,6 +128,28 @@ struct SensorPolicy {
 void set_sensor_policy(const SensorPolicy &policy);
 
 Settings get();
+// The stored device PIN (`ble.pin`) alone, for the serial PIN gate (#171), so
+// the caller holds no copy of the PSK or the token. Every mode stores one.
+std::uint32_t owner_pin();
+// The pairing mode alone, for the same reason.
+PairMode pair_mode();
+
+// Why a factory reset stopped. Error only, there is no Ok value.
+enum class [[nodiscard]] ResetError : std::uint8_t {
+  Config, // opening, erasing or committing the `oscfg` namespace failed
+  Upload, // the same for the upload `osup` namespace
+};
+[[nodiscard]] constexpr const char *reset_error_name(ResetError error) {
+  return error == ResetError::Config ? "config" : "upload";
+}
+// The settings half of `parquet factory-reset <pin>` (#170, owner decision
+// 2026-12-17). Wipes the live copies of every setting, then erases every key
+// of NVS `oscfg` (`cfg` with the Wi-Fi SSID and PSK, the PIN and the LAN
+// token, `owner` and `setup`) and of `osup` when that namespace exists. The
+// next boot is a first boot with a new PIN and token. NVS only marks the old
+// entries erased, so their bytes stay in flash until NVS reclaims the page.
+// The caller clears the BLE bonds and reboots right after.
+std::expected<void, ResetError> factory_reset();
 // Only the location settings, for tasks that must not copy credentials.
 LocationSettings location_settings();
 // Runtime view for JSON/UI: whether a `ble.*` change is waiting for a reboot.

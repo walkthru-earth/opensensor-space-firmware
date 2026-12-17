@@ -138,4 +138,27 @@ load_or_create(Store &store, std::span<char, kTextBytes> text, Fill &&fill) {
   return {};
 }
 
+// Stores a new Thing id over the old one and leaves it in `text`. Only the
+// PIN checked `parquet factory-reset` calls it (#170, owner decision
+// 2026-12-17). On an error `text` is left empty.
+template <class Store, class Fill>
+[[nodiscard]] std::expected<void, Error>
+renew(Store &store, std::span<char, kTextBytes> text, Fill &&fill) {
+  text[0] = '\0';
+  if (const int opened = store.open(); opened != kOk)
+    return std::unexpected(Error{.stage = Stage::Open, .code = opened});
+  std::array<std::uint8_t, 16> id{};
+  fill(id);
+  format(id, text);
+  int wrote = store.set(text.data());
+  if (wrote == kOk)
+    wrote = store.commit();
+  store.close();
+  if (wrote != kOk) {
+    text[0] = '\0';
+    return std::unexpected(Error{.stage = Stage::Write, .code = wrote});
+  }
+  return {};
+}
+
 } // namespace oslogger::thing_id

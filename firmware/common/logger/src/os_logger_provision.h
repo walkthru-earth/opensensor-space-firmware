@@ -2,17 +2,11 @@
 
 #include <cstddef>
 #include <device_config.h>
-#include <type_traits>
+#include <os_wipe.h>
 
 namespace oslogger {
-// Zeroes an object that held a credential. The stores go through a volatile
-// pointer, so the compiler cannot drop them as dead stores to a local.
-template <typename T> void wipe_bytes(T &object) {
-  static_assert(std::is_trivially_copyable_v<T>);
-  volatile auto *bytes = reinterpret_cast<volatile unsigned char *>(&object);
-  for (std::size_t i = 0; i < sizeof(T); ++i)
-    bytes[i] = 0;
-}
+// Zeroes an object that held a credential, the shared helper of os_wipe.h.
+using opensensor::wipe_bytes;
 // Sensitive output: callers must write this directly to the physical UART,
 // never DebugLog, network transports or retained captures.
 std::size_t format_wifi_profile(const config::Settings &, char *, std::size_t);

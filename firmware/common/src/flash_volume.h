@@ -24,6 +24,10 @@ inline constexpr char kFlashMountPoint[] = "/flash";
 inline constexpr char kFlashPartitionLabel[] = "spiffs";
 // Archive root a board passes as oslogger::Config::fallback_directory.
 inline constexpr char kFlashArchiveDirectory[] = "/flash/output";
+// The upload CA slot files of NVS `osup` (decision record 0006,
+// ble-sync-protocol.md Persistence), outside the archive root. A factory
+// reset removes every file in it (#170).
+inline constexpr char kFlashUploadDirectory[] = "/flash/osup";
 inline constexpr char kFlashFlagNamespace[] = "osflash";
 inline constexpr char kFlashFlagKey[] = "formatted";
 // u32 count of files the logger copied back to the card over the life of the

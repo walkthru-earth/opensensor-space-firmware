@@ -57,6 +57,18 @@ config OS_LOGGER_HOLD_MAX_KIB
         at 10 s needs about 3.8 MiB. The block is allocated at begin() only
         when the RTC did not date the boot, and freed once the queue drains.
 
+config OS_LOGGER_SERIAL_WIFI_PROFILE
+    bool "Serial parquet wifi-profile prints the Wi-Fi SSID and PSK"
+    default n
+    help
+        Adds the PSK readback of the physical serial command
+        `parquet wifi-profile`, which prints the stored SSID and PSK in hex
+        for tools/provision_usb.py (#171). Off in every shipped image, where
+        the command answers `OS WIFI_PROFILE ERROR reason=disabled`. Anyone
+        with the cable could otherwise read the home Wi-Fi password. Turn it
+        on only in a separate owner build for a copy between two owned
+        devices, and reflash a normal image afterwards.
+
 config OS_LOGGER_BENCH_STALL
     bool "Bench only, the parquet bench-stall serial command"
     default n

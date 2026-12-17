@@ -2,6 +2,7 @@
 #include "debug_log.h"
 #include "os_crc32.h"
 #include "os_location.h"
+#include "os_wipe.h"
 
 #ifdef ESP_PLATFORM
 #include <lwip/sockets.h>
@@ -1266,6 +1267,60 @@ LocationSettings location_settings() {
   copy = current.location;
   portEXIT_CRITICAL(&settings_mutex);
   return copy;
+}
+
+std::uint32_t owner_pin() {
+  portENTER_CRITICAL(&settings_mutex);
+  const std::uint32_t pin = current.pin;
+  portEXIT_CRITICAL(&settings_mutex);
+  return pin;
+}
+
+PairMode pair_mode() {
+  portENTER_CRITICAL(&settings_mutex);
+  const PairMode pair = current.pair;
+  portEXIT_CRITICAL(&settings_mutex);
+  return pair;
+}
+
+namespace {
+// Erases every key of `name`. A namespace that was never created is already
+// empty, and opening it read-only first keeps it uncreated.
+esp_err_t erase_namespace(const char *name) {
+  nvs_handle_t store;
+  esp_err_t result = nvs_open(name, NVS_READONLY, &store);
+  if (result == ESP_ERR_NVS_NOT_FOUND)
+    return ESP_OK;
+  if (result != ESP_OK)
+    return result;
+  nvs_close(store);
+  result = nvs_open(name, NVS_READWRITE, &store);
+  if (result != ESP_OK)
+    return result;
+  result = nvs_erase_all(store);
+  if (result == ESP_OK)
+    result = nvs_commit(store);
+  nvs_close(store);
+  return result;
+}
+} // namespace
+
+std::expected<void, ResetError> factory_reset() {
+  portENTER_CRITICAL(&settings_mutex);
+  opensensor::wipe_bytes(current);
+  opensensor::wipe_bytes(booted);
+  opensensor::wipe_bytes(owner_current);
+  opensensor::wipe_bytes(setup_current);
+  phone_cell_set_us = 0;
+  portEXIT_CRITICAL(&settings_mutex);
+  // The staged and readback records of the last save hold the PSK too.
+  opensensor::wipe_bytes(staged_buffer);
+  opensensor::wipe_bytes(readback_buffer);
+  if (erase_namespace(kNamespace) != ESP_OK)
+    return std::unexpected(ResetError::Config);
+  if (erase_namespace("osup") != ESP_OK)
+    return std::unexpected(ResetError::Upload);
+  return {};
 }
 
 bool reboot_required() {
