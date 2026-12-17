@@ -85,7 +85,7 @@ OS_TEXT(BitPm, "PM error", "عطل PM")
 OS_TEXT(BitRht, "RH/T error", "عطل RH/T")
 OS_TEXT(BitFan, "fan error", "عطل المروحة")
 OS_TEXT(ListSep, ", ", "، ")
-OS_TEXT(BandFootnote, "PM2.5 word uses the WHO 2021 24 h steps as a guide", "وصف PM2.5 حسب إرشادات الصحة العالمية 2021")
+OS_TEXT(BandFootnote, "PM2.5 word uses the WHO 2021 24 h steps as a guide", "PM2.5 استرشادي بحدود 24 ساعة للصحة العالمية 2021")
 
 // Pairing. PairDeviceFmt takes the device name as %.*s.
 OS_TEXT(PairTitle, "Pair with phone", "اربط بالموبايل")
