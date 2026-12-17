@@ -2,6 +2,7 @@
 
 #include "ota_transfer.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -25,6 +26,7 @@ int failures = 0;
   } while (0)
 
 constexpr std::string_view kProject = "opensensor_waveshare";
+constexpr std::string_view kRunning = "v1.2.0";
 constexpr std::uint16_t kChip = 0x0009;
 constexpr std::uint32_t kSlot = 0x600000;
 
@@ -37,6 +39,10 @@ struct FakeFlash {
   bool fail_finish = false;
   bool fail_activate = false;
   bool fail_revert = false;
+  bool fail_staged_version = false;
+  // What the slot's app description holds in place of the written header, to
+  // prove the OTA_END check reads the slot.
+  std::optional<std::string> slot_version;
   int begins = 0;
   int writes = 0;
   int finishes = 0;
@@ -46,7 +52,8 @@ struct FakeFlash {
   int aborts = 0;
   int progresses = 0;
   std::uint32_t begun_size = 0;
-  // OTA_END steps in order, f finish, d digest, a activate, p progress.
+  // OTA_END steps in order, f finish, d digest, v staged version, a
+  // activate, p progress.
   std::string trace;
 };
 
@@ -89,6 +96,24 @@ ota::Sink sink_for(FakeFlash &flash) {
           return std::unexpected(ota::SinkError::Failed);
         return f.digest;
       },
+      .staged_version = [](void *context)
+          -> std::expected<ota::VersionField, ota::SinkError> {
+        auto &f = flash_of(context);
+        f.trace += 'v';
+        ota::VersionField field{};
+        if (f.fail_staged_version ||
+            f.written.size() < ota::kVersionOffset + ota::kVersionBytes)
+          return std::unexpected(ota::SinkError::Failed);
+        if (f.slot_version) {
+          std::copy_n(f.slot_version->begin(),
+                      std::min(f.slot_version->size(), field.size()),
+                      field.begin());
+          return field;
+        }
+        std::copy_n(f.written.begin() + ota::kVersionOffset, field.size(),
+                    field.begin());
+        return field;
+      },
       .finish =
           [](void *context) {
             auto &f = flash_of(context);
@@ -119,17 +144,19 @@ ota::Sink sink_for(FakeFlash &flash) {
   };
 }
 
-ota::Target target() {
+ota::Target target(std::string_view running = kRunning) {
   return {.slot_bytes = kSlot,
           .chip_id = kChip,
-          .project_name = {kProject.data(), kProject.size()}};
+          .project_name = {kProject.data(), kProject.size()},
+          .version = {running.data(), running.size()}};
 }
 
 // A fake app image. The digest is a stand in, the state machine only compares
 // what the sink reads back with what OTA_BEGIN declared.
 std::vector<std::uint8_t> image(std::size_t size,
                                 std::string_view project = kProject,
-                                std::uint16_t chip = kChip) {
+                                std::uint16_t chip = kChip,
+                                std::string_view version = kRunning) {
   std::vector<std::uint8_t> bytes(size);
   for (std::size_t i = 0; i < size; ++i)
     bytes[i] = static_cast<std::uint8_t>(i * 7 + 3);
@@ -144,6 +171,9 @@ std::vector<std::uint8_t> image(std::size_t size,
               ota::kProjectNameBytes);
   std::memcpy(bytes.data() + ota::kProjectNameOffset, project.data(),
               project.size());
+  std::memset(bytes.data() + ota::kVersionOffset, 0, ota::kVersionBytes);
+  std::memcpy(bytes.data() + ota::kVersionOffset, version.data(),
+              std::min(version.size(), ota::kVersionBytes));
   return bytes;
 }
 
@@ -532,9 +562,10 @@ void test_progress() {
     // BEGIN and WRITE are bounded per request and report no progress.
     CHECK(flash.progresses == 0);
     CHECK(transfer.handle(kEnd, kOwner).has_value());
-    CHECK(flash.trace == "pfpdpa");
+    CHECK(flash.trace == "pfpdpva");
     // A repeated OTA_END reads nothing back.
-    CHECK(transfer.handle(kEnd, kOwner).has_value() && flash.trace == "pfpdpa");
+    CHECK(transfer.handle(kEnd, kOwner).has_value() &&
+          flash.trace == "pfpdpva");
   }
   {
     // A failed esp_ota_end still reports once it returns.
@@ -568,7 +599,7 @@ void test_progress() {
     start(transfer, bytes);
     CHECK(send_all(transfer, bytes).has_value());
     const auto done = transfer.handle(kEnd, kOwner);
-    CHECK(done && done->phase == ota::Phase::Ready && flash.trace == "fda");
+    CHECK(done && done->phase == ota::Phase::Ready && flash.trace == "fdva");
   }
   // progress_due() is the read back cadence in ota_lan.cpp. It fires once
   // per kProgressBytes and at the end of the image.
@@ -776,7 +807,279 @@ void test_stale_owner() {
 }
 } // namespace
 
+std::expected<ota::Version, ota::VersionError> parse(std::string_view text) {
+  return ota::parse_version(text);
+}
+
+// a < b in Semantic Versioning precedence, and both directions agree.
+bool older(std::string_view a, std::string_view b) {
+  const auto left = parse(a);
+  const auto right = parse(b);
+  return left && right && ota::compare_versions(*left, *right) < 0 &&
+         ota::compare_versions(*right, *left) > 0;
+}
+
+bool same(std::string_view a, std::string_view b) {
+  const auto left = parse(a);
+  const auto right = parse(b);
+  return left && right && ota::compare_versions(*left, *right) == 0 &&
+         ota::compare_versions(*right, *left) == 0;
+}
+
+bool refused(std::string_view text, ota::VersionError error) {
+  const auto parsed = parse(text);
+  return !parsed && parsed.error() == error;
+}
+
+void test_version_parse() {
+  {
+    const auto v = parse("v1.2.3-rc.1+build.5");
+    CHECK(v && v->core == (std::array<std::uint32_t, 3>{1, 2, 3}) &&
+          v->pre_release == "rc.1");
+    const auto plain = parse("10.20.30");
+    CHECK(plain && plain->core == (std::array<std::uint32_t, 3>{10, 20, 30}) &&
+          plain->pre_release.empty());
+  }
+  // Release tags, and git describe output of a later commit or a dirty tree.
+  for (const std::string_view ok :
+       {"v0.0.1-rc.1", "v1.2.0", "v1.2.0-3-gabc1234", "v1.2.0-3-gabc1234-dirty",
+        "v1.2.0-dirty", "0.0.0", "1.0.0-0A.is.legal", "1.0.0-x-y-z.--",
+        "1.0.0+0.build.1-rc.10000aaa-kk-0.1", "1.0.0-alpha+001",
+        "4294967295.4294967295.4294967295"})
+    CHECK(parse(ok).has_value());
+  // git describe of an untagged commit, ESP-IDF's fallback "1", and other
+  // text that is not Semantic Versioning.
+  for (const std::string_view bad :
+       {"",          "v",           "0f9e027",    "0f9e027-dirty", "1",
+        "1.2",       "1.2.3.4",     "v1.2",       "V1.2.3",        "vv1.2.3",
+        " 1.2.3",    "1.2.3 ",      "1.2.3\n",    "-1.2.3",        "+1.2.3",
+        "01.2.3",    "1.02.3",      "1.2.03",     "1.2.3-",        "1.2.3+",
+        "1.2.3-01",  "1.2.3-rc.01", "1.2.3-a..b", "1.2.3-.a",      "1.2.3-a.",
+        "1.2.3-a_b", "1.2.3+a..b",  "1.2.3+a_b",  "1.2.3-alpha+",  "1..2.3",
+        "1.2.",      ".1.2.3",      "a.b.c",      "1.2.3a",        "1.2.3--+",
+        "1.2.3-é"})
+    CHECK(refused(bad, ota::VersionError::Syntax));
+  // MAJOR, MINOR and PATCH fit a u32. One more is refused, never wrapped.
+  for (const std::string_view big :
+       {"4294967296.0.0", "0.4294967296.0", "0.0.4294967296", "42949672950.0.0",
+        "99999999999999999999.0.0", "v18446744073709551617.0.0-rc.1"})
+    CHECK(refused(big, ota::VersionError::Overflow));
+  // The 32 byte field ends at its first NUL. One with no NUL is refused.
+  {
+    ota::VersionField field{};
+    std::fill(field.begin(), field.end(), '1');
+    const auto unterminated = ota::parse_version_field(field);
+    CHECK(!unterminated &&
+          unterminated.error() == ota::VersionError::Unterminated);
+    constexpr std::string_view text = "v1.2.0";
+    std::fill(field.begin(), field.end(), 'x');
+    std::copy(text.begin(), text.end(), field.begin());
+    field[text.size()] = '\0';
+    const auto parsed = ota::parse_version_field(field);
+    CHECK(parsed && parsed->core == (std::array<std::uint32_t, 3>{1, 2, 0}));
+    field = {};
+    const auto empty = ota::parse_version_field(field);
+    CHECK(!empty && empty.error() == ota::VersionError::Syntax);
+    // A 31 character version, the longest ESP-IDF stores.
+    constexpr std::string_view longest = "v1.2.3-aaaaaaaaaaaaaaaaaaaaaaaa";
+    static_assert(longest.size() == ota::kVersionBytes - 1);
+    field = {};
+    std::copy(longest.begin(), longest.end(), field.begin());
+    CHECK(ota::parse_version_field(field).has_value());
+  }
+}
+
+void test_version_order() {
+  // Semantic Versioning 2.0.0 section 11, in order, plus core order.
+  constexpr std::array<std::string_view, 15> ordered{
+      "0.0.0",       "0.0.1-rc.1",    "0.0.1",
+      "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta",
+      "1.0.0-beta",  "1.0.0-beta.2",  "1.0.0-beta.11",
+      "1.0.0-rc.1",  "1.0.0",         "1.9.0",
+      "1.10.0",      "2.0.0",         "4294967295.0.0"};
+  for (std::size_t i = 0; i < ordered.size(); ++i) {
+    CHECK(same(ordered[i], ordered[i]));
+    for (std::size_t j = i + 1; j < ordered.size(); ++j)
+      if (!older(ordered[i], ordered[j])) {
+        std::fprintf(stderr, "expected %.*s < %.*s\n",
+                     static_cast<int>(ordered[i].size()), ordered[i].data(),
+                     static_cast<int>(ordered[j].size()), ordered[j].data());
+        ++failures;
+      }
+  }
+  // Numeric identifiers compare as numbers, of any length, and rank below
+  // alphanumeric ones. Alphanumeric ones compare in ASCII order.
+  CHECK(older("1.0.0-2", "1.0.0-10"));
+  CHECK(older("1.0.0-99999999999999999999", "1.0.0-100000000000000000000"));
+  CHECK(older("1.0.0-99999999999999999998", "1.0.0-99999999999999999999"));
+  CHECK(older("1.0.0-999", "1.0.0-a"));
+  CHECK(older("1.0.0-999", "1.0.0-0a"));
+  CHECK(older("1.0.0-B", "1.0.0-a"));
+  CHECK(older("1.0.0-a.b", "1.0.0-a-b"));
+  CHECK(older("1.0.0-rc.1", "1.0.0-rc.1.0"));
+  // The patch level decides before the pre-release.
+  CHECK(older("1.0.0", "1.0.1-alpha"));
+  CHECK(older("1.0.1-alpha", "1.0.1"));
+  // A 'v' and build metadata never change precedence.
+  CHECK(same("v1.2.0", "1.2.0"));
+  CHECK(same("1.2.0+a", "1.2.0+b"));
+  CHECK(same("1.2.0-rc.1+a", "v1.2.0-rc.1"));
+  // git describe. A commit after a pre-release tag ranks above it. A commit
+  // after a release tag is a pre-release of it, so it ranks below the tag,
+  // and two such commits order as text, not by commit count.
+  CHECK(older("v0.0.1-rc.1", "v0.0.1-rc.1-5-gabc1234"));
+  CHECK(older("v0.0.1-rc.1-5-gabc1234", "v0.0.1"));
+  CHECK(older("v1.2.0-3-gabc1234", "v1.2.0"));
+  CHECK(older("v1.2.0-12-gdef5678", "v1.2.0-5-gabc1234"));
+  CHECK(older("v1.2.0-dirty", "v1.2.0"));
+}
+
+// Runs one upload of an image with `version` to a board on `running`.
+struct VersionRun {
+  FakeFlash flash;
+  std::expected<ota::Progress, ota::Error> begun = ota::Progress{};
+  std::expected<ota::Progress, ota::Error> sent = ota::Progress{};
+  std::expected<ota::Progress, ota::Error> ended = ota::Progress{};
+  bool active = false;
+};
+
+VersionRun push(std::string_view version, std::string_view running = kRunning,
+                std::optional<std::string> slot_version = std::nullopt) {
+  VersionRun run;
+  run.flash.digest = digest_a();
+  run.flash.slot_version = std::move(slot_version);
+  ota::Transfer transfer(target(running), sink_for(run.flash));
+  const auto bytes = image(2 * ota::kMaxChunk, kProject, kChip, version);
+  run.begun = transfer.handle(
+      begin_request(static_cast<std::uint32_t>(bytes.size()), digest_a()),
+      kOwner);
+  if (run.begun) {
+    run.sent = send_all(transfer, bytes);
+    if (run.sent)
+      run.ended = transfer.handle(kEnd, kOwner);
+  }
+  run.active = transfer.active();
+  return run;
+}
+
+bool staged(const VersionRun &run) {
+  return run.ended && run.ended->phase == ota::Phase::Ready &&
+         run.flash.activates == 1;
+}
+
+// Refused on the first chunk, before any byte reaches flash.
+bool refused_at_header(const VersionRun &run, ota::Error error) {
+  return run.begun && is_error(run.sent, error) && run.flash.writes == 0 &&
+         run.flash.aborts == 1 && run.flash.finishes == 0 &&
+         run.flash.activates == 0 && !run.active;
+}
+
+void test_version_rules() {
+  // An equal version is a reflash of the same release.
+  CHECK(staged(push("v1.2.0")));
+  CHECK(staged(push("1.2.0")));
+  CHECK(staged(push("v1.2.0+other-build")));
+  // Newer, including a pre-release of a later version.
+  CHECK(staged(push("v1.2.1")));
+  CHECK(staged(push("v1.10.0")));
+  CHECK(staged(push("v2.0.0-alpha")));
+  CHECK(staged(push("v1.2.1-rc.1", "v1.2.1-beta.9")));
+  CHECK(staged(push("v1.2.0-rc.1", "v1.2.0-rc.1")));
+  // Older is refused with a typed error.
+  CHECK(refused_at_header(push("v1.1.9"), ota::Error::Downgrade));
+  CHECK(refused_at_header(push("v0.9.0"), ota::Error::Downgrade));
+  CHECK(refused_at_header(push("v1.2.0-rc.9"), ota::Error::Downgrade));
+  CHECK(refused_at_header(push("v1.2.0-3-gabc1234"), ota::Error::Downgrade));
+  CHECK(refused_at_header(push("v1.9.0", "v1.10.0"), ota::Error::Downgrade));
+  CHECK(refused_at_header(push("v1.2.0-beta.11", "v1.2.0-rc.1"),
+                          ota::Error::Downgrade));
+  // A version that does not parse, including a plain git hash.
+  CHECK(refused_at_header(push("0f9e027"), ota::Error::Version));
+  CHECK(refused_at_header(push(""), ota::Error::Version));
+  CHECK(refused_at_header(push("v1.3"), ota::Error::Version));
+  CHECK(refused_at_header(push("v4294967296.0.0"), ota::Error::Version));
+  CHECK(refused_at_header(push(std::string(ota::kVersionBytes, '1')),
+                          ota::Error::Version));
+  // A running app with no ordered version takes no image, and nothing is
+  // written.
+  for (const std::string_view running : {"0f9e027", "0f9e027-dirty", "1", ""}) {
+    const auto run = push("v9.0.0", running);
+    CHECK(is_error(run.begun, ota::Error::RunningVersion));
+    CHECK(run.flash.begins == 0 && run.flash.writes == 0 && !run.active);
+  }
+  // OTA_END checks the app description read from the slot again, before the
+  // boot partition moves. Refused there, it aborts like any OTA_END failure.
+  {
+    const auto run = push("v1.3.0", kRunning, "v1.1.0");
+    CHECK(run.sent.has_value());
+    CHECK(is_error(run.ended, ota::Error::Downgrade));
+    CHECK(run.flash.activates == 0 && !run.active && run.flash.aborts == 1);
+    CHECK(run.flash.trace == "pfpdpv");
+  }
+  {
+    const auto run = push("v1.3.0", kRunning, "garbage");
+    CHECK(is_error(run.ended, ota::Error::Version));
+    CHECK(run.flash.activates == 0 && !run.active);
+  }
+  {
+    const auto run = push("v1.3.0", kRunning, std::string(32, '7'));
+    CHECK(is_error(run.ended, ota::Error::Version));
+    CHECK(run.flash.activates == 0 && !run.active);
+  }
+  CHECK(staged(push("v1.1.0", "v1.0.0", "v1.0.0")));
+  {
+    FakeFlash flash;
+    flash.digest = digest_a();
+    flash.fail_staged_version = true;
+    ota::Transfer transfer(target(), sink_for(flash));
+    const auto bytes = image(2 * ota::kMaxChunk);
+    start(transfer, bytes);
+    CHECK(send_all(transfer, bytes).has_value());
+    CHECK(is_error(transfer.handle(kEnd, kOwner), ota::Error::Flash));
+    CHECK(flash.activates == 0 && !transfer.active());
+  }
+  {
+    // The digest is checked before the version, so a wrong image reports
+    // digest, and the slot is not read.
+    FakeFlash flash;
+    flash.digest = digest_a();
+    flash.digest[0] ^= 1;
+    flash.slot_version = "v0.0.1";
+    ota::Transfer transfer(target(), sink_for(flash));
+    const auto bytes = image(2 * ota::kMaxChunk);
+    start(transfer, bytes);
+    CHECK(send_all(transfer, bytes).has_value());
+    CHECK(is_error(transfer.handle(kEnd, kOwner), ota::Error::Digest));
+    CHECK(flash.trace == "pfpdp");
+  }
+  {
+    // After a refusal the owner may start again with a newer image.
+    FakeFlash flash;
+    flash.digest = digest_a();
+    ota::Transfer transfer(target(), sink_for(flash));
+    const auto old_image = image(2 * ota::kMaxChunk, kProject, kChip, "v1.0.0");
+    start(transfer, old_image);
+    CHECK(is_error(send_all(transfer, old_image), ota::Error::Downgrade));
+    const auto new_image = image(2 * ota::kMaxChunk, kProject, kChip, "v1.2.0");
+    start(transfer, new_image);
+    CHECK(send_all(transfer, new_image).has_value());
+    CHECK(transfer.handle(kEnd, kOwner).has_value() && flash.activates == 1);
+  }
+  // The wire answer is ERROR 18 with its own detail.
+  const auto detail = [](ota::Error error) {
+    const auto wire = ota::wire_error(error);
+    return wire.code == 18 && wire.detail ? std::string_view(wire.detail)
+                                          : std::string_view();
+  };
+  CHECK(detail(ota::Error::Downgrade) == "downgrade");
+  CHECK(detail(ota::Error::Version) == "version");
+  CHECK(detail(ota::Error::RunningVersion) == "running-version");
+}
+
 int main() {
+  test_version_parse();
+  test_version_order();
+  test_version_rules();
   test_happy_path();
   test_begin_rules();
   test_order_rules();

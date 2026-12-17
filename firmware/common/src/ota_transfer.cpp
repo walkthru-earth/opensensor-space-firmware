@@ -3,6 +3,8 @@
 #include "sync_codec.h"
 
 #include <algorithm>
+#include <compare>
+#include <cstdint>
 
 namespace opensensor::ota {
 namespace {
@@ -21,10 +23,139 @@ constexpr std::uint8_t kCodeUnknownOp = 11;
 constexpr std::uint8_t kCodeImageRejected = 18;
 
 bool sink_complete(const Sink &sink) {
-  return sink.begin && sink.write && sink.digest && sink.finish &&
-         sink.activate && sink.revert && sink.abort;
+  return sink.begin && sink.write && sink.digest && sink.staged_version &&
+         sink.finish && sink.activate && sink.revert && sink.abort;
+}
+
+constexpr bool is_digit(char c) { return c >= '0' && c <= '9'; }
+constexpr bool is_identifier_char(char c) {
+  return is_digit(c) || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+         c == '-';
+}
+bool all_digits(std::string_view text) {
+  return !text.empty() && std::all_of(text.begin(), text.end(), is_digit);
+}
+
+// A dot separated identifier list, each identifier non empty and of
+// [0-9A-Za-z-]. A numeric pre-release identifier has no leading zero, a build
+// identifier may.
+bool valid_identifiers(std::string_view list, bool leading_zero_ok) {
+  while (true) {
+    const auto dot = list.find('.');
+    const auto id = list.substr(0, dot);
+    if (id.empty() || !std::all_of(id.begin(), id.end(), is_identifier_char) ||
+        (!leading_zero_ok && all_digits(id) && id.size() > 1 && id[0] == '0'))
+      return false;
+    if (dot == std::string_view::npos)
+      return true;
+    list.remove_prefix(dot + 1);
+  }
+}
+
+std::expected<std::uint32_t, VersionError> parse_number(std::string_view text) {
+  if (!all_digits(text) || (text.size() > 1 && text[0] == '0'))
+    return std::unexpected(VersionError::Syntax);
+  std::uint32_t value = 0;
+  for (const char c : text) {
+    const auto digit = static_cast<std::uint32_t>(c - '0');
+    if (value > (UINT32_MAX - digit) / 10)
+      return std::unexpected(VersionError::Overflow);
+    value = value * 10 + digit;
+  }
+  return value;
+}
+
+// One pre-release identifier against another, Semantic Versioning 2.0.0
+// section 11.4.1 to 11.4.3.
+std::strong_ordering compare_identifier(std::string_view a,
+                                        std::string_view b) {
+  const bool a_number = all_digits(a);
+  const bool b_number = all_digits(b);
+  if (a_number && b_number) {
+    // No leading zeros, so the longer number is the larger one. Compared as
+    // text, any length orders without overflow.
+    if (a.size() != b.size())
+      return a.size() <=> b.size();
+    return a <=> b;
+  }
+  if (a_number != b_number)
+    return a_number ? std::strong_ordering::less
+                    : std::strong_ordering::greater;
+  return a <=> b;
 }
 } // namespace
+
+std::expected<Version, VersionError> parse_version(std::string_view text) {
+  if (text.starts_with('v'))
+    text.remove_prefix(1);
+  if (const auto plus = text.find('+'); plus != std::string_view::npos) {
+    if (!valid_identifiers(text.substr(plus + 1), true))
+      return std::unexpected(VersionError::Syntax);
+    text = text.substr(0, plus);
+  }
+  Version version;
+  if (const auto dash = text.find('-'); dash != std::string_view::npos) {
+    version.pre_release = text.substr(dash + 1);
+    if (!valid_identifiers(version.pre_release, false))
+      return std::unexpected(VersionError::Syntax);
+    text = text.substr(0, dash);
+  }
+  for (std::size_t i = 0; i < version.core.size(); ++i) {
+    const auto dot = text.find('.');
+    const bool last = i + 1 == version.core.size();
+    if (last != (dot == std::string_view::npos))
+      return std::unexpected(VersionError::Syntax);
+    const auto number = parse_number(text.substr(0, dot));
+    if (!number)
+      return std::unexpected(number.error());
+    version.core[i] = *number;
+    if (!last)
+      text.remove_prefix(dot + 1);
+  }
+  return version;
+}
+
+std::expected<Version, VersionError>
+parse_version_field(std::span<const char, kVersionBytes> field) {
+  const auto end = std::find(field.begin(), field.end(), '\0');
+  if (end == field.end())
+    return std::unexpected(VersionError::Unterminated);
+  return parse_version(
+      {field.data(), static_cast<std::size_t>(end - field.begin())});
+}
+
+std::strong_ordering compare_versions(const Version &a, const Version &b) {
+  if (const auto core = a.core <=> b.core; core != 0)
+    return core;
+  // A release ranks above every pre-release of the same core.
+  const bool a_release = a.pre_release.empty();
+  const bool b_release = b.pre_release.empty();
+  if (a_release && b_release)
+    return std::strong_ordering::equal;
+  if (a_release || b_release)
+    return a_release ? std::strong_ordering::greater
+                     : std::strong_ordering::less;
+  auto left = a.pre_release;
+  auto right = b.pre_release;
+  while (true) {
+    const auto left_dot = left.find('.');
+    const auto right_dot = right.find('.');
+    const auto order = compare_identifier(left.substr(0, left_dot),
+                                          right.substr(0, right_dot));
+    if (order != 0)
+      return order;
+    const bool left_done = left_dot == std::string_view::npos;
+    const bool right_done = right_dot == std::string_view::npos;
+    // Equal so far, so the shorter list ranks lower.
+    if (left_done && right_done)
+      return std::strong_ordering::equal;
+    if (left_done || right_done)
+      return left_done ? std::strong_ordering::less
+                       : std::strong_ordering::greater;
+    left.remove_prefix(left_dot + 1);
+    right.remove_prefix(right_dot + 1);
+  }
+}
 
 WireError wire_error(Error error) {
   switch (error) {
@@ -62,6 +193,12 @@ WireError wire_error(Error error) {
     return {.code = kCodeImageRejected, .detail = "verify"};
   case Error::Activate:
     return {.code = kCodeStorage, .detail = "boot"};
+  case Error::Version:
+    return {.code = kCodeImageRejected, .detail = "version"};
+  case Error::Downgrade:
+    return {.code = kCodeImageRejected, .detail = "downgrade"};
+  case Error::RunningVersion:
+    return {.code = kCodeImageRejected, .detail = "running-version"};
   }
   return {.code = kCodeMalformed, .detail = "ota"};
 }
@@ -127,6 +264,23 @@ Transfer::check_header(std::span<const std::uint8_t> first) const {
                   }) ||
       name[ours.size()] != 0)
     return std::unexpected(Error::Project);
+  VersionField staged{};
+  std::copy_n(first.begin() + kVersionOffset, kVersionBytes, staged.begin());
+  return check_version(staged);
+}
+
+std::expected<void, Error>
+Transfer::check_version(std::span<const char, kVersionBytes> staged) const {
+  const auto running =
+      parse_version({target_.version.data(), target_.version.size()});
+  if (!running)
+    return std::unexpected(Error::RunningVersion);
+  const auto image = parse_version_field(staged);
+  if (!image)
+    return std::unexpected(Error::Version);
+  // An equal version is a reflash of the same release and is allowed.
+  if (compare_versions(*image, *running) < 0)
+    return std::unexpected(Error::Downgrade);
   return {};
 }
 
@@ -143,6 +297,10 @@ Transfer::begin(std::span<const std::uint8_t> body, Owner requester) {
   if (!target_.slot_bytes || target_.project_name.empty() ||
       !sink_complete(sink_))
     return std::unexpected(Error::NoTarget);
+  // With no ordered running version any image could be older, so nothing is
+  // written.
+  if (!parse_version({target_.version.data(), target_.version.size()}))
+    return std::unexpected(Error::RunningVersion);
   const std::uint32_t size = get_u32(body.data());
   if (size < kHeaderBytes || size > target_.slot_bytes)
     return std::unexpected(Error::Size);
@@ -194,6 +352,13 @@ std::expected<Progress, Error> Transfer::finish() {
     return std::unexpected(fail(Error::Flash));
   if (*digest != declared_)
     return std::unexpected(fail(Error::Digest));
+  // The version rule again, on the app description the bootloader will boot,
+  // read from the slot. Refused here, otadata is never written.
+  const auto staged = sink_.staged_version(sink_.context);
+  if (!staged)
+    return std::unexpected(fail(Error::Flash));
+  if (const auto version = check_version(*staged); !version)
+    return std::unexpected(fail(version.error()));
   if (!sink_.activate(sink_.context))
     return std::unexpected(fail(Error::Activate));
   phase_ = Phase::Ready;
