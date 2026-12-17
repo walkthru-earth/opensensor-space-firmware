@@ -961,6 +961,12 @@ void test_describe_order() {
     // A tag "v1.2.0-rc" with 3 commits after it.
     const auto dashed = parse("v1.2.0-rc-3-gabc1234");
     CHECK(dashed && dashed->pre_release == "rc" && dashed->commits == 3);
+    // A tag whose pre-release already holds "-g". Only the last "-g" starts
+    // the hash, so the tag "v1.0.0-rc-gold" with 3 commits after it.
+    const auto gold = parse("v1.0.0-rc-gold-3-gabcd");
+    CHECK(gold && gold->pre_release == "rc-gold" && gold->commits == 3);
+    CHECK(older("v1.0.0-rc-gold", "v1.0.0-rc-gold-3-gabcd"));
+    CHECK(older("v1.0.0-rc-gold-3-gabcd", "v1.0.0-rc-gold-4-gabcd"));
   }
   // Text that only looks like a git describe suffix is a Semantic Versioning
   // pre-release, so it ranks below the tag and counts no commits. git never
@@ -983,6 +989,26 @@ void test_describe_order() {
               "0123456789abcdef0");
     CHECK(long_hash && long_hash->commits == 0);
   }
+  // Every tag release.yml accepts (GOOD_TAGS in tools/test_release_workflow.py)
+  // parses as a tag with no commits after it, so a release build always has
+  // the version rule on and ranks as its own tag.
+  for (const std::string_view tag :
+       {"v1.2.0", "v0.0.1-rc.1", "v0.1.0-rc.1", "v1.2.1-rc.1", "v0.0.0",
+        "v999999999.999999999.0", "v1.0.0-alpha.beta.1", "v1.0.0-0.3.7",
+        "v1.0.0-x-y-z--", "v1.0.0-rc-gold", "v1.0.0-gabcd", "v1.0.0-3-gabc",
+        "v1.0.0-3-gABCD", "v1.0.0-03-gabcd", "v1.0.0-dirty.1"}) {
+    const auto v = parse(tag);
+    CHECK(v && v->commits == 0);
+    CHECK(same(tag, tag));
+  }
+  // The tags release.yml refuses for their ending would read as commits
+  // after a shorter tag, or lose their -dirty.
+  for (const std::string_view tag :
+       {"v1.2.0-3-gabc1234", "v1.2.0-rc-3-gabcd", "v1.2.0-rc.1-12-g0a1b2c3"}) {
+    const auto v = parse(tag);
+    CHECK(v && v->commits != 0);
+  }
+  CHECK(same("v1.2.0-rc.1-dirty", "v1.2.0-rc.1"));
   // The count fits a u32. One more is refused, never wrapped.
   {
     const auto max = parse("v1.2.0-4294967295-gabc1234");

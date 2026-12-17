@@ -46,6 +46,7 @@ VERSION_MUTANTS = {
     "rule reported on for an untagged build": (
         "             ? VersionRule::On\n             : VersionRule::OffRunningUntagged;",
         "             ? VersionRule::On\n             : VersionRule::On;"),
+    "first -g taken as the hash": ('const auto g = text.rfind("-g");', 'const auto g = text.find("-g");'),
     "commit count ignored": ("  return a.commits <=> b.commits;", "  return std::strong_ordering::equal;"),
     "commit count dropped": ("    commits = *count;\n", ""),
     "dirty mark kept": ('  if (text.ends_with("-dirty"))\n    text.remove_suffix(6);\n', ""),

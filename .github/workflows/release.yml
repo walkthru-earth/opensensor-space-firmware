@@ -123,9 +123,13 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
         run: |
           if [[ "${REF_TYPE}" == tag ]]; then
-            # The tag becomes part of every asset name, so keep it plain.
-            if [[ ! "${REF_NAME}" =~ ^v[0-9A-Za-z._-]+$ ]]; then
-              echo "::error::tag ${REF_NAME} must match v[0-9A-Za-z._-]+"
+            # The tag becomes part of every asset name and the app version the
+            # LAN OTA version rule orders, so it must be Semantic Versioning
+            # the firmware parser reads as a tag (MAJOR, MINOR and PATCH under
+            # 10^9, no build metadata) and must not end like a git describe
+            # suffix or -dirty, which the parser would strip.
+            if [[ ! "${REF_NAME}" =~ ^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$ ]] || [[ "${REF_NAME}" =~ (-(0|[1-9][0-9]*)-g[0-9a-f]{4,64}|-dirty)$ ]]; then
+              echo "::error::tag ${REF_NAME} must be vMAJOR.MINOR.PATCH with an optional pre-release, see docs/shared/development.md#cutting-a-release"
               exit 1
             fi
             label="${REF_NAME}"
@@ -226,8 +230,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          if [[ ! "${TAG}" =~ ^v[0-9A-Za-z._-]+$ ]]; then
-            echo "::error::tag ${TAG} must match v[0-9A-Za-z._-]+"
+          if [[ ! "${TAG}" =~ ^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$ ]] || [[ "${TAG}" =~ (-(0|[1-9][0-9]*)-g[0-9a-f]{4,64}|-dirty)$ ]]; then
+            echo "::error::tag ${TAG} must be vMAJOR.MINOR.PATCH with an optional pre-release, see docs/shared/development.md#cutting-a-release"
             exit 1
           fi
           tags="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" --jq '.[].tag_name')"

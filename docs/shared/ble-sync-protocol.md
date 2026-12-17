@@ -1688,6 +1688,12 @@ The rules, all checked on the device.
   any image that passes the other checks is staged. The device logs
   `OTA VERSION rule=off reason=running-untagged` after `OTA BEGIN`, and
   `OTA READY` carries `version_rule=off`.
+- Once a board runs a build whose version parses (a tag or a build after
+  one), the rule is on for good. From then on an untagged image, a bare
+  commit hash such as a build from a shallow clone without tags, answers
+  `ERROR` 18 `detail="version"`, and an older one answers `downgrade`. LAN
+  OTA has no way back. The way back is a USB flash with the gated steps in
+  the root `AGENTS.md`.
 - Images are not signed, so the version is whatever the image says. The rule
   stops a mistaken downgrade, not a token holder who writes a higher version
   into an older image.
