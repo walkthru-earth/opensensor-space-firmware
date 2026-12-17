@@ -80,6 +80,18 @@ C++ contract tests and cannot prove behavior on a physical board.
   `token --save` writes the file with mode 0600. `test_ble_sync.py` proves
   each rule, and that `fetch` refuses a device declared size over the 32 MiB
   serial cap and any CHUNK past the asked window.
+- Write paths refuse symlinks before they write and protect the leaf with
+  `O_NOFOLLOW`, an exclusive create or an atomic replace. `plugin_contract.py`
+  also walks every folder from the root by descriptor, so a folder swapped
+  for a link after the check is refused (#258). Two tools keep a residual
+  window there, accepted on purpose. `parquet_device.save_verified` (used by
+  `export_parquet.py` and `ble_sync.py`) checks PyArrow and DuckDB reads of
+  the temporary file by path before it links the file into place, and
+  `release_sign.py` hands its output path to espsecure, a separate process
+  that opens by path. A descriptor walk cannot cover either step. Both write
+  into an output folder the owner picks on the owner machine, and a local
+  user who can rename folders there can already change the files once the
+  tool exits, so the window gives that user nothing new.
 - The board list is every `firmware/esp-idf-*/*/board.json`, read by
   `tools/boards.py` (#141). Tools and board scripts take the alias, the footer
   slug or the backup prefix and never name a board themselves. The registry
