@@ -537,6 +537,34 @@ int main() {
   assert(read_frame(phones[1])[0] == ble::kFrameStatus);
   assert(read_frame(phones[1])[0] == ble::kFrameLive);
 
+  // One address holds at most one pending handshake (#258). A second connect
+  // from it is refused like a full pool, with its own detail, while a slot
+  // is still free. Authenticated slots from the same address never block,
+  // which the three phones at the start show.
+  {
+    const int pending = connect_phone();
+    assert(lan::clients[0].fd.load() >= 0 &&
+           !lan::clients[0].authenticated.load());
+    const auto refused_before = ble::disconnect_stats().count;
+    const int second = connect_phone();
+    const auto busy_pending = read_frame(second);
+    assert(busy_pending[0] == ble::kFrameError && busy_pending[1] == 0 &&
+           busy_pending[2] == ble::kErrBusy &&
+           std::string(busy_pending.begin() + 3, busy_pending.end()) ==
+               "handshake-pending");
+    expect_bye(second, ble::DisconnectReason::SessionsFull, -1);
+    expect_event(ble::DisconnectReason::SessionsFull, ble::kEventLinkRefused);
+    assert(ble::disconnect_stats().count == refused_before + 1);
+    assert(lan::clients[0].fd.load() >= 0 && lan::status().clients == 2);
+    // The pending phone itself is unaffected and completes its handshake.
+    authenticate(pending, 0);
+    assert(lan::status().clients == 3);
+    ::close(pending);
+    handle_bytes(0);
+    expect_event(ble::DisconnectReason::PeerClosed, 1);
+    assert(lan::status().clients == 2);
+  }
+
   // A send failure marks only its own slot, then poll closes it.
   linger reset{1, 0};
   assert(::setsockopt(phones[1], SOL_SOCKET, SO_LINGER, &reset,
@@ -1269,6 +1297,22 @@ int main() {
   assert(fake_scan_records.empty() &&
          fake_scan_clears == clears_before_failure + 1 && !fake_wifi_started);
   fake_scan_result = ESP_OK;
+
+  // The WIFI_AP copy clamps the name itself (#258). A record that skipped
+  // the finish_scan filter and fills its whole 33 byte field with no NUL
+  // still yields a 4 + 32 byte frame inside ScanFrame.
+  {
+    const auto saved = lan::scan_job;
+    std::memset(lan::records[0].ssid, 'x', sizeof(lan::records[0].ssid));
+    lan::scan_job.picks[0] = 0;
+    lan::scan_job.total = 2;
+    lan::ScanFrame frame{};
+    assert(lan::reply_frame(0, frame) == 4 + config::kSsidMax);
+    assert(frame[0] == ble::kFrameWifiAp && frame[4] == 'x' &&
+           frame[3 + config::kSsidMax] == 'x');
+    std::memset(lan::records, 0, sizeof(lan::records));
+    lan::scan_job = saved;
+  }
 
   // The driver sees credentials in RAM only; diagnostics never include PSK.
   // This is a generated fixture value, never a real owner's network secret.
