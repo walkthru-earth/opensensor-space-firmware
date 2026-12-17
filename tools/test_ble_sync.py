@@ -362,8 +362,11 @@ async def run_token_handling():
     # No --token argument, so the secret cannot sit in argv for `ps`.
     # Not as an abbreviation of --token-file either, which would read the
     # secret as a path.
-    for flag in ("--token", "--tok", f"--token={secret}"):
-        argv = ["ble_sync.py", "--lan", "h", flag, *([] if "=" in flag else [secret]), "info"]
+    forms = [["--token", secret, "info"], ["--tok", secret, "info"], [f"--token={secret}", "info"],
+             ["info", "--token", secret], ["info", f"--token={secret}"], ["info", secret.upper()]]
+    for form in forms:
+        flag = form[0]
+        argv = ["ble_sync.py", "--lan", "h", *form]
         with patch.object(ble, "connect", AsyncMock(side_effect=AssertionError("must not connect"))), \
                 patch.object(sys, "argv", argv), contextlib.redirect_stderr(io.StringIO()) as err:
             try:
@@ -373,6 +376,9 @@ async def run_token_handling():
             else:
                 raise AssertionError(f"{flag} must be refused")
         assert "error:" in err.getvalue(), err.getvalue()
+        # argparse names the bad word in its message, and that word is the
+        # token, so the message is redacted (#262).
+        assert secret not in err.getvalue().lower() and "<redacted>" in err.getvalue(), err.getvalue()
 
     async def token_command(save):
         client = FakeClient()
@@ -409,7 +415,12 @@ async def run_token_handling():
         link.symlink_to(outside)
         hard = root / "hard.txt"
         os.link(outside, hard)
-        for path in (link, hard):
+        # A folder on the way that is a link is refused, never followed, and
+        # nothing is written in the folder it points at (#262).
+        linked_folder = root / "linked"
+        linked_folder.symlink_to(root / "real", target_is_directory=True)
+        (root / "real").mkdir()
+        for path in (link, hard, linked_folder / "token.txt", linked_folder / "deeper" / "token.txt"):
             try:
                 await token_command(path)
             except SystemExit as error:
@@ -417,6 +428,24 @@ async def run_token_handling():
             else:
                 raise AssertionError(f"{path.name} must be refused")
         assert outside.read_text() == "keep\n"
+        assert list((root / "real").iterdir()) == [], list((root / "real").iterdir())
+        # A FIFO is refused without blocking on the open.
+        fifo = root / "fifo.txt"
+        os.mkfifo(fifo)
+        try:
+            await token_command(fifo)
+        except SystemExit as error:
+            assert "not a regular file" in str(error) or "cannot write" in str(error), error
+        else:
+            raise AssertionError("a FIFO must be refused")
+        # Relative and absolute names both walk, nested folders are made.
+        cwd = os.getcwd()
+        os.chdir(root)
+        try:
+            await token_command(Path("rel") / "a" / "token.txt")
+        finally:
+            os.chdir(cwd)
+        assert (root / "rel" / "a" / "token.txt").read_text() == secret + "\n"
 
         # load_token reads the file, refuses bad content without echoing it,
         # and warns when the file is open to group or others.

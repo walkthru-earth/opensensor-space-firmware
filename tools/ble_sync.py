@@ -43,6 +43,7 @@ import argparse
 import asyncio
 import binascii
 import datetime as dt
+import errno
 import hashlib
 import json
 import math
@@ -795,16 +796,63 @@ def mask_token(token: bytes) -> str:
     return f"<masked> sha256={hashlib.sha256(token).hexdigest()[:8]}"
 
 
-def save_token(path: Path, token: bytes) -> None:
-    """Write the token hex to path with mode 0600. A new file is created
-    0600, an existing one is set to 0600 before it is truncated, and a
-    symlink, a non regular file or a file with a second hard link is
-    refused, so the secret never lands in another name or a wider mode."""
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+def _system_link(folder: int, name: str) -> bool:
+    """True for a link only root could have placed or changed, a root owned
+    link in a root owned folder that no one else may write, such as /tmp
+    and /var on macOS. Only such a link is followed on the way to the token
+    file, any other link could be swapped by a local user."""
     try:
-        fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+        link = os.stat(name, dir_fd=folder, follow_symlinks=False)
+    except OSError:
+        return False
+    holder = os.fstat(folder)
+    return (stat.S_ISLNK(link.st_mode) and link.st_uid == 0 and holder.st_uid == 0
+            and not holder.st_mode & (stat.S_IWGRP | stat.S_IWOTH))
+
+
+def _token_folder(path: Path) -> int:
+    """Descriptor of the folder that will hold path. Each folder is walked
+    from / or the working folder with O_NOFOLLOW and made 0700 when
+    missing, so a folder that is a link is refused, never followed. The one
+    exception is a system link, see _system_link."""
+    parts = path.parent.parts
+    start = "/" if path.is_absolute() else "."
+    fd = os.open(start, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in parts[1:] if path.is_absolute() else parts:
+            try:
+                os.mkdir(part, 0o700, dir_fd=fd)
+            except FileExistsError:
+                pass
+            follow = 0 if _system_link(fd, part) else os.O_NOFOLLOW
+            try:
+                folder = os.open(part, os.O_RDONLY | os.O_DIRECTORY | follow, dir_fd=fd)
+            except OSError as error:
+                if error.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise SystemExit(f"refusing to write the LAN token under {path.parent}, {part} is a link or "
+                                     f"not a folder, name the real folder") from None
+                raise SystemExit(f"cannot open {part} for the LAN token file, {error.strerror}") from None
+            os.close(fd)
+            fd = folder
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def save_token(path: Path, token: bytes) -> None:
+    """Write the token hex to path with mode 0600. Every folder on the way
+    is walked without following a link, a new file is created 0600, an
+    existing one is set to 0600 before it is truncated, and a symlink, a
+    non regular file or a file with a second hard link is refused, so the
+    secret never lands in another name or a wider mode."""
+    folder = _token_folder(path)
+    try:
+        fd = os.open(path.name, os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=folder)
     except OSError as error:
         raise SystemExit(f"cannot write the LAN token file {path}, {error.strerror}") from None
+    finally:
+        os.close(folder)
     with os.fdopen(fd, "w") as handle:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
@@ -1294,10 +1342,18 @@ async def cmd_reboot(args):
         await client.disconnect()
 
 
+class RedactingParser(argparse.ArgumentParser):
+    """Parser whose errors never print a token. A leftover --token HEX is an
+    unknown argument, and argparse would echo HEX in its message."""
+
+    def error(self, message):
+        super().error(re.sub(r"[0-9a-fA-F]{32,}", "<redacted>", message))
+
+
 def main():
     # No abbreviations, so a leftover --token is refused, never read as --token-file.
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
-                                     allow_abbrev=False)
+    parser = RedactingParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                             allow_abbrev=False)
     parser.add_argument("--name", help="advertised local name, e.g. OS-6b40")
     parser.add_argument("--address", help="skip scanning and connect to this address/UUID")
     parser.add_argument("--timeout", type=device.positive_seconds, default=20.0,
