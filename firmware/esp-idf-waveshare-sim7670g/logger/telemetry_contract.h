@@ -33,10 +33,12 @@ namespace contract {
 // ids 55 and 56. Still 62 leaves. This is the Thing field table baseline,
 // field ids are plain 1-based positions and append only from here (owner
 // answer to bridge question 36, 2026-10-26).
+// Dictionary v9 (#172) documents the salted device_id in the field
+// table comments. Columns are unchanged.
 constexpr std::int32_t kSchemaVersion = 6;
 constexpr const char *kSchemaName = "waveshare-sim7670g-telemetry-v6";
-constexpr const char *kDictionaryVersion = "waveshare-sim7670g-telemetry-v8";
-constexpr const char *kFirmware = "idf-waveshare-parquet-v2.30";
+constexpr const char *kDictionaryVersion = "waveshare-sim7670g-telemetry-v9";
+constexpr const char *kFirmware = "idf-waveshare-parquet-v2.31";
 constexpr const char *kCreatedBy = "opensensor-space-firmware version 0.3";
 // Footer thing.board, the board slug of the template path. The free text name
 // is the template title (stac-opensensor 83787768).

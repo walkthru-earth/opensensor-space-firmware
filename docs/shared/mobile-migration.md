@@ -9,6 +9,80 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Salted device_id, mDNS thash, PIN checked serial commands and factory reset (fix/privacy-170-171-172, #170, #171, #172)
+
+**Identity, discovery and serial changes.** Needs a reflash of every board
+with the matched app build. No column, field id, LIVE key, STATUS key, config
+key, frame layout, opcode, error code or `proto` changes. Proto stays 3.
+
+| Board | Firmware | Dictionary | `dict` |
+| --- | --- | --- | --- |
+| M5Stack CoreS3 | `idf-cores3-parquet-v6.38` | `cores3-telemetry-v9` | `336d7e6c887e32ec5f6c8daf707883a3da584868dae01a9ce310f8745fe50309` |
+| Waveshare SIM7670G | `idf-waveshare-parquet-v2.31` | `waveshare-sim7670g-telemetry-v9` | `c99e8c9551568c4e98dd47663b98cec4f3b25c856aa94b5d8dd878bd6a655d40` |
+| CrowPanel e-paper | `idf-crowpanel-parquet-v0.6` | `crowpanel-epaper-telemetry-v2` | `c0d0e077186369e6bb68ec598748a538f3d781012cb101ff1d73423ebdd19243` |
+| Waveshare ePaper-3.97 | `idf-epaper397-parquet-v0.6` | `waveshare-epaper-397-telemetry-v2` | `ebe7a1c200fb2e94d94df6dd6bb1bde8a6633fa6efe34b48e2d833de8bb727db` |
+
+The schema strings stay. Only the field table comments move `dict`, so the
+LIVE keys, decimals and columns are those of the previous dictionary. Each
+`desc` moves with its template, see [templates](templates/index.json).
+
+**What changed.**
+
+- `device_id` (field 2, the footer `thing.device_id`, `info` and `HELLO`
+  `dev`) is no longer the factory Wi-Fi MAC. It is the first six bytes of
+  SHA-256 over `opensensor-device-id-v1`, a 16 byte random salt the device
+  stores once in NVS `parquet/devsalt`, and the MAC, as 12 lowercase hex
+  digits. It is stable across reboots and reflashes and changes only with a
+  factory reset. The first boot of this firmware makes the salt, so every
+  board gets a new `device_id`.
+- The BLE name `OS-xxxx` and the mDNS host `os-xxxx.local` use the last four
+  hex digits of the new `device_id`, so both change once on the first boot of
+  this firmware. The BLE public address is still the factory address.
+- The `_ossync._tcp` TXT record now holds `proto`, `thash` and `fw`. `thing`
+  and `dev` are gone. `thash` is the first eight lowercase hex digits of
+  SHA-256 over `opensensor-mdns-thing-v1` and the Thing id.
+- Serial `parquet erase-archive <pin>`, `parquet factory-reset <pin>` and
+  `parquet config-hex <pin> <hex>` need the six digit device PIN. The old
+  `parquet erase-archive CONFIRM` is refused. Three wrong or malformed PINs in
+  a row start a lockout of 30 s that doubles per further failure up to
+  15 min. A refusal logs `OS PIN ok=0 command=<verb> reason=malformed|wrong|locked
+  failures=N retry_after_s=N`, or `OS PIN ok=0 reason=unknown-command|missing-argument|extra-argument`,
+  and never the digits.
+- New `parquet factory-reset <pin>`. It erases NVS `oscfg` (Wi-Fi, PIN, LAN
+  token, owner and setup records) and `osup` (upload target), removes the CA
+  files in `/flash/osup/`, clears the BLE bonds, gives a new Thing id and a
+  new `device_id`, keeps every archive and finalized Parquet file, logs
+  `OS FACTORY_RESET ok=0|1 settings=erased|config|upload ca=none|removed|error
+  thing=renewed|<stage> device=renewed|<stage> file=closed|partial reboot=1`
+  and reboots into first boot setup.
+- `parquet wifi-profile` answers `OS WIFI_PROFILE ERROR reason=disabled` on
+  every shipped image. The PSK readback needs an owner build with
+  `CONFIG_OS_LOGGER_SERIAL_WIFI_PROFILE=y`.
+- A `SET_CONFIG` that arrives while an earlier one still waits for the
+  storage worker gets the full queue refusal, the same `ERROR` the app already
+  handles for a busy queue.
+- New boot fault line `PARQUET ERROR operation=device-identity stage=open|read|write|format|hash|mac
+  error=N logging=false`. Logging stays off for that boot.
+
+**Why.** #170, #171 and #172 under the owner decisions of 2026-12-17. A
+published file named the factory MAC, the LAN saw the Thing id and the MAC,
+anyone with the cable could print the Wi-Fi password or erase the archive, and
+secrets stayed in the FreeRTOS queue storage after use.
+
+**What the app must do.**
+
+- Forget any `device_id` or `dev` it keyed on and use the new value. Never
+  derive a MAC from `device_id`. Files made before this firmware keep the old
+  MAC based value, and their `thing_id` still ties them to the Thing.
+- Match LAN devices by computing `thash` from each known Thing id, then
+  confirm the Thing id from `HELLO` after the token. Do not read `thing` or
+  `dev` from TXT.
+- Expect the BLE name and the mDNS host to change once. Keep matching by
+  Thing id and the bond, not by name.
+- After a factory reset the Thing id, `device_id`, PIN and token are new and
+  the bond is gone. Treat the device as a new Thing to pair and set up. Its
+  old files keep the old Thing id.
+
 ## Insecure BLE link deadline, bounded bond clear, one LAN handshake per address (fix/258-connectivity, #258)
 
 **Behaviour and log lines, no app code change.** Needs a reflash of every

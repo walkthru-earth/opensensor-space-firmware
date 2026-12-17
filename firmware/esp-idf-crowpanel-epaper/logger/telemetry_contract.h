@@ -22,10 +22,12 @@ namespace contract {
 // baseline (#83), so field ids are plain 1-based positions and append only.
 // The SEN63C writes new Float mass columns at 0.1 ug/m3, never the Int32
 // Plantower columns of the other boards.
+// Dictionary v2 (#172) documents the salted device_id in the field
+// table comments. Columns are unchanged.
 constexpr std::int32_t kSchemaVersion = 1;
 constexpr const char *kSchemaName = "crowpanel-epaper-telemetry-v1";
-constexpr const char *kDictionaryVersion = "crowpanel-epaper-telemetry-v1";
-constexpr const char *kFirmware = "idf-crowpanel-parquet-v0.5";
+constexpr const char *kDictionaryVersion = "crowpanel-epaper-telemetry-v2";
+constexpr const char *kFirmware = "idf-crowpanel-parquet-v0.6";
 constexpr const char *kCreatedBy = "opensensor-space-firmware version 0.3";
 // Footer thing.board, the board slug of the template path. The free text name
 // is the template title (stac-opensensor 83787768).

@@ -63,7 +63,7 @@ def check_file(path: Path, dictionary: dict, anchored: bool, compressed: bool, l
     footer = footer_contract.check_file(path, dict_sha=dict_sha, desc=desc, bbox=bbox)
     footer_contract.check_document(footer, dictionary, TEMPLATES, compressed=compressed, rotation=900, row_groups=1)
     require(dictionary["schema"] == "crowpanel-epaper-telemetry-v1", "schema identity")
-    require(dictionary["dictionary"] == "crowpanel-epaper-telemetry-v1", "dictionary identity")
+    require(dictionary["dictionary"] == "crowpanel-epaper-telemetry-v2", "dictionary identity")
     require(parquet.metadata.created_by ==
             f"opensensor-space-firmware version 0.3 (build {dictionary['firmware']})", "CrowPanel writer identity")
     config = json.loads(footer["acquisition"]["config"])
@@ -227,7 +227,7 @@ def main() -> None:
         require(not names.intersection({"pm25_atmospheric_ug_m3", "particles_gt03_per_01l", "battery_mv",
                                         "imu_temperature_c", "touch_points"}),
                 "no Plantower, battery or CoreS3 columns")
-        require(dictionary["firmware"] == "idf-crowpanel-parquet-v0.5", "firmware identity")
+        require(dictionary["firmware"] == "idf-crowpanel-parquet-v0.6", "firmware identity")
         footer_contract.check_board(executable, firmware, dictionary, TEMPLATES)
         live = subprocess.check_output([str(executable), "live"], text=True).strip()
         live_key_fixture.assert_rejects_drift("crowpanel", dictionary["sha256"], dictionary["firmware"], live)

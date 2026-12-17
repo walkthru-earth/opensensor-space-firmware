@@ -14,6 +14,9 @@
 // steps about 0.061 deg/s at 2000 deg/s, 2 is enough. The IMU die temperature is
 // not ambient air, so 1. SHT20 temperature steps 0.01 degC, so 2, and humidity
 // about 0.04 percent, 1 is enough.
+// device_id is the salted device id since #172, the first six bytes of
+// SHA-256 over a per device random salt and the Wi-Fi MAC, never the MAC
+// itself. A factory reset (#170) gives a new salt and so a new id.
 FIELD(schema_version, Int32, logger, "1", always, "", 0)
 FIELD(device_id, Int64, identity, "1", always, "", 0)
 FIELD(boot_id_hi, Int64, identity, "1", always, "", 0)

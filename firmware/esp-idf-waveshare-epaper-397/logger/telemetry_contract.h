@@ -23,10 +23,12 @@ namespace contract {
 // the Thing baseline (#83), so field ids are plain 1-based positions and
 // append only. The SEN63C writes Float mass columns at 0.1 ug/m3, never the
 // Int32 Plantower columns of the CoreS3 and Waveshare V2.
+// Dictionary v2 (#172) documents the salted device_id in the field
+// table comments. Columns are unchanged.
 constexpr std::int32_t kSchemaVersion = 1;
 constexpr const char *kSchemaName = "waveshare-epaper-397-telemetry-v1";
-constexpr const char *kDictionaryVersion = "waveshare-epaper-397-telemetry-v1";
-constexpr const char *kFirmware = "idf-epaper397-parquet-v0.5";
+constexpr const char *kDictionaryVersion = "waveshare-epaper-397-telemetry-v2";
+constexpr const char *kFirmware = "idf-epaper397-parquet-v0.6";
 constexpr const char *kCreatedBy = "opensensor-space-firmware version 0.3";
 // Footer thing.board, the board slug of the template path. The free text name
 // is the template title (stac-opensensor 83787768).

@@ -7,6 +7,9 @@
 // prints, and 0 for integer fields. Both are part of the dict digest.
 // Parquet/Iceberg field_id = 1-based order of the FIELD entries below.
 // Append new fields only, never reorder, remove or reuse a position.
+// device_id is the salted device id since #172, the first six bytes of
+// SHA-256 over a per device random salt and the Wi-Fi MAC, never the MAC
+// itself. A factory reset (#170) gives a new salt and so a new id.
 FIELD(schema_version, Int32, logger, "1", always, "", 0)
 FIELD(device_id, Int64, identity, "1", always, "", 0)
 FIELD(boot_id_hi, Int64, identity, "1", always, "", 0)

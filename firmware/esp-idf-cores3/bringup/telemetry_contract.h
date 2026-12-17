@@ -37,10 +37,12 @@ namespace contract {
 // answer to bridge question 36, 2026-10-26).
 // Dictionary v8 (#184) gives light_status the LIVE key lst. Columns are
 // unchanged from schema v6.
+// Dictionary v9 (#172) documents the salted device_id in the field
+// table comments. Columns are unchanged.
 constexpr std::int32_t kSchemaVersion = 6;
 constexpr const char *kSchemaName = "cores3-telemetry-v6";
-constexpr const char *kDictionaryVersion = "cores3-telemetry-v8";
-constexpr const char *kFirmware = "idf-cores3-parquet-v6.37";
+constexpr const char *kDictionaryVersion = "cores3-telemetry-v9";
+constexpr const char *kFirmware = "idf-cores3-parquet-v6.38";
 constexpr const char *kCreatedBy = "opensensor-space-firmware version 0.3";
 // Raw telemetry_fields.inc at a pinned commit on main (#89), so the bytes at
 // the URI hash to kDictionarySha256. It is also the template describedby href.
