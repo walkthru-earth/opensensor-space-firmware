@@ -6,7 +6,10 @@ by any dependencies.env variable that records it, and have a
 THIRD_PARTY_NOTICES.md row that says X. The embedded-h3-location row must name
 the manifest tag and the commit the locks resolved. The vendored LZ4 row must
 match LZ4_VERSION in every dependencies.env. mDNS must be in every lock,
-because every app links firmware/common/connectivity.
+because every app links firmware/common/connectivity. Every dependencies.env
+line must be blank, a `#` comment or a plain `NAME=value`, so no pin hides
+behind an `export` prefix or a trailing comment. Every component row in
+THIRD_PARTY_NOTICES.md must name a component some lock still holds.
 
 The check runs on a dict of file texts, so the self test can mutate one value
 at a time and prove each mutation fails. Run with `pixi run
@@ -32,6 +35,10 @@ ENV_NAMES = {
 }
 # Components every app must lock, whatever its board.
 EVERY_LOCK = ("espressif/mdns", H3)
+# The only dependencies.env line shape besides blanks and `#` comments. The
+# shell sources the file, so an `export` prefix, quotes, spaces or a trailing
+# comment would still set the variable while this check skipped it.
+ENV_LINE = re.compile(r"([A-Z][A-Z0-9_]*)=([^\s'\"#$`\\]+)")
 
 
 def manifests(root: Path) -> list[str]:
@@ -70,9 +77,9 @@ def lock_entries(text: str) -> dict[str, str]:
 
 
 def notice_rows(text: str) -> dict[str, list[str]]:
-    """Backticked component name at the start of a table row to its version cells."""
+    """Backticked `namespace/name` at the start of a table row to its version cells."""
     rows: dict[str, list[str]] = {}
-    for match in re.finditer(r"^\| `([^`]+)`[^|]*\| ([^|]+?) \|", text, re.MULTILINE):
+    for match in re.finditer(r"^\| `([\w.-]+/[\w.-]+)`[^|]*\| ([^|]+?) \|", text, re.MULTILINE):
         rows.setdefault(match.group(1), []).append(match.group(2))
     return rows
 
@@ -117,7 +124,18 @@ def check(texts: dict[str, str], locks: list[str], mans: list[str], envs: list[s
 
     lz4 = set()
     for name in envs:
-        for variable, value in re.findall(r"^([A-Z0-9_]+_VERSION)=(\S+)$", texts[name], re.MULTILINE):
+        assignments = []
+        for number, line in enumerate(texts[name].splitlines(), start=1):
+            if not line.strip() or line.startswith("#"):
+                continue
+            assignment = ENV_LINE.fullmatch(line)
+            if assignment is None:
+                errors.append(f"{name}:{number} is not a plain NAME=value line: {line!r}")
+            else:
+                assignments.append(assignment.groups())
+        for variable, value in assignments:
+            if not variable.endswith("_VERSION"):
+                continue
             if variable == "LZ4_VERSION":
                 lz4.add(value)
             elif variable not in ENV_NAMES:
@@ -127,6 +145,8 @@ def check(texts: dict[str, str], locks: list[str], mans: list[str], envs: list[s
                               f"{pins.get(ENV_NAMES[variable])}")
 
     rows = notice_rows(texts[NOTICES])
+    for component in sorted(set(rows) - locked):
+        errors.append(f"{NOTICES} has a row for {component}, which no board lock holds")
     for component in sorted(locked):
         found = rows.get(component, [])
         if len(found) != 1:
@@ -197,6 +217,16 @@ def self_test(texts: dict[str, str], locks: list[str], mans: list[str], envs: li
          lambda t: re.sub(r"^LED_STRIP_VERSION=\S+", "LED_STRIP_VERSION=3.1.0", t, count=1, flags=re.MULTILINE)),
         ("LZ4 in one dependencies.env", "firmware/esp-idf-cores3/dependencies.env",
          lambda t: re.sub(r"^LZ4_VERSION=\S+", "LZ4_VERSION=1.11.1", t, count=1, flags=re.MULTILINE)),
+        ("export prefix in dependencies.env", "firmware/esp-idf-cores3/dependencies.env",
+         lambda t: replace_once(t, f"M5UNIFIED_VERSION={m5}", f"export M5UNIFIED_VERSION={m5}")),
+        ("trailing comment in dependencies.env", "firmware/esp-idf-cores3/dependencies.env",
+         lambda t: replace_once(t, f"M5UNIFIED_VERSION={m5}", f"M5UNIFIED_VERSION={m5} # pinned")),
+        ("spaced assignment in dependencies.env", "firmware/esp-idf-cores3/dependencies.env",
+         lambda t: replace_once(t, f"M5UNIFIED_VERSION={m5}", f"M5UNIFIED_VERSION = {m5}")),
+        ("notices row for a component no lock holds", NOTICES,
+         lambda t: replace_once(t, "| `espressif/led_strip` |",
+                                "| `espressif/esp_tinyusb` | 1.7.6 | CoreS3 | Apache-2.0 | Copyright Espressif |\n"
+                                "| `espressif/led_strip` |")),
     ]
     missed = 0
     for label, name, mutate in mutations:
