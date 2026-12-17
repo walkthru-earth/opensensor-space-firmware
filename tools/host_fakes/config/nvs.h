@@ -14,6 +14,7 @@ constexpr esp_err_t ESP_FAIL = -1;
 constexpr esp_err_t ESP_ERR_NVS_NOT_FOUND = 1;
 constexpr esp_err_t ESP_ERR_NVS_TYPE_MISMATCH = 2;
 constexpr esp_err_t ESP_ERR_NVS_INVALID_LENGTH = 3;
+constexpr unsigned NVS_READONLY = 0;
 constexpr unsigned NVS_READWRITE = 1;
 namespace fake_platform {
 struct Values {
@@ -37,6 +38,18 @@ struct Nvs : Values {
   bool opened = false;
   Values pending;
   std::string pending_key;
+  // nvs_erase_all on the open namespace, applied by the next commit.
+  bool erase_pending = false;
+  unsigned erases = 0;
+  // A second namespace beside oscfg, such as the upload `osup`, empty when
+  // none exists. nvs_open of any other name answers not found.
+  std::string other_namespace;
+  Values other;
+  bool other_open = false;
+  // Every name nvs_open was asked for, in order, and one name whose open
+  // fails while the others work.
+  std::vector<std::string> opened_names;
+  std::string fail_open_name;
 };
 inline Nvs nvs;
 inline bool allow_write(const char *key) {
@@ -55,20 +68,55 @@ inline unsigned type(const char *key) {
 } // namespace fake_platform
 inline esp_err_t nvs_open(const char *name, unsigned, nvs_handle_t *handle) {
   auto &nvs = fake_platform::nvs;
-  nvs.opened = std::strcmp(name, "oscfg") == 0 && !nvs.fail_open;
   nvs.pending = {};
+  nvs.erase_pending = false;
   *handle = 1;
+  nvs.opened_names.emplace_back(name);
+  if (!nvs.fail_open_name.empty() && nvs.fail_open_name == name) {
+    nvs.opened = nvs.other_open = false;
+    return ESP_FAIL;
+  }
+  if (std::strcmp(name, "oscfg") != 0) {
+    nvs.opened = false;
+    nvs.other_open = !nvs.fail_open && !nvs.other_namespace.empty() &&
+                     nvs.other_namespace == name;
+    if (nvs.fail_open)
+      return ESP_FAIL;
+    return nvs.other_open ? ESP_OK : ESP_ERR_NVS_NOT_FOUND;
+  }
+  nvs.other_open = false;
+  nvs.opened = !nvs.fail_open;
   return nvs.opened ? ESP_OK : ESP_FAIL;
 }
 inline void nvs_close(nvs_handle_t) {
   fake_platform::nvs.opened = false;
+  fake_platform::nvs.other_open = false;
   fake_platform::nvs.pending = {};
+  fake_platform::nvs.erase_pending = false;
+}
+inline esp_err_t nvs_erase_all(nvs_handle_t) {
+  auto &nvs = fake_platform::nvs;
+  if (!nvs.opened && !nvs.other_open)
+    return ESP_FAIL;
+  nvs.pending = {};
+  nvs.erase_pending = true;
+  ++nvs.erases;
+  return ESP_OK;
 }
 inline esp_err_t nvs_commit(nvs_handle_t) {
   auto &nvs = fake_platform::nvs;
   ++nvs.commits;
+  if (nvs.other_open) {
+    if (nvs.erase_pending)
+      nvs.other = {};
+    nvs.erase_pending = false;
+    return ESP_OK;
+  }
   if (!nvs.opened || nvs.fail_commit_key == nvs.pending_key)
     return ESP_FAIL;
+  if (nvs.erase_pending)
+    static_cast<fake_platform::Values &>(nvs) = {};
+  nvs.erase_pending = false;
   for (const auto &entry : nvs.pending.numbers)
     nvs.numbers[entry.first] = entry.second;
   for (const auto &entry : nvs.pending.strings)

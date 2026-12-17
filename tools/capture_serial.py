@@ -19,9 +19,10 @@ the output and then writes COMMAND and a newline, once. Repeat it to send
 several commands in order, each one waiting for its own pattern after the
 previous send. Opening the Waveshare CH343 console resets the board, so a
 second open to send a command would reboot it. Commands that answer with
-secrets (owner-pin, wifi-profile, config-hex) are refused, since everything
-the board prints lands in the capture. Commands that destroy data
-(erase-archive) are refused too, so a typo in a cue cannot wipe a card. A cue
+secrets or carry the device PIN (owner-pin, wifi-profile, config-hex) are
+refused, since everything the board prints and every cue lands in the capture.
+Commands that destroy data (erase-archive, factory-reset) are refused too, so
+a typo in a cue cannot wipe a card or the settings. A cue
 command must be printable ASCII, since the firmware drops any other byte and
 would run what is left.
 
@@ -51,7 +52,7 @@ SECRET_COMMANDS = ("parquet owner-pin", "parquet wifi-profile", "parquet config-
 
 # Serial commands that destroy owner data. Never sent on a cue, whatever follows
 # the command word, since one typo in a long bench run could wipe the archive.
-DESTRUCTIVE_COMMANDS = ("parquet erase-archive",)
+DESTRUCTIVE_COMMANDS = ("parquet erase-archive", "parquet factory-reset")
 
 INTERRUPTED_EXIT = 130
 

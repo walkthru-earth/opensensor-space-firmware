@@ -2,11 +2,11 @@
   "board": "cores3",
   "convention": "Every field valid with integers 1 and floats 1.0, rendered by the shared emitter through tools/live_sample.h. utc is the stored microseconds, sent as is.",
   "digests": {
-    "f4f81218dc80d1a8e6db043197a2f7180c4f075f9e8348df30eaceef44d68370": {
-      "note": "Dictionary cores3-telemetry-v8 (#184). light_status gains the LIVE key lst after als. Older digests are retired and no longer listed.",
+    "336d7e6c887e32ec5f6c8daf707883a3da584868dae01a9ce310f8745fe50309": {
+      "note": "Dictionary cores3-telemetry-v9 (#172). The field table comments document the salted device_id. The LIVE keys and decimals are those of cores3-telemetry-v8. Older digests are retired and no longer listed.",
       "builds": [
         {
-          "firmware": "idf-cores3-parquet-v6.37",
+          "firmware": "idf-cores3-parquet-v6.38",
           "emitter": "board field table through oslogger::format_live",
           "fields": {
             "seq": "sequence",

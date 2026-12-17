@@ -108,7 +108,9 @@ def cue_sender_unit() -> None:
                 # The firmware drops bytes outside 32 to 126, so these reach the board as the real command.
                 ("ROW", "parquet erase-\tarchive CONFIRM"), ("ROW", "parquet erase\x7f-archive CONFIRM"),
                 ("ROW", "parquet erase-ar\u00e9chive CONFIRM"), ("ROW", "parquet owner-\tpin"),
-                ("ROW", "parquet wifi\u200b-profile")]:
+                ("ROW", "parquet wifi\u200b-profile"), ("ROW", "parquet factory-reset"),
+                ("ROW", "parquet factory-reset <dev pin>"), ("ROW", "Parquet  Factory-Reset"),
+                ("ROW", "parquet erase-archive <dev pin>")]:
         try:
             cap.CueSender([bad])
         except ValueError:
@@ -117,7 +119,7 @@ def cue_sender_unit() -> None:
 
     # Only whole command words are refused, so a longer word is a different command.
     for good in ["parquet flush", "parquet status", "parquet bench-stall 0", "parquet erase-archivex",
-                 "parquet owner-pinx"]:
+                 "parquet owner-pinx", "parquet factory-resetx"]:
         cap.CueSender([("ROW", good)])
 
 

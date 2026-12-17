@@ -126,6 +126,7 @@ tasks=(
   "logger-list-since-test"
   "logger-archive-reset-test"
   "logger-provision-test"
+  "privacy-test"
   "logger-live-test"
   "logger-power-test"
   "notices-test"

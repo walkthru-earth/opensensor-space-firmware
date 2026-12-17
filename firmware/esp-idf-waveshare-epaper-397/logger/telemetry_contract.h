@@ -23,10 +23,12 @@ namespace contract {
 // the Thing baseline (#83), so field ids are plain 1-based positions and
 // append only. The SEN63C writes Float mass columns at 0.1 ug/m3, never the
 // Int32 Plantower columns of the CoreS3 and Waveshare V2.
+// Dictionary v2 (#172) documents the salted device_id in the field
+// table comments. Columns are unchanged.
 constexpr std::int32_t kSchemaVersion = 1;
 constexpr const char *kSchemaName = "waveshare-epaper-397-telemetry-v1";
-constexpr const char *kDictionaryVersion = "waveshare-epaper-397-telemetry-v1";
-constexpr const char *kFirmware = "idf-epaper397-parquet-v0.5";
+constexpr const char *kDictionaryVersion = "waveshare-epaper-397-telemetry-v2";
+constexpr const char *kFirmware = "idf-epaper397-parquet-v0.6";
 constexpr const char *kCreatedBy = "opensensor-space-firmware version 0.3";
 // Footer thing.board, the board slug of the template path. The free text name
 // is the template title (stac-opensensor 83787768).
@@ -37,7 +39,7 @@ constexpr const char *kBoard = "waveshare-esp32-s3-epaper-397";
 constexpr const char *kDictionaryUri =
     "https://raw.githubusercontent.com/walkthru-earth/"
     "opensensor-space-firmware/"
-    "4261fa62738696d264c29f0fcfd493f844d9b725/"
+    "b2a0f91d110de89c232c42f19e19905762a74b07/"
     "firmware/esp-idf-waveshare-epaper-397/logger/telemetry_fields.inc";
 static_assert(
     opensensor::pinned::names(kDictionaryUri,
@@ -262,9 +264,9 @@ static constexpr std::string_view kTemplateKeywords[] = {
 constexpr const char *kTemplateHref =
     "https://raw.githubusercontent.com/walkthru-earth/"
     "opensensor-space-firmware/"
-    "e7188b817e7b6790c388dc90528de219d532598f/"
+    "9f6c16ed7f11bd8dd5f4c52bf229dacfa18f17f8/"
     "docs/shared/templates/waveshare-esp32-s3-epaper-397/"
-    "a19c450b6fc5bc4bb76e9b52e03aa75bee05cd3c1505d961771279366c820439.json";
+    "ebe7a1c200fb2e94d94df6dd6bb1bde8a6633fa6efe34b48e2d833de8bb727db.json";
 static_assert(opensensor::pinned::names_template(
                   kTemplateHref, "waveshare-esp32-s3-epaper-397",
                   kDictionarySha256),

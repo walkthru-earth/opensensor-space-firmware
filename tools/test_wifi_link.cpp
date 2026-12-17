@@ -352,8 +352,10 @@ int main() {
          fake_mdns_transport == "_tcp" && fake_mdns_port == config::kLanPort);
   assert(fake_mdns_txt ==
          (std::map<std::string, std::string>{{"proto", "3"},
-                                             {"thing", "fixture"},
-                                             {"dev", "device"},
+                                             // SHA-256 of the domain and
+                                             // "fixture", first 4 bytes
+                                             // (#172). No dev, no thing.
+                                             {"thash", "bb8d19f2"},
                                              {"fw", "test"}}));
   int phones[ble::kMaxLanClients];
   for (std::uint8_t peer = 0; peer < ble::kMaxLanClients; ++peer) {

@@ -4,6 +4,6 @@ namespace telemetry {
 namespace contract {
 // SHA-256 of telemetry_fields.inc; build and host tests verify exact bytes.
 constexpr const char *kDictionarySha256 =
-    "a8605aafb6f76b794e9e7fb32927be6d203afeeb14527206c0e49c1eb0436809";
+    "c99e8c9551568c4e98dd47663b98cec4f3b25c856aa94b5d8dd878bd6a655d40";
 } // namespace contract
 } // namespace telemetry

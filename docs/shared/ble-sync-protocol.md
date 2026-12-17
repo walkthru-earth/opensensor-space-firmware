@@ -57,7 +57,7 @@ The device **never** deletes, rewrites or renames a finalized file because of th
 | Item | Value |
 | --- | --- |
 | Role | Device = GATT server / peripheral. Phone = central. One connection at a time. |
-| Advertising | Connectable, legacy PDUs, public address (the ESP32-S3 factory MAC, the same bytes `device_id` is built from, never a resolvable private address, see [address stability](#advertising-payload-v21)). **ADV**: flags + 10-byte [service data](#advertising-payload-v21) under the service UUID (31 bytes exactly). **Scan response**: complete local name `OS-xxxx` (`xxxx` = last four hex digits of `device_id`) + complete 128-bit service UUID list. Before 2.1 the UUID list was in the ADV and there was no service data; Android, CoreBluetooth and bleak all merge both PDUs into one record, so a UUID filter finds the device either way. |
+| Advertising | Connectable, legacy PDUs, public address (the ESP32-S3 factory Bluetooth address, never a resolvable private address, see [address stability](#advertising-payload-v21)). **ADV**: flags + 10-byte [service data](#advertising-payload-v21) under the service UUID (31 bytes exactly). **Scan response**: complete local name `OS-xxxx` (`xxxx` = last four hex digits of the salted `device_id`) + complete 128-bit service UUID list. Before 2.1 the UUID list was in the ADV and there was no service data; Android, CoreBluetooth and bleak all merge both PDUs into one record, so a UUID filter finds the device either way. |
 | MTU | Device accepts up to 517. Phone MUST request ≥ 247 before using `control`; request 517 where supported. MTU ≥ 483 carries the maximum 480-byte STATUS/LIVE JSON in one notification. When an actual JSON value exceeds MTU − 3, its notification is omitted; use characteristic long reads for the complete cached snapshot. Frame sizes derive from the negotiated MTU: `payload_max = min(MTU − 3, 512)`. The 512 cap is the GATT attribute-value limit; Android silently drops notifications above it (measured 2026-09-17), macOS does not, so a device that sends 514-byte frames works from a laptop and fails from a phone. |
 | Security | LE Secure Connections, bonding. Pairing mode is configurable (below); the default is chosen at first boot from whether a display is present, the way Meshtastic does it. In `random` and `fixed` modes every characteristic requires an encrypted **and authenticated** link (MITM); in `none` mode encrypted only. After the first bond, reconnects are silent. Unbonding is done on the phone, or with `ble.clear_bonds`; the device keeps up to 3 bonds and evicts the oldest. |
 | Endianness | Every multi-byte integer is **little-endian**. |
@@ -173,16 +173,18 @@ Base UUID `255f595e-XXXX-47ed-8e0d-59994199b680`; the 16-bit field selects the a
 ### `info` (read)
 
 ```json
-{"proto":3,"fw":"idf-cores3-parquet-v6.37","schema":"cores3-telemetry-v6","cols":81,
+{"proto":3,"fw":"idf-cores3-parquet-v6.38","schema":"cores3-telemetry-v6","cols":81,
  "dict":"<64 hex, SHA-256 of telemetry_fields.inc>","desc":"<first 16 hex of desc>",
  "thing":"<uuid>","dev":"<12 hex device_id>","boot":"<32 hex boot id>","max_read":16384}
 ```
 
 `schema`, `cols`, `dict` and `fw` describe the consuming board image. The example
 is CoreS3, while Waveshare advertises its own 62-column schema
-`waveshare-sim7670g-telemetry-v6`, dictionary `waveshare-sim7670g-telemetry-v8`
-and firmware `idf-waveshare-parquet-v2.30`. Clients use that identity to interpret shortened LIVE keys. `thing`, `dev`
-and `boot` match the archive identities. `max_read` is the largest `length` the
+`waveshare-sim7670g-telemetry-v6`, dictionary `waveshare-sim7670g-telemetry-v9`
+and firmware `idf-waveshare-parquet-v2.31`. Clients use that identity to interpret shortened LIVE keys. `thing`, `dev`
+and `boot` match the archive identities. `dev` is the salted `device_id`
+(#172), the first six bytes of SHA-256 over `opensensor-device-id-v1`, the
+device salt in NVS `parquet/devsalt` and the Wi-Fi MAC, never the MAC itself. `max_read` is the largest `length` the
 device honours per `READ`. Firmware reports `proto=3` and older framing is incompatible.
 
 `desc` is the first 16 hex characters of the board descriptor digest, the
@@ -234,7 +236,7 @@ Notified once per sample. Each board declares a short `live_key` next to the fie
 
 **LIVE rule.** Every LIVE key the board declares is present in every LIVE object. Its value is a number, or JSON `null` when the sample has no usable reading for it. That covers a value that is invalid or unavailable, a non-finite float (NaN or Inf), a value whose printed text is 32 characters or longer (at the decimals the boards use today, only a float of magnitude 1e27 or more gets there). Null is never sent as zero. An absent key means only that the board has no such field. The set of keys a board can send comes from its dictionary, the `live_key` in its `telemetry_fields.inc` (later the template `firmware.live_keys`). Clients parse the object by key name and ignore keys they do not know. Breaking changes are listed in [mobile-migration.md](mobile-migration.md).
 
-Each field's `live_key` and `decimals` are part of the board's `telemetry_fields.inc`, so the `info.dict` digest covers the LIVE key map and how each float prints. The current digests are CoreS3 `f4f81218…`, Waveshare V2 `a8605aaf…`, CrowPanel `e7279c4e…` and Waveshare ePaper-3.97 `a19c450b…`. The full values are in [`templates/index.json`](templates/index.json). The digest hashes raw bytes, so a comment, whitespace or line ending edit to `telemetry_fields.inc` moves it. A client reads what each key means from the board template, `firmware.live_keys` and the column it names, and may show LIVE for any template whose SHA-256 it has verified, see [LIVE key stability](#live-key-stability).
+Each field's `live_key` and `decimals` are part of the board's `telemetry_fields.inc`, so the `info.dict` digest covers the LIVE key map and how each float prints. The current digests are CoreS3 `336d7e6c…`, Waveshare V2 `c99e8c95…`, CrowPanel `c0d0e077…` and Waveshare ePaper-3.97 `ebe7a1c2…`. The full values are in [`templates/index.json`](templates/index.json). The digest hashes raw bytes, so a comment, whitespace or line ending edit to `telemetry_fields.inc` moves it. A client reads what each key means from the board template, `firmware.live_keys` and the column it names, and may show LIVE for any template whose SHA-256 it has verified, see [LIVE key stability](#live-key-stability).
 
 **Float precision.** Integers print with no point. A float prints rounded to the `decimals` its field declares, chosen from the sensor resolution, so `1.00` and `1.0` are both possible and both mean the number one. Today CoreS3 prints `t` with two decimals (SHT20 steps 0.01 degC) and `imu_t` and `rh` with one. Waveshare prints `t` and `rh` with one (PMS5003T steps 0.1). Clients parse the value as a number and keep their own display rounding.
 
@@ -589,12 +591,24 @@ except where a row names its source.
 
 These are local serial commands, not BLE/LAN opcodes or CONFIG fields. They run
 on the existing command worker and require access to the checked board port.
+`<pin>` is the six digit device PIN (`ble.pin`) since #171, checked as in
+[serial console](security-hardening.md#serial-console). A refusal is
+`OS PIN ok=0 command=<verb> reason=malformed|wrong|locked failures=<n>
+retry_after_s=<n>`, or `OS PIN ok=0 reason=unknown-command|missing-argument|extra-argument`
+for a line that is not one of the forms below. Neither names the digits.
 
 | Command | Reply and scope |
 | --- | --- |
-| `parquet owner-pin` | Fixed mode: raw `OS OWNER_PIN <six digits>`. Random/none mode returns a nonsecret mode/display error. No boot PIN print or log-ring copy |
-| `parquet wifi-profile` | One raw `OS WIFI_PROFILE ssid=<hex UTF-8> psk=<hex UTF-8> wifi_on=<0/1> lan_on=<0/1>` line. No PIN or token |
-| `parquet config-hex <hex>` | Up to 511 decoded bytes of complete `key=value` lines, validated through the shared SET_CONFIG handler. Returns secret-free `OS CONFIG ok=1 reboot_required=<0/1>`, or an allowlisted invalid-key error |
+| `parquet owner-pin` | Fixed mode: raw `OS OWNER_PIN <six digits>`. Random/none mode returns a nonsecret mode/display error. No boot PIN print or log-ring copy. Needs no PIN |
+| `parquet wifi-profile` | Owner builds with `CONFIG_OS_LOGGER_SERIAL_WIFI_PROFILE=y` only: one raw `OS WIFI_PROFILE ssid=<hex UTF-8> psk=<hex UTF-8> wifi_on=<0/1> lan_on=<0/1>` line, no PIN or token. Every shipped image answers `OS WIFI_PROFILE ERROR reason=disabled` |
+| `parquet config-hex <pin> <hex>` | Up to 511 decoded bytes of complete `key=value` lines, validated through the shared SET_CONFIG handler. Returns secret-free `OS CONFIG ok=1 reboot_required=<0/1>`, or an allowlisted invalid-key error |
+| `parquet erase-archive <pin>` | Erases the card archive roots, `PARQUET ERASE_ARCHIVE ok=<0/1> ...`. The old `CONFIRM` word is refused as a malformed PIN |
+| `parquet factory-reset <pin>` | The [factory reset](security-hardening.md#factory-reset). `OS FACTORY_RESET ok=<0/1> bonds=cleared\|erased\|busy\|timeout\|error settings=erased\|config\|upload\|wifi ca=none\|removed\|error thing=renewed\|<stage> device=renewed\|<stage> file=closed\|partial reboot=1`, then a restart into first boot setup. `bonds=erased` is the NVS `nimble_bond` erase while BLE is not running, bonds persist there with BLE off |
+
+A line that names `config-hex`, `erase-archive` or `factory-reset` anywhere, in
+any case, waits in one worker owned slot instead of the command queue and is
+wiped once served. A second such line while one waits answers
+`PARQUET ERROR operation=command reason=too-long-or-busy`.
 
 The profile and PIN responses bypass DebugLog and cannot appear in LOG_TAIL or
 network replies. Hex is transport encoding, not encryption. Hosts must consume
@@ -1035,7 +1049,8 @@ before the commit point, so the new slots are erased, the request answers
 that finds no room never lands, and the re-read rule above finds the old
 record.
 
-The Wi-Fi driver's own namespace `nvs.net80211` is not counted. The firmware
+The Wi-Fi driver's own namespace `nvs.net80211` is not counted. A factory
+reset erases it (#170). The firmware
 calls `esp_wifi_set_storage(WIFI_STORAGE_RAM)`, but the closed driver may
 still write defaults, beyond the legacy entries above. So the implementation
 PR sets `CONFIG_ESP_WIFI_NVS_ENABLED=n` or measures that namespace. Its
@@ -1485,7 +1500,7 @@ incremental walk reads the entries of `unsynced/` once and lists each marked
 boot that is not in the ring in full, so a later boot still finds it. The
 phone drops the names it already holds. The logger removes the marker, best
 effort, when a later ring append in the same boot succeeds. Otherwise it stays
-until the serial archive reset, `parquet erase-archive CONFIRM`. A file on the
+until the serial archive reset, `parquet erase-archive <pin>`. A file on the
 internal flash root gets no marker, because copy back never moves an empty
 folder. The board answers `full` while flash holds it, and its copy moves the
 mount epoch. More than 4
@@ -1592,7 +1607,7 @@ The same request bodies and response frames as BLE, carried over **one TCP conne
 
 | Item | Value |
 | --- | --- |
-| Discovery | mDNS/DNS-SD service **`_ossync._tcp.local.`**, instance = BLE local name (`OS-xxxx`), host `os-xxxx.local`, TXT records `proto=3`, `thing=<uuid>`, `dev=<12 hex>`, `fw=<firmware id>`. Present only while Wi-Fi is connected and `lan.on`. |
+| Discovery | mDNS/DNS-SD service **`_ossync._tcp.local.`**, instance = BLE local name (`OS-xxxx`), host `os-xxxx.local`, TXT records `proto=3`, `thash=<8 hex>`, `fw=<firmware id>` and nothing else (#172). `thash` is the first eight lowercase hex digits of SHA-256 over the ASCII bytes `opensensor-mdns-thing-v1` followed by the Thing id. The Thing id input is the exact `thing` string from `info`, as ASCII, with no prefix such as `thing=` and no NUL. Goldens checked by `pixi run privacy-test`: `fixture` gives `bb8d19f2`, and `0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f0` gives `7f346482`. The phone computes it for each Thing it knows to pick the service, then confirms the Thing id from `HELLO`. Present only while Wi-Fi is connected and `lan.on`. |
 | Port | **47390** (unassigned at IANA; deliberately not Meshtastic's 4403). |
 | Framing | Every message in both directions is `len` u16 LE followed by exactly `len` bytes. Phone → device: a control request body (first byte = opcode), ≤ 512 bytes. Device → phone: one response or push frame, ≤ `payload_max` = **1024** bytes, so `CHUNK` carries up to 1017 bytes. |
 | Handshake | Within 5 s of connecting the phone sends `"OSS1"` (4 bytes) + `token` (32 bytes), **unframed**. Device answers a framed `HELLO` (proto, `payload_max`, info JSON). A wrong `OSS1` prefix or token receives a framed `ERROR` op=0 code 14, then a [BYE](#bye) with reason `auth-failed` (3), then the socket closes. No complete handshake within 5 s receives a BYE with reason `handshake-timeout` (2), then the socket closes. Each BYE is best effort. |
@@ -1610,7 +1625,7 @@ sequenceDiagram
     participant D as Device
     P->>D: (BLE, once) GET_TOKEN
     D-->>P: TOKEN port, token
-    P->>P: mDNS browse _ossync._tcp, match TXT thing to a known device
+    P->>P: mDNS browse _ossync._tcp, match TXT thash to a known Thing
     P->>D: TCP connect :47390, "OSS1" + token
     D-->>P: HELLO proto, payload_max, info JSON
     P->>D: LIST / OPEN / READ / CLOSE exactly as over BLE (len-prefixed)

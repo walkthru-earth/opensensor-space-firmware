@@ -13,28 +13,50 @@ from host_cxx import CXX_STD
 
 
 def check_reset_command() -> None:
-    args = SimpleNamespace(text="parquet erase-archive CONFIRM", timeout=1)
-    for line, success in [
-        ("PARQUET ERASE_ARCHIVE ok=1 files=200 directories=12 reboot_required=1", True),
-        ("PARQUET ERASE_ARCHIVE ok=0 files=1 directories=0 reboot_required=1", False),
-        ("PARQUET ERASE_ARCHIVE ok=0 reason=no-storage", False),
-        ("I (4429) wifi_init: tcp mss: 1440PARQUET ERASE_ARCHIVE ok=1 files=130 directories=63 reboot_required=1", True),
-        ("I (4429) wifi_init: tcp mss: 1440PARQUET ERASE_ARCHIVE ok=0 files=1 directories=0 reboot_required=1", False),
-    ]:
-        with patch.object(parquet_device, "send_command") as send, \
-                patch.object(parquet_device, "lines_until", return_value=iter([line])), \
-                patch("builtins.print"):
+    # The PIN goes to the device and nowhere else, never argv or stdout.
+    pin = "246810"
+    for text, sentinel in [("parquet erase-archive", "PARQUET ERASE_ARCHIVE"),
+                           ("parquet factory-reset", "OS FACTORY_RESET")]:
+        args = SimpleNamespace(text=text, timeout=1)
+        lines = [(f"{sentinel} ok=1 files=200 directories=12 reboot_required=1", True),
+                 (f"{sentinel} ok=0 files=1 directories=0 reboot_required=1", False),
+                 (f"{sentinel} ok=0 reason=no-storage", False),
+                 (f"I (4429) wifi_init: tcp mss: 1440{sentinel} ok=1 files=130 directories=63 reboot_required=1", True),
+                 (f"I (4429) wifi_init: tcp mss: 1440{sentinel} ok=0 files=1 directories=0 reboot_required=1", False),
+                 ("OS PIN ok=0 command=x reason=wrong failures=1 retry_after_s=0", False),
+                 ("OS PIN ok=0 command=x reason=locked failures=3 retry_after_s=30", False)]
+        for line, success in lines:
+            with patch.object(parquet_device, "send_command") as send, \
+                    patch.object(parquet_device, "lines_until", return_value=iter([line])), \
+                    patch("builtins.print") as printed:
+                try:
+                    assert parquet_device.command(None, args, pin_source=lambda: pin) == 0 and success
+                except RuntimeError as error:
+                    assert not success
+                    assert pin not in str(error)
+                send.assert_called_once_with(None, f"{text} {pin}")
+                assert all(pin not in str(call) for call in printed.call_args_list)
+    # The old CONFIRM form and a PIN on the command line are refused unsent.
+    for text in ["parquet erase-archive CONFIRM", f"parquet erase-archive {pin}",
+                 f"parquet factory-reset {pin}", "parquet config-hex 00"]:
+        with patch.object(parquet_device, "send_command") as send:
             try:
-                assert parquet_device.command(None, args) == 0 and success
-            except RuntimeError:
-                assert not success
-            send.assert_called_once_with(None, args.text)
-    with patch.object(parquet_device, "send_command") as send:
-        try:
-            parquet_device.command(None, SimpleNamespace(text="parquet erase-archive", timeout=1))
-            raise AssertionError("missing confirmation accepted")
-        except ValueError:
-            send.assert_not_called()
+                parquet_device.command(None, SimpleNamespace(text=text, timeout=1),
+                                       pin_source=lambda: pin)
+                raise AssertionError(f"{text!r} accepted")
+            except ValueError:
+                send.assert_not_called()
+    # OS_DEVICE_PIN first, then the hidden prompt, six digits only.
+    with patch.dict(parquet_device.os.environ, {"OS_DEVICE_PIN": pin}):
+        assert parquet_device.device_pin(prompt=lambda _: "000000") == pin
+    with patch.dict(parquet_device.os.environ, {}, clear=True):
+        assert parquet_device.device_pin(prompt=lambda _: " 135791 ") == "135791"
+        for bad in ["12345", "1234567", "12a456", ""]:
+            try:
+                parquet_device.device_pin(prompt=lambda _: bad)
+                raise AssertionError(f"{bad!r} accepted as a PIN")
+            except ValueError as error:
+                assert bad == "" or bad not in str(error)
 
 
 def main() -> None:

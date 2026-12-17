@@ -89,6 +89,96 @@ use the dbcc4a41 `buildItem`. With `../../../collection.json` use the same
 Item without the data `title` and `description` and with that parent, which
 equals the earlier `buildItem`. Upload both forms unchanged.
 
+## Salted device_id, mDNS thash, PIN checked serial commands and factory reset (fix/privacy-170-171-172, #170, #171, #172)
+
+**Identity, discovery and serial changes.** Needs a reflash of every board
+with the matched app build. No column, field id, LIVE key, STATUS key, config
+key, frame layout, opcode, error code or `proto` changes. Proto stays 3.
+
+| Board | Firmware | Dictionary | `dict` | `desc` |
+| --- | --- | --- | --- | --- |
+| M5Stack CoreS3 | `idf-cores3-parquet-v6.38` | `cores3-telemetry-v9` | `336d7e6c887e32ec5f6c8daf707883a3da584868dae01a9ce310f8745fe50309` | `621353313c10c6aaa7242bb9b67cc10b578a7635956a012a4f8fcdb46cf8d319` |
+| Waveshare SIM7670G | `idf-waveshare-parquet-v2.31` | `waveshare-sim7670g-telemetry-v9` | `c99e8c9551568c4e98dd47663b98cec4f3b25c856aa94b5d8dd878bd6a655d40` | `4a5c4c3c0d337a3ab2797cb4d86cc2f54244b9c83a3a676df5fc1dcbe9363a3b` |
+| CrowPanel e-paper | `idf-crowpanel-parquet-v0.6` | `crowpanel-epaper-telemetry-v2` | `c0d0e077186369e6bb68ec598748a538f3d781012cb101ff1d73423ebdd19243` | `838a4e0627abc976a774a7d06a390b42e3d08ab008a2804f09a7959c2c71ecca` |
+| Waveshare ePaper-3.97 | `idf-epaper397-parquet-v0.6` | `waveshare-epaper-397-telemetry-v2` | `ebe7a1c200fb2e94d94df6dd6bb1bde8a6633fa6efe34b48e2d833de8bb727db` | `8957ac81d169e66bed8e7e4b82b09374aa1d9ca447165d87d9cdacadaaf0f0dd` |
+
+The schema strings stay. Only the field table comments move `dict`, so the
+LIVE keys, decimals and columns are those of the previous dictionary. Each
+`desc` moves with its template, see [templates](templates/README.md).
+
+**What changed.**
+
+- `device_id` (field 2, the footer `thing.device_id`, `info` and `HELLO`
+  `dev`) is no longer the factory Wi-Fi MAC. It is the first six bytes of
+  SHA-256 over `opensensor-device-id-v1`, a 16 byte random salt the device
+  stores once in NVS `parquet/devsalt`, and the MAC, as 12 lowercase hex
+  digits. It is stable across reboots and reflashes and changes only with a
+  factory reset. The first boot of this firmware makes the salt, so every
+  board gets a new `device_id`.
+- The BLE name `OS-xxxx` and the mDNS host `os-xxxx.local` use the last four
+  hex digits of the new `device_id`, so both change once on the first boot of
+  this firmware. The BLE public address is still the factory address.
+- The `_ossync._tcp` TXT record now holds `proto`, `thash` and `fw`. `thing`
+  and `dev` are gone. `thash` is the first eight lowercase hex digits of
+  SHA-256 over `opensensor-mdns-thing-v1` and the Thing id.
+- Serial `parquet erase-archive <pin>`, `parquet factory-reset <pin>` and
+  `parquet config-hex <pin> <hex>` need the six digit device PIN. The old
+  `parquet erase-archive CONFIRM` is refused. Three wrong or malformed PINs in
+  a row start a lockout of 30 s that doubles per further failure up to
+  15 min. A refusal logs `OS PIN ok=0 command=<verb> reason=malformed|wrong|locked
+  failures=N retry_after_s=N`, or `OS PIN ok=0 reason=unknown-command|missing-argument|extra-argument`,
+  and never the digits.
+- New `parquet factory-reset <pin>`. It erases NVS `oscfg` (Wi-Fi, PIN, LAN
+  token, owner and setup records), `osup` (upload target) and `nvs.net80211`
+  (the Wi-Fi driver's own store), removes the CA files in `/flash/osup/`,
+  clears the BLE bonds (through the host, or in NVS `nimble_bond` when BLE is
+  not running), gives a new Thing id and a new `device_id`, keeps every
+  archive and finalized Parquet file, logs
+  `OS FACTORY_RESET ok=0|1 bonds=cleared|erased|busy|timeout|error
+  settings=erased|config|upload|wifi ca=none|removed|error
+  thing=renewed|<stage> device=renewed|<stage> file=closed|partial reboot=1`
+  and reboots into first boot setup. `ok=1` needs every step but the file.
+- The PIN lockout count is kept over a reset only when RTC memory keeps it.
+  That is unproven on boards whose USB bridge pulls EN, until bench step 3 of
+  #277 passes. The app must not promise the owner that a lockout outlasts a
+  reset.
+- `parquet wifi-profile` answers `OS WIFI_PROFILE ERROR reason=disabled` on
+  every shipped image. The PSK readback needs an owner build with
+  `CONFIG_OS_LOGGER_SERIAL_WIFI_PROFILE=y`.
+- A `SET_CONFIG` that arrives while an earlier one still waits for the
+  storage worker gets the full queue refusal, the same `ERROR` the app already
+  handles for a busy queue.
+- New boot fault line `PARQUET ERROR operation=device-identity stage=open|read|write|format|hash|mac
+  error=N logging=false`. Logging stays off for that boot.
+
+**Why.** #170, #171 and #172 under the owner decisions of 2026-12-17. A
+published file named the factory MAC, the LAN saw the Thing id and the MAC,
+anyone with the cable could print the Wi-Fi password or erase the archive, and
+secrets stayed in the FreeRTOS queue storage after use.
+
+**What the app must do.**
+
+- Forget any `device_id` or `dev` it keyed on and use the new value. Never
+  derive a MAC from `device_id`. Files made before this firmware keep the old
+  MAC based value, and their `thing_id` still ties them to the Thing.
+- Match LAN devices by computing `thash` from each known Thing id, then
+  confirm the Thing id from `HELLO` after the token. Do not read `thing` or
+  `dev` from TXT. The hash input is `opensensor-mdns-thing-v1` followed by
+  the exact `info` `thing` string as ASCII, with no prefix and no NUL.
+  Goldens: `fixture` gives `bb8d19f2`, and
+  `0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f0` gives `7f346482`.
+- Re-pin `dev` only over a bonded BLE link, and only when the Thing id is
+  unchanged and `fw` changed, as on the first boot of this firmware. A
+  changed `dev` under the same `fw`, or one seen over LAN only, is not a
+  reason to re-pin.
+- Expect the BLE name and the mDNS host to change once. Keep matching by
+  Thing id and the bond, not by name.
+- After a factory reset the Thing id, `device_id`, PIN and token are new and
+  the bond is gone. Treat the device as a new Thing to pair and set up.
+  Files it wrote before the reset stay under `thing=<old>/` with the old
+  Thing id and are never moved or relabelled. Only files written after the
+  reset go under `thing=<new>/`.
+
 ## LAN OTA refuses an older image (fix/40-ota-downgrade, #40)
 
 **Behaviour and error details, no frame change.** Needs a reflash of every

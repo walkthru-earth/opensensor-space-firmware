@@ -2,11 +2,11 @@
   "board": "crowpanel",
   "convention": "Every field valid with integers 1 and floats 1.0, rendered by the shared emitter through tools/live_sample.h. utc is the stored microseconds, sent as is.",
   "digests": {
-    "e7279c4edbe87071e4a51889124a43d7ffcd1977c79c8575887ae35bdee10903": {
-      "note": "Dictionary crowpanel-epaper-telemetry-v1, the first CrowPanel table, SEN63C PM, ambient temperature, humidity and CO2.",
+    "c0d0e077186369e6bb68ec598748a538f3d781012cb101ff1d73423ebdd19243": {
+      "note": "Dictionary crowpanel-epaper-telemetry-v2 (#172). The field table comments document the salted device_id. The LIVE keys and decimals are those of crowpanel-epaper-telemetry-v1, SEN63C PM, ambient temperature, humidity and CO2. Older digests are retired and no longer listed.",
       "builds": [
         {
-          "firmware": "idf-crowpanel-parquet-v0.5",
+          "firmware": "idf-crowpanel-parquet-v0.6",
           "emitter": "board field table through oslogger::format_live",
           "fields": {
             "seq": "sequence",
