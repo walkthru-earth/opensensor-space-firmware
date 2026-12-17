@@ -303,7 +303,8 @@ private:
   [[nodiscard]] bool read_secret(const Record &record, SecretId id,
                                  std::span<char> out, std::size_t &size);
   [[nodiscard]] bool write_cfg(const Record &next, bool &landed);
-  void erase_unnamed(const Record &record);
+  [[nodiscard]] bool read_stored();
+  [[nodiscard]] bool erase_unnamed(const Record &record);
   void load_ca();
   void verify();
 
@@ -315,6 +316,10 @@ private:
   // osup/cfg could not be read or failed its CRC. Nothing uploads and
   // nothing is erased until a commit or a forget replaces it.
   bool damaged_ = false;
+  // NVS could not be read, so committed_ may not be what osup/cfg holds and
+  // its slots are unknown. A commit, up.on or up.forget reads cfg again
+  // first and answers nvs while it still cannot (#284 review).
+  bool unsure_ = false;
   bool complete_ = false;
 
   bool draft_open_ = false;

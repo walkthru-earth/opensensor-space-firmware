@@ -36,6 +36,7 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -4226,17 +4227,22 @@ namespace cfgtest {
 namespace conf = opensensor::upload::conf;
 
 // NVS osup and /flash/osup in memory. `uncertain` makes the next put of that
-// key land and still report failure, `fail` makes it fail without landing.
+// key land and still report failure, `fail` makes it fail without landing,
+// `blind` makes it land, report failure and leave the key unreadable. A key
+// in `unreadable` reads as Io, and `stuck` will not erase.
 struct MemStore final : conf::Store {
   std::map<std::string, std::vector<std::uint8_t>> nvs;
   std::map<int, std::vector<std::uint8_t>> ca;
   std::vector<std::string> tmp;
   bool flash = true;
-  std::string uncertain, fail;
+  std::string uncertain, fail, blind, stuck;
+  std::set<std::string, std::less<>> unreadable;
   int puts = 0;
 
   std::expected<std::size_t, conf::StoreError>
   get(std::string_view key, std::span<std::uint8_t> out) override {
+    if (unreadable.contains(key))
+      return std::unexpected(conf::StoreError::Io);
     const auto it = nvs.find(std::string(key));
     if (it == nvs.end())
       return std::unexpected(conf::StoreError::NotFound);
@@ -4256,9 +4262,16 @@ struct MemStore final : conf::Store {
       uncertain.clear();
       return false;
     }
+    if (key == blind) {
+      unreadable.emplace(key);
+      blind.clear();
+      return false;
+    }
     return true;
   }
   bool erase(std::string_view key) override {
+    if (key == stuck)
+      return false;
     nvs.erase(std::string(key));
     return true;
   }
@@ -4665,6 +4678,16 @@ void test_config_generic_az_ca_and_mirror() {
   CHECK(ok(rig.set(kBle, "up.ca.add=" + three.substr(conf::kMaxPart))));
   CHECK(invalid(rig.set(kBle, "up.commit=1"), "up.ca"));
   CHECK(ok(rig.set(kBle, "up.discard=1")));
+  // The header line must end in a line break, as the TLS client reads it.
+  const std::string header = "-----BEGIN CERTIFICATE-----";
+  std::string joined = pem(1, '\x30', 0);
+  joined.erase(header.size(), 1);
+  CHECK(invalid(rig.set(kBle, "up.ca=" + base64(joined) + "\nup.commit=1"),
+                "up.ca"));
+  CHECK(ok(rig.set(kBle, "up.discard=1")));
+  std::string crlf = pem(1, '\x30', 0);
+  crlf.insert(header.size(), " \r");
+  CHECK(ok(rig.set(kBle, "up.ca=" + base64(crlf) + "\nup.commit=1")));
   rig.store.flash = false;
   CHECK(invalid(rig.set(kBle, "up.ca=" + base64(pem(1, '\x30', 0))), "up.ca"));
   rig.store.flash = true;
@@ -4732,10 +4755,13 @@ void test_config_persistence() {
   CHECK(!rig.store.nvs.contains("s3kid_b") &&
         !rig.store.nvs.contains("sckey_a") && rig.store.ca.empty() &&
         rig.store.tmp.empty() && rig.config->complete());
-  // A slot that fails its CRC makes the target incomplete, nothing uploads.
+  // A slot that fails its CRC makes the target incomplete, nothing uploads
+  // and nothing is erased, not even a slot cfg does not name.
   rig.store.nvs["s3sec_a"][0] ^= 1;
+  rig.store.nvs["sckey_b"] = {1, 2, 3};
   rig.reboot();
   StoredTarget t;
+  CHECK(rig.store.nvs.contains("sckey_b"));
   CHECK(!rig.config->complete() && rig.config->on() &&
         rig.config->load(t).error() == LoadError::Damaged &&
         rig.page(8).find("\"complete\":0") != std::string::npos);
@@ -4747,6 +4773,60 @@ void test_config_persistence() {
         rig.config->load(t).error() == LoadError::Damaged &&
         rig.page(8).find("\"kind\":null") != std::string::npos);
   // Forget recovers it.
+  CHECK(ok(rig.set(kBle, "up.forget=1")) && rig.store.nvs.size() == 1);
+
+  // An unreadable cfg at boot leaves its slots unknown. A commit, up.on and
+  // up.forget answer nvs and touch nothing until cfg reads again.
+  CHECK(ok(rig.set(kBle, kAwsBody + "up.commit=1")) && rig.config->complete());
+  auto kept = rig.store.nvs;
+  rig.store.unreadable = {"cfg"};
+  rig.reboot();
+  const std::string other_body =
+      std::string("up.kind=s3\nup.s3.flavor=aws\n") +
+      "up.s3.region=eu-central-1\nup.s3.bucket=opensensor-test\n"
+      "up.s3.style=virtual\nup.s3.key_id=" +
+      std::string(kKeyId) + "\nup.s3.secret=EXAMPLEotherSecret0123\n";
+  CHECK(invalid(rig.set(kBle, other_body + "up.commit=1"), "nvs"));
+  CHECK(invalid(rig.set(kBle, "up.on=0"), "nvs"));
+  CHECK(invalid(rig.set(kBle, "up.forget=1"), "nvs"));
+  CHECK(rig.store.nvs == kept);
+  rig.store.unreadable.clear();
+  CHECK(ok(rig.set(kBle, other_body + "up.commit=1")) &&
+        rig.config->complete());
+  // A cfg write that lands but cannot be read back leaves cfg unknown the
+  // same way. The next commit reads it again before it picks a slot, so the
+  // slots the landed cfg names survive.
+  rig.store.blind = "cfg";
+  CHECK(invalid(rig.set(kBle, kAwsBody + "up.commit=1"), "nvs"));
+  CHECK(invalid(rig.set(kBle, other_body + "up.commit=1"), "nvs"));
+  rig.store.unreadable.clear();
+  rig.reboot();
+  CHECK(rig.config->complete() && rig.config->load(t).has_value() &&
+        t.secret.view() == kSecret);
+  CHECK(ok(rig.set(kBle, other_body + "up.commit=1")) &&
+        rig.config->complete());
+  rig.reboot();
+  CHECK(rig.config->complete() && rig.config->load(t).has_value() &&
+        t.secret.view() == "EXAMPLEotherSecret0123");
+
+  // A slot that would not read at boot comes back when the same commit is
+  // sent again, with no reboot.
+  const std::string held =
+      rig.store.nvs.contains("s3sec_a") ? "s3sec_a" : "s3sec_b";
+  rig.store.unreadable = {held};
+  rig.reboot();
+  CHECK(!rig.config->complete());
+  rig.store.unreadable.clear();
+  CHECK(ok(rig.set(kBle, other_body + "up.commit=1")) &&
+        rig.config->complete());
+
+  // A forget whose slot will not erase still drops the target, answers nvs
+  // and erases it when sent again.
+  rig.store.stuck = held;
+  CHECK(invalid(rig.set(kBle, "up.forget=1"), "nvs"));
+  CHECK(rig.page(8).find("\"kind\":null") != std::string::npos &&
+        rig.store.nvs.contains(held));
+  rig.store.stuck.clear();
   CHECK(ok(rig.set(kBle, "up.forget=1")) && rig.store.nvs.size() == 1);
 
   // The cfg record round trips and its widest form fits kCfgMax.

@@ -349,7 +349,7 @@ ossync::UploadReply set(const ble::ControlRequest &request,
     // Bonded, encrypted and authenticated, with a pairing mode that asks
     // for a PIN, so the link may carry a secret.
     caller.authenticated = ble::link().authenticated &&
-                           ::config::pair_mode() != ::config::PairMode::None;
+                           ble::pair_mode() != ::config::PairMode::None;
   }
   caller.generation = request.link_generation;
   conf::Reply reply{};

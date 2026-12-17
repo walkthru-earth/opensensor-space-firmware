@@ -697,14 +697,16 @@ bool Config::read_secret(const Record &record, SecretId id, std::span<char> out,
   return true;
 }
 
-void Config::erase_unnamed(const Record &record) {
+bool Config::erase_unnamed(const Record &record) {
+  bool all = true;
   for (const SecretId id : kSecretIds)
     for (const Slot slot : {Slot::A, Slot::B})
       if (record.secrets[static_cast<std::size_t>(id)].slot != slot)
-        (void)store_.erase(slot_key(id, slot));
+        all = store_.erase(slot_key(id, slot)) && all;
   for (const Slot slot : {Slot::A, Slot::B})
     if (record.ca.slot != slot)
-      (void)store_.ca_remove(slot);
+      all = store_.ca_remove(slot) && all;
+  return all;
 }
 
 void Config::load_ca() {
@@ -752,23 +754,29 @@ void Config::verify() {
   work_.wipe();
 }
 
-void Config::boot() {
-  store_.ca_clean();
+bool Config::read_stored() {
   damaged_ = false;
   opensensor::wipe_bytes(committed_);
   const auto got = store_.get("cfg", cfg_read_);
-  if (!got) {
-    if (got.error() == StoreError::NotFound)
-      erase_unnamed(committed_);
-    else
-      damaged_ = true;
-  } else if (!decode_record(std::span(cfg_read_).first(*got), committed_)) {
+  unsure_ = !got && got.error() != StoreError::NotFound;
+  if (unsure_ ||
+      (got && !decode_record(std::span(cfg_read_).first(*got), committed_))) {
+    opensensor::wipe_bytes(committed_);
     damaged_ = true;
-  } else {
-    erase_unnamed(committed_);
   }
   load_ca();
   verify();
+  // Only a whole target, or no target at all, lets the slots it does not
+  // name go. One whose slot fails its length or CRC keeps every slot.
+  if (!damaged_ &&
+      (committed_.plain.kind == Kind::None || (complete_ && ca_ok_)))
+    (void)erase_unnamed(committed_);
+  return !unsure_;
+}
+
+void Config::boot() {
+  store_.ca_clean();
+  (void)read_stored();
 }
 
 std::expected<void, LoadError> Config::load(StoredTarget &out) {
@@ -990,6 +998,15 @@ std::optional<std::string_view> Config::check_ca(const Draft &w) {
     if (!rest.starts_with(kBegin) || ++blocks > kMaxCaBlocks)
       return bad;
     rest.remove_prefix(kBegin.size());
+    // The TLS client parses the stored PEM, and the pinned mbedtls reader
+    // (tf-psa-crypto/utilities/pem.c) wants a line break after the header,
+    // with at most one space and one CR before it.
+    if (rest.starts_with(' '))
+      rest.remove_prefix(1);
+    if (rest.starts_with('\r'))
+      rest.remove_prefix(1);
+    if (!rest.starts_with('\n'))
+      return bad;
     const std::size_t end = rest.find(kEnd);
     if (end == std::string_view::npos)
       return bad;
@@ -1125,23 +1142,30 @@ bool Config::write_cfg(const Record &next, bool &landed) {
     const auto back = store_.get("cfg", cfg_read_);
     if (back && std::ranges::equal(std::span(cfg_read_).first(*back), wrote)) {
       landed = true;
+      unsure_ = false;
       return true;
     }
   }
   // A failed or uncertain write. What NVS holds now is the stored target,
-  // old or new. Unreadable, nothing is erased and the next boot looks again.
+  // old or new. Unreadable, nothing is erased, and the next commit, up.on,
+  // up.forget or boot reads it again before it acts.
   const auto back = store_.get("cfg", cfg_read_);
-  if (!back)
+  if (!back) {
+    unsure_ = true;
     return false;
+  }
   const auto found = std::span<const std::uint8_t>(cfg_read_).first(*back);
   Record record{};
-  if (!decode_record(found, record))
+  if (!decode_record(found, record)) {
+    unsure_ = true;
     return false;
+  }
+  unsure_ = false;
   landed = std::ranges::equal(found, wrote);
   if (!landed) {
     committed_ = record;
     damaged_ = false;
-    erase_unnamed(record);
+    (void)erase_unnamed(record);
     load_ca();
     verify();
   }
@@ -1246,6 +1270,13 @@ Reply Config::commit(Draft &w, std::optional<bool> turn_on) {
   opensensor::wipe_bytes(same_on);
   if (!target_changed && next.on == committed_.on) {
     opensensor::wipe_bytes(pem_);
+    // A read that failed after the last commit may have left it incomplete.
+    // The same commit again looks at the slots once more.
+    if (!complete_ || !ca_ok_) {
+      load_ca();
+      verify();
+      host_.changed();
+    }
     return {};
   }
   if (target_changed)
@@ -1303,7 +1334,7 @@ Reply Config::commit(Draft &w, std::optional<bool> turn_on) {
   committed_ = next;
   damaged_ = false;
   opensensor::wipe_bytes(next);
-  erase_unnamed(committed_);
+  (void)erase_unnamed(committed_);
   load_ca();
   verify();
   host_.changed();
@@ -1339,10 +1370,14 @@ Reply Config::forget() {
     return invalid("nvs");
   committed_ = next;
   damaged_ = false;
-  erase_unnamed(committed_);
+  // The target is gone either way. A slot that would not erase answers nvs,
+  // so the owner sends up.forget again, and the next boot erases it too.
+  const bool erased = erase_unnamed(committed_);
   load_ca();
   verify();
   host_.changed();
+  if (!erased)
+    return invalid("nvs");
   return {};
 }
 
@@ -1442,6 +1477,13 @@ Reply Config::set(const Caller &caller, std::string_view body,
   const bool owns = draft_open_ && owner_.same_link(caller);
   if (owns)
     last_us_ = mono_us;
+  // Slots are picked against what cfg names, so a write needs cfg known. A
+  // read that still fails answers nvs and touches nothing. This runs before
+  // work_ holds the request, as verify() uses it.
+  const bool writes =
+      commit_at || on_at || (action_at && lines[0].row->key == K::Forget);
+  if (writes && unsure_ && !read_stored())
+    return invalid("nvs");
 
   if (action_at) {
     const Row &row = *lines[0].row;
