@@ -207,11 +207,12 @@ pixi run ble-sync --lan <host> --token-file <token file> ota-cancel
 `ota` checks the chip and project name in the file first, then sends it in
 order and waits for the SHA-256 check. Its JSON answer names the image's
 `project` and `version`. The device refuses an image whose version is older
-than the running app's, or does not parse as Semantic Versioning, and a board
-whose running version does not parse takes no LAN image at all. Build from a
-release tag, or a local tag such as `v1.3.0-dev.1`, since an untagged build
-holds a bare commit hash. See the version rule in
-[LAN OTA](ble-sync-protocol.md#lan-ota). Without `--reboot` the image waits for
+than the running app's, or does not parse, when the running version parses.
+A build of a tag holds the tag, and a later commit holds
+`<tag>-<N>-g<hash>`, which ranks above the tag by N. A build with no tag
+behind it holds a bare commit hash, so a board running one takes any image,
+with `OTA VERSION rule=off reason=running-untagged` in the log. See the
+version rule in [LAN OTA](ble-sync-protocol.md#lan-ota). Without `--reboot` the image waits for
 the next `REBOOT` or power cycle. `ota-cancel` drops an upload or a staged
 image. After the reboot look for the `SELFTEST` line on serial. Rollback is
 off, see [OTA](security-hardening.md#ota).

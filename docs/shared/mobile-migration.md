@@ -19,9 +19,13 @@ digest changes. Proto stays 3.
 **What changed.**
 
 - LAN OTA now has a version rule. The device reads the image's app version
-  (`esp_app_desc_t::version`) and the running app's, and orders them as
-  Semantic Versioning 2.0.0 with an optional leading `v`. Release builds hold
-  their tag, such as `v1.2.0`.
+  (`esp_app_desc_t::version`) and the running app's. Both are
+  `git describe --always --tags --dirty` output. A build of a tag holds the
+  tag, such as `v1.2.0`, ordered as Semantic Versioning 2.0.0 with an
+  optional leading `v`. A build N commits after a tag holds
+  `v1.2.0-N-g<hash>`, ranked above the tag and by N, so `v1.2.0` <
+  `v1.2.0-1-gabc1234` < `v1.2.0-3-gdef5678` < `v1.2.1-rc.1` < `v1.2.1`. The
+  hash and a trailing `-dirty` do not count, so the same N ranks equal.
 - An older image answers `ERROR` 18 `detail="downgrade"`. It comes on the
   first `OTA_WRITE`, before any byte reaches flash, or at `OTA_END` when the
   copy read from the slot says so. The upload is aborted and the phase is
@@ -29,10 +33,12 @@ digest changes. Proto stays 3.
 - An image version that does not parse answers `ERROR` 18
   `detail="version"`, also on the first `OTA_WRITE` or at `OTA_END`.
 - A board whose running version does not parse (a build of an untagged
-  commit, which holds a bare commit hash) answers every `OTA_BEGIN` with
-  `ERROR` 18 `detail="running-version"` and writes nothing.
+  commit, which holds a bare commit hash, as every board runs today) has the
+  rule off and takes any image that passes the other checks. It logs
+  `OTA VERSION rule=off reason=running-untagged` after `OTA BEGIN`. The
+  `OTA READY` line gains `version_rule=on` or `version_rule=off`.
 - The serial and LOG_TAIL line `OTA ERROR op= reason=` can now carry
-  `reason=downgrade`, `reason=version` or `reason=running-version`.
+  `reason=downgrade` or `reason=version`.
 - `ERROR` 8 `detail="flash"` can now also come at `OTA_END` when the app
   description in the slot cannot be read back.
 
@@ -41,10 +47,11 @@ older image and silently undo fixes. Images are not signed, so this stops a
 mistaken downgrade, not a deliberate one with a forged version string.
 
 **What the app must do.** Keep `IMAGE_REJECTED(18)` as a rejected image and
-add the three details. `downgrade` reads as "this firmware is older than the
+add the two details. `downgrade` reads as "this firmware is older than the
 one on the device". `version` reads as "this file has no release version".
-`running-version` reads as "the device runs a development build, flash a
-release over USB first". None of them is worth a retry with the same file.
+Neither is worth a retry with the same file. When the app reads the device
+log it may show `version_rule=off` as "the device runs an untagged build, so
+any version is accepted".
 Before a push the app may read the image version from bytes 48 to 79 of the
 `.bin` (NUL padded ASCII) to show it, but the device decides.
 

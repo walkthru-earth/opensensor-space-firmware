@@ -104,10 +104,13 @@ what that does and does not protect.
   The diagnostic has no LAN, so that board needs USB to get back.
 - An image older than the running app is refused (#40). The device reads
   both app versions (`esp_app_desc_t::version`, from `git describe` of a
-  release tag such as `v1.2.0`) and orders them as Semantic Versioning 2.0.0,
-  in the first chunk and again from the slot before the boot partition moves.
-  An equal version is allowed and a version that does not parse is refused,
-  see [LAN OTA](ble-sync-protocol.md#lan-ota). This guards against a mistaken
+  release tag such as `v1.2.0`, or `v1.2.0-3-gabc1234` for a later commit)
+  and orders them as Semantic Versioning 2.0.0 plus the commit count, in the
+  first chunk and again from the slot before the boot partition moves. An
+  equal version is allowed and an image version that does not parse is
+  refused. A board running an untagged build has no version to order against,
+  so it takes any image and logs that the rule is off, see
+  [LAN OTA](ble-sync-protocol.md#lan-ota). This guards against a mistaken
   downgrade only. Images are not signed, so a token holder can write any
   version string into an older image. Enforced anti-rollback needs signed
   images and `secure_version` in eFuse, which needs the bootloader reflash
