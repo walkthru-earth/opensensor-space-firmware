@@ -1977,7 +1977,7 @@ void send_file(const char *name) {
   std::array<std::uint8_t, serial_export::kBlockBytes> block;
   // DATA lines go to the physical console only, like `wifi-profile`, so
   // archive bytes never enter the log ring or LOG_TAIL (#258).
-  std::array<char, serial_export::kLineBytes> line;
+  std::array<char, serial_export::kLineBytes> line{};
   std::uint32_t offset = 0;
   bool preempted = false;
   while (offset < size) {

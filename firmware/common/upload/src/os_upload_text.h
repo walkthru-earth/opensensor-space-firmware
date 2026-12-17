@@ -3,6 +3,7 @@
 // Small bounded text helpers shared by the upload modules (#81). Internal to
 // the component, nothing here allocates.
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -48,15 +49,9 @@ constexpr bool is_tchar(char c) {
 // the request. Callers build safe headers already, this is the last guard.
 [[nodiscard]] constexpr bool header_safe(std::string_view name,
                                          std::string_view value) {
-  if (name.empty())
-    return false;
-  for (const char c : name)
-    if (!is_tchar(c))
-      return false;
-  for (const char c : value)
-    if (c < 0x20 || c > 0x7e)
-      return false;
-  return true;
+  return !name.empty() && std::ranges::all_of(name, is_tchar) &&
+         std::ranges::all_of(value,
+                             [](char c) { return c >= 0x20 && c <= 0x7e; });
 }
 
 // Zeroes secrets through a volatile pointer so the store is not dropped.
