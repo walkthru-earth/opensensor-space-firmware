@@ -57,34 +57,82 @@ void tracker() {
   assert(!boot.observe(State::Critical).finalize);
 }
 
+// The battery pause (#167). A critical entry pauses recording, only Ok or
+// external power resumes it, and each resume is reported once.
+void pause() {
+  Tracker tracker;
+  assert(!tracker.paused());
+  assert(!tracker.observe(State::Unknown).resume);
+  assert(!tracker.observe(State::Ok).resume);
+  assert(!tracker.observe(State::Low).resume && !tracker.paused());
+  auto change = tracker.observe(State::Critical);
+  assert(change.finalize && !change.resume && tracker.paused());
+  // Low, Unknown and Settling keep the pause.
+  for (const auto state : {State::Low, State::Unknown, State::Settling,
+                           State::Critical, State::Low}) {
+    change = tracker.observe(state);
+    assert(!change.resume && !change.finalize && tracker.paused());
+  }
+  change = tracker.observe(State::Ok);
+  assert(change.resume && !tracker.paused());
+  // A second recovery in a row is not a new resume.
+  assert(!tracker.observe(State::ExternalPowerLikely).resume);
+  // External power ends a pause too, the PMIC boards report it from VBUS.
+  assert(tracker.observe(State::Critical).finalize && tracker.paused());
+  change = tracker.observe(State::ExternalPowerLikely);
+  assert(change.resume && change.changed && !tracker.paused());
+}
+
+// The worker sweep closes a file a pause left open, once per pause.
+void sweep() {
+  oslogger::power::PauseSweep sweep;
+  // Not paused, nothing held, a queue still draining or a close running
+  // never asks.
+  assert(!sweep.due(1, false, true, true, false));
+  assert(!sweep.due(1, true, false, true, false));
+  assert(!sweep.due(1, true, true, false, false));
+  assert(!sweep.due(1, true, true, true, true));
+  assert(sweep.due(1, true, true, true, false));
+  // Once per pause, even when data is still there after the close.
+  assert(!sweep.due(1, true, true, true, false));
+  // The next pause asks again.
+  assert(sweep.due(2, true, true, true, false));
+  // Generation 0 means no pause yet and never asks.
+  oslogger::power::PauseSweep fresh;
+  assert(!fresh.due(0, true, true, true, false));
+}
+
 void lines() {
   char out[64];
-  auto n =
-      oslogger::power::format_line(out, sizeof(out), State::Low, 3480, false);
+  auto n = oslogger::power::format_line(out, sizeof(out), State::Low, 3480, {});
   assert(n == std::strlen(out));
   assert(std::strcmp(out, "POWER STATE state=low mv=3480") == 0);
   n = oslogger::power::format_line(out, sizeof(out), State::Critical, 3301,
-                                   true);
+                                   {.finalize = true});
   assert(std::strcmp(out, "POWER STATE state=critical mv=3301 "
                           "action=finalize") == 0 &&
          n == std::strlen(out));
-  oslogger::power::format_line(out, sizeof(out), State::Unknown, -1, false);
+  oslogger::power::format_line(out, sizeof(out), State::Unknown, -1, {});
   assert(std::strcmp(out, "POWER STATE state=unknown mv=null") == 0);
   oslogger::power::format_line(out, sizeof(out), State::ExternalPowerLikely,
-                               4267, false);
+                               4267, {});
   assert(std::strcmp(out, "POWER STATE state=external_power_likely "
                           "mv=4267") == 0);
+  // The pause ends with action=resume (#167).
+  oslogger::power::format_line(out, sizeof(out), State::Ok, 3800,
+                               {.changed = true, .resume = true});
+  assert(std::strcmp(out, "POWER STATE state=ok mv=3800 action=resume") == 0);
   // Too small never reports a truncated line.
   char tiny[12];
   assert(oslogger::power::format_line(tiny, sizeof(tiny), State::Ok, 3900,
-                                      false) == 0 &&
+                                      {}) == 0 &&
          tiny[0] == '\0');
-  assert(oslogger::power::format_line(nullptr, 10, State::Ok, 1, false) == 0);
+  assert(oslogger::power::format_line(nullptr, 10, State::Ok, 1, {}) == 0);
   constexpr std::size_t exact = sizeof("POWER STATE state=ok mv=3900") - 1;
   char fit[exact + 1];
-  assert(oslogger::power::format_line(fit, sizeof(fit), State::Ok, 3900,
-                                      false) == exact);
-  assert(oslogger::power::format_line(fit, exact, State::Ok, 3900, false) == 0);
+  assert(oslogger::power::format_line(fit, sizeof(fit), State::Ok, 3900, {}) ==
+         exact);
+  assert(oslogger::power::format_line(fit, exact, State::Ok, 3900, {}) == 0);
 }
 
 // Fake card for attempt_close. Counts calls so the tests can prove a busy
@@ -334,6 +382,8 @@ void pass_lines() {
 } // namespace
 
 int main() {
+  pause();
+  sweep();
   tracker();
   lines();
   outcomes();

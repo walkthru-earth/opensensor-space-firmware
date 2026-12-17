@@ -66,7 +66,7 @@ def check_file(path: Path, dictionary: dict, anchored: bool, compressed: bool, l
         "source": "max17048-vcell", "external_power_mv": 4240, "external_power_hysteresis_mv": 20,
         "low_enter_mv": 3500, "critical_enter_mv": 3350, "hysteresis_mv": 75,
         "debounce_samples": 3, "settling_minutes": 60, "calibration": "uncalibrated-defaults",
-        "critical_action": "finalize-open-file-once"}, "battery health thresholds")
+        "critical_action": "finalize-and-pause-until-recovery"}, "battery health thresholds")
     group = parquet.metadata.row_group(0)
     require(parquet.metadata.num_row_groups == 1 and group.num_rows == 90, "row groups")
     by_name = {field["name"]: i for i, field in enumerate(fields)}
@@ -218,7 +218,7 @@ def main() -> None:
         require(not names.intersection({"particles_gt50_per_01l", "particles_gt100_per_01l",
                                         "imu_temperature_c", "accel_x_g", "rtc_read_ok", "touch_points"}),
                 "no invented PMS5003T bins or CoreS3 peripherals")
-        require(dictionary["firmware"] == "idf-waveshare-parquet-v2.29", "firmware identity")
+        require(dictionary["firmware"] == "idf-waveshare-parquet-v2.30", "firmware identity")
         footer_contract.check_board(executable, firmware, dictionary, "waveshare-esp32-s3-sim7670g")
         live = subprocess.check_output([str(executable), "live"], text=True).strip()
         live_key_fixture.assert_rejects_drift("waveshare", dictionary["sha256"], dictionary["firmware"], live)

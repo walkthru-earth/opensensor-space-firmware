@@ -82,7 +82,13 @@ allows it, and then go in `THIRD_PARTY_NOTICES.md`.
 Run from the design folder with
 `uvx --quiet --python 3.13 --with cadquery==2.8.0 python -I build.py`. Pin the
 exact cadquery and Python versions in every copy of the command, and have
-`build.py` stop when the installed cadquery differs. The plain build needs no
+`build.py` stop when the installed cadquery differs. The build runs through
+uvx and not the pixi `cad` environment because cadquery 2.8.0 needs
+`cadquery-ocp<8.0`, while that environment's text-to-cad kernel stack uses
+`cadquery-ocp-novtk` 8.0, so the two cannot share one environment. Only
+cadquery and Python are pinned. Their dependencies float within cadquery's
+own version bounds. The wall example takes about 95 s on an idle machine,
+and much longer when other builds share the cores. The plain build needs no
 pixi environment. `--render` adds the PNGs, which need the pixi `cad`
 environment and a running cad server, so `build.py` starts the server when it
 is down and stops it after. The first example is `hardware/enclosures/waveshare-epaper-397-sen63c-wall/`.

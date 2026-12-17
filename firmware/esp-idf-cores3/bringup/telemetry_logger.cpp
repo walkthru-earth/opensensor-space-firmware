@@ -8,6 +8,7 @@
 #include <M5Unified.h>
 #include <ctime>
 #include <fat_capacity.h>
+#include <os_battery_health.h>
 #include <os_logger.h>
 #include <os_stac_item.h>
 #include <utc_clock.h>
@@ -17,24 +18,76 @@ namespace {
 using namespace contract;
 Ltr553 light_sensor;
 PmsSnapshot latest;
+// The power module's read of this row, kept for the battery stop so the
+// PMIC is read once per row. Main task only.
+board_modules::PowerRead row_power{};
 // The sensor modules (#17 step 6) read through these, in table order. The
 // table holds a non-const pointer to them, so they are constinit, not const.
 constinit board_modules::Sources sources{
     .latest = &latest,
     .read_imu = m5_sources::read_imu,
     .read_light = [] { return m5_sources::read_light(light_sensor); },
-    .read_power = m5_sources::read_supply,
+    .read_power =
+        [] {
+          row_power = m5_sources::read_supply();
+          return row_power;
+        },
     .read_rtc = m5_sources::read_rtc,
     .read_touch = m5_sources::read_touch,
 };
 constexpr auto kModules = board_modules::table(sources);
 
+// The battery stop (#167). The classifier takes the VBAT ADC of this row,
+// VBUS good overrides it, and the logger pauses recording on a critical
+// entry. A failed VBAT read or no cell in range counts as invalid, so the
+// state falls to unknown after the debounce and never pauses.
+opensensor::battery::Monitor battery_monitor{kBatteryThresholds};
+
+void report_battery(std::int64_t now_us) {
+  const auto &supply = row_power.supply;
+  const auto assessment =
+      battery_monitor.update({.now_ms = now_us / 1000,
+                              .vcell_ok = supply.battery_mv.has_value(),
+                              .millivolts = supply.battery_mv.value_or(0)});
+  oslogger::report_battery(
+      opensensor::battery::with_external_power(
+          assessment.state, power::external_power_of(supply)),
+      supply.battery_mv.value_or(-1));
+}
+
 void collect(oslogger::Row &row, std::int64_t now, std::int64_t, void *) {
   board_modules::collect(kModules, row, now);
+  report_battery(now);
 }
 } // namespace
 
-power::Reading read_power_now() { return m5_sources::read_power(); }
+board_modules::PowerRead read_power_now() { return m5_sources::read_supply(); }
+
+void set_charge_current() {
+  std::uint8_t before = 0;
+  const bool read_ok =
+      M5.Power.Axp2101.readRegister(power::kAxpChargeCurrent, &before, 1);
+  // Bits 7:5 are read only and read 0, so only the current bits are written.
+  const auto code = power::charge_current_code(kChargeCurrentMa);
+  const bool write_ok =
+      M5.Power.Axp2101.writeRegister8(power::kAxpChargeCurrent, code);
+  std::uint8_t after = 0;
+  const bool verify_ok =
+      M5.Power.Axp2101.readRegister(power::kAxpChargeCurrent, &after, 1);
+  const bool applied =
+      write_ok && verify_ok && (after & power::kChargeCurrentMask) == code;
+  power::IntText before_text;
+  power::IntText after_text;
+  oslog.printf(
+      "DIAG charger register=0x62 before_ma=%s after_ma=%s target_ma=%d "
+      "applied=%s\n",
+      power::int_text(read_ok ? power::charge_current_ma(before) : std::nullopt,
+                      before_text, "null"),
+      power::int_text(verify_ok ? power::charge_current_ma(after)
+                                : std::nullopt,
+                      after_text, "null"),
+      static_cast<int>(kChargeCurrentMa), applied ? "true" : "false");
+}
 
 namespace {
 bool rtc_read(std::int64_t &seconds, void *) {

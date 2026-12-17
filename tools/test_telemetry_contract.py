@@ -150,6 +150,13 @@ def check_file(path: Path, dictionary: dict, anchored: bool, compressed: bool, l
     config = json.loads(footer["acquisition"]["config"])
     require(config["sample_interval_ms"] == 10000 and config["pms_stale_after_ms"] == 5000,
             "configuration contract")
+    require(config["charge_current_ma"] == 200, "REG 62H charge current")
+    require(config["battery_health"] == {
+        "source": "axp2101-vbat-adc", "external_power": "axp2101-vbus-good",
+        "external_power_mv": 4240, "external_power_hysteresis_mv": 20,
+        "low_enter_mv": 3500, "critical_enter_mv": 3350, "hysteresis_mv": 75,
+        "debounce_samples": 3, "settling_minutes": 60, "calibration": "uncalibrated-defaults",
+        "critical_action": "finalize-and-pause-until-recovery"}, "battery health thresholds")
     for i in range(len(fields)):
         require(parquet.metadata.row_group(0).column(i).compression ==
                 ("LZ4" if compressed else "UNCOMPRESSED"), "column codec")
@@ -270,7 +277,7 @@ def main() -> None:
         require(all(f["decimals"] == 0 if f["type"] != 4 else 0 <= f["decimals"] <= live_key_fixture.MAX_LIVE_DECIMALS
                     for f in fields),
                 f"decimals is 0 for integer fields and at most {live_key_fixture.MAX_LIVE_DECIMALS} for Float")
-        require(dictionary["firmware"] == "idf-cores3-parquet-v6.36", "firmware identity")
+        require(dictionary["firmware"] == "idf-cores3-parquet-v6.37", "firmware identity")
         footer_contract.check_board(executable, firmware, dictionary, "m5stack-cores3")
         live = subprocess.check_output([str(executable), "live"], text=True).strip()
         live_key_fixture.assert_rejects_drift("cores3", dictionary["sha256"], dictionary["firmware"], live)
