@@ -50,7 +50,8 @@ enum class [[nodiscard]] CollectionError : std::uint8_t {
   NoHost,          // no provider has the host role
   BadContacts,     // contacts is given but is not a JSON array, or an
                    // object in it names one key twice
-  BadPrefix,       // empty, too long, not printable ASCII, or a slash at an end
+  BadPrefix,       // empty, too long, not printable ASCII, a slash at an end,
+                   // or a glob scheme other than s3, gs and az
   BadPrimary,      // the primary column is not a column
   BadHint,         // a hint names no column, a key that is not a display
                    // hint, a repeated pair, or a value that is not JSON or
@@ -140,6 +141,10 @@ struct Owner {
   std::span<const Provider> providers;
   std::string_view contacts; // JSON array, empty for none
   std::string_view prefix;   // the partition:glob bucket and key prefix
+  // The partition:glob scheme of the upload target, s3, gs (GCS) or az
+  // (Azure Blob), the listable forms Portolan reads. Empty means s3. The
+  // upload component writes it and the prefix (glob_location).
+  std::string_view glob_scheme;
   // Empty means the template's, if any. canonical.mjs would publish no
   // primary for "", but owner config stores an unset value as empty, so ""
   // never means "hide the template primary" (firmware rule).

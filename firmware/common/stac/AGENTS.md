@@ -64,6 +64,11 @@ Wiring it into the storage worker and the upload ledger waits on #144.
   column, a provider list without a producer or a host, an unknown provider
   role and a prefix that is empty, over 192 bytes, not printable ASCII or has
   a slash at either end.
+- `Owner.glob_scheme` sets the `partition:glob` scheme from the upload
+  target, s3, gs or az, with empty as s3, the only form `buildCollection`
+  writes. Anything else is `BadPrefix`. The upload component computes the
+  scheme and the prefix with `glob_location` (#261). Every other Collection
+  field stays as the pinned script writes it until stac-opensensor moves.
 - Input JSON (the template, contacts, hint and scale values) is read by a
   bounded scanner, at most 24 levels deep and with no escaped key, and copied
   token by token, so the output is compact whatever the input spacing. An

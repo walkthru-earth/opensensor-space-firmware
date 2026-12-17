@@ -87,7 +87,7 @@ def input_text(case: dict, template: str) -> str:
         f"href {hx(case['template_href'])}",
         f"sha256 {hx(case['template_sha256'])}",
     ]
-    for key in ("title", "description", "prefix", "primary"):
+    for key in ("title", "description", "prefix", "glob_scheme", "primary"):
         if key in owner:
             lines.append(f"{key} {hx(owner[key])}")
     if "contacts" in owner:
@@ -358,6 +358,8 @@ def error_cases(base: dict) -> list[tuple[str, dict, str]]:
         ("prefix with a trailing slash", lambda c: c["owner"].__setitem__("prefix", "bucket/"), "bad-prefix"),
         ("prefix with a space", lambda c: c["owner"].__setitem__("prefix", "my bucket"), "bad-prefix"),
         ("prefix of 193 bytes", lambda c: c["owner"].__setitem__("prefix", "b" * 193), "bad-prefix"),
+        ("glob scheme https", lambda c: c["owner"].__setitem__("glob_scheme", "https"), "bad-prefix"),
+        ("glob scheme in capitals", lambda c: c["owner"].__setitem__("glob_scheme", "S3"), "bad-prefix"),
         ("primary not a column", lambda c: c["owner"].__setitem__("primary", "nope"), "bad-primary"),
         ("hint key not a display hint", owner_hint("type", "string"), "bad-hint"),
         ("hint for no column", owner_hint("title", "x", "nope"), "bad-hint"),
@@ -422,6 +424,16 @@ def error_problems(executable: Path, directory: Path, base: dict) -> tuple[list[
         output = run(executable, directory, input_text(edited(base, edit), stored))
         if not output.startswith("{"):
             problems.append(f"{name} gave {output[:100]}, want a Collection")
+        count += 1
+    # The upload target picks the glob scheme, nothing else moves (#261).
+    plain = json.loads(run(executable, directory, input_text(base, stored)))
+    for scheme in ("s3", "gs", "az"):
+        output = run(executable, directory,
+                     input_text(edited(base, lambda c: c["owner"].__setitem__("glob_scheme", scheme)), stored))
+        moved = json.loads(output) if output.startswith("{") else {}
+        want = dict(plain, **{"partition:glob": scheme + plain["partition:glob"].removeprefix("s3")})
+        if moved != want:
+            problems.append(f"glob scheme {scheme} gave {output[:100]}")
         count += 1
     # The writer stops at the limit and when the sink refuses.
     full = run(executable, directory, text)
@@ -559,6 +571,10 @@ MUTATIONS = [
     ("skip the producer check", SOURCE, "if (!producer)\n", "if (false)\n"),
     ("read values as deep as the writer", SOURCE,
      "constexpr std::size_t kMaxDepth = 24;", "constexpr std::size_t kMaxDepth = 32;"),
+    ("keep the s3 glob scheme", SOURCE,
+     '(owner.glob_scheme.empty() ? "s3" : owner.glob_scheme)', '"s3"'),
+    ("accept any glob scheme", SOURCE,
+     'owner.glob_scheme != "s3" &&\n      owner.glob_scheme != "gs" && owner.glob_scheme != "az"', "false"),
     ("drop the multihash prefix", SOURCE, 'checksum << "1220" << in.template_sha256;',
      "checksum << in.template_sha256;"),
     ("keep the template spacing", SOURCE,
