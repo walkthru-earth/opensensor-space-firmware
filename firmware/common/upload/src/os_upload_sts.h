@@ -81,7 +81,14 @@ parse_sts_response(std::string_view xml, Credentials &out);
 // [A-Za-z0-9.]. Empty when there is none.
 [[nodiscard]] std::string_view error_code(std::string_view xml);
 
-// ISO 8601 `YYYY-MM-DDTHH:MM:SS[.fff]Z` to Unix seconds, 2020 to 2099 only.
+// Longest Expiration text, "YYYY-MM-DDTHH:MM:SS.fffffffff+HH:MM".
+inline constexpr std::size_t kMaxExpiration = 35;
+
+// RFC 3339 `YYYY-MM-DDTHH:MM:SS[.f]` with 1 to 9 fraction digits, then `Z`
+// or a `+HH:MM` or `-HH:MM` offset, to Unix seconds. The stated date must be
+// 2020 to 2099. AWS writes `Z`, the source.coop proxy writes `+00:00`
+// (chrono to_rfc3339). Lowercase `t` or `z`, a missing offset and any other
+// form are refused.
 [[nodiscard]] std::expected<std::int64_t, StsParseError>
 parse_iso8601(std::string_view text);
 

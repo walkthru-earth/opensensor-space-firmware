@@ -143,6 +143,9 @@ to any object storage on premises or in the cloud, set only from the app.
   blocks screenshots and screen recording. Send `up.az.sas` and `up.ca`
   in 256 byte parts with `.add`, one part per request. A refused
   part changes nothing, so resend it or restart the value.
+- **Key id.** Refuse a `up.s3.key_id` with `/` or `,` before sending it. The
+  device answers `ERROR` 12 for either byte, since no store could parse the
+  signed request.
 - **Order.** Send Draft requests (non secret keys first), then a Commit
   request with the secrets and `up.commit=1`, read pages 8 to 12, run
   `up.test=1` and poll page 11 until `test.state` is `done`, then ask for

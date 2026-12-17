@@ -684,6 +684,9 @@ std::expected<Checked, CollectionError> check_all(const CollectionInputs &in) {
       !printable(owner.prefix) || owner.prefix.front() == '/' ||
       owner.prefix.back() == '/')
     return Fail(CollectionError::BadPrefix);
+  if (!owner.glob_scheme.empty() && owner.glob_scheme != "s3" &&
+      owner.glob_scheme != "gs" && owner.glob_scheme != "az")
+    return Fail(CollectionError::BadPrefix);
   if (const auto hints = check_hints(*t, owner); !hints)
     return Fail(hints.error());
   return Checked{.t = *t, .extent = *extent};
@@ -991,7 +994,8 @@ write_collection(const CollectionInputs &in, std::span<char> staging,
   }
   json.close_array();
   Text<kMaxPrefixBytes + 96> glob;
-  glob << "s3://" << owner.prefix << "/thing=" << in.thing
+  glob << (owner.glob_scheme.empty() ? "s3" : owner.glob_scheme) << "://"
+       << owner.prefix << "/thing=" << in.thing
        << "/year=*/month=*/day=*/*.parquet";
   json.text("partition:glob", glob.view());
   write_scales(json, t, owner);

@@ -6,6 +6,7 @@
 
 #include <esp_crt_bundle.h>
 #include <esp_http_client.h>
+#include <esp_log.h>
 #include <psa/crypto.h>
 
 #include <algorithm>
@@ -129,27 +130,46 @@ HttpsTransport::send(const HttpRequest &request, std::span<char> body_out) {
   else if (request.method != "GET")
     return std::unexpected(TransportError::Body);
 
-  auto &url = scratch.url;
-  const std::string_view scheme = "https://";
-  if (scheme.size() + request.host.size() + request.path.size() + 1 >
-      url.size())
+  // Checked again here, so no caller can send a body over plain http to a
+  // host that is not an RFC 1918 IPv4 literal.
+  if (!http_allowed(request.scheme, request.host))
+    return std::unexpected(TransportError::Connect);
+  const bool https = request.scheme == Scheme::Https;
+  // Host, path and query go in separately (esp_http_client_init takes the
+  // host and path branch). A URL in the config would go through the
+  // client's URL setter, which logs the whole URL, the SAS query with it,
+  // when it fails to parse one (esp_http_client.c at the pinned ESP-IDF).
+  // tools/test_upload.py refuses any URL use in this file.
+  if (!terminated(request.host, scratch.host) ||
+      !terminated(request.path, scratch.path) ||
+      !terminated(request.query, scratch.query))
     return std::unexpected(TransportError::Body);
-  auto end = std::copy(scheme.begin(), scheme.end(), url.begin());
-  end = std::copy(request.host.begin(), request.host.end(), end);
-  end = std::copy(request.path.begin(), request.path.end(), end);
-  *end = '\0';
+
+#if CONFIG_LOG_MAXIMUM_LEVEL > 3
+  // A build that compiles debug logs in also compiles the client's
+  // "Write header" line, which prints the request line (the SAS) and every
+  // header (Authorization, the STS token). Keep that tag at INFO.
+  esp_log_level_set("HTTP_CLIENT", ESP_LOG_INFO);
+#endif
 
   HttpResponse response;
   // Zeroed, then set by name. The SDK struct grows between releases.
   esp_http_client_config_t config{};
-  config.url = url.data();
+  config.host = scratch.host.data();
+  config.port = request.port;
+  config.path = scratch.path.data();
+  // An empty query means none, a NULL leaves the request line without '?'.
+  config.query = request.query.empty() ? nullptr : scratch.query.data();
   config.user_agent = "opensensor-space-firmware";
   config.method = method;
   config.timeout_ms = timeout_ms_;
   config.disable_auto_redirect = true;
   config.event_handler = on_event;
-  config.transport_type = HTTP_TRANSPORT_OVER_SSL;
-  config.buffer_size_tx = 1024;
+  config.transport_type =
+      https ? HTTP_TRANSPORT_OVER_SSL : HTTP_TRANSPORT_OVER_TCP;
+  // The request line holds the encoded path and the SAS query. A contract
+  // worst case key (kMaxObjectKey parts) with a 512 byte SAS passes 1024.
+  config.buffer_size_tx = 2048;
   config.user_data = &response;
   config.crt_bundle_attach = esp_crt_bundle_attach;
   config.keep_alive_enable = false;
