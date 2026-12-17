@@ -268,6 +268,18 @@ void remove_empty_flash_directories(const char *relative) {
   }
 }
 
+// Copies `name` into `best` when it fits, else leaves `best` empty. The walk
+// already skips longer names, this keeps each copy site bounded on its own.
+[[nodiscard]] bool set_best(FlashDrain &drain, const char *name) {
+  const std::size_t length = std::strlen(name);
+  if (length >= drain.best.size()) {
+    drain.best[0] = '\0';
+    return false;
+  }
+  std::memcpy(drain.best.data(), name, length + 1);
+  return true;
+}
+
 // Takes the first listed file that may still move into `best`. The checks
 // of the walk run again, since a copy may have failed or the card changed.
 // A list whose next entry is no Parquet file is dropped once a Parquet file
@@ -289,7 +301,10 @@ bool take_listed(FlashDrain &drain) {
       list.pop_front();
       continue;
     }
-    std::strcpy(drain.best.data(), name);
+    if (!set_best(drain, name)) {
+      list.pop_front();
+      continue;
+    }
     return true;
   }
   return false;
@@ -338,7 +353,7 @@ bool copy_back_next() {
       return false;
     }
     if (const char *first = drain.candidates.front())
-      std::strcpy(drain.best.data(), first);
+      static_cast<void>(set_best(drain, first));
   }
   const std::int64_t now = uptime_seconds();
   if (!drain.best[0]) {

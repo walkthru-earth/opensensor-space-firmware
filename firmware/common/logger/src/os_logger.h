@@ -213,14 +213,7 @@ struct LoggingView {
 LoggingView logging_view();
 // The notices a Thing shows its owner (decision record 0005), safe from any
 // task. STATUS carries the bits as `nt`, so the phone shows the same thing as
-// the board screen. A screen shows opensensor::notice::top() of the set.
+// the board screen. A screen shows opensensor::notice::top() of the set and
+// polls it on each redraw, no event is posted.
 opensensor::notice::Set notices();
-// Posted to the default event loop each time the set changes, with the new
-// bits as a std::uint16_t. A screen may register a handler that only wakes its
-// own task. Handlers run on sys_evt beside Wi-Fi, so they never block, touch a
-// socket or call NimBLE. A post can drop when the loop is busy or not yet
-// created, so a handler re-reads notices() rather than trusting the payload.
-// The esp_event_base_t, spelled out so host tests need no ESP-IDF header.
-extern const char *const OS_NOTICE_EVENT;
-enum : std::int32_t { kNoticeChanged = 0 };
 } // namespace oslogger

@@ -166,7 +166,9 @@ HttpsTransport::send(const HttpRequest &request, std::span<char> body_out) {
     // The client writes Host and Content-Length itself.
     if (header.name == "host" || header.name == "content-length")
       continue;
-    if (!terminated(header.name, scratch.name) ||
+    // A CR or LF in a value would split the request (header injection).
+    if (!text::header_safe(header.name, header.value) ||
+        !terminated(header.name, scratch.name) ||
         !terminated(header.value, scratch.value) ||
         esp_http_client_set_header(client, scratch.name.data(),
                                    scratch.value.data()) != ESP_OK)

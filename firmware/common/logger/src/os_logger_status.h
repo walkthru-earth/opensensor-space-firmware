@@ -91,6 +91,7 @@ struct NoticeInputs {
   bool writer_parked = false;   // a UART archive erase parked the writer
   bool anchored = false;        // a UTC anchor on this boot
   bool hold_dropped = false;    // the hold queue dropped a row
+  bool rows_to_flash = false;   // new rows go to the flash fallback (#216)
 };
 [[nodiscard]] constexpr opensensor::notice::Set
 derive_notices(const NoticeInputs &in) {
@@ -100,8 +101,14 @@ derive_notices(const NoticeInputs &in) {
     set.raise(SetupNeeded);
   // Nothing about storage before the worker's first decision, so a boot does
   // not flash "Not saving". A board spooling to flash is not stopped.
-  if (in.writer_parked || (in.storage_decided && !in.rows_writable))
+  const bool stopped =
+      in.writer_parked || (in.storage_decided && !in.rows_writable);
+  if (stopped)
     set.raise(StorageStopped);
+  // Rows still reach a file, the internal flash volume, so StorageStopped
+  // stays clear and the owner learns the card is not taking them (#216).
+  else if (in.storage_decided && in.rows_to_flash)
+    set.raise(FlashFallback);
   if (!in.anchored)
     set.raise(TimeNeeded);
   // Its line says there is still no time, so only while that is true.
