@@ -25,6 +25,6 @@ struct Lz4Workspace {
   uint8_t raw[kLz4RawBytes]{};
   uint8_t encoded[LZ4_COMPRESSBOUND(kLz4RawBytes)]{};
   uint64_t codec_us = 0;
-  Compression configuration();
+  [[nodiscard]] Compression configuration();
 };
 } // namespace telemetry

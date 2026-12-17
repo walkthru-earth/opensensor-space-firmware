@@ -22,8 +22,9 @@ uint64_t micros_now() {
       .count();
 #endif
 }
-size_t compress(void *context, const uint8_t *source, size_t size,
-                uint8_t *destination, size_t capacity) {
+// Compressed byte count, or zero on failure, as Compression::compress says.
+[[nodiscard]] size_t compress(void *context, const uint8_t *source, size_t size,
+                              uint8_t *destination, size_t capacity) {
   auto &workspace = *static_cast<Lz4Workspace *>(context);
   if (size > INT32_MAX || capacity > INT32_MAX)
     return 0;
