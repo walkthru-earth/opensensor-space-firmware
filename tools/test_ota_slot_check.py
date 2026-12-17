@@ -51,6 +51,23 @@ def main() -> None:
     for relative in BOARD_TABLES:
         assert check.app_slots((ROOT / relative).read_text()) == {"app0": 0x600000, "app1": 0x600000}, relative
     assert 0 < check.MAX_SHARE < 1
+    # The CrowPanel 3.75 MiB slots alone carry the owner's 60 % (2026-12-17).
+    crowpanel = "firmware/esp-idf-crowpanel-epaper/logger/partitions.csv"
+    assert check.SHARE_OVERRIDES == {crowpanel: (0x3C0000, 0.60)}, check.SHARE_OVERRIDES
+    assert check.app_slots((ROOT / crowpanel).read_text()) == {"app0": 0x3C0000, "app1": 0x3C0000}
+    assert check.share_for(ROOT / crowpanel, 0x3C0000) == 0.60
+    for relative in BOARD_TABLES:
+        assert check.share_for(ROOT / relative, 0x600000) == check.MAX_SHARE, relative
+    for table in sorted(ROOT.glob("firmware/esp-idf-*/*/partitions.csv")):
+        relative = table.relative_to(ROOT).as_posix()
+        if relative != crowpanel:
+            assert check.share_for(table, 0x3C0000) == check.MAX_SHARE, relative
+    try:
+        check.share_for(ROOT / crowpanel, 0x400000)
+    except check.CheckError as error:
+        assert "decided for 3,932,160 byte slots" in str(error), error
+    else:
+        raise AssertionError("a repartitioned CrowPanel must not keep the 60 % share")
 
     assert check.parse_size("0x600000") == 0x600000
     assert check.parse_size("4K") == 4096 and check.parse_size("6M") == 6 * 1024 * 1024
@@ -128,6 +145,21 @@ def main() -> None:
         table, out = build(root, 16)
         (out / "aq.bin").unlink()
         rejected(run(table, out), "aq.bin")
+
+        # End to end on the measured CrowPanel image size. The real table
+        # passes at 60 %, and one byte past 60 % fails.
+        measured = 2_147_376
+        _, out = build(root, measured)
+        result = run(ROOT / crowpanel, out)
+        assert result.returncode == 0, result.stderr
+        assert "| 54.6% | 60% |" in result.stdout, result.stdout
+        _, out = build(root, int(0x3C0000 * 0.60) + 1)
+        rejected(run(ROOT / crowpanel, out), "over the 60% budget")
+        # The same table anywhere else, as any other board would have it,
+        # keeps 50 % and refuses that image.
+        table, out = build(root, measured)
+        table.write_text((ROOT / crowpanel).read_text())
+        rejected(run(table, out), "over the 50% budget")
 
     print("ota_slot_check.py host tests passed")
 

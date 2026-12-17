@@ -28,6 +28,14 @@ Why half the slot (issue #45)
   its 1,710,960 byte image was 54.4 %. The owner kept the 50 % share and moved
   the unused SPIFFS space into the slots instead, so each slot is 0x3C0000
   (3.75 MiB) and the same image is 43.5 %. No firmware code reads SPIFFS.
+
+  CrowPanel at 60 % (owner decision 2026-12-17, #144). Upload on every board
+  (f8ccff0) and the up. config layer took the CrowPanel logger image to
+  2,147,376 bytes, 54.6 % of its 3,932,160 byte slot. The owner allowed 60 %
+  for that one table, which leaves about 212 KB (211,920 bytes) of growth.
+  The override names the partitions.csv path and the slot size it was
+  decided for, so another board, a copy of the table elsewhere, or a
+  repartitioned CrowPanel still gets MAX_SHARE and fails above it.
 """
 
 from __future__ import annotations
@@ -39,6 +47,12 @@ import re
 import sys
 
 MAX_SHARE = 0.50
+ROOT = Path(__file__).resolve().parents[1]
+# Owner decisions only, each with its measurements in the docstring above.
+# Repo relative partitions.csv path -> (smallest app slot bytes, share).
+SHARE_OVERRIDES: dict[str, tuple[int, float]] = {
+    "firmware/esp-idf-crowpanel-epaper/logger/partitions.csv": (0x3C0000, 0.60),
+}
 SIZE = re.compile(r"(0x[0-9a-f]+|[0-9]+)([km]?)", re.IGNORECASE)
 
 
@@ -110,8 +124,25 @@ def image_path(build: Path) -> Path:
     return build / app_bin
 
 
-def check(partitions: Path, build: Path) -> tuple[int, str, int]:
-    """Return the image size, the smallest slot name and its size, or raise CheckError."""
+def share_for(partitions: Path, slot_bytes: int) -> float:
+    """The share allowed for this table, MAX_SHARE unless an owner decision names it."""
+    try:
+        key = partitions.resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return MAX_SHARE
+    override = SHARE_OVERRIDES.get(key)
+    if override is None:
+        return MAX_SHARE
+    decided_bytes, share = override
+    if slot_bytes != decided_bytes:
+        raise CheckError(f"the {share:.0%} share for {key} was decided for {decided_bytes:,} byte "
+                         f"slots, the table now has {slot_bytes:,}. Measure again and record a new "
+                         "owner decision in tools/ota_slot_check.py")
+    return share
+
+
+def check(partitions: Path, build: Path) -> tuple[int, str, int, float]:
+    """Return the image size, the smallest slot name, its size and the share, or raise CheckError."""
     try:
         text = partitions.read_text()
     except OSError as error:
@@ -127,13 +158,14 @@ def check(partitions: Path, build: Path) -> tuple[int, str, int]:
     if used <= 0:
         raise CheckError(f"app image {image} is empty")
     slot = min(slots, key=lambda name: (slots[name], name))
-    limit = int(slots[slot] * MAX_SHARE)
+    share = share_for(partitions, slots[slot])
+    limit = int(slots[slot] * share)
     if used > limit:
         raise CheckError(f"app image {image.name} is {used:,} bytes, {used / slots[slot]:.1%} of slot "
                          f"{slot} ({slots[slot]:,} bytes from {partitions}), over the "
-                         f"{MAX_SHARE:.0%} budget of {limit:,} bytes. Trim the image, or change "
-                         "MAX_SHARE in tools/ota_slot_check.py with new measurements")
-    return used, slot, slots[slot]
+                         f"{share:.0%} budget of {limit:,} bytes. Trim the image, or record an "
+                         "owner decision in tools/ota_slot_check.py with new measurements")
+    return used, slot, slots[slot], share
 
 
 def main() -> None:
@@ -143,14 +175,14 @@ def main() -> None:
     parser.add_argument("--build", type=Path, required=True, help="build directory with project_description.json")
     args = parser.parse_args()
     try:
-        used, slot, size = check(args.partitions, args.build)
+        used, slot, size, share = check(args.partitions, args.build)
     except CheckError as error:
         raise SystemExit(f"OTA slot check failed for {args.label}, {error}") from error
     print("\n".join([
         f"### {args.label} OTA slot share", "",
         "| Image | App bytes | Smallest slot | Slot bytes | Share | Budget |",
         "| --- | ---: | --- | ---: | ---: | ---: |",
-        f"| {args.label} | {used:,} | {slot} | {size:,} | {used / size:.1%} | {MAX_SHARE:.0%} |",
+        f"| {args.label} | {used:,} | {slot} | {size:,} | {used / size:.1%} | {share:.0%} |",
     ]) + "\n")
     sys.stdout.flush()
 
