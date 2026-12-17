@@ -111,8 +111,9 @@ move in lockstep (owner decision 14). Portolan adoption comes later.
 The four board templates (CoreS3, Waveshare V2, CrowPanel e-paper and
 Waveshare ePaper-3.97) are mirrored to stac-opensensor `templates/` and
 re-bundled in the app by hand, after the matching firmware PR lands. The
-mirror is not done yet. It waits on the order in
-[#184](https://github.com/walkthru-earth/opensensor-space-firmware/issues/184),
+mirror of the four templates on main is
+[stac-opensensor #33](https://github.com/walkthru-earth/stac-opensensor/pull/33)
+([#184](https://github.com/walkthru-earth/opensensor-space-firmware/issues/184)),
 and a mirrored file must keep the bytes whose SHA-256 is the board `desc`.
 
 ## Open questions for the owner
