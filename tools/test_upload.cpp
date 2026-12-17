@@ -1236,9 +1236,9 @@ void test_target() {
   t.create_only = CreateOnlyMode::Off;
   CHECK(resolved(t).precondition == Precondition::None);
   t = kGcsTarget;
-  t.bucket = "open_sensor";
-  CHECK(!target_error(t));
-  for (const std::string_view bucket : {"goog-air", "my-google-air", "a.."}) {
+  // GCS allows '_', but the profile bucket rule does not.
+  for (const std::string_view bucket :
+       {"goog-air", "my-google-air", "a..b", "open_sensor"}) {
     t.bucket = bucket;
     CHECK(target_error(t) == TargetError::BadBucket);
   }
@@ -1282,9 +1282,15 @@ void test_target() {
   t = kCoopTarget;
   t.flavor = S3Flavor::Aws;
   CHECK(target_error(t) == TargetError::BadFlavor);
-  t = kCoopTarget;
-  t.bucket = "Walkthru";
-  CHECK(target_error(t) == TargetError::BadBucket);
+  // The account is the glob bucket, so it follows the bucket rule.
+  for (const std::string_view account :
+       {"Walkthru", "ab", "-walkthru", "walkthru_earth", "10.0.0.1"}) {
+    t = kCoopTarget;
+    t.bucket = account;
+    CHECK(target_error(t) == TargetError::BadBucket);
+  }
+  t.bucket = "walkthru.earth";
+  CHECK(!target_error(t));
   for (const std::string_view prefix : {"", "Opensensor", "-x/y", "a_b"}) {
     t = kCoopTarget;
     t.prefix = prefix;
@@ -1322,11 +1328,25 @@ void test_target() {
     t.bucket = container;
     CHECK(target_error(t) == TargetError::BadBucket);
   }
+  // The ms-azure scheme names the account of the public cloud host.
+  for (const std::string_view endpoint :
+       {"https://acct.blob.core.windows.net:8443", "https://example.org",
+        "https://ab.blob.core.windows.net",
+        "https://a234567890123456789012345.blob.core.windows.net",
+        "https://acct.dfs.core.windows.net",
+        "https://ac-ct.blob.core.windows.net",
+        "https://blob.core.windows.net"}) {
+    t = kAzureTarget;
+    t.endpoint = endpoint;
+    CHECK(target_error(t) == TargetError::FixedEndpoint);
+  }
+  CHECK(azure_account(azure) == "acct");
+  CHECK(azure_account(resolved(kAwsTarget)).empty());
 
   // Key prefix and public URL base.
   for (const std::string_view prefix :
        {"air/../x", "/air", "air/", "a//b", "a/./b", ".", "..", "a b", "a%b",
-        "a\\b",
+        "a\\b", "a=b", "air/thing=x", ".x", "a/_b", "-a", "/",
         "a2345678901234567890123456789012345678901234567890123456789012345678"
         "901234567890123456789012345678901234567890123456789012345678901"}) {
     CHECK(!target_prefix_ok(prefix));
@@ -1335,7 +1355,7 @@ void test_target() {
     CHECK(target_error(t) == TargetError::BadPrefix);
   }
   CHECK(target_prefix_ok(""));
-  CHECK(target_prefix_ok("a.b/c_d=e-f/.x"));
+  CHECK(target_prefix_ok("a.b/c_d-e/X9"));
   CHECK(target_prefix_ok(std::string(kMaxTargetPrefix, 'a')));
   t = kAwsTarget;
   for (const std::string_view base :
@@ -1358,15 +1378,15 @@ void test_globs_and_hrefs() {
     return g ? std::string(g->scheme) + "://" + std::string(out.data(), g->size)
              : std::string();
   };
-  CHECK(glob(kCoopTarget, dev) ==
-        "s3://us-west-2.opendata.source.coop/walkthru-earth/opensensor-space/"
-        "dev/opensensor-space-firmware/cores3");
+  // The forms of stac-opensensor canonical.mjs targetOf at 7af9be2.
+  CHECK(glob(kCoopTarget, dev) == "s3://walkthru-earth/opensensor-space/dev/"
+                                  "opensensor-space-firmware/cores3");
   CHECK(glob(kAwsTarget, dev) ==
         "s3://opensensor-test/air/dev/opensensor-space-firmware/cores3");
   CHECK(glob(kGcsTarget, dev) ==
         "gs://opensensor-gcs/air/dev/opensensor-space-firmware/cores3");
-  CHECK(glob(kAzureTarget, dev) == "az://acct.blob.core.windows.net/opensensor/"
-                                   "dev/opensensor-space-firmware/cores3");
+  CHECK(glob(kAzureTarget, dev) ==
+        "az://opensensor/dev/opensensor-space-firmware/cores3");
   CHECK(
       glob(kMinioTarget,
            {.tree = Tree::Prod, .board = "cores3", .prod_prefix = "intake/"}) ==
@@ -1394,8 +1414,7 @@ void test_globs_and_hrefs() {
   };
   const std::string key = "air/thing=x/a.parquet";
   CHECK(object(resolved(kCoopTarget), "opensensor-space/" + key) ==
-        "s3://us-west-2.opendata.source.coop/walkthru-earth/opensensor-space/" +
-            key);
+        "s3://walkthru-earth/opensensor-space/" + key);
   CHECK(object(resolved(kAwsTarget), key) == "s3://opensensor-test/" + key);
   CHECK(object(resolved(kGcsTarget), key) == "gs://opensensor-gcs/" + key);
   CHECK(object(resolved(kMinioTarget), key) == "s3://opensensor/" + key);
@@ -1411,14 +1430,30 @@ void test_globs_and_hrefs() {
   CHECK(object_href(resolved(kAwsTarget), key, tiny).error() ==
         TargetError::Overflow);
 
-  // A Generic store names its endpoint in a custom-s3 storage scheme.
-  const auto n = endpoint_url(resolved(kMinioTarget), href);
-  CHECK(n && std::string_view(href.data(), *n) == "http://192.168.1.20:9000");
-  CHECK(needs_custom_s3(resolved(kMinioTarget)));
-  CHECK(!needs_custom_s3(resolved(kAwsTarget)));
-  CHECK(!needs_custom_s3(resolved(kGcsTarget)));
-  CHECK(!needs_custom_s3(resolved(kCoopTarget)));
-  CHECK(!needs_custom_s3(resolved(kAzureTarget)));
+  // The Storage v2.0.0 scheme per target, as canonical.mjs targetOf.
+  const auto platform = [&](const Target &t) {
+    const auto n = storage_platform(resolved(t), href);
+    CHECK(n.has_value());
+    return n ? std::string(href.data(), *n) : std::string();
+  };
+  CHECK(storage_scheme_type(resolved(kAwsTarget)) == "aws-s3");
+  CHECK(platform(kAwsTarget) == "https://{bucket}.s3.{region}.amazonaws.com");
+  CHECK(storage_scheme_type(resolved(kMinioTarget)) == "custom-s3");
+  CHECK(platform(kMinioTarget) == "http://192.168.1.20:9000");
+  Target hosted = {.kind = TargetKind::S3,
+                   .endpoint = "https://fsn1.your-objectstorage.com:443",
+                   .bucket = "opensensor",
+                   .style = AddressStyle::VirtualHost};
+  CHECK(platform(hosted) == "https://{bucket}.fsn1.your-objectstorage.com");
+  CHECK(storage_scheme_type(resolved(kCoopTarget)) == "custom-s3");
+  CHECK(platform(kCoopTarget) == "https://data.source.coop");
+  CHECK(storage_scheme_type(resolved(kAzureTarget)) == "ms-azure");
+  CHECK(platform(kAzureTarget) == "https://{account}.blob.core.windows.net");
+  CHECK(storage_scheme_type(resolved(kGcsTarget)).empty());
+  CHECK(storage_platform(resolved(kGcsTarget), href).error() ==
+        TargetError::BadFlavor);
+  CHECK(storage_platform(resolved(kAwsTarget), tiny).error() ==
+        TargetError::Overflow);
 }
 
 void test_sas() {

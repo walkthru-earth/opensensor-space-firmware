@@ -77,26 +77,28 @@ bool region_ok(std::string_view region) {
                              [](char c) { return lower_alnum(c) || c == '-'; });
 }
 
-// The source.coop account and product rule, the same as the dev key slug.
+// The source.coop product rule, the same as the dev key slug.
 bool slug_ok(std::string_view s) {
   return !s.empty() && s.size() <= 64 && s.front() != '-' && s.back() != '-' &&
          std::ranges::all_of(s,
                              [](char c) { return lower_alnum(c) || c == '-'; });
 }
 
-// AWS general purpose bucket rules, which Generic stores follow too, and the
-// GCS rules for the Gcs flavour. GCS names with dots may reach 222 bytes,
-// this takes at most 63.
+// The profile bucket rule (canonical.mjs BUCKET), 3 to 63 of [a-z0-9.-]
+// with alphanumeric ends, and never ".." or an IPv4 literal. Every bucket
+// and the source.coop account must pass it, since each is the glob bucket.
+bool bucket_ok(std::string_view b) {
+  return b.size() >= 3 && b.size() <= kMaxBucket && lower_alnum(b.front()) &&
+         lower_alnum(b.back()) && b.find("..") == std::string_view::npos &&
+         !ipv4_literal(b) && std::ranges::all_of(b, [](char c) {
+           return lower_alnum(c) || c == '-' || c == '.';
+         });
+}
+
+// The bucket rule plus the AWS general purpose and GCS name rules. GCS also
+// allows '_' and dotted names up to 222 bytes, which the profile refuses.
 bool s3_bucket_ok(std::string_view b, S3Flavor flavor) {
-  if (b.size() < 3 || b.size() > kMaxBucket || !lower_alnum(b.front()) ||
-      !lower_alnum(b.back()) || b.find("..") != std::string_view::npos ||
-      ipv4_literal(b))
-    return false;
-  const bool underscore = flavor == S3Flavor::Gcs;
-  if (!std::ranges::all_of(b, [underscore](char c) {
-        return lower_alnum(c) || c == '-' || c == '.' ||
-               (underscore && c == '_');
-      }))
+  if (!bucket_ok(b))
     return false;
   if (flavor == S3Flavor::Aws) {
     for (const std::string_view p : {"xn--", "sthree-", "amzn-s3-demo-"})
@@ -281,26 +283,26 @@ std::expected<Endpoint, TargetError> parse_endpoint(std::string_view url) {
 bool target_prefix_ok(std::string_view prefix) {
   if (prefix.empty())
     return true;
-  if (prefix.size() > kMaxTargetPrefix || prefix.front() == '/' ||
-      prefix.back() == '/' || prefix.find("//") != std::string_view::npos ||
+  if (prefix.size() > kMaxTargetPrefix ||
       prefix.find("..") != std::string_view::npos)
     return false;
-  if (!std::ranges::all_of(prefix,
-                           [](char c) { return key_char(c) || c == '/'; }))
-    return false;
-  // "." alone as a segment.
-  std::size_t start = 0;
-  while (start <= prefix.size()) {
-    const std::size_t slash = prefix.find('/', start);
-    const std::size_t end =
-        slash == std::string_view::npos ? prefix.size() : slash;
-    if (prefix.substr(start, end - start) == ".")
+  // Every segment is an alphanumeric then [A-Za-z0-9._-], so no empty
+  // segment and no slash at either end.
+  bool segment_start = true;
+  for (const char c : prefix) {
+    if (c == '/') {
+      if (segment_start)
+        return false;
+      segment_start = true;
+    } else if (segment_start) {
+      if (!text::is_alnum(c))
+        return false;
+      segment_start = false;
+    } else if (!text::is_alnum(c) && c != '.' && c != '_' && c != '-') {
       return false;
-    if (slash == std::string_view::npos)
-      break;
-    start = slash + 1;
+    }
   }
-  return true;
+  return !segment_start;
 }
 
 std::expected<ResolvedTarget, TargetError>
@@ -336,7 +338,7 @@ validate_target(const Target &target) {
     if (!target.region.empty() && !region_ok(target.region))
       return std::unexpected(TargetError::BadRegion);
     r.region = target.region.empty() ? kSourceCoopRegion : target.region;
-    if (!slug_ok(target.bucket))
+    if (!bucket_ok(target.bucket))
       return std::unexpected(TargetError::BadBucket);
     if (target.style != AddressStyle::Path)
       return std::unexpected(TargetError::BadStyle);
@@ -355,6 +357,13 @@ validate_target(const Target &target) {
       return std::unexpected(e.error());
     if (e->scheme != Scheme::Https)
       return std::unexpected(TargetError::HttpRefused);
+    // The Collection names the account in its ms-azure scheme.
+    const std::string_view account = e->host.substr(
+        0, e->host.size() - std::min(e->host.size(), kAzureBlobSuffix.size()));
+    if (!e->host.ends_with(kAzureBlobSuffix) || e->port != 0 ||
+        account.size() < 3 || account.size() > 24 ||
+        !std::ranges::all_of(account, lower_alnum))
+      return std::unexpected(TargetError::FixedEndpoint);
     r.endpoint = *e;
     if (!target.region.empty())
       return std::unexpected(TargetError::BadRegion);
@@ -406,24 +415,11 @@ glob_location(const ResolvedTarget &target, const Destination &dest,
       out.size() > kMaxGlobLocation ? out.first(kMaxGlobLocation) : out;
   text::Writer w(bounded);
   std::string_view scheme = "s3";
-  switch (target.kind) {
-  case TargetKind::SourceCoop:
-    w.put(kSourceCoopPublicBucket);
-    w.put('/');
-    w.put(target.bucket);
-    break;
-  case TargetKind::AzureSas:
+  if (target.kind == TargetKind::AzureSas)
     scheme = "az";
-    w.put(target.endpoint.host);
-    w.put('/');
-    w.put(target.bucket);
-    break;
-  case TargetKind::S3:
-    if (target.flavor == S3Flavor::Gcs)
-      scheme = "gs";
-    w.put(target.bucket);
-    break;
-  }
+  else if (target.kind == TargetKind::S3 && target.flavor == S3Flavor::Gcs)
+    scheme = "gs";
+  w.put(target.bucket);
   if (!w.ok())
     return std::unexpected(TargetError::Overflow);
   w.put('/');
@@ -451,8 +447,6 @@ object_href(const ResolvedTarget &target, std::string_view key,
     switch (target.kind) {
     case TargetKind::SourceCoop:
       w.put("s3://");
-      w.put(kSourceCoopPublicBucket);
-      w.put('/');
       w.put(target.bucket);
       break;
     case TargetKind::AzureSas:
@@ -473,13 +467,58 @@ object_href(const ResolvedTarget &target, std::string_view key,
   return w.size();
 }
 
+std::string_view storage_scheme_type(const ResolvedTarget &target) {
+  switch (target.kind) {
+  case TargetKind::SourceCoop:
+    return "custom-s3";
+  case TargetKind::AzureSas:
+    return "ms-azure";
+  case TargetKind::S3:
+    if (target.flavor == S3Flavor::Aws)
+      return "aws-s3";
+    return target.flavor == S3Flavor::Gcs ? std::string_view{} : "custom-s3";
+  }
+  return {};
+}
+
 std::expected<std::size_t, TargetError>
-endpoint_url(const ResolvedTarget &target, std::span<char> out) {
+storage_platform(const ResolvedTarget &target, std::span<char> out) {
   text::Writer w(out);
-  put_endpoint(w, target.endpoint);
+  switch (target.kind) {
+  case TargetKind::SourceCoop:
+    w.put(kHttps);
+    w.put(kSourceCoopHost);
+    break;
+  case TargetKind::AzureSas:
+    w.put("https://{account}");
+    w.put(kAzureBlobSuffix);
+    break;
+  case TargetKind::S3:
+    if (target.flavor == S3Flavor::Gcs)
+      return std::unexpected(TargetError::BadFlavor);
+    if (target.flavor == S3Flavor::Aws) {
+      w.put("https://{bucket}.s3.{region}.amazonaws.com");
+      break;
+    }
+    w.put(target.endpoint.scheme == Scheme::Http ? kHttp : kHttps);
+    if (target.style == AddressStyle::VirtualHost)
+      w.put("{bucket}.");
+    w.put(target.endpoint.host);
+    if (target.endpoint.port != 0) {
+      w.put(':');
+      w.put_uint(target.endpoint.port);
+    }
+    break;
+  }
   if (!w.ok())
     return std::unexpected(TargetError::Overflow);
   return w.size();
+}
+
+std::string_view azure_account(const ResolvedTarget &target) {
+  if (target.kind != TargetKind::AzureSas)
+    return {};
+  return target.endpoint.host.substr(0, target.endpoint.host.find('.'));
 }
 
 std::expected<SasInfo, TargetError> validate_sas(std::string_view sas) {

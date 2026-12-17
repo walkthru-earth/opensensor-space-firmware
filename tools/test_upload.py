@@ -48,6 +48,12 @@ MUTATIONS = (
      "return create_only(kind) ? target.precondition : Precondition::None;",
      "return create_only(kind) || kind == ObjectKind::Collection\n"
      "             ? target.precondition\n             : Precondition::None;"),
+    ("Azure on any host", "os_upload_target.cpp",
+     "if (!e->host.ends_with(kAzureBlobSuffix) || e->port != 0 ||",
+     "if (e->port != 0 ||"),
+    ("prefix segments start with anything", "os_upload_target.cpp",
+     "      if (!text::is_alnum(c))\n        return false;\n      segment_start = false;",
+     "      segment_start = false;"),
     ("If-None-Match on GCS", "os_upload_target.cpp",
      "    if (gcs)\n      return Precondition::GenerationMatchZero;\n", ""),
     ("unsigned port in Host", "os_upload_request.cpp",

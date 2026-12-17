@@ -23,8 +23,13 @@
   source.coop is pinned to `https://data.source.coop`. Plain http only for
   an S3 endpoint that is an RFC 1918 IPv4 literal with `allow_http_lan`,
   never for a name, SourceCoop or AzureSas, and `http_allowed` checks it
-  again in the transport. `glob_location` and `object_href` give the
-  Collection `partition:glob` (s3, gs or az) and absolute hrefs.
+  again in the transport. `glob_location`, `storage_scheme_type` and
+  `storage_platform` match stac-opensensor `targetOf` at 7af9be2. The glob
+  is `s3://<bucket>`, `gs://<bucket>`, `s3://<account>/<product>` for
+  source.coop or `az://<container>`, then the prefix and tree folder.
+  Azure endpoints are `https://<account>.blob.core.windows.net` only,
+  since the ms-azure scheme names that host. Prefix segments follow the
+  canonical SEGMENT rule.
 - `os_upload_request.*` builds one PUT per kind. S3 kinds sign SigV4 over
   the full body SHA-256, with the Host value esp_http_client sends (with
   `:port` for any port but 80 and 443), and send `x-amz-security-token` only

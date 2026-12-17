@@ -48,9 +48,9 @@ enum class Precondition : std::uint8_t {
 
 inline constexpr std::string_view kSourceCoopHost = "data.source.coop";
 inline constexpr std::string_view kSourceCoopRegion = "us-west-2";
-// The public S3 bucket behind source.coop, the partition:glob host form.
-inline constexpr std::string_view kSourceCoopPublicBucket =
-    "us-west-2.opendata.source.coop";
+// The Azure public cloud blob host suffix, the only one the storage scheme
+// of the Collection can name (stac-opensensor canonical.mjs targetOf).
+inline constexpr std::string_view kAzureBlobSuffix = ".blob.core.windows.net";
 inline constexpr std::string_view kGcsHost = "storage.googleapis.com";
 inline constexpr std::string_view kGenericRegion = "us-east-1";
 inline constexpr std::string_view kGcsRegion = "auto";
@@ -73,12 +73,15 @@ struct Target {
   S3Flavor flavor = S3Flavor::Generic;
   // "https://host[:port]" or, for an S3 LAN store, "http://a.b.c.d[:port]".
   // No path, query, fragment or user info. Empty means data.source.coop for
-  // SourceCoop and storage.googleapis.com for the Gcs flavour.
+  // SourceCoop and storage.googleapis.com for the Gcs flavour. AzureSas
+  // needs "https://<account>.blob.core.windows.net".
   std::string_view endpoint{};
   // 1 to 32 of [a-z0-9-]. Empty means us-west-2 for SourceCoop, us-east-1
   // for Generic and auto for Gcs. Aws needs it. AzureSas has none.
   std::string_view region{};
-  // The S3 bucket, the source.coop account or the Azure container.
+  // The S3 bucket, the source.coop account or the Azure container. Buckets
+  // and accounts follow the profile bucket rule, 3 to 63 of [a-z0-9.-] with
+  // alphanumeric ends, plus the rules of the flavour.
   std::string_view bucket{};
   AddressStyle style = AddressStyle::Path;
   // The key prefix every object sits below, see target_prefix_ok. For
@@ -105,8 +108,10 @@ enum class [[nodiscard]] TargetError : std::uint8_t {
   // http for a host that is not an RFC 1918 IPv4 literal, http without
   // allow_http_lan, or allow_http_lan on SourceCoop or AzureSas.
   HttpRefused,
-  // A SourceCoop endpoint other than https://data.source.coop. The STS body
-  // carries the `sck_` key, so it never goes to another host.
+  // A SourceCoop endpoint other than https://data.source.coop, which the
+  // STS body with the `sck_` key never leaves, or an AzureSas endpoint that
+  // is not https://<account>.blob.core.windows.net with an account of 3 to
+  // 24 of [a-z0-9].
   FixedEndpoint,
   // A flavour other than Generic on SourceCoop or AzureSas.
   BadFlavor,
@@ -139,9 +144,9 @@ parse_endpoint(std::string_view url);
 // RFC 1918 IPv4 literal.
 [[nodiscard]] bool http_allowed(Scheme scheme, std::string_view host);
 
-// Empty, or at most 128 bytes of '/' separated segments of [A-Za-z0-9._=-],
-// with no empty, "." or ".." segment, no ".." anywhere and no slash at
-// either end.
+// Empty, or at most 128 bytes of '/' separated segments, each an
+// alphanumeric then [A-Za-z0-9._-] (the canonical.mjs SEGMENT rule), with no
+// ".." anywhere.
 [[nodiscard]] bool target_prefix_ok(std::string_view prefix);
 
 // A checked target with every default applied. Views into the Target and
@@ -170,39 +175,44 @@ precondition_for(const ResolvedTarget &target, ObjectKind kind) {
 }
 
 // The partition:glob location of the Thing Collection builder, the scheme
-// and the text between "<scheme>://" and "/thing=<id>/". s3 with the bucket
-// for Aws and Generic, gs for Gcs, s3 with the public source.coop bucket
-// then the account for SourceCoop, and az with the account host then the
+// and the text between "<scheme>://" and "/thing=<id>/", as stac-opensensor
+// canonical.mjs targetOf writes it at 7af9be2. s3 with the bucket for Aws
+// and Generic, gs with the bucket for Gcs, s3 with the account for
+// SourceCoop (its prefix starts with the product) and az with the
 // container for AzureSas. The key prefix and the tree folder follow
 // (tree_root in os_upload_policy.h). `size` counts the bytes written to
 // `out`, never more than 192.
 struct GlobLocation {
-  std::string_view scheme{};
+  std::string_view scheme;
   std::size_t size = 0;
 };
 [[nodiscard]] std::expected<GlobLocation, TargetError>
 glob_location(const ResolvedTarget &target, const Destination &dest,
               std::span<char> out);
 
-// The absolute href of an object key. public_url_base plus the key when the
-// owner set one. Otherwise s3:// with the bucket (gs:// for Gcs), s3:// with
-// the public source.coop bucket and the account, or the https blob URL for
+// The absolute href of an object key, in the glob form. public_url_base
+// plus the key when the owner set one. Otherwise s3:// (gs:// for Gcs)
+// with the bucket or source.coop account, or the https blob URL for
 // AzureSas, never with the SAS. Keys hold only [A-Za-z0-9._=/-], so they go
 // in as they are.
 [[nodiscard]] std::expected<std::size_t, TargetError>
 object_href(const ResolvedTarget &target, std::string_view key,
             std::span<char> out);
 
-// "scheme://host[:port]", the storage:schemes platform of a custom-s3 store.
+// The STAC Storage v2.0.0 scheme of a target, as canonical.mjs targetOf
+// names it. aws-s3 for Aws, custom-s3 for Generic and SourceCoop, ms-azure
+// for AzureSas and empty for Gcs, which has none.
+[[nodiscard]] std::string_view
+storage_scheme_type(const ResolvedTarget &target);
+// The scheme platform. "https://{bucket}.s3.{region}.amazonaws.com" for
+// Aws, the endpoint for Generic ("scheme://[{bucket}.]host[:port]"),
+// "https://data.source.coop" for SourceCoop and
+// "https://{account}.blob.core.windows.net" for AzureSas. Gcs has none, so
+// it gives BadFlavor.
 [[nodiscard]] std::expected<std::size_t, TargetError>
-endpoint_url(const ResolvedTarget &target, std::span<char> out);
-// True when an s3:// href needs a storage:schemes entry of type custom-s3
-// (STAC storage extension v2) to say which endpoint serves it, that is for
-// a Generic S3 store. The Collection fields themselves come through
-// stac-opensensor first.
-[[nodiscard]] constexpr bool needs_custom_s3(const ResolvedTarget &target) {
-  return target.kind == TargetKind::S3 && target.flavor == S3Flavor::Generic;
-}
+storage_platform(const ResolvedTarget &target, std::span<char> out);
+// The storage account of an AzureSas target, the first host label.
+[[nodiscard]] std::string_view azure_account(const ResolvedTarget &target);
 
 // What a container SAS allows, read from its query fields.
 struct SasInfo {
