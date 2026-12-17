@@ -76,9 +76,10 @@ wire rules are in [LAN OTA](ble-sync-protocol.md#lan-ota). This section covers
 what that does and does not protect.
 
 - The LAN bearer token is the only authentication. Anyone with the token can
-  stage an image. The device checks the chip, the project name, the ESP-IDF
-  image check and a SHA-256 that the sender declares. None of these prove who
-  built the image. Treat the token like a flashing cable.
+  stage an image. The device checks the chip, the project name, the app
+  version, the ESP-IDF image check and a SHA-256 that the sender declares.
+  None of these prove who built the image. Treat the token like a flashing
+  cable.
 - Images are not signed, and the device does not check signatures. Signed apps
   (`CONFIG_SECURE_SIGNED_APPS_*`) or Secure Boot change the bootloader, so they
   wait on an owner approved bootloader reflash.
@@ -101,11 +102,16 @@ what that does and does not protect.
 - The Waveshare logger and diagnostic images share the project name
   `opensensor_waveshare`. A diagnostic image pushed to a logger is accepted.
   The diagnostic has no LAN, so that board needs USB to get back.
-- There is no version rule, so the token holder can push an older image. The
-  app version is a `git describe` string with no order. Refusing a downgrade
-  needs either an owner chosen release version scheme, or anti-rollback
-  (`secure_version`), which needs the bootloader reflash and eFuse writes.
-  Both wait on an owner decision.
+- An image older than the running app is refused (#40). The device reads
+  both app versions (`esp_app_desc_t::version`, from `git describe` of a
+  release tag such as `v1.2.0`) and orders them as Semantic Versioning 2.0.0,
+  in the first chunk and again from the slot before the boot partition moves.
+  An equal version is allowed and a version that does not parse is refused,
+  see [LAN OTA](ble-sync-protocol.md#lan-ota). This guards against a mistaken
+  downgrade only. Images are not signed, so a token holder can write any
+  version string into an older image. Enforced anti-rollback needs signed
+  images and `secure_version` in eFuse, which needs the bootloader reflash
+  and eFuse writes. Both wait on an owner decision.
 - A staged image can be cancelled only by the session that staged it while
   that session is open. Once it closed, any token holder may cancel it.
 - There is no LAN or BLE core dump endpoint. A core dump holds each task's
