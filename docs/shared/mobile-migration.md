@@ -13,9 +13,9 @@ owner wipes them and starts again.
 
 **STATUS notice bit, footer config and serial lines.** Needs a reflash of
 every board and a matched app build. Firmware identities move to
-`idf-cores3-parquet-v6.36`, `idf-waveshare-parquet-v2.29`,
-`idf-crowpanel-parquet-v0.4` and `idf-epaper397-parquet-v0.4`. Configuration
-ids move to `cores3-acquisition-v7`, `waveshare-sim7670g-acquisition-v4` and
+`idf-cores3-parquet-v6.37`, `idf-waveshare-parquet-v2.30`,
+`idf-crowpanel-parquet-v0.5` and `idf-epaper397-parquet-v0.5`. Configuration
+ids move to `cores3-acquisition-v8`, `waveshare-sim7670g-acquisition-v4` and
 `waveshare-epaper-397-acquisition-v2`. No column, field id, LIVE key,
 decimals, dictionary, digest or schema string changes.
 
