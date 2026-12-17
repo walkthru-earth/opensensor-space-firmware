@@ -436,8 +436,19 @@ the task supports `--sanitize`. It stops at the first failure and prints which
 task failed. Pass `--keep-going` to run the whole list and see every failure.
 Tasks that need a board, a serial port, Bluetooth, a LAN peer or the ESP-IDF
 SDK are not in the gate. Add a new host test task to that list when you add it
-to `pixi.toml`. The clang, clang-format and cppcheck used by the gate come from
-exact Pixi pins on macOS and Linux, so local runs and CI see the same tools.
+to `pixi.toml`, and to one shard in `tools/gate_shards.txt`. The clang,
+clang-format and cppcheck used by the gate come from exact Pixi pins on macOS
+and Linux, so local runs and CI see the same tools.
+
+`pixi run gate --shard N/M` runs only shard N of the M shards in
+`tools/gate_shards.txt`, in list order. Each line there is
+`<shard> <task> <seconds>`, the seconds being the task's time in a CI run, and
+the shards are balanced by those times. Every run, sharded or not, refuses to
+start when a gate task is in no shard or in two, when a line names no gate
+task or when a shard is empty, and `--shard` refuses an M that is not the
+number of shards in the file. Put a new task in the lightest shard. A local
+run with no `--shard` still runs every task, and `gate-shards-test` proves
+each of these rules.
 
 ### Continuous integration
 
@@ -447,12 +458,18 @@ and by hand from the Actions tab (`workflow_dispatch`).
 - **Workflow lint** runs `actionlint` (with `shellcheck`) and `zizmor` on
   `.github/` at exact conda-forge pins through `pixi exec`. Run the same
   commands locally before changing a workflow.
-- **Host gate** runs `pixi run gate --keep-going` on Ubuntu with the locked
-  Pixi environment. Each task runs under GNU `timeout` from the Pixi
+- **Host gate** runs `pixi run gate --keep-going --shard N/M` on Ubuntu with
+  the locked Pixi environment, one parallel job per shard of
+  `tools/gate_shards.txt` (`Host gate 1` to `Host gate 3`). Each job has its
+  own 20 minute step. The matrix lists every shard, and each job passes its
+  index and the job count, so a matrix with a shard too few or too many fails.
+  Each task runs under GNU `timeout` from the Pixi
   `coreutils` pin, 300 s by default (`OS_GATE_TASK_TIMEOUT` overrides it), and
   a stalled task is reported as `TIMEOUT` by name in the gate summary. The
   gate refuses to start when a `*-test` task in `pixi.toml` is missing from its
-  list, except the two SDK fixtures the board job runs.
+  list, except the two SDK fixtures the board job runs. Rebalance the shards
+  from a fresh CI run's gate summaries when one shard passes 60 percent of its
+  step.
 - **Board builds** run `pixi run idf-setup`, then `cores3-build`,
   `waveshare-build logger`, `waveshare-build diagnostic`, `crowpanel-build`,
   `epaper397-build`, and the generic `connectivity-build-test` and

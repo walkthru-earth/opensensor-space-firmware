@@ -38,6 +38,8 @@ backup-partitions = "python tools/read_partitions.py"
 capture = "python tools/capture_serial.py"
 # Send on cue over one port open, with a fake port.
 capture-serial-test = "python tools/test_capture_serial.py"
+# CI shards of the host gate, tools/gate_shards.txt and the CI matrix
+gate-shards-test = "python tools/test_gate_shards.py"
 # Interactive serial terminal. Pass the port and baud, for example
 # pixi run monitor /dev/cu.usbmodem101 115200
 monitor = "python -m serial.tools.miniterm --raw"

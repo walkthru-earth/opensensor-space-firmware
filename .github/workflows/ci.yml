@@ -52,14 +52,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: pixi exec -s zizmor==1.33.1 -- zizmor --format=github .github
 
+  # The gate runs as parallel shards from tools/gate_shards.txt, one job per
+  # shard. The matrix lists every shard number in that file, and the job
+  # passes its own index and the job count, so gate.sh refuses a matrix with
+  # fewer or more legs than the file has shards. `CI result` needs host-gate,
+  # which fails when any shard fails.
   host-gate:
-    name: Host gate
+    name: Host gate ${{ matrix.shard }}
     runs-on: ubuntu-24.04
     # Each gate task has its own 300 s bound in tools/gate.sh, so this only
     # catches a stall outside the gate.
     timeout-minutes: 25
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,7 +81,8 @@ jobs:
           pixi-version: v0.87.0
           locked: true
           cache: true
-          cache-write: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          # One shard writes the shared environment cache, the others read it.
+          cache-write: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 1 }}
       - name: Show pinned host tool versions
         run: |
           pixi run clang++ --version
@@ -80,7 +90,17 @@ jobs:
           pixi run cppcheck --version
       - name: Run host gate
         timeout-minutes: 20
-        run: pixi run gate --keep-going
+        env:
+          SHARD_NAME: ${{ matrix.shard }}
+          SHARD_INDEX: ${{ strategy.job-index }}
+          SHARD_TOTAL: ${{ strategy.job-total }}
+        run: |
+          shard="$((SHARD_INDEX + 1))/${SHARD_TOTAL}"
+          if [[ "${SHARD_NAME}/${SHARD_TOTAL}" != "${shard}" ]]; then
+            echo "matrix shard ${SHARD_NAME} runs as ${shard}, list the shards in order"
+            exit 1
+          fi
+          pixi run gate --keep-going --shard "${shard}"
 
   board-build:
     name: Build ${{ matrix.name }}
