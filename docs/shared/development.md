@@ -581,10 +581,13 @@ not rewritten.
 
 The app signing key lives only on the owner machine, in `secrets/` at the
 repository root. It is never a GitHub secret and CI never sees it. `secrets/`
-is ignored by git, and `pixi run lint` runs `tools/check_secrets.py`, which
-fails when any path under `secrets/` is tracked, in any letter case, when a
-tracked file holds a PEM or PGP private key header, or when a tracked file has
-a binary key store name such as `.p12`, `.pfx` or `.jks`. `pixi run
+is ignored by git, and `pixi run lint` runs `tools/check_secrets.py`. It reads
+the staged blobs, the working tree copy of each tracked file that differs from
+the index, and every untracked file that no ignore rule covers. It fails when
+any of them is under `secrets/`, in any letter case, holds a PEM, PGP or PuTTY
+private key header, is a raw DER private key under any name (PKCS#1, SEC1,
+PKCS#8 or PKCS#12), or has a key store name such as `.p12`, `.pfx`, `.jks`,
+`.ppk`, `.gpg`, `.kbx` or `.keytab`. Ignored files are never read. `pixi run
 secrets-check` runs the same check alone.
 
 Firmware does not check app signatures yet. Turning that on is #40, and it

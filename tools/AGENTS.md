@@ -61,7 +61,7 @@ C++ contract tests and cannot prove behavior on a physical board.
 | Sign app images with the owner key in `secrets/` (owner machine only, never CI), verify them and write SHA256SUMS. Tests use throwaway keys in a temp dir | `release-sign --out <dir> <app.bin>`, `release-sign-test` |
 | Tag release workflow keeps least privilege per job, no credentials, cache or secrets, the push tag gate, `--draft`, the existing release guard, the tag pattern, `SOURCE_DATE_EPOCH` and the identity check per board, each rule proved by mutation | `release-workflow-test` |
 | A release image names the tag as its app version, matches its build project, pinned ESP-IDF and ELF, and holds only the board `kFirmware`. Writes `<asset>.identity.json`. The release workflow runs it per board with `SOURCE_DATE_EPOCH` at the commit time | `release-identity --board <b> --app <app> --build <dir> --expect-version <tag> --out <json>`, `release-identity-test` |
-| Nothing under `secrets/` and no PEM private key tracked by git, run by `lint` | `secrets-check`, `secrets-check-test` |
+| Nothing under `secrets/`, no PEM, PGP or PuTTY private key header, no raw DER private key and no key store name in the index, the changed working tree or untracked files that are not ignored, run by `lint` | `secrets-check`, `secrets-check-test` |
 | Full host gate, same entry point as CI | `gate` (`tools/gate.sh`, add new host test tasks to its list) |
 | CI image size table from `idf.py size --format json2`, absolute sizes with a warning when the baseline is malformed | `size_report.py`, `size-report-test` |
 | App image share of the smallest app slot in the board `partitions.csv`, fail closed over the budget in the tool | `ota-slot-check --label --partitions --build`, `ota-slot-check-test` |
