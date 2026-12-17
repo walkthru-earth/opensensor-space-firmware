@@ -225,7 +225,7 @@ page and the schematic, read on 2026-11-26, and the owner's own measurement.
 |---|---|---|---|---|
 | BAT, left in the board frame, right seen from the back | 31.18 to 35.43 | H3, lithium battery, PH1.25-2P | VBAT | GND |
 | RTC, middle | 42.68 to 46.93 | H4, RTC backup battery, PH1.25-2P, reserved and likely left off in later batches | VBACKUP of the TG28 through R61 0R | GND |
-| SPK, right in the board frame, left seen from the back | 54.18 to 58.43 | H2, speaker, PH1.25-2P | speaker | AGND |
+| SPK, right in the board frame, left seen from the back | 54.18 to 58.43 | H2, speaker, PH1.25-2P, bridged output of the NS4150B class D amp U9 through 0R L7 and L8 (schematic page 1, read 2026-12-07) | PA_OUTL+ | PA_OUTL-, not ground |
 
 - Order. The Waveshare docs onboard resources image shows the silk SPK, RTC,
   BAT from left to right seen from the back, callouts 10, 11 and 12

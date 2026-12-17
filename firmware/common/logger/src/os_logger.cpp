@@ -12,6 +12,7 @@
 #include "os_logger_directory.h"
 #include "os_logger_emergency_close.h"
 #include "os_logger_encoding.h"
+#include "os_logger_export.h"
 #include "os_logger_flash_copy.h"
 #include "os_logger_footer.h"
 #include "os_logger_hold.h"
@@ -52,7 +53,6 @@
 
 #include "os_console.h"
 #include <esp_attr.h>
-#include <esp_event.h>
 #include <esp_heap_caps.h>
 #include <esp_mac.h>
 #include <esp_random.h>
@@ -90,7 +90,6 @@
 #endif
 
 namespace oslogger {
-ESP_EVENT_DEFINE_BASE(OS_NOTICE_EVENT);
 namespace {
 using namespace telemetry;
 using Sample = LocationSample<Row>;
@@ -233,6 +232,9 @@ std::atomic<bool> hold_dropping{false};
 // it and notices() reads it from any task.
 std::atomic<bool> rows_writable{false};
 std::atomic<bool> storage_decided{false};
+// Mirrored with rows_writable: the next commit goes to the flash fallback,
+// the open flash file or a new one. notices() raises flash_fallback (#216).
+std::atomic<bool> rows_to_flash{false};
 std::atomic<std::uint32_t> write_us{0}, sync_us{0}, queue_peak{0};
 std::atomic<std::uint32_t> total_kib{0}, used_kib{0}, rotation_seconds{900};
 // Worker state mirrored for the BLE `status` document, which any task may
@@ -668,7 +670,14 @@ bool quarantine_one(const char *root, const char *relative,
   }
   char source[paths::kPathBytes];
   struct stat info{};
-  std::snprintf(source, sizeof(source), "%s/%s", root, relative);
+  const int source_length =
+      std::snprintf(source, sizeof(source), "%s/%s", root, relative);
+  if (source_length < 0 ||
+      static_cast<std::size_t>(source_length) >= sizeof(source)) {
+    ++errors;
+    oslog.printf("PARQUET ERROR operation=quarantine reason=path-too-long\n");
+    return false;
+  }
   if (io.inspect(source, &info) != 0)
     info.st_size = 0;
   char destination[paths::kPathBytes];
@@ -1965,9 +1974,10 @@ void send_file(const char *name) {
   const std::uint32_t size = check.size, expected_crc = check.crc;
   oslog.printf("PARQUET DATA BEGIN name=%s bytes=%lu\n", name,
                static_cast<unsigned long>(size));
-  std::uint8_t block[256];
-  char hex[513];
-  constexpr char digits[] = "0123456789abcdef";
+  std::array<std::uint8_t, serial_export::kBlockBytes> block;
+  // DATA lines go to the physical console only, like `wifi-profile`, so
+  // archive bytes never enter the log ring or LOG_TAIL (#258).
+  std::array<char, serial_export::kLineBytes> line{};
   std::uint32_t offset = 0;
   bool preempted = false;
   while (offset < size) {
@@ -1980,17 +1990,17 @@ void send_file(const char *name) {
     std::size_t count;
     {
       BusLock lock;
-      count = std::fread(block, 1, sizeof(block), file);
+      count = std::fread(block.data(), 1, block.size(), file);
     }
     if (!count)
       break;
-    for (std::size_t i = 0; i < count; ++i) {
-      hex[2 * i] = digits[block[i] >> 4];
-      hex[2 * i + 1] = digits[block[i] & 15];
-    }
-    hex[2 * count] = '\0';
-    oslog.printf("PARQUET DATA offset=%lu hex=%s\n",
-                 static_cast<unsigned long>(offset), hex);
+    const std::size_t length =
+        serial_export::data_line(offset, std::span(block).first(count), line);
+    // The line holds a full block at any u32 offset, so this never stops.
+    if (!length)
+      break;
+    opensensor::console::write(
+        reinterpret_cast<const std::uint8_t *>(line.data()), length);
     offset += count;
     // A 1 MiB file is about 3 minutes of hex at 115200 baud, longer than the
     // stall timeout. Each sent block is progress, not a stall.
@@ -2216,7 +2226,8 @@ void publish_advert() {
   ble::publish_advert(advert);
 }
 
-// Any task. Logs and posts the notice set when it changed since the last call.
+// Any task. Logs the notice set when it changed since the last call. Screens
+// poll notices(), so nothing is posted (#260).
 std::atomic<std::uint16_t> last_notice_bits{0};
 void publish_notices() {
   const auto set = notices();
@@ -2227,10 +2238,6 @@ void publish_notices() {
       top ? opensensor::notice::key(*top) : std::string_view{"none"};
   oslog.printf("PARQUET NOTICE bits=%u top=%.*s\n", unsigned(set.bits),
                static_cast<int>(key.size()), key.data());
-  std::uint16_t bits = set.bits;
-  // No wait. A missing or busy default loop drops the post, the snapshot stays.
-  static_cast<void>(
-      esp_event_post(OS_NOTICE_EVENT, kNoticeChanged, &bits, sizeof(bits), 0));
 }
 
 void publish_status() {
@@ -3219,6 +3226,7 @@ void storage_worker(void *) {
           // The failed commit may have ended writability, and continue skips
           // the mirror below, so the drain stops before its next row.
           rows_writable = can_commit(storage_ready);
+          rows_to_flash = commit_to_flash();
           ++dropped;
           continue;
         }
@@ -3238,6 +3246,7 @@ void storage_worker(void *) {
     if (flash_root)
       (void)choose_target();
     rows_writable = can_commit(storage_ready);
+    rows_to_flash = commit_to_flash();
     storage_decided = true;
     // One bounded LIST step per pass, after samples and commits, so a large
     // card never holds the worker for a whole walk. The walk's reads stamp
@@ -3280,11 +3289,15 @@ void storage_worker(void *) {
       xQueueReceive(commands, &command, 0);
       parked.request = command.control;
       parked.waiting = true;
+      wipe_bytes(command.control);
       continue;
     }
     if (take == listjob::Take::Parked) {
       parked.waiting = false;
       serve_control(parked.request, count, storage_ready);
+      // A SET_CONFIG request holds a PSK or PIN. Wiped like the config-hex
+      // copies, after its answer is sent.
+      wipe_bytes(parked.request);
       continue;
     }
     xQueueReceive(commands, &command, 0);
@@ -3303,6 +3316,7 @@ void storage_worker(void *) {
     }
     if (command.source == Command::Source::Control) {
       serve_control(command.control, count, storage_ready);
+      wipe_bytes(command.control);
       continue;
     }
     if (std::strcmp(command.text, "parquet erase-archive CONFIRM") == 0) {
@@ -3356,6 +3370,7 @@ void storage_worker(void *) {
       xQueueReset(samples);
       xQueueReset(commands);
       parked.waiting = false;
+      wipe_bytes(parked.request);
       if (erased) {
         partials_seen = partials_quarantined = 0;
         quarantine_bytes = 0;
@@ -3402,7 +3417,11 @@ void storage_worker(void *) {
                                     result.reboot_required ? 1U : 0U);
       } else
         oslog.printf("OS CONFIG ok=0 key=%s\n", result.bad_key);
-      std::memset(command.text, 0, sizeof(command.text));
+      // The poll() buffer and apply_config_hex() wipe their own copies. The
+      // FreeRTOS queue slot keeps one until command_queue_depth more commands
+      // pass and one lands in that slot. Moving the secret out of the queue
+      // is tracked in #171.
+      wipe_bytes(command.text);
     } else if (std::strcmp(command.text, "parquet status") == 0) {
       // The deployment id the next footer writes: the open file's snapshot,
       // else the first buffered row's, else the live owner setting.
@@ -3550,13 +3569,26 @@ power::Tracker power_tracker;
 // anchor of the boot wait in one PSRAM block and are dated, in capture order,
 // when it arrives. Main task only, except the two atomics STATUS and
 // notices() read. A reset drops the block, so no undated row is ever stored.
-struct SameLabels {
-  bool operator()(const Sample &a, const Sample &b) const {
-    return same_file_labels(a, b);
+// The file labels of a held row, all a hold slot keeps (#260).
+struct HeldLabels {
+  ::config::LocationSettings location{};
+  ::config::DeploymentId deployment{};
+  static HeldLabels of(const Sample &row) {
+    return {.location = row.location, .deployment = row.deployment};
+  }
+  [[nodiscard]] bool same(const Sample &row) const {
+    return same_file_labels(*this, row);
+  }
+  void apply(Sample &row) const {
+    row.location = location;
+    row.deployment = deployment;
   }
 };
+// A Sample is a Row plus its labels and nothing else. A new label member of
+// LocationSample must join HeldLabels, or a held row would lose it.
+static_assert(sizeof(Sample) == sizeof(Row) + sizeof(HeldLabels));
 struct HoldBlock {
-  hold::Ring<Sample, SameLabels> ring;
+  hold::Ring<Sample, HeldLabels> ring;
   Sample scratch{}; // the drain's row, here so it costs no main task stack
   std::uint32_t drained = 0;
 };
@@ -4413,6 +4445,9 @@ void poll() {
       else if (overflow || !work::enqueue(commands, &input, worker_wakeup))
         oslog.println(
             "PARQUET ERROR operation=command reason=too-long-or-busy");
+      // The queue holds its own copy. A `config-hex` line carries a Wi-Fi
+      // PSK or a PIN, so no line stays in this static buffer.
+      wipe_bytes(input.text);
       length = 0;
       overflow = false;
     } else if (byte >= 32 && byte <= 126) {
@@ -4458,7 +4493,10 @@ bool enqueue_request(const ble::ControlRequest &request) {
   command.source = Command::Source::Control;
   command.received_mono_us = request.received_mono_us;
   command.control = request;
-  return work::enqueue(commands, &command, worker_wakeup);
+  const bool queued = work::enqueue(commands, &command, worker_wakeup);
+  // A SET_CONFIG may carry a Wi-Fi PSK or a PIN. The queue holds its own copy.
+  wipe_bytes(command.control);
+  return queued;
 }
 
 void report_battery(opensensor::battery::State state, std::int32_t millivolts) {
@@ -4512,7 +4550,8 @@ opensensor::notice::Set notices() {
        // flash also raises, so only an archive erase parks the writer.
        .writer_parked = archive_erase.load() != ArchiveErase::None,
        .anchored = anchored,
-       .hold_dropped = hold_dropping.load()});
+       .hold_dropped = hold_dropping.load(),
+       .rows_to_flash = rows_to_flash.load()});
 }
 
 LoggingView logging_view() {

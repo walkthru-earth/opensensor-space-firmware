@@ -86,6 +86,11 @@ ProvisionResult apply_config_hex(const char *hex) {
     return result;
   }
   ble::ControlRequest request{};
+  // The decoded bytes may hold a Wi-Fi PSK or a PIN. Wipe them on every exit.
+  struct WipeOnExit {
+    ble::ControlRequest &request;
+    ~WipeOnExit() { wipe_bytes(request); }
+  } wipe{request};
   request.bytes[0] = ble::kOpSetConfig;
   request.length = static_cast<std::uint16_t>(1 + length / 2);
   for (std::size_t i = 0; i < length; i += 2) {

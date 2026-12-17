@@ -42,7 +42,7 @@ jobs:
       # pins through pixi exec, so local runs use the same versions.
       - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
         with:
-          pixi-version: v0.84.1
+          pixi-version: v0.87.0
           run-install: false
       - name: actionlint
         run: pixi exec -s actionlint==1.7.12 -s shellcheck==0.11.0 -- actionlint -color
@@ -50,7 +50,7 @@ jobs:
         env:
           # Online audits look up known vulnerable and impostor action commits.
           GH_TOKEN: ${{ github.token }}
-        run: pixi exec -s zizmor==1.31.1 -- zizmor --format=github .github
+        run: pixi exec -s zizmor==1.33.1 -- zizmor --format=github .github
 
   host-gate:
     name: Host gate
@@ -69,7 +69,7 @@ jobs:
           fetch-depth: 0
       - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
         with:
-          pixi-version: v0.84.1
+          pixi-version: v0.87.0
           locked: true
           cache: true
           cache-write: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -159,7 +159,7 @@ jobs:
           persist-credentials: false
       - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
         with:
-          pixi-version: v0.84.1
+          pixi-version: v0.87.0
           locked: true
           cache: true
           cache-write: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -419,7 +419,7 @@ jobs:
           persist-credentials: false
       - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
         with:
-          pixi-version: v0.84.1
+          pixi-version: v0.87.0
           locked: true
           cache: true
           cache-write: false

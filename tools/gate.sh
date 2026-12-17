@@ -58,6 +58,8 @@ tasks=(
   "retired-names-test"
   # Local signing key guard and sign task, throwaway keys only
   "secrets-check-test"
+  # Read-only esptool and espefuse wrappers (#258)
+  "esp-read-test"
   "release-sign-test"
   "release-workflow-test"
   "release-identity-test"
@@ -124,6 +126,7 @@ tasks=(
   "logger-power-test"
   "notices-test"
   "logger-hold-test"
+  "logger-export-test"
   "storage-governor-test"
   "logger-flash-fallback-test"
   "crc-cache-test"

@@ -1,0 +1,8 @@
+# Exact pins that tools/idf_python_lock.py write installs over the set the
+# ESP-IDF 6.1 constraints allow, then records in the lock's overrides header.
+# They depart from the set Espressif tested. Drop this file at the ESP-IDF 6.2
+# bump, see docs/shared/development.md#idf-python-lock.
+#
+# The 6.1 constraints cap cryptography below 49. 51.0.1 fixes CVE-2026-69247,
+# CVE-2026-69248 and CVE-2026-69249 (#258) and matches the Pixi host pin.
+cryptography==51.0.1

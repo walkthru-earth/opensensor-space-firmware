@@ -17,7 +17,7 @@ the device except for the explicitly named write operations (`time`, `flush`,
   pixi run ble-sync config                     # GET_CONFIG as JSON
   pixi run ble-sync set wifi.ssid=home wifi.psk=... wifi.on=1   # SET_CONFIG
   pixi run ble-sync wifi-scan                  # WIFI_AP list
-  pixi run ble-sync token --save artifacts/lan-token.txt        # BLE only
+  pixi run ble-sync token --save artifacts/lan-token.txt        # BLE only, file mode 0600
   pixi run ble-sync log [--bytes 8192]         # LOG_TAIL
   pixi run ble-sync diag                       # GET_DIAG disconnect counters and events
   pixi run ble-sync descriptor --out artifacts/template.json   # GET_DESCRIPTOR, hash checked
@@ -30,6 +30,10 @@ Every command also runs over the LAN transport once a token is held:
 
   pixi run ble-sync --lan os-6b40.local --token-file artifacts/lan-token.txt list
 
+The LAN token is a bearer secret. It is read only from --token-file, never
+from the command line where `ps` shows it, `token` prints it masked, and
+`token --save` writes it to a new or existing file with mode 0600.
+
 macOS pairs through a system passkey dialog on first encrypted access; type the
 six digits shown on the CoreS3 screen (or the fixed PIN on a screenless
 board). Bleak cannot drive pairing itself. `dns-sd -B _ossync._tcp` browses
@@ -39,11 +43,14 @@ import argparse
 import asyncio
 import binascii
 import datetime as dt
+import errno
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import re
+import stat
 import struct
 import sys
 import time
@@ -420,6 +427,9 @@ class Session:
                     raise ProtocolError("CHUNK for a different handle")
                 if got_offset != offset + len(out):
                     raise ProtocolError(f"CHUNK offset {got_offset}, expected {offset + len(out)}")
+                # Never hold more than was asked for, whatever the device sends.
+                if len(out) + len(data) - 7 > length:
+                    raise ProtocolError(f"CHUNK runs past the {length} byte window at offset {offset}")
                 out.extend(data[7:])
             elif data[0] == F_READ_END:
                 got_handle, next_offset, status = struct.unpack_from("<HIB", data, 1)
@@ -440,6 +450,11 @@ class Session:
     async def fetch(self, name: str, max_read: int) -> tuple[bytes, dict]:
         started = time.monotonic()
         handle, size, expected_crc = await self.open(name)
+        # The size is the device's word. Hold no more than the serial path
+        # accepts, so a hostile or broken device cannot fill host memory.
+        if size > device.MAX_FILE_BYTES:
+            await self.close(handle)
+            raise ProtocolError(f"OPENED declares {size} bytes, over the {device.MAX_FILE_BYTES} byte host cap")
         payload = bytearray()
         windows = 0
         while len(payload) < size:
@@ -749,12 +764,104 @@ async def find(args):
     return found
 
 
+TOKEN_HEX_RE = re.compile(r"[0-9a-fA-F]{64}")
+
+
 def load_token(args) -> bytes:
-    if getattr(args, "token", None):
-        return bytes.fromhex(args.token)
-    if getattr(args, "token_file", None):
-        return bytes.fromhex(Path(args.token_file).read_text().strip())
-    raise SystemExit("--lan needs --token <hex> or --token-file <path> (fetch it with the BLE `token` command)")
+    """The LAN token from --token-file. A file only, so the secret never sits
+    in argv where any local user sees it through `ps`. The error never
+    echoes the file content."""
+    path = getattr(args, "token_file", None)
+    if not path:
+        raise SystemExit("--lan needs --token-file <path> (fetch it with the BLE `token --save` command)")
+    path = Path(path)
+    try:
+        mode = path.stat().st_mode
+        text = path.read_text().strip()
+    except (OSError, UnicodeDecodeError) as error:
+        # A token pasted where the path goes is not echoed back.
+        shown = "<64 hex, a token, not a path>" if TOKEN_HEX_RE.search(str(path)) else str(path)
+        raise SystemExit(f"cannot read the LAN token file {shown}, {type(error).__name__}") from None
+    if not TOKEN_HEX_RE.fullmatch(text):
+        raise SystemExit(f"{path} does not hold a LAN token, expected 64 hex characters")
+    if mode & (stat.S_IRWXG | stat.S_IRWXO):
+        print(f"warning: the LAN token file {path} is open to group or others, run chmod 600 on it",
+              file=sys.stderr)
+    return bytes.fromhex(text)
+
+
+def mask_token(token: bytes) -> str:
+    """Printable stand in for a token. The SHA-256 prefix tells two tokens
+    apart without revealing either."""
+    return f"<masked> sha256={hashlib.sha256(token).hexdigest()[:8]}"
+
+
+def _system_link(folder: int, name: str) -> bool:
+    """True for a link only root could have placed or changed, a root owned
+    link in a root owned folder that no one else may write, such as /tmp
+    and /var on macOS. Only such a link is followed on the way to the token
+    file, any other link could be swapped by a local user."""
+    try:
+        link = os.stat(name, dir_fd=folder, follow_symlinks=False)
+    except OSError:
+        return False
+    holder = os.fstat(folder)
+    return (stat.S_ISLNK(link.st_mode) and link.st_uid == 0 and holder.st_uid == 0
+            and not holder.st_mode & (stat.S_IWGRP | stat.S_IWOTH))
+
+
+def _token_folder(path: Path) -> int:
+    """Descriptor of the folder that will hold path. Each folder is walked
+    from / or the working folder with O_NOFOLLOW and made 0700 when
+    missing, so a folder that is a link is refused, never followed. The one
+    exception is a system link, see _system_link."""
+    parts = path.parent.parts
+    start = "/" if path.is_absolute() else "."
+    fd = os.open(start, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in parts[1:] if path.is_absolute() else parts:
+            try:
+                os.mkdir(part, 0o700, dir_fd=fd)
+            except FileExistsError:
+                pass
+            follow = 0 if _system_link(fd, part) else os.O_NOFOLLOW
+            try:
+                folder = os.open(part, os.O_RDONLY | os.O_DIRECTORY | follow, dir_fd=fd)
+            except OSError as error:
+                if error.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise SystemExit(f"refusing to write the LAN token under {path.parent}, {part} is a link or "
+                                     f"not a folder, name the real folder") from None
+                raise SystemExit(f"cannot open {part} for the LAN token file, {error.strerror}") from None
+            os.close(fd)
+            fd = folder
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def save_token(path: Path, token: bytes) -> None:
+    """Write the token hex to path with mode 0600. Every folder on the way
+    is walked without following a link, a new file is created 0600, an
+    existing one is set to 0600 before it is truncated, and a symlink, a
+    non regular file or a file with a second hard link is refused, so the
+    secret never lands in another name or a wider mode."""
+    folder = _token_folder(path)
+    try:
+        fd = os.open(path.name, os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=folder)
+    except OSError as error:
+        raise SystemExit(f"cannot write the LAN token file {path}, {error.strerror}") from None
+    finally:
+        os.close(folder)
+    with os.fdopen(fd, "w") as handle:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise SystemExit(f"refusing to write the LAN token to {path}, not a regular file with one link")
+        os.fchmod(fd, 0o600)
+        if stat.S_IMODE(os.fstat(fd).st_mode) != 0o600:
+            raise SystemExit(f"refusing to write the LAN token to {path}, its mode did not become 0600")
+        os.ftruncate(fd, 0)
+        handle.write(token.hex() + "\n")
 
 
 async def connect(args):
@@ -1115,11 +1222,11 @@ async def cmd_token(args):
     try:
         port, token = await session.get_token()
         if args.save:
-            args.save.parent.mkdir(parents=True, exist_ok=True)
-            args.save.write_text(token.hex() + "\n")
-            print(f"LAN TOKEN port={port} saved={args.save} (bearer secret: keep it out of docs and logs)")
+            save_token(args.save, token)
+            print(f"LAN TOKEN port={port} token={mask_token(token)} saved={args.save} mode=0600 "
+                  "(bearer secret, keep it out of docs and logs)")
         else:
-            print(f"LAN TOKEN port={port} token={token.hex()}")
+            print(f"LAN TOKEN port={port} token={mask_token(token)} (pass --save FILE to keep it)")
     finally:
         await client.disconnect()
 
@@ -1235,16 +1342,26 @@ async def cmd_reboot(args):
         await client.disconnect()
 
 
+class RedactingParser(argparse.ArgumentParser):
+    """Parser whose errors never print a token. A leftover --token HEX is an
+    unknown argument, and argparse would echo HEX in its message."""
+
+    def error(self, message):
+        super().error(re.sub(r"[0-9a-fA-F]{32,}", "<redacted>", message))
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    # No abbreviations, so a leftover --token is refused, never read as --token-file.
+    parser = RedactingParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                             allow_abbrev=False)
     parser.add_argument("--name", help="advertised local name, e.g. OS-6b40")
     parser.add_argument("--address", help="skip scanning and connect to this address/UUID")
     parser.add_argument("--timeout", type=device.positive_seconds, default=20.0,
                         help="seconds per discovery, connection and characteristic read; "
                              "allow time for the system pairing dialog on first access")
     parser.add_argument("--lan", metavar="HOST[:PORT]", help="use the LAN transport (needs a token) instead of BLE")
-    parser.add_argument("--token", help="LAN token as 64 hex characters")
-    parser.add_argument("--token-file", help="file holding the LAN token hex (see `token --save`)")
+    parser.add_argument("--token-file", help="file holding the LAN token hex (see `token --save`). The token "
+                                              "is never taken on the command line")
     sub = parser.add_subparsers(dest="command", required=True)
     scan = sub.add_parser("scan")
     scan.add_argument("--seconds", type=float, default=8.0)
@@ -1279,7 +1396,8 @@ def main():
     setter.set_defaults(run=cmd_set)
     sub.add_parser("wifi-scan", help="list Wi-Fi networks the device can see").set_defaults(run=cmd_wifi_scan)
     token = sub.add_parser("token", help="fetch the LAN token (BLE only)")
-    token.add_argument("--save", type=Path, help="write the hex token to this file instead of printing it")
+    token.add_argument("--save", type=Path, help="write the hex token to this file with mode 0600. Without it "
+                                                 "the token prints masked")
     token.set_defaults(run=cmd_token)
     log = sub.add_parser("log", help="LOG_TAIL: the device's recent serial log")
     log.add_argument("--bytes", type=int, default=8192)

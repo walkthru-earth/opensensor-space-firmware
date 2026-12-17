@@ -76,7 +76,7 @@ in `firmware/common/`. Device protocol and telemetry contracts live in
 | Upload to object storage, `up.` keys, providers and the upload task (#81, #144) | `firmware/common/upload/AGENTS.md`, `docs/shared/decisions/0006-upload-to-any-object-storage.md`, `docs/shared/ble-sync-protocol.md#upload-target`, `docs/shared/upload-providers.md` |
 | LAN OTA, boot self test and core dumps (#40) | `firmware/common/connectivity/AGENTS.md`, `firmware/common/runtime/AGENTS.md`, `docs/shared/security-hardening.md` |
 | Host scripts and gates | `tools/AGENTS.md`, `docs/shared/development.md` |
-| 3D printed enclosures, bases, stands and mounts for any set of boards and sensors | `.claude/skills/hardware-design/SKILL.md` (generic rules and steps), `.claude/agents/cad-designer.md` (subagent that runs them), `hardware/parts/`, the design folder's `AGENTS.md` when it has one, `pixi run -e cad cad-doctor` |
+| 3D printed enclosures, bases, stands and mounts for any set of boards and sensors | `.claude/skills/hardware-design/SKILL.md` (generic rules and steps, new designs in CadQuery, older build123d projects kept on text-to-cad), `.claude/agents/cad-designer.md` (subagent that runs them), `hardware/parts/`, the design folder's `AGENTS.md` when it has one, `pixi run -e cad cad-doctor` (snapshots and slicer presets) |
 
 ## Code boundaries
 

@@ -29,6 +29,10 @@ export IDF_PYTHON_ENV_PATH="${OS_IDF_PYTHON_ENV_PATH:-${PIXI_WORKSPACE_ROOT:-${r
 # The committed hashed lock of the venv's packages (#176), one per ESP-IDF and
 # Python minor version. tools/idf_python_lock.py writes and checks it.
 export IDF_PYTHON_LOCK="${repo_root}/tools/idf-python/idf${idf_major}.${idf_minor}_py${idf_py_version}.txt"
+# Exact pins idf-python-lock installs over the SDK's resolved set, one file per
+# ESP-IDF minor version. A missing file means none. They depart from the set
+# Espressif tested, see docs/shared/development.md#idf-python-lock.
+export IDF_PYTHON_OVERRIDES="${repo_root}/tools/idf-python/idf${idf_major}.${idf_minor}_overrides.txt"
 # The SDK checks the venv against its downloaded constraints file on every
 # idf.py run and CMake configure. That file moves and is no longer fetched,
 # the lock above replaces it. The SDK still checks that every package its
