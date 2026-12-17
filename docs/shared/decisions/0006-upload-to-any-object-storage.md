@@ -48,7 +48,7 @@ source. Its findings that shape this record follow.
 ## Decision
 
 1. **Three target kinds.** `s3` signs with SigV4 using a static access key,
-   a secret and an optional session token. Its flavour `aws`, `gcs` or
+   and a secret. Its flavour `aws`, `gcs` or
    `generic` picks the host (fixed for `aws` and `gcs`, the owner's endpoint
    for `generic`), the published glob and the create only header, so `s3`
    covers AWS, R2, B2, Wasabi,
@@ -59,7 +59,7 @@ source. Its findings that shape this record follow.
    is never supported.
 2. **One target per device.** A second target is a later change.
 3. **Secrets are write only and travel only over BLE.** The access key id,
-   secret key, session token, `sck_` key and SAS reach the device only over a
+   secret key, `sck_` key and SAS reach the device only over a
    bonded BLE link that is encrypted and authenticated, so pairing mode
    `random` or `fixed`. LAN, the serial console and pairing mode `none` are
    refused. Secrets never come back. The device reports `*_set` flags and the
@@ -98,7 +98,9 @@ source. Its findings that shape this record follow.
    task that touches files, see [handoff](#storage-worker-handoff).
 9. **Plain NVS for now.** The target lives in a new NVS namespace `osup`,
    each secret in two slot keys so a commit writes the new secret beside the
-   old one and switches with one `cfg` write, see
+   old one and switches with one `cfg` write. The CA is public data and goes
+   in two slot files on the internal flash volume, so the shared 20 KiB `nvs`
+   partition keeps headroom, see the [NVS budget](../ble-sync-protocol.md#nvs-budget) and
    [Persistence](../ble-sync-protocol.md#persistence). Flash and NVS encryption need eFuse writes,
    which the repo forbids without an owner ceremony, so secrets sit in clear
    on the flash chip. The docs say so plainly, see the
@@ -283,6 +285,16 @@ audit, 2026-11-11).
 ## Options not taken
 
 - **Azure Shared Key.** Full account control on a field device.
+- **A stored `s3` session token.** Every session token expires, AWS
+  GetSessionToken after at most 36 hours, and a board cannot refresh one, so
+  it would stop with `expired` within 36 hours. Two slots of a 2048 byte token
+  would also cost about 134 of the 196 NVS entries free in normal use. source.coop
+  keeps its STS exchange, whose token lives in RAM only.
+- **The CA in NVS.** Two slots of a 4096 byte CA cost about 264 NVS entries,
+  more than the partition has free.
+- **An Azure endpoint override.** The profile publishes a fixed
+  `https://{account}.blob.core.windows.net` platform, so an override could
+  not be described in the Collection.
 - **User delegation SAS.** Revocable, but it cannot outlive 7 days, too short
   for a field device.
 - **Secrets over LAN.** Plain TCP, so the bearer token holder and any LAN

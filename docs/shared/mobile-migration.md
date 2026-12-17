@@ -39,7 +39,7 @@ screen only when page 8 answers `CONFIG`.
   stac-opensensor profile at `7af9be2e`. The device writes a Collection only
   when `owner.provider` is set, and a mirror (a data host other than the
   owner) also needs `up.source_url`.
-- Secrets (access key id, secret key, session token, `sck_` key, SAS) are
+- Secrets (access key id, secret key, `sck_` key, SAS) are
   accepted only over a bonded BLE link in pairing mode `random` or `fixed`,
   and never read back.
 
@@ -80,18 +80,25 @@ to any object storage on premises or in the cloud, set only from the app.
   bucket and set `up.s3.style=virtual`. The device then publishes the
   profile's `{bucket}.` platform form.
 - **Data host and source URL.** Ask who runs the bucket. When it is the
-  owner, leave `up.host_name` empty. Otherwise send the host name and link as
-  `up.host_name` and `up.host_url`, and ask for `up.source_url`, an https page
-  about the Thing, which the commit requires for a mirror. Make sure
-  `owner.provider` is set, or page 11 shows `collection` `no_provider` and no
-  Collection is published.
+  owner, leave `up.host_name` empty, and make sure `owner.provider` and
+  `owner.url` are set, or page 11 shows `collection` `no_provider` or
+  `no_host_url` and no Collection is published. Otherwise send the host name
+  and its https link as `up.host_name` and `up.host_url`, which the commit
+  requires together, and ask for `up.source_url`, an https page about the
+  Thing, which the commit requires for a mirror.
+- **Kind and flavour.** Put `up.kind` first and `up.s3.flavor` second in a
+  request. Changing either resets every kind and flavour field to its
+  default and drops the stored secrets and CA at commit, so after a provider
+  change send the whole target again, secrets included. A key that the
+  current kind or flavour does not use answers `ERROR` 12 with that key, so
+  show only the preset's fields.
 - **Secrets only over BLE.** Show the secret fields only on a BLE link that
   is bonded in pairing mode `random` or `fixed`. Over LAN, show them disabled
   with a line that says to connect over Bluetooth. Keep each secret in memory
   only, send it, then zero the buffer. Never store, sync, back up, log, copy
   to the clipboard or include it in a crash report. Use a secure screen that
-  blocks screenshots and screen recording. Send `up.az.sas`, `up.s3.token`
-  and `up.ca` in 256 byte parts with `.add`, one part per request. A refused
+  blocks screenshots and screen recording. Send `up.az.sas` and `up.ca`
+  in 256 byte parts with `.add`, one part per request. A refused
   part changes nothing, so resend it or restart the value.
 - **Order.** Send Draft requests (non secret keys first), then a Commit
   request with the secrets and `up.commit=1`, read pages 8 to 12, run
@@ -101,7 +108,8 @@ to any object storage on premises or in the cloud, set only from the app.
   `detail` and resend that whole request after the fix. On `ERROR` 7
   `up-draft` say another phone or session is editing.
 - **Test result.** Show `ok`, or the failing step with a plain reason per
-  `err`. When `create_only` is `ignored` or `off`, say the store cannot refuse
+  `err`. When `create_only` is `rejected`, say the store refuses the create
+  only header and offer to commit `up.create_only=off`. When `create_only` is `ignored` or `off`, say the store cannot refuse
   an overwrite, so a retried file is written again with the same bytes. When
   `overwrite` is `denied`, say the Collection cannot be updated and the key
   needs overwrite rights.

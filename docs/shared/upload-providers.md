@@ -42,12 +42,13 @@ a board is lost or leaves you.
 
 The Thing Collection names you, from `owner.provider` and `owner.url`, as
 the producer. If you run the bucket yourself, leave the data host empty in
-the app and the Collection is the official copy. If a network or another
-organisation runs the bucket, enter its name and link as the data host and
-give a source URL, an https page about the Thing. The Collection is then a
-Portolan mirror that links back to that page. Without `owner.provider`, or
-for a mirror without a source URL, the Thing still uploads its files but
-publishes no Collection, and the app says why.
+the app and set your own link (`owner.url`), and the Collection is the
+official copy. If a network or another organisation runs the bucket, enter
+its name and https link as the data host, both are needed, and give a source
+URL, an https page about the Thing. The Collection is then a Portolan mirror
+that links back to that page. Without `owner.provider`, without your own link
+when you host the bucket, or for a mirror without a source URL, the Thing
+still uploads its files but publishes no Collection, and the app says why.
 
 Bucket and prefix names follow the stac-opensensor profile. A bucket, or a
 source.coop account, is 3 to 63 lower case letters, digits, dots and

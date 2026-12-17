@@ -45,14 +45,16 @@ Decision record [0006](../../../docs/shared/decisions/0006-upload-to-any-object-
 and [Upload target](../../../docs/shared/ble-sync-protocol.md#upload-target)
 fix the contract. None of this is built yet.
 
-- Target kinds. `s3` signs SigV4 with a static key id, a secret and an
-  optional session token, flavour `aws`, `gcs` or `generic`. It covers AWS,
+- Target kinds. `s3` signs SigV4 with a static key id and a secret, no
+  stored session token, flavour `aws`, `gcs` or `generic`. It covers AWS,
   R2, B2, Wasabi, Spaces, Hetzner, MinIO, Ceph RGW, Garage, SeaweedFS, RustFS
   and GCS through HMAC keys. `sourcecoop` trades an `sck_` key for STS
   credentials, the flow this component has today. `azure_sas` sends Put Blob
   with a container SAS. Never add Azure Shared Key. One target per device.
 - Config lives in NVS namespace `osup`, two slot keys per secret and the
-  `cfg` record as the commit point, set through the `up.` keys of
+  `cfg` record as the commit point. The CA lives in two slot files under
+  `/flash/osup/` through the storage worker, never in NVS (NVS budget in the
+  protocol). It is set through the `up.` keys of
   `SET_CONFIG` with a draft and `up.commit`. Secrets arrive only over
   authenticated BLE and never read back, the pages show `*_set` flags.
 - The target fields, the `partition:glob` and `storage:schemes` follow the
