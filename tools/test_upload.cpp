@@ -18,8 +18,8 @@
 #include "../firmware/common/upload/src/os_upload_session.h"
 #include "../firmware/common/upload/src/os_upload_sigv4.h"
 #include "../firmware/common/upload/src/os_upload_sts.h"
-#include "../firmware/common/upload/src/os_upload_text.h"
 #include "../firmware/common/upload/src/os_upload_target.h"
+#include "../firmware/common/upload/src/os_upload_text.h"
 
 #include <algorithm>
 #include <array>
