@@ -147,4 +147,6 @@ The owner approved these for this feature on 2026-11-21.
 - A board whose free partition is too small to hold one window.
 - A bench run that shows sample gaps, lost files or a failed copy.
 - A need to show the flash state on the phone. STATUS has about 3 bytes left
-  in its 480 byte budget, so a new key needs its own change.
+  in its 480 byte budget, so a new key needs its own change. Since #216 the
+  state travels as STATUS `nt` bit 4 `flash_fallback` (decision record 0005
+  notices), which needed no new key.

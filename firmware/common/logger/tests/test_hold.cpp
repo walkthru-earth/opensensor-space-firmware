@@ -18,12 +18,22 @@ struct Sample : opensensor::NumericSample<kCols> {
   Labels location{};
   int deployment = 0;
 };
-struct Same {
-  bool operator()(const Sample &a, const Sample &b) const {
-    return a.location == b.location && a.deployment == b.deployment;
+// What a slot keeps, the labels only (#260).
+struct RowLabels {
+  Labels location{};
+  int deployment = 0;
+  static RowLabels of(const Sample &s) {
+    return {.location = s.location, .deployment = s.deployment};
+  }
+  bool same(const Sample &s) const {
+    return location == s.location && deployment == s.deployment;
+  }
+  void apply(Sample &s) const {
+    s.location = location;
+    s.deployment = deployment;
   }
 };
-using Ring = hold::Ring<Sample, Same, 4>;
+using Ring = hold::Ring<Sample, RowLabels, 4>;
 
 constexpr std::array<PhysicalType, 5> kTypes = {
     PhysicalType::Int64, PhysicalType::Int32, PhysicalType::Float,
@@ -72,6 +82,30 @@ void round_trip_all_widths() {
   assert(out.location == in.location && out.deployment == in.deployment);
   f.ring.pop();
   assert(f.ring.size() == 0 && !f.ring.front(out));
+}
+
+// front() fills the caller's row in place. Nothing of the row it held
+// before survives, not a field past the layout, a validity flag or the high
+// bytes of a narrow field, so a reused scratch row equals a fresh one.
+void front_overwrites_a_reused_row() {
+  Fixture f(4);
+  const auto in = sample(-7, 3);
+  f.ring.push(in);
+  Sample fresh{};
+  assert(f.ring.front(fresh));
+  Sample reused{};
+  reused.data.fill(-1);
+  reused.valid.fill(1);
+  reused.location.cell = 99;
+  reused.deployment = 99;
+  assert(f.ring.front(reused));
+  assert(reused.data == fresh.data && reused.valid == fresh.valid);
+  assert(reused.location == in.location && reused.deployment == in.deployment);
+  // The Int32 and Float fields kept their low bytes and nothing above them.
+  assert(reused.data[1] == in.data[1] && reused.data[2] == in.data[2]);
+  // Past the layout and the null field read as null zero.
+  assert(!reused.valid[4] && reused.data[4] == 0);
+  assert(!reused.valid[5] && reused.data[5] == 0);
 }
 
 void full_ring_drops_oldest_and_counts() {
@@ -192,6 +226,7 @@ void first_anchor_stays_pinned() {
 int main() {
   layout_widths();
   round_trip_all_widths();
+  front_overwrites_a_reused_row();
   full_ring_drops_oldest_and_counts();
   labels_follow_each_row();
   capacity_respects_both_bounds();
