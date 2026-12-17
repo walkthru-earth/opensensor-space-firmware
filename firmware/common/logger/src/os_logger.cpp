@@ -28,6 +28,7 @@
 #include "os_logger_rotation.h"
 #include "os_logger_status.h"
 #include "os_logger_transfer_gate.h"
+#include "os_logger_upload.h"
 #include "os_logger_watchdog.h"
 #include "os_logger_watchdog_apply.h"
 #include "os_logger_work_queue.h"
@@ -1367,6 +1368,10 @@ bool finalize_file(OutputFile &target) {
     }
     write_sidecar(target, ready, size, digest ? &*digest : nullptr, sha_error);
   }
+  // The uploader looks at the file's day again (#144). Its sidecar, if any,
+  // is already durable.
+  if (!target.benchmark && target.dated)
+    upload_port::finalized(ready + std::strlen(target.root) + 1);
   return true;
 }
 
@@ -2731,6 +2736,7 @@ void probe_storage(std::size_t &count, bool &storage_ready,
   if (mounted_again) {
     archive_session.mounted();
     copy_back::run_now();
+    upload_port::mounted();
   }
   std::uint64_t free_bytes = 0;
   ok = ok && (!mounted_again || measure_volume()) && measure_free(free_bytes);
@@ -3286,6 +3292,10 @@ void storage_worker(void *) {
       if (listing) {
         // One tick per step, so a walk of cached entries into a ring with
         // room still lets IDLE run for the task watchdog.
+        vTaskDelay(1);
+      } else if (!copy_back::copying() && upload_port::service(storage_ready)) {
+        // One upload job per pass (#144), never while a copy back holds a
+        // card handle, then a tick for IDLE like a LIST step.
         vTaskDelay(1);
       } else if (copy_back::service(storage_ready)) {
         // One copy back step per pass, then a tick for IDLE, like a LIST
@@ -4501,6 +4511,18 @@ bool start_links(bool display_detected) {
   // SET_CONFIG, so a setup change gets its own flag_window_ms (#147).
   if (started)
     publish_advert();
+  // The uploader (#144), off unless CONFIG_OS_UPLOAD_ENABLE. It needs no
+  // radio of its own, Wi-Fi station comes up with the sync service.
+  upload_port::start({.thing = thing_text,
+                      .board = config.board,
+                      .boot = boot_text,
+                      .firmware = config.firmware,
+                      .template_json = config.descriptor,
+                      .template_bytes = config.descriptor_bytes,
+                      .template_sha256 = config.descriptor_sha256,
+                      .template_href = config.template_href,
+                      .wake_worker = [] { xSemaphoreGive(worker_wakeup); },
+                      .card_ready = [] { return storage_ok.load(); }});
   return started;
 }
 
@@ -4578,7 +4600,8 @@ opensensor::notice::Set notices() {
        .anchored = anchored,
        .hold_dropped = hold_dropping.load(),
        .rows_to_flash = rows_to_flash.load(),
-       .battery_paused = battery_paused.load()});
+       .battery_paused = battery_paused.load(),
+       .upload_stopped = upload_port::stopped()});
 }
 
 LoggingView logging_view() {

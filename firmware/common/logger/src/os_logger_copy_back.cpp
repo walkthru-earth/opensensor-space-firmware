@@ -6,6 +6,7 @@
 #include "os_logger_directory.h"
 #include "os_logger_flash_copy.h"
 #include "os_logger_paths.h"
+#include "os_logger_upload.h"
 #include "sha256_stream.h"
 
 #include <esp_heap_caps.h>
@@ -476,6 +477,8 @@ bool service(bool storage_ready) {
       drain.parquet_moved = true;
     // A LIST_SINCE cursor from before the move never reads as current.
     worker::file_moved(copied);
+    // The uploader plans the file from the card now (#144).
+    upload_port::copied_back(relative);
     remove_empty_flash_directories(relative);
     // A committed copy took card space, so the governor sees it now and not
     // at the next batch commit (#213).
