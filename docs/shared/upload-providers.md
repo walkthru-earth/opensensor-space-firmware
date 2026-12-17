@@ -1,0 +1,348 @@
+# Upload providers, an owner how-to
+
+How to make a bucket and a least privilege key for a Thing to upload into.
+The contract is [decision 0006](decisions/0006-upload-to-any-object-storage.md)
+and [Upload target](ble-sync-protocol.md#upload-target). **The firmware does
+not upload yet.** The #144 implementation PRs build it. Nothing on this page
+is bench proven. Run the app's test action and keep a dated record before
+you rely on a provider, see [bench checklist](#bench-checklist).
+
+The app's preset for each provider fills in the endpoint, region, style and
+create only setting. You type the bucket, the prefix and the key over
+Bluetooth. Keys never go over LAN, a cable or a chat message.
+
+## What a key needs
+
+A Thing only ever writes. It never reads, lists or deletes.
+
+| Object under `<prefix>/` | Write |
+| --- | --- |
+| `thing=<uuid>/year=*/month=*/day=*/*.parquet` and `*.json` | create, ideally create only |
+| `thing=<uuid>/collection.json`, `README.md`, `AGENTS.md` | overwrite |
+| `_probe/thing=<uuid>/create/*.json` | create, under the same rule as the data, for the test action |
+| `_probe/thing=<uuid>/overwrite/*.json` | overwrite, under the same rule as the Collection, for the test action |
+
+Give the create probe the same rule as the data and the overwrite probe the
+same rule as the Collection. The app's test then fails when the data rule
+would refuse a real upload, instead of passing on a probe the policy treats
+differently.
+
+Use one key per Thing when the provider allows it, and scope it to
+`<prefix>/thing=<uuid>/` plus `<prefix>/_probe/thing=<uuid>/`. With an empty
+prefix, drop `<prefix>/` from every path below. Placeholders such as
+`<bucket>` and `<prefix>` stand for your own values. The `<uuid>` is the
+Thing id the app shows.
+
+A key on the board sits in plain flash. Someone who takes the board can read
+it, see the [threat model](decisions/0006-upload-to-any-object-storage.md#threat-model).
+Scope it as tightly as the provider allows and revoke it at the provider when
+a board is lost or leaves you.
+
+## Who hosts the data
+
+The Thing Collection names you, from `owner.provider` and `owner.url`, as
+the producer. If you run the bucket yourself, leave the data host empty in
+the app and set your own link (`owner.url`), and the Collection is the
+official copy. If a network or another organisation runs the bucket, enter
+its name and https link as the data host, both are needed, and give a source
+URL, an https page about the Thing. The Collection is then a Portolan mirror
+that links back to that page. Without `owner.provider`, without your own link
+when you host the bucket, or for a mirror without a source URL, the Thing
+still uploads its files but publishes no Collection, and the app says why.
+
+Bucket and prefix names follow the stac-opensensor profile. A bucket, or a
+source.coop account, is 3 to 63 lower case letters, digits, dots and
+hyphens, with no underscore. Each prefix segment starts with a letter or
+digit and holds only letters, digits, `.`, `_` and `-`, so no `=`.
+
+The host tool that writes the root catalog (planned `pixi run upload-catalog`)
+needs its own key with read, list and write. Keep that key on your computer or
+in CI, never on a board or the phone.
+
+## AWS S3
+
+1. Create the bucket in the region you want. Leave Block Public Access on
+   unless the data must be public.
+2. Create an IAM user for the Thing with no console access and an access
+   key. It needs no identity policy when the bucket policy below names it.
+3. Add this bucket policy. The first statement allows Parquet, Items and the
+   create probe only with `If-None-Match`, so they can never be overwritten.
+   AWS documents the `s3:if-none-match` condition key. The second allows the
+   three Collection files and the overwrite probe to be overwritten.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ThingCreateOnly",
+      "Effect": "Allow",
+      "Principal": {"AWS": "arn:aws:iam::<account id>:user/<thing user>"},
+      "Action": "s3:PutObject",
+      "Resource": [
+        "arn:aws:s3:::<bucket>/<prefix>/thing=<uuid>/year=*",
+        "arn:aws:s3:::<bucket>/<prefix>/_probe/thing=<uuid>/create/*"
+      ],
+      "Condition": {"Null": {"s3:if-none-match": "false"}}
+    },
+    {
+      "Sid": "ThingOverwrite",
+      "Effect": "Allow",
+      "Principal": {"AWS": "arn:aws:iam::<account id>:user/<thing user>"},
+      "Action": "s3:PutObject",
+      "Resource": [
+        "arn:aws:s3:::<bucket>/<prefix>/thing=<uuid>/collection.json",
+        "arn:aws:s3:::<bucket>/<prefix>/thing=<uuid>/README.md",
+        "arn:aws:s3:::<bucket>/<prefix>/thing=<uuid>/AGENTS.md",
+        "arn:aws:s3:::<bucket>/<prefix>/_probe/thing=<uuid>/overwrite/*"
+      ]
+    }
+  ]
+}
+```
+
+4. In the app pick AWS S3, the region, and keep create only on `auto`.
+
+## Cloudflare R2
+
+1. Create the bucket. Note its jurisdiction, because EU and FedRAMP buckets
+   use their own endpoint.
+2. Create an Account API token with the permission Object Read and Write,
+   scoped to that one bucket. Copy the Access Key ID and Secret Access Key it
+   shows.
+3. R2 tokens cannot be write only or scoped to a prefix. This token can also
+   read, list and delete objects in that bucket. Use one bucket per Thing or
+   per group you trust. R2 temporary credentials can be prefix scoped, but
+   they expire, so they do not fit a board.
+4. In the app pick R2 and type your account id. Region is `auto`.
+
+## Backblaze B2
+
+1. Create a private bucket.
+2. Create an application key restricted to that bucket, with the file name
+   prefix `<prefix>/` and only the `writeFiles` capability. Use the key id
+   as the access key id and the application key as the secret.
+3. B2 did not accept `If-None-Match` in 2025, so the preset sets create only
+   to `off`. A retried file is written again with the same bytes.
+
+## Wasabi
+
+1. Create the bucket in your region.
+2. Create a sub user with programmatic access and attach an identity policy
+   that allows only `s3:PutObject` on `<bucket>/<prefix>/thing=<uuid>/*` and
+   `<bucket>/<prefix>/_probe/thing=<uuid>/*`. Leave out the
+   `s3:if-none-match` condition of the AWS example, because Wasabi does not
+   document that condition key, and a store that does not fill it would deny
+   every upload.
+3. Wasabi does not document `If-None-Match` on PUT either. Run the test, and
+   set create only to `off` if it says `rejected`.
+
+## DigitalOcean Spaces
+
+1. Create the Space in a region such as `fra1`.
+2. Create a limited access key with Read/Write/Delete on that one Space and
+   no other. Spaces has no write only or prefix scoped key, and a limited key
+   cannot share a bucket with a bucket policy. Use one Space per Thing or
+   per group you trust.
+3. Spaces does not document `If-None-Match` on PUT. Run the test, and set
+   create only to `off` if it says `rejected`.
+
+## Hetzner Object Storage
+
+By default every Hetzner key can read and write every bucket of its project.
+
+1. Create the bucket in one project. Leave versioning off, because Hetzner
+   does not support conditional PUT on versioned buckets.
+2. Create a second project that holds no buckets and make the Thing's S3
+   key there.
+3. On the bucket add a bucket policy that allows only `s3:PutObject` on
+   `<bucket>/<prefix>/thing=<uuid>/*` and
+   `<bucket>/<prefix>/_probe/thing=<uuid>/*`, with the principal
+   `arn:aws:iam:::user/p<id of the key project>:<access key>`. Leave out the
+   `s3:if-none-match` condition of the AWS example, because Hetzner does not
+   document that condition key. Hetzner ignores `NotAction`, so list actions
+   explicitly.
+4. In the app pick Hetzner and the location `fsn1`, `nbg1` or `hel1`.
+
+## MinIO and RustFS
+
+Note that the MinIO community repository is archived and its last release is
+RELEASE.2025-10-15T17-29-55Z. RustFS reads MinIO style policies but is young,
+so run the test.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["s3:PutObject"],
+      "Resource": [
+        "arn:aws:s3:::<bucket>/<prefix>/thing=<uuid>/*",
+        "arn:aws:s3:::<bucket>/<prefix>/_probe/thing=<uuid>/*"
+      ]
+    }
+  ]
+}
+```
+
+```sh
+mc admin user add <alias> <thing user> '<secret you choose>'
+mc admin policy create <alias> thing-<uuid> policy.json
+mc admin policy attach <alias> thing-<uuid> --user <thing user>
+```
+
+Use the user name as the access key id. A private CA goes in `up.ca`. A
+plain `http://` endpoint works only to a private IPv4 address with
+`up.s3.http_lan` on, and the app warns that nothing is encrypted.
+
+## Ceph RGW
+
+1. `radosgw-admin user create --uid=<thing user> --display-name=<name>`
+   prints the access key and secret.
+2. Add a bucket policy like the MinIO one with the principal
+   `arn:aws:iam:::user/<thing user>`.
+3. Create only works from Ceph 19.2.1 and not on versioned buckets.
+
+## Garage
+
+1. `garage key create <thing key>`, then
+   `garage bucket allow --write <bucket> --key <thing key>`.
+2. Garage permissions are per bucket, with no prefix scope. Use one bucket
+   per Thing or per group you trust.
+3. Garage ignores `If-None-Match` on PUT, so the preset sets create only to
+   `off`. The region is `s3_region` from your Garage config.
+
+## SeaweedFS
+
+Give the Thing identity only the `Write` action on the bucket in the S3
+identity config. `If-None-Match` is honoured.
+
+## Google Cloud Storage
+
+1. Create the bucket with uniform bucket level access, which IAM conditions
+   need.
+2. Create a service account for the Thing and an HMAC key for it,
+   `gcloud storage hmac create <service account email>`. The access id starts
+   with `GOOG`.
+3. Grant `roles/storage.objectCreator` on the bucket with a condition on the
+   prefix.
+
+```sh
+gcloud storage buckets add-iam-policy-binding gs://<bucket> \
+  --member=serviceAccount:<service account email> \
+  --role=roles/storage.objectCreator \
+  --condition='title=thing-prefix,expression=resource.name.startsWith("projects/_/buckets/<bucket>/objects/<prefix>/thing=<uuid>/") || resource.name.startsWith("projects/_/buckets/<bucket>/objects/<prefix>/_probe/thing=<uuid>/")'
+```
+
+4. `objectCreator` cannot overwrite, so the Collection and the probe fail the
+   overwrite step. Add a custom role with `storage.objects.create` and
+   `storage.objects.delete`, bound with a condition that matches only
+   `collection.json`, `README.md`, `AGENTS.md` and `_probe/` under that
+   prefix. This step is not yet proven, the test action tells you.
+5. In the app pick Google Cloud Storage. The device sends
+   `x-goog-if-generation-match: 0` for create only.
+
+## Azure Blob Storage
+
+The device takes only a container SAS, never the account key.
+
+1. Create a private container.
+2. Create a stored access policy on the container with permissions add,
+   create and write and no expiry. A container holds at most 5 policies.
+
+```sh
+az storage container policy create --account-name <account> \
+  --container-name <container> --name thing-<n> --permissions acw
+```
+
+3. Make a SAS tied to that policy, https only, with an expiry about a year
+   out.
+
+```sh
+az storage container generate-sas --account-name <account> \
+  --name <container> --policy-name thing-<n> --https-only \
+  --expiry <YYYY-MM-DDT00:00Z>
+```
+
+4. Paste the query string, without the leading `?`, into the app. The
+   device refuses an account SAS, a user delegation SAS, any read, list or
+   delete permission and an `spr` other than `https`.
+5. To revoke, delete or change the stored access policy. Every SAS tied to
+   it stops at once. The app shows the SAS expiry, renew it before then.
+
+## source.coop
+
+Source.coop grants are per product, with no prefix scope and no write only
+role.
+
+1. Create a product for intake, private, such as `<product>-intake`.
+2. Create a service account under your account. Its id is
+   `<account>--<name>`. Grant it Read and write on that product only.
+3. Create an API key for the service account with an expiry. It starts with
+   `sck_` and is 40 characters.
+4. In the app pick source.coop and type the account, product, service
+   account id and the key.
+5. Publish by copying from intake to the public product with a separate job
+   you control, never with the board key.
+6. Revoking the key stops new sessions within about a minute. Credentials
+   already issued live up to one hour. Disabling the service account cuts
+   everything within about a minute.
+
+## Bench checklist
+
+Before a provider is called supported, record on a dated bench note,
+
+- the provider, region and store version,
+- the app test result (`create_only`, `overwrite`, `http`),
+- that a Parquet, its Item and the Collection arrive with the right
+  Content-Type,
+- that a second PUT of a Parquet answers 412 where create only is on,
+- that a revoked key stops the upload with `err` `auth`,
+- the firmware identity of the board.
+
+## Sources
+
+Fetched 2026-12-16 and 2026-12-17.
+
+- AWS, conditional writes and enforcing them with `s3:if-none-match`,
+  https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html
+  and https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes-enforce.html
+- AWS, virtual hosting of buckets,
+  https://docs.aws.amazon.com/AmazonS3/latest/userguide/VirtualHosting.html
+- Cloudflare R2, tokens, temporary credentials and conditional operations,
+  https://developers.cloudflare.com/r2/api/tokens/ ,
+  https://developers.cloudflare.com/r2/api/s3/temporary-credentials/ ,
+  https://developers.cloudflare.com/r2/api/s3/conditional-operations/
+- Backblaze, application keys and capabilities,
+  https://www.backblaze.com/docs/cloud-storage-application-keys ,
+  https://www.backblaze.com/docs/cloud-storage-application-key-capabilities
+- Proxmox pbs-devel, B2 and `If-None-Match`, 2025-07-28,
+  https://lists.proxmox.com/pipermail/pbs-devel/2025-July/014234.html
+- Wasabi service URLs,
+  https://docs.wasabi.com/docs/what-are-the-service-urls-for-wasabi-s-different-storage-regions
+- DigitalOcean Spaces S3 compatibility and access keys,
+  https://docs.digitalocean.com/products/spaces/reference/s3-compatibility/ ,
+  https://docs.digitalocean.com/products/spaces/how-to/manage-access/
+- Hetzner, overview, supported actions and per key access,
+  https://docs.hetzner.com/storage/object-storage/overview/ ,
+  https://docs.hetzner.com/storage/object-storage/supported-actions/ ,
+  https://docs.hetzner.com/storage/object-storage/faq/s3-credentials
+- MinIO repository (archived), https://github.com/minio/minio
+- Ceph `src/rgw/rgw_rest_s3.cc`, https://github.com/ceph/ceph , Red Hat
+  Bugzilla 2380443
+- Garage v2.6.0 `src/api/s3/put.rs`, https://git.deuxfleurs.fr/Deuxfleurs/garage
+- SeaweedFS 4.58, https://github.com/seaweedfs/seaweedfs
+- RustFS 1.0.7, https://github.com/rustfs/rustfs
+- Google Cloud, interoperability, HMAC keys, request preconditions and V4
+  signatures, https://cloud.google.com/storage/docs/aws-simple-migration ,
+  https://cloud.google.com/storage/docs/request-preconditions ,
+  https://cloud.google.com/storage/docs/authentication/signatures
+- Microsoft, Put Blob, service SAS and conditional headers,
+  https://learn.microsoft.com/en-us/rest/api/storageservices/put-blob ,
+  https://learn.microsoft.com/en-us/rest/api/storageservices/create-service-sas ,
+  https://learn.microsoft.com/en-us/rest/api/storageservices/specifying-conditional-headers-for-blob-service-operations
+- Source Cooperative, data.source.coop at commit `2109f6c0` (STS handler and
+  key format), https://github.com/source-cooperative/data.source.coop , and
+  https://docs.source.coop/automated-access
+- multistore at commit `d59372cb`, https://github.com/developmentseed/multistore
