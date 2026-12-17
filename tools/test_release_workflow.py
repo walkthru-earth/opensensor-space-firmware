@@ -27,7 +27,17 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 DOCS = ROOT / "docs" / "shared" / "development.md"
 
-TAG_PATTERN = "^v[0-9A-Za-z._-]+$"
+# A release tag is Semantic Versioning that the firmware version parser
+# (firmware/common/src/ota_transfer.cpp) reads as a tag. MAJOR, MINOR and PATCH
+# stay under 10^9 so they fit its u32, and there is no build metadata since the
+# tag is part of every asset name. A tag must not end like a git describe
+# suffix or -dirty, which the parser would read as commits after a shorter tag
+# or strip. LAN OTA orders boards by this version (#40).
+_ID = r"(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+_CORE = r"(0|[1-9][0-9]{0,8})"
+TAG_PATTERN = rf"^v{_CORE}\.{_CORE}\.{_CORE}(-{_ID}(\.{_ID})*)?$"
+DESCRIBE_PATTERN = r"(-(0|[1-9][0-9]*)-g[0-9a-f]{4,64}|-dirty)$"
+TAG_MESSAGE = "must be vMAJOR.MINOR.PATCH with an optional pre-release, see docs/shared/development.md#cutting-a-release"
 RELEASE_IF = "github.event_name == 'push' && github.ref_type == 'tag'"
 SHA_PIN = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 # Any secrets context inside an expression, such as secrets.X, secrets['X'] or
@@ -36,7 +46,7 @@ SECRETS_EXPR = re.compile(r"\$\{\{[^}]*\bsecrets\b")
 # The one REST call the workflow may make, the guard's read of every release.
 # releases/latest skips drafts, so a narrower read would miss an earlier draft.
 GUARD_API = 'tags="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" --jq \'.[].tag_name\')"'
-TAG_CHECK = re.compile(r'^if \[\[ ! "\$\{[A-Z_]+\}" =~ (\S+) \]\]; then$')
+TAG_CHECK = re.compile(r'^if \[\[ ! "\$\{([A-Z_]+)\}" =~ (\S+) \]\] \|\| \[\[ "\$\{\1\}" =~ (\S+) \]\]; then$')
 # The commit time, so __DATE__ and __TIME__ in the app description come from
 # the commit and not from the runner clock.
 EPOCH = 'SOURCE_DATE_EPOCH="$(git log -1 --format=%ct HEAD)"'
@@ -173,8 +183,9 @@ def check(text: str) -> list[str]:
     run = {name: "\n".join(str(step.get("run", "")) for step in steps(job)) for name, job in jobs.items()}
     for name in ("build", "release"):
         patterns = re.findall(r'=~ (\S+) \]\]', run.get(name, ""))
-        if patterns != [TAG_PATTERN]:
-            found.append(f"job {name} must check the tag once against {TAG_PATTERN}, found {patterns}")
+        if patterns != [TAG_PATTERN, DESCRIBE_PATTERN]:
+            found.append(f"job {name} must check the tag once against {TAG_PATTERN} and {DESCRIBE_PATTERN}, "
+                         f"found {patterns}")
         # The check fails the job only while its own block exits 1.
         blocks = if_blocks(run.get(name, ""), TAG_CHECK)
         if len(blocks) != 1 or "exit 1" not in blocks[0]:
@@ -218,12 +229,38 @@ def check(text: str) -> list[str]:
     return found
 
 
+GOOD_TAGS = ("v1.2.0", "v0.0.1-rc.1", "v0.1.0-rc.1", "v1.2.1-rc.1", "v0.0.0", "v999999999.999999999.0",
+             "v1.0.0-alpha.beta.1", "v1.0.0-0.3.7", "v1.0.0-x-y-z--", "v1.0.0-rc-gold", "v1.0.0-gabcd",
+             "v1.0.0-3-gabc", "v1.0.0-3-gABCD", "v1.0.0-03-gabcd", "v1.0.0-dirty.1")
+BAD_TAGS = ("v", "1.2.0", "v1/2", "v1 2", "v1;rm", "v1$(x)", "../v1", "v1\n", "v1.2.0\n", "v2_beta", "v1.2",
+            "v1.2.0.0", "v01.2.0", "v1.02.0", "v1.2.00", "v1.2.0-", "v1.2.0-01", "v1.2.0-rc..1", "v1.2.0-rc.",
+            "v1.2.0+build", "v1.2.0-rc+1", "v1000000000.0.0", "V1.2.0", "v1.2.0-3-gabc1234",
+            "v1.2.0-0-gabcd", "v1.2.0-rc-3-gabcd", "v1.2.0-rc.1-12-g0a1b2c3", "v1.2.0-dirty",
+            "v1.2.0-rc.1-dirty", "v1.2.0_x")
+
+
+def tag_ok(tag: str) -> bool:
+    return re.fullmatch(TAG_PATTERN, tag) is not None and re.search(DESCRIBE_PATTERN, tag) is None
+
+
 def check_tag_pattern() -> None:
-    tag = re.compile(TAG_PATTERN)
-    for good in ("v1.2.0", "v0.1.0-rc.1", "v2_beta"):
-        assert tag.match(good), good
-    for bad in ("v", "1.2.0", "v1/2", "v1 2", "v1;rm", "v1$(x)", "../v1", "v1\n"):
-        assert not tag.fullmatch(bad), bad
+    """The rule takes every good tag and refuses every bad one, in Python and in
+    bash running the workflow's own check line from each job."""
+    for good in GOOD_TAGS:
+        assert tag_ok(good), good
+    for bad in BAD_TAGS:
+        assert not tag_ok(bad), bad
+    doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    for name in ("build", "release"):
+        run = "\n".join(str(step.get("run", "")) for step in steps(doc["jobs"][name]))
+        lines = [line.strip() for line in run.splitlines() if TAG_CHECK.match(line.strip())]
+        assert len(lines) == 1, (name, lines)
+        var = TAG_CHECK.match(lines[0]).group(1)
+        script = f'{lines[0]}\n  exit 1\nfi\nexit 0\n'
+        for tag in (*GOOD_TAGS, *BAD_TAGS):
+            result = subprocess.run(["bash", "-c", script], env=dict(os.environ, **{var: tag}),
+                                    capture_output=True, text=True, timeout=10, check=False)
+            assert result.returncode == (0 if tag in GOOD_TAGS else 1), (name, tag, result.stderr)
 
 
 # Each break must change the file and give at least one finding.
@@ -238,19 +275,23 @@ MUTATIONS = [
     ("release gate widened", f"    if: {RELEASE_IF}\n", "    if: github.ref_type == 'tag'\n"),
     ("draft removed", "            --draft \\\n", ""),
     ("verify-tag removed", "            --verify-tag \\\n", ""),
-    ("tag regex weakened", '=~ ^v[0-9A-Za-z._-]+$ ]]', '=~ ^v ]]'),
+    ("tag regex weakened", f'=~ {TAG_PATTERN} ]]', '=~ ^v ]]'),
+    ("tag regex back to any text", f'=~ {TAG_PATTERN} ]]', '=~ ^v[0-9A-Za-z._-]+$ ]]'),
+    ("build describe check dropped", f' || [[ "${{REF_NAME}}" =~ {DESCRIBE_PATTERN} ]]', ""),
+    ("release describe check dropped", f' || [[ "${{TAG}}" =~ {DESCRIBE_PATTERN} ]]', ""),
+    ("describe check without -dirty", DESCRIBE_PATTERN, r"-(0|[1-9][0-9]*)-g[0-9a-f]{4,64}$"),
     ("publish added", '--notes "${notes}"', '--notes "${notes}"\n          gh release edit "${TAG}" --draft=false'),
     ("guard removed", 'if grep -Fxq -- "${TAG}" <<<"${tags}"; then', 'if false; then'),
     ("guard exit lost", 'then re-run."\n            exit 1', 'then re-run."\n            true'),
     ("guard reads only the latest release", '"repos/${GITHUB_REPOSITORY}/releases" --jq',
      '"repos/${GITHUB_REPOSITORY}/releases/latest" --jq'),
-    ("build tag check exit lost", 'must match v[0-9A-Za-z._-]+"\n              exit 1',
-     'must match v[0-9A-Za-z._-]+"\n              true'),
-    ("release tag check exit lost", 'must match v[0-9A-Za-z._-]+"\n            exit 1',
-     'must match v[0-9A-Za-z._-]+"\n            true'),
+    ("build tag check exit lost", f'{TAG_MESSAGE}"\n              exit 1',
+     f'{TAG_MESSAGE}"\n              true'),
+    ("release tag check exit lost", f'{TAG_MESSAGE}"\n            exit 1',
+     f'{TAG_MESSAGE}"\n            true'),
     ("guard exit moved to else", 'then re-run."\n            exit 1', 'then re-run."\n            else\n            exit 1'),
-    ("release tag check exit moved to else", 'must match v[0-9A-Za-z._-]+"\n            exit 1',
-     'must match v[0-9A-Za-z._-]+"\n            else\n            exit 1'),
+    ("release tag check exit moved to else", f'{TAG_MESSAGE}"\n            exit 1',
+     f'{TAG_MESSAGE}"\n            else\n            exit 1'),
     ("all secrets as JSON", "GH_TOKEN: ${{ github.token }}\n          TAG",
      "GH_TOKEN: ${{ github.token }}\n          ALL: ${{ toJSON(secrets) }}\n          TAG"),
     ("publish through the REST API", '--notes "${notes}"',

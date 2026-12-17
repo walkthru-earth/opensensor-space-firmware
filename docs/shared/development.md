@@ -208,7 +208,19 @@ pixi run ble-sync --lan <host> --token-file <token file> ota-cancel
 ```
 
 `ota` checks the chip and project name in the file first, then sends it in
-order and waits for the SHA-256 check. Without `--reboot` the image waits for
+order and waits for the SHA-256 check. Its JSON answer names the image's
+`project` and `version`. The device refuses an image whose version is older
+than the running app's, or does not parse, when the running version parses.
+A build of a tag holds the tag, and a later commit holds
+`<tag>-<N>-g<hash>`, which ranks above the tag by N. A build with no tag
+behind it holds a bare commit hash, so a board running one takes any image,
+with `OTA VERSION rule=off reason=running-untagged` in the log. Once a board
+runs a tagged build or a build after a tag, it refuses an untagged image
+(`ERROR` 18 `version`, for example a build from a shallow clone without
+tags) and an older one (`downgrade`). Only a USB flash with the gated steps
+in the root `AGENTS.md` takes it back. Fetch tags (`git fetch --tags`) before
+a build you mean to push over LAN. See the version rule in
+[LAN OTA](ble-sync-protocol.md#lan-ota). Without `--reboot` the image waits for
 the next `REBOOT` or power cycle. `ota-cancel` drops an upload or a staged
 image. After the reboot look for the `SELFTEST` line on serial. Rollback is
 off, see [OTA](security-hardening.md#ota).
@@ -704,6 +716,16 @@ CI, with no cache. Each build sets `SOURCE_DATE_EPOCH` to the commit time,
 the same as the CI `repro-paths` check, so the build date and time in the app
 description come from the commit. Its IDF venv comes from the same hashed lock, and
 `idf-python-check` runs after each build.
+
+The tag must be Semantic Versioning, `vMAJOR.MINOR.PATCH` with an optional
+pre-release such as `v1.2.0` or `v0.0.1-rc.1`, MAJOR, MINOR and PATCH below
+10^9 and no build metadata. It must not end like a `git describe` suffix
+(`-3-gabc1234`) or `-dirty`. The LAN OTA version rule reads such an ending as
+commits after a shorter tag or drops it, see
+[LAN OTA](ble-sync-protocol.md#lan-ota). Both the build and the release job
+refuse any other tag before they build or upload. `release-workflow-test` runs
+the workflow's own check line in bash against good and bad tags, and the OTA
+host test parses the same good tags.
 
 `pixi run release-identity` then fails the board leg unless the app image
 names the tag as its app version (not `-dirty`), its project name matches the

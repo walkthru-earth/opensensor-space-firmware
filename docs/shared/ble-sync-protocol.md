@@ -340,7 +340,7 @@ The status JSON remains bounded to 480 bytes. The actual formatter retains every
 
 `ERROR.op` echoes the **first byte of the request** as received, even when that byte is not a known opcode (code 11); an empty write is reported as `op=0x01 code=1 detail="empty"`. `OPENED.name` is the requested name in full; the device does not shorten it (names are 9 to 384 bytes, so on an MTU-517 link every `OPENED` fits one PDU, another reason the phone must negotiate 517). A `FILE` entry whose name would not fit `payload_max − 5` aborts LIST with error 7 (`detail="mtu"`) and is logged on serial as `BLE LIST SKIP`. An archive exceeding the u32 count capacity aborts LIST with error 7 (`detail="count"`). Filesystem enumeration failures (including an SD read failure after earlier entries) abort LIST with error 8. Neither case produces `LIST_END`. Clients commit a replacement listing only after a valid `LIST_END`; preceding `FILE` entries alone are an incomplete snapshot. The device clears its `new_files` hint only after a complete scan and accepted `LIST_END` delivery. `READ_END.next_offset` always equals `offset + bytes actually delivered in CHUNK frames`; a phone that received fewer bytes has lost a notification and must treat the **window** as failed, never trust `next_offset` over its own count, and a failed window is retried with a new `READ` from the phone's own offset, not an aborted sync. Measured 2026-09-17: an Android phone's Bluetooth stack dropped runs of 16 to 18 consecutive notifications at the start of a window while the board's Wi-Fi was active (the same windows reached a Mac intact), so clients should keep reading until that request's `READ_END` before re-issuing, and are advised to use ≤ 4 KiB windows over BLE (16 KiB over LAN).
 
-Error codes: 1 malformed request · 2 invalid name · 3 not a finalized file (a Parquet, or a STAC sidecar beside its Parquet, see the sidecar rule below) · 4 open failed · 5 bad handle · 6 range outside file · 7 busy (command queue full on a secure link, transfer in progress, another LIST running, a LIST ended by a storage remount, or a LIST or READ stopped early so the device can close its open file on a critical battery, retry later) · 8 storage unavailable (neither the card nor the flash fallback root is usable) · 9 invalid epoch (before the 2026-10-29 source floor or after 2100, or invalid microsecond fraction, see [the clock rule](time-and-location.md#clock-rule)) · 10 nothing to flush · 11 unknown opcode · 12 invalid config (`detail` = a known key or a fixed word) · 13 not allowed on this link · 14 authentication failed (over LAN, a bad handshake token. Over BLE it is defense in depth and an unpaired client normally never sees it. NimBLE refuses an unencrypted Control write with ATT error 0x05, 0x0C or 0x0F before the firmware runs, and that error is what makes the phone pair. Its CCCD writes have no security flag, so it can subscribe to `response`, but nothing is sent there on an unpaired link except a possible ERROR 14. In this firmware the ATT check applies the same rule as the firmware check (encryption in every mode, plus authentication and a 16 byte Secure Connections key in the passkey modes), so ERROR 14 with `detail="auth"` is only a guarded fallback if the two ever disagree. Then the Control write is acknowledged, not run, and answered with that ERROR. Neither answer is busy, never retry it, pair again) · 15 Wi-Fi unavailable · 16 aborted (proto 3) · 17 no descriptor (`GET_DESCRIPTOR` on an image built without a template) · 18 image rejected (an `OTA_WRITE` or `OTA_END` whose image is for another chip or project, has a broken header, fails its SHA-256 or fails the ESP-IDF image check. See [LAN OTA](#lan-ota)).
+Error codes: 1 malformed request · 2 invalid name · 3 not a finalized file (a Parquet, or a STAC sidecar beside its Parquet, see the sidecar rule below) · 4 open failed · 5 bad handle · 6 range outside file · 7 busy (command queue full on a secure link, transfer in progress, another LIST running, a LIST ended by a storage remount, or a LIST or READ stopped early so the device can close its open file on a critical battery, retry later) · 8 storage unavailable (neither the card nor the flash fallback root is usable) · 9 invalid epoch (before the 2026-10-29 source floor or after 2100, or invalid microsecond fraction, see [the clock rule](time-and-location.md#clock-rule)) · 10 nothing to flush · 11 unknown opcode · 12 invalid config (`detail` = a known key or a fixed word) · 13 not allowed on this link · 14 authentication failed (over LAN, a bad handshake token. Over BLE it is defense in depth and an unpaired client normally never sees it. NimBLE refuses an unencrypted Control write with ATT error 0x05, 0x0C or 0x0F before the firmware runs, and that error is what makes the phone pair. Its CCCD writes have no security flag, so it can subscribe to `response`, but nothing is sent there on an unpaired link except a possible ERROR 14. In this firmware the ATT check applies the same rule as the firmware check (encryption in every mode, plus authentication and a 16 byte Secure Connections key in the passkey modes), so ERROR 14 with `detail="auth"` is only a guarded fallback if the two ever disagree. Then the Control write is acknowledged, not run, and answered with that ERROR. Neither answer is busy, never retry it, pair again) · 15 Wi-Fi unavailable · 16 aborted (proto 3) · 17 no descriptor (`GET_DESCRIPTOR` on an image built without a template) · 18 image rejected (an `OTA_WRITE` or `OTA_END` whose image is for another chip or project, has a broken header, fails its SHA-256, fails the ESP-IDF image check, is older than the running app or has a version that does not parse. See [LAN OTA](#lan-ota)).
 
 Rules:
 
@@ -1643,9 +1643,13 @@ The rules, all checked on the device.
   `opensensor_waveshare`. The Waveshare logger and
   diagnostic images share a name, so a diagnostic image can be pushed to a
   logger. The diagnostic has no LAN, so the board then needs USB to get back.
+  The same chunk must pass the version rule below, so an older image is
+  refused before its first byte reaches flash.
 - `OTA_END` needs every declared byte. ESP-IDF checks the image
   (`esp_ota_end`), then the device reads the slot back and compares its
-  SHA-256 with the declared one, then it sets the boot partition. Only then
+  SHA-256 with the declared one, then it reads the app description from the
+  slot (`esp_ota_get_partition_description`) and applies the version rule
+  again, then it sets the boot partition. Only then
   does it answer phase `ready`. Allow 120 s for this answer. The storage
   worker keeps its heartbeat and keeps taking samples through this step. A
   repeated
@@ -1654,9 +1658,45 @@ The rules, all checked on the device.
 - The device never reboots on its own. A staged image boots on the next
   `REBOOT` (`0x0B`) or power cycle. `OTA_CANCEL` in phase `ready` points the
   boot partition back at the running app.
-- There is no version rule. The app version is a `git describe` string, not
-  an ordered number, so the device accepts an older image as readily as a
-  newer one.
+- The version rule. The device compares the image's app version
+  (`esp_app_desc_t::version`, bytes 48 to 79 of the image) with the running
+  app's. ESP-IDF fills it from `git describe --always --tags --dirty`, so it
+  takes one of these shapes.
+  - `v1.2.0` or `v0.0.1-rc.1`, a build of the tag itself. The tag is
+    [Semantic Versioning 2.0.0](https://semver.org) with an optional leading
+    `v`. Build metadata after `+` is ignored.
+  - `v1.2.0-3-gabc1234`, a build 3 commits after the tag. It ranks above the
+    tag and by the count between such builds, so `v1.2.0` <
+    `v1.2.0-1-gabc1234` < `v1.2.0-3-gdef5678` < `v1.2.1-rc.1` < `v1.2.1`. The
+    hash does not count, so two builds the same number of commits after one
+    tag rank equal. The suffix needs a count without leading zeros and 4 to
+    64 lowercase hex digits, as git writes it. Anything else after `-` stays
+    a Semantic Versioning pre-release, so `v1.2.0-3-gxyz1234` ranks below
+    `v1.2.0`.
+  - Any of these with `-dirty` at the end, a tree with uncommitted changes.
+    The mark does not count.
+  - A bare commit hash such as `0f9e027`, a build with no tag behind it. It
+    does not parse.
+
+  An older image answers `ERROR` 18 `detail="downgrade"`. An equal version is
+  allowed, so the same build can be pushed again. When the running version
+  parses, an image version that does not parse answers `ERROR` 18
+  `detail="version"`. MAJOR, MINOR, PATCH and the commit count must each fit
+  32 bits.
+- When the running version does not parse (an untagged build, or ESP-IDF's
+  fallback `1`), no image can be ordered against it, so the rule is off and
+  any image that passes the other checks is staged. The device logs
+  `OTA VERSION rule=off reason=running-untagged` after `OTA BEGIN`, and
+  `OTA READY` carries `version_rule=off`.
+- Once a board runs a build whose version parses (a tag or a build after
+  one), the rule is on for good. From then on an untagged image, a bare
+  commit hash such as a build from a shallow clone without tags, answers
+  `ERROR` 18 `detail="version"`, and an older one answers `downgrade`. LAN
+  OTA has no way back. The way back is a USB flash with the gated steps in
+  the root `AGENTS.md`.
+- Images are not signed, so the version is whatever the image says. The rule
+  stops a mistaken downgrade, not a token holder who writes a higher version
+  into an older image.
 - Any rule the owner breaks aborts the upload, frees the slot and returns to
   `idle`. The phone starts again with `OTA_BEGIN`.
 - Nothing here touches NVS, the device settings or the SD archive.
@@ -1709,19 +1749,27 @@ Golden frame `50 01 04030201 0d0c0b0a 00006000 fb01` is phase receiving, next
 | Wrong project name | `ERROR` 18 `detail="project"`, aborts |
 | ESP-IDF image check failed | `ERROR` 18 `detail="verify"`, aborts |
 | SHA-256 mismatch | `ERROR` 18 `detail="digest"`, aborts |
+| Image version older than the running app, in the first chunk or in the slot at `OTA_END` | `ERROR` 18 `detail="downgrade"`, aborts |
+| Image version does not parse while the running version does | `ERROR` 18 `detail="version"`, aborts |
+| App description in the slot unreadable at `OTA_END` | `ERROR` 8 `detail="flash"`, aborts |
 | No inactive slot | `ERROR` 8 `detail="no-slot"` |
 | Flash write or read back failed | `ERROR` 8 `detail="flash"`, aborts |
 | Setting the boot partition failed | `ERROR` 8 `detail="boot"`, aborts |
 
 Each phase change logs one line, `OTA BEGIN size= slot= slot_bytes=`,
-`OTA READY size= slot= sha256=match reboot=required`, `OTA CANCEL from=`,
+`OTA READY size= slot= sha256=match reboot=required version_rule=on|off`,
+`OTA CANCEL from=`,
 `OTA RELEASE reason=session-closed` or
-`OTA ERROR op= reason= next= size= active=`. Chunks are not logged.
+`OTA ERROR op= reason= next= size= active=`. Chunks are not logged. With the
+version rule off `OTA BEGIN` is followed by
+`OTA VERSION rule=off reason=running-untagged`.
 
-`ERROR` 18 (`IMAGE_REJECTED`) always means the image itself is wrong, so
-sending the same file again cannot help. Its `detail` is one of `header`,
-`chip`, `project`, `verify` or `digest`, as in the table above. The app shows
-it as a rejected image, not as a link or storage fault.
+`ERROR` 18 (`IMAGE_REJECTED`) always means this board will not take the
+image, so sending the same file again cannot help. Its `detail` is one of
+`header`, `chip`, `project`, `verify`, `digest`, `downgrade` or `version`,
+as in the table above. The app shows it as a rejected image, not as a link
+or storage fault. For `downgrade` it says the image is older than the
+running firmware.
 
 After the reboot the logger runs its boot self test. Once the SD card is
 ready, the PM2.5 column has held a valid value and BLE has started, it prints
