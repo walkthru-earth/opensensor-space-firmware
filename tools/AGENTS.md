@@ -75,7 +75,11 @@ C++ contract tests and cannot prove behavior on a physical board.
   a serial port at a time.
 - `owner-pin` and provisioning output are secrets. Do not retain them in logs,
   artifacts, fixtures, tests or documentation. Keep LAN tokens in ignored
-  artifacts and never print them.
+  artifacts and never print them. `ble_sync.py` reads the token only from
+  `--token-file`, never from argv where `ps` shows it, prints it masked, and
+  `token --save` writes the file with mode 0600. `test_ble_sync.py` proves
+  each rule, and that `fetch` refuses a device declared size over the 32 MiB
+  serial cap and any CHUNK past the asked window.
 - The board list is every `firmware/esp-idf-*/*/board.json`, read by
   `tools/boards.py` (#141). Tools and board scripts take the alias, the footer
   slug or the backup prefix and never name a board themselves. The registry

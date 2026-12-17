@@ -352,8 +352,113 @@ async def run_fetch_bounds():
     print("PASS ble_sync fetch bounds: declared size over 32 MiB refused before READ, no bytes kept past a window")
 
 
+async def run_token_handling():
+    """#258. The LAN token never reaches argv or stdout, and --save writes it
+    0600 into a regular file with one link."""
+    import os
+    import stat
+
+    secret = TOKEN.hex()
+    # No --token argument, so the secret cannot sit in argv for `ps`.
+    # Not as an abbreviation of --token-file either, which would read the
+    # secret as a path.
+    for flag in ("--token", "--tok", f"--token={secret}"):
+        argv = ["ble_sync.py", "--lan", "h", flag, *([] if "=" in flag else [secret]), "info"]
+        with patch.object(ble, "connect", AsyncMock(side_effect=AssertionError("must not connect"))), \
+                patch.object(sys, "argv", argv), contextlib.redirect_stderr(io.StringIO()) as err:
+            try:
+                await asyncio.to_thread(ble.main)
+            except SystemExit as error:
+                assert error.code == 2, error
+            else:
+                raise AssertionError(f"{flag} must be refused")
+        assert "error:" in err.getvalue(), err.getvalue()
+
+    async def token_command(save):
+        client = FakeClient()
+        client.disconnect = AsyncMock()
+        session = ble.Session(client)
+        await session.start()
+        with patch.object(ble, "connect", AsyncMock(return_value=(client, session))), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            await ble.cmd_token(SimpleNamespace(save=save))
+        assert client.disconnect.await_count == 1
+        return out.getvalue()
+
+    printed = await token_command(None)
+    assert secret not in printed and "token=<masked> sha256=" in printed, printed
+    assert hashlib.sha256(TOKEN).hexdigest()[:8] in printed, printed
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        target = root / "new" / "lan-token.txt"
+        printed = await token_command(target)
+        assert secret not in printed and "mode=0600" in printed, printed
+        assert target.read_text() == secret + "\n"
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600, oct(target.stat().st_mode)
+        assert stat.S_IMODE(target.parent.stat().st_mode) & 0o077 == 0, oct(target.parent.stat().st_mode)
+        # An existing wider file is narrowed to 0600 and replaced whole.
+        wide = root / "wide.txt"
+        wide.write_text("x" * 200)
+        wide.chmod(0o644)
+        await token_command(wide)
+        assert wide.read_text() == secret + "\n" and stat.S_IMODE(wide.stat().st_mode) == 0o600
+        # A symlink and a second hard link are refused and their targets kept.
+        outside = root / "outside.txt"
+        outside.write_text("keep\n")
+        link = root / "link.txt"
+        link.symlink_to(outside)
+        hard = root / "hard.txt"
+        os.link(outside, hard)
+        for path in (link, hard):
+            try:
+                await token_command(path)
+            except SystemExit as error:
+                assert secret not in str(error), error
+            else:
+                raise AssertionError(f"{path.name} must be refused")
+        assert outside.read_text() == "keep\n"
+
+        # load_token reads the file, refuses bad content without echoing it,
+        # and warns when the file is open to group or others.
+        assert ble.load_token(SimpleNamespace(token_file=str(target))) == TOKEN
+        for args in (SimpleNamespace(), SimpleNamespace(token_file=None)):
+            try:
+                ble.load_token(args)
+            except SystemExit as error:
+                assert "--token-file" in str(error), error
+            else:
+                raise AssertionError("--lan without a token file must fail")
+        bad = root / "bad.txt"
+        for body in ("zz" * 32, secret[:-2], secret + "00", "SECRETBODY"):
+            bad.write_text(body)
+            bad.chmod(0o600)
+            try:
+                ble.load_token(SimpleNamespace(token_file=str(bad)))
+            except SystemExit as error:
+                assert body not in str(error) and "64 hex" in str(error), error
+            else:
+                raise AssertionError(f"{body!r} must be refused")
+        for missing in (str(root / "missing.txt"), secret):
+            try:
+                ble.load_token(SimpleNamespace(token_file=missing))
+            except SystemExit as error:
+                assert "cannot read" in str(error) and secret not in str(error), error
+            else:
+                raise AssertionError("a missing token file must fail")
+        target.chmod(0o644)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            assert ble.load_token(SimpleNamespace(token_file=str(target))) == TOKEN
+        assert "chmod 600" in err.getvalue() and secret not in err.getvalue(), err.getvalue()
+        target.chmod(0o600)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            ble.load_token(SimpleNamespace(token_file=str(target)))
+        assert err.getvalue() == "", err.getvalue()
+    print("PASS ble_sync token: no --token argument, masked print, --save 0600 with link refusal, file checks")
+
+
 async def run():
     await run_fetch_bounds()
+    await run_token_handling()
     await run_list_since()
     await run_discovery()
     await run_read_deadlines()
