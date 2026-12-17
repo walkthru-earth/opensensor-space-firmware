@@ -1,5 +1,6 @@
 #pragma once
 
+#include "modules/waveshare/waveshare_module.h"
 #include "pms5003t_identity.h"
 #include "telemetry_descriptor_digest.h"
 #include "telemetry_dictionary_digest.h"
@@ -9,11 +10,13 @@
 #include <column_semantics.h>
 #include <cstring>
 #include <iterator>
+#include <max17048/max17048_module.h>
 #include <os_battery_health.h>
 #include <os_logger.h>
 #include <os_logger_live.h>
 #include <os_max17048.h>
 #include <pinned_uri.h>
+#include <pms5003t/pms5003t_module.h>
 #include <pms_frame.h>
 #include <pms_status.h>
 #include <span>
@@ -257,16 +260,22 @@ constexpr void take_frame(PmsSnapshot &pms, const plantower::Frame &frame,
          : !fresh || warming || pms.frame.sensor_error != 0 ? 1
                                                             : 2;
 }
+// The pms_status, pm25_batch_candidate_status and gauge_status codes. Each
+// value is the status constant tools/plugin_contract.py generates from the
+// pms5003t, waveshare and max17048 manifests, and the plugin gate fails when
+// a generated header differs from its manifest. The board names stay because
+// telemetry_classes.inc, the pinned reference collect and the tests spell the
+// codes with them.
 enum PmsStatus : std::int32_t {
-  kPmsMissing = 0,
-  kPmsWarming = 1,
-  kPmsStale = 2,
-  kPmsSensorError = 3,
-  kPmsValid = 4,
-  kPmsModelMismatch = 5,
+  kPmsMissing = ossensor::pms5003t::kStatusMissing,
+  kPmsWarming = ossensor::pms5003t::kStatusWarming,
+  kPmsStale = ossensor::pms5003t::kStatusStale,
+  kPmsSensorError = ossensor::pms5003t::kStatusSensorError,
+  kPmsValid = ossensor::pms5003t::kStatusValid,
+  kPmsModelMismatch = ossensor::pms5003t::kStatusModelMismatch,
   // Reserved for the PMS duty cycle (#39). The sensor is asleep through its
   // SET pin. No code path writes it yet.
-  kPmsSleeping = 6,
+  kPmsSleeping = ossensor::pms5003t::kStatusSleeping,
 };
 struct SensorProfile {
   const char *vendor = "";
@@ -275,10 +284,10 @@ struct SensorProfile {
   bool batch_candidate = false;
 };
 enum BatchCandidateStatus : std::int32_t {
-  kBatchDisabled = 0,
-  kBatchIdentityMismatch = 1,
-  kBatchSourceUnavailable = 2,
-  kBatchCandidate = 3,
+  kBatchDisabled = ossensor::waveshare::kStatusDisabled,
+  kBatchIdentityMismatch = ossensor::waveshare::kStatusIdentityMismatch,
+  kBatchSourceUnavailable = ossensor::waveshare::kStatusPMSUnavailable,
+  kBatchCandidate = ossensor::waveshare::kStatusCandidateOnly,
 };
 inline std::int64_t serial_code(const SensorProfile &sensor) {
   return pms5003t::serial_code(sensor.vendor, sensor.model, sensor.serial);
@@ -287,9 +296,9 @@ inline bool exact_batch(const SensorProfile &sensor) {
   return pms5003t::batch_eligible(sensor.vendor, sensor.model, sensor.serial);
 }
 enum GaugeStatus : std::int32_t {
-  kGaugeNotInstalled = 0,
-  kGaugeReadError = 1,
-  kGaugeValid = 2,
+  kGaugeNotInstalled = ossensor::max17048::kStatusBatteryNotInstalledOrDisabled,
+  kGaugeReadError = ossensor::max17048::kStatusReadErrorOrImplausible,
+  kGaugeValid = ossensor::max17048::kStatusValid,
 };
 
 static_assert(kBatteryThresholds.external_power_mv == 4240 &&

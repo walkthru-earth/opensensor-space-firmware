@@ -11,6 +11,14 @@
 
 namespace telemetry {
 
+// Main task, once after M5.begin and after main.cpp installed the PMS UART,
+// before begin_logger. Runs every sensor module init in table order (#17).
+// `pms_uart_ready` is the UART install result the pmsa003 init needs.
+void init_modules(bool pms_uart_ready);
+// The pmsa003 module init, defined in main.cpp, which owns the PMS UART and
+// parser. Waits for the first frame and prints one DIAG pmsa003 line. True
+// for a frame with no sensor error.
+[[nodiscard]] bool probe_pms();
 // Called once after M5.begin, SD mount and the internal flash mount. One
 // worker owns all subsequent SD IO. `fallback_directory` is the flash archive
 // root, or nullptr when that volume is off. False when the logger could not

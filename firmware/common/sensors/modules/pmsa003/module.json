@@ -9,6 +9,10 @@
   "buses": [
     "uart"
   ],
+  "init_errors": [
+    "bus_unavailable",
+    "no_valid_frame"
+  ],
   "status": {
     "column": "pms_status"
   },

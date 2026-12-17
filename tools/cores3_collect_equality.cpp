@@ -488,11 +488,62 @@ Golden golden_valid() {
   row.integer(touch_y_px, 239);
   return golden;
 }
+
+// The module inits (#17). init_all runs the PMSA003 frame wait and then the
+// LTR-553 start, the bring-up order of board_begin before modules. A PMS
+// UART the board could not install skips the wait.
+std::string init_calls;
+bool init_pms_ok = true;
+bool init_light_ok = true;
+bool fake_probe_pms() {
+  init_calls += 'p';
+  return init_pms_ok;
+}
+bool fake_start_light() {
+  init_calls += 'l';
+  return init_light_ok;
+}
+constinit board_modules::Sources init_sources{.probe_pms = fake_probe_pms,
+                                              .start_light = fake_start_light};
+constexpr auto kInitModules = board_modules::table(init_sources);
+
+void expect_module_inits() {
+  init_sources.pms_uart_ready = true;
+  ossensor::init_all(kInitModules);
+  if (init_calls != "pl")
+    fail("init order " + init_calls);
+  init_calls.clear();
+  init_sources.pms_uart_ready = false;
+  init_light_ok = false;
+  const auto pms = ossensor::init_module(kInitModules[0]);
+  if (pms ||
+      pms.error() != ossensor::init_error(
+                         board_modules::pmsa003::InitError::bus_unavailable))
+    fail("init pmsa003 without a UART");
+  init_sources.pms_uart_ready = true;
+  init_pms_ok = false;
+  const auto frame = ossensor::init_module(kInitModules[0]);
+  if (frame ||
+      frame.error() != ossensor::init_error(
+                           board_modules::pmsa003::InitError::no_valid_frame))
+    fail("init pmsa003 without a frame");
+  const auto light = ossensor::init_module(kInitModules[2]);
+  if (light ||
+      light.error() !=
+          ossensor::init_error(board_modules::ltr553::InitError::unavailable))
+    fail("init ltr553 not found");
+  for (const std::size_t index : {1U, 3U, 4U, 5U})
+    if (!ossensor::init_module(kInitModules[index]))
+      fail("a module without init failed");
+  if (init_calls != "pl")
+    fail("init calls " + init_calls);
+}
 } // namespace
 
 // Each dimension runs every case while the others rotate through theirs, so
 // every case of every module meets several cases of the rest.
 int cores3_collect_equality() {
+  expect_module_inits();
   expect_golden(golden_stale_touch());
   expect_golden(golden_valid());
   const auto pms = pms_cases();

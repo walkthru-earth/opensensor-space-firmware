@@ -5,6 +5,9 @@
   "id": "battery_health",
   "procedure": "battery_health",
   "buses": [],
+  "init_errors": [
+    "invalid_thresholds"
+  ],
   "status": {
     "column": "battery_health_state"
   },

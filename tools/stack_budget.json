@@ -438,6 +438,36 @@
               "to": [
                 "firmware/esp-idf-cores3/bringup/m5_sources.h::*telemetry::m5_sources::read_touch()"
               ]
+            },
+            {
+              "about": "The board runs each Module::init of its static constexpr module table through ossensor::init_all, so the pointer call in ossensor::init_module holds one of the table's init_* entries (#17).",
+              "exact": true,
+              "from": [
+                "firmware/common/logger/src/os_sensor_module.h::*ossensor::init_module(const Module&)"
+              ],
+              "to": [
+                "firmware/esp-idf-cores3/bringup/sensor_modules.h::*board_modules::init_*(void*)"
+              ]
+            },
+            {
+              "about": "init_pms calls probe_pms, the boot wait for the first PMSA003 frame in main.cpp.",
+              "exact": true,
+              "from": [
+                "firmware/esp-idf-cores3/bringup/sensor_modules.h::*board_modules::init_pms(void*)"
+              ],
+              "to": [
+                "firmware/esp-idf-cores3/bringup/main.cpp::*telemetry::probe_pms()"
+              ]
+            },
+            {
+              "about": "init_light calls start_light, which starts the LTR-553.",
+              "exact": true,
+              "from": [
+                "firmware/esp-idf-cores3/bringup/sensor_modules.h::*board_modules::init_light(void*)"
+              ],
+              "to": [
+                "firmware/esp-idf-cores3/bringup/telemetry_logger.cpp::*telemetry::{anonymous}::start_light()"
+              ]
             }
           ],
           "measured": 4768,
@@ -528,6 +558,36 @@
               ],
               "to": [
                 "firmware/esp-idf-waveshare-sim7670g/logger/main.cpp::*{anonymous}::read_gauge(int64_t)"
+              ]
+            },
+            {
+              "about": "The board runs each Module::init of its static constexpr module table through ossensor::init_all, so the pointer call in ossensor::init_module holds one of the table's init_* entries (#17).",
+              "exact": true,
+              "from": [
+                "firmware/common/logger/src/os_sensor_module.h::*ossensor::init_module(const Module&)"
+              ],
+              "to": [
+                "firmware/esp-idf-waveshare-sim7670g/logger/sensor_modules.h::*board_modules::init_*(void*)"
+              ]
+            },
+            {
+              "about": "init_gauge calls check_gauge_reset, the boot read and clear of the MAX17048 reset indicator.",
+              "exact": true,
+              "from": [
+                "firmware/esp-idf-waveshare-sim7670g/logger/sensor_modules.h::*board_modules::init_gauge(void*)"
+              ],
+              "to": [
+                "firmware/esp-idf-waveshare-sim7670g/logger/main.cpp::*{anonymous}::check_gauge_reset()"
+              ]
+            },
+            {
+              "about": "init_health calls check_thresholds.",
+              "exact": true,
+              "from": [
+                "firmware/esp-idf-waveshare-sim7670g/logger/sensor_modules.h::*board_modules::init_health(void*)"
+              ],
+              "to": [
+                "firmware/esp-idf-waveshare-sim7670g/logger/main.cpp::*{anonymous}::check_thresholds()"
               ]
             }
           ],
@@ -626,6 +686,26 @@
               "to": [
                 "firmware/esp-idf-crowpanel-epaper/logger/sensor_modules.h::void board_modules::collect_*(oslogger::Row&, int64_t, void*)"
               ]
+            },
+            {
+              "about": "The board runs each Module::init of its static constexpr module table through ossensor::init_all, so the pointer call in ossensor::init_module holds one of the table's init_* entries (#17).",
+              "exact": true,
+              "from": [
+                "firmware/common/logger/src/os_sensor_module.h::*ossensor::init_module(const Module&)"
+              ],
+              "to": [
+                "firmware/esp-idf-crowpanel-epaper/logger/sensor_modules.h::*board_modules::init_*(void*)"
+              ]
+            },
+            {
+              "about": "init_sen63c calls start_sensor, which is start_sen63c, the boot probe and start of the SEN63C.",
+              "exact": true,
+              "from": [
+                "firmware/esp-idf-crowpanel-epaper/logger/sensor_modules.h::*board_modules::init_sen63c(void*)"
+              ],
+              "to": [
+                "firmware/esp-idf-crowpanel-epaper/logger/main.cpp::*{anonymous}::start_sen63c()"
+              ]
             }
           ],
           "measured": 4848,
@@ -696,6 +776,26 @@
               ],
               "to": [
                 "firmware/esp-idf-waveshare-epaper-397/logger/sensor_modules.h::void board_modules::collect_*(oslogger::Row&, int64_t, void*)"
+              ]
+            },
+            {
+              "about": "The board runs each Module::init of its static constexpr module table through ossensor::init_all, so the pointer call in ossensor::init_module holds one of the table's init_* entries (#17).",
+              "exact": true,
+              "from": [
+                "firmware/common/logger/src/os_sensor_module.h::*ossensor::init_module(const Module&)"
+              ],
+              "to": [
+                "firmware/esp-idf-waveshare-epaper-397/logger/sensor_modules.h::*board_modules::init_*(void*)"
+              ]
+            },
+            {
+              "about": "init_sen63c calls start_sensor, which is start_sen63c, the boot probe and start of the SEN63C.",
+              "exact": true,
+              "from": [
+                "firmware/esp-idf-waveshare-epaper-397/logger/sensor_modules.h::*board_modules::init_sen63c(void*)"
+              ],
+              "to": [
+                "firmware/esp-idf-waveshare-epaper-397/logger/main.cpp::*{anonymous}::start_sen63c()"
               ]
             }
           ],

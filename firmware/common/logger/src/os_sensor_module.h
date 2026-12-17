@@ -55,12 +55,24 @@ struct Module {
 
 // Runs one Module::init. A call through the function pointer drops the
 // [[nodiscard]] of the result, so board code calls this instead and a
-// dropped result warns again. A module with no init succeeds.
-[[nodiscard]] inline std::expected<void, InitErrorCode>
+// dropped result warns again. A module with no init succeeds. Kept out of
+// line, so the pointer call stays in this function, where the exact stack
+// rule of each board image in tools/stack_budget.json names it.
+[[nodiscard, gnu::noinline]] inline std::expected<void, InitErrorCode>
 init_module(const Module &module) {
   if (module.init == nullptr)
     return {};
   return module.init(module.context);
+}
+
+// Runs every Module::init of a board table in table order, once at boot on
+// the board task, after the board started the buses the modules use. Each
+// init logs its own failure and leaves its columns to collect, which writes
+// them null or with a failure status, so one failed init never stops the
+// others or the logger.
+inline void init_all(std::span<const Module> modules) {
+  for (const auto &module : modules)
+    static_cast<void>(init_module(module));
 }
 
 // Runtime slot writes for module code. Each skips kNoSlot and any slot past

@@ -766,6 +766,7 @@ raw index. `NumericSample::set` has no bounds check, and slot 255 is
 | `ossensor::Writer<Column, kFields, kSlots>` | Typed writes of one module by its generated `Column`. `integer<C>` writes Int32, `counter<C>` Int64 and `number<C>` Float. The build stops with `module_column_type_differs_from_board_field` when the board field has another type, and with "the Column belongs to another module than this Writer" when `C` is of another module. A `kNoSlot` column compiles to no write |
 | `ossensor::integer`, `counter`, `number` | Runtime writes by `Slot`. They skip `kNoSlot` and any slot past the row |
 | `ossensor::init_module` | Runs `Module::init` and returns its result as `[[nodiscard]]`, so a dropped init result warns. A module with no init succeeds |
+| `ossensor::init_all` | Runs `init_module` for each table entry in table order, once at boot. Each init logs its own failure, so it drops the results |
 
 The generated headers carry no column type. `Writer` checks the board
 field type instead, and the gate already holds the manifest type equal to
@@ -788,7 +789,32 @@ The Waveshare board shows the whole pattern in `sensor_modules.h`. Hardware
 reads come in through a `Sources` context of callbacks, so the same table
 runs on the host with fakes. Modules that share one read keep it in that
 context, and the table order runs the reader first, max17048 before
-battery_health. `init` stays in the board init for now.
+battery_health.
+
+### Module init
+
+A board only lists modules. The board still owns every bus and controller
+(one owner per peripheral), so it starts the bus and hands it to the module,
+and the module init brings up its sensor on it. The board sets a ready flag
+in `Sources` once the bus is up, then calls `ossensor::init_all` on the
+table. Each `init_*` entry in `sensor_modules.h` returns the manifest
+`InitError` for a bus the board could not start, and else calls one
+`Sources` callback that does the bring-up and logs it as before. The
+manifests list those errors in `init_errors`. The order of the table is the
+order of bring-up, and every board keeps its pins, timings and log lines.
+
+| Board | Init entries | The board keeps |
+| --- | --- | --- |
+| Waveshare V2 | max17048 reads and clears the reset indicator, battery_health checks the thresholds | The gauge I2C bus and its `OS GAUGE` line, the PMS UART after the inits |
+| CoreS3 | pmsa003 waits up to 5 s for the first frame, ltr553 starts the light sensor | `M5.begin`, which starts the internal I2C bus with the IMU, PMIC, RTC and touch on it, and the PMS UART install |
+| CrowPanel, ePaper-3.97 | sen63c probes the sensor and starts its measurement | The sensor I2C bus and its `OS SEN6X bus` line |
+
+pms5003t on Waveshare V2 has no init. It is a passive stream on the board
+UART, and the owner provisioned identity reads NVS through `config::get`.
+The Waveshare status constants `kPms*`, `kGauge*` and `kBatch*` in
+`telemetry_contract.h` take their values from the generated module headers,
+so `pixi run plugin-contract` catches a drift. The waveshare board module
+manifest names `pm25_batch_candidate_status` as its `status` for that.
 
 CoreS3 follows the same pattern in its own `sensor_modules.h`, with the
 table pmsa003, m5_imu, ltr553, axp2101, bm8563 and ft6336 in `board.json`
@@ -803,9 +829,10 @@ table entry from `board_modules::collect` and each `Sources` read from the
 module entry that calls it (#254). A new module entry, or a new `Sources`
 callback in any entry, needs its rule, and `stack-budget-test` fails until it
 has one. Every `.collect` and `.init` value must name a function defined in
-`sensor_modules.h`, not a lambda. `Module::init` is a pointer call too. The
-first board that sets one needs an exact rule from `ossensor::init_module` to
-it on the task that runs the init, and the test fails until that rule exists.
+`sensor_modules.h`, not a lambda. `Module::init` is a pointer call too, so
+each board names an exact rule from `ossensor::init_module` to its `init_*`
+entries on the task that runs `init_all`, and one from each init entry to the
+`Sources` callback it calls. The test fails until those rules exist.
 
 ## 11. Migration plan
 
