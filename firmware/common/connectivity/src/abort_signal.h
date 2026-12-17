@@ -12,9 +12,18 @@
 
 #include <atomic>
 #include <cstdint>
+#include <expected>
 
 namespace ossync::abort {
 constexpr std::size_t kSlots = 1 + ble::kMaxLanClients;
+// A LAN peer outside the client pool has no slot. It is never an index, so
+// such a request can neither read nor advance the BLE link's sequence (#258).
+constexpr std::size_t kNoSlot = kSlots;
+
+// Why a request could not be stamped.
+enum class [[nodiscard]] StampError : std::uint8_t {
+  NoSlot, // a LAN peer index outside the pool
+};
 
 struct Stopped {
   std::uint32_t generation = 0;
@@ -38,42 +47,56 @@ inline Tag tag(const ble::ControlRequest &request) {
 inline std::atomic<std::uint32_t> sequences[kSlots]{};
 inline Stopped stopped[kSlots]{};
 
-inline std::size_t slot(ble::Link link, std::uint8_t peer) {
+// The sequence slot of (link, peer), or kNoSlot for a LAN peer outside the
+// pool. Every caller below checks for kNoSlot before it indexes.
+[[nodiscard]] constexpr std::size_t slot(ble::Link link, std::uint8_t peer) {
   if (link != ble::Link::Lan)
     return 0;
-  return peer < ble::kMaxLanClients ? 1 + peer : 0;
+  return peer < ble::kMaxLanClients ? 1 + peer : kNoSlot;
 }
 
 // Transport tasks, before handing a request to the queue. An ABORT is stamped
 // with the sequence it will advance to. Each slot has one transport writer.
-inline void stamp(ble::ControlRequest &request) {
-  const std::uint32_t current =
-      sequences[slot(request.link, request.peer)].load();
+// A request with no slot is refused and must not be queued.
+[[nodiscard]] inline std::expected<void, StampError>
+stamp(ble::ControlRequest &request) {
+  const auto index = slot(request.link, request.peer);
+  if (index == kNoSlot)
+    return std::unexpected(StampError::NoSlot);
+  const std::uint32_t current = sequences[index].load();
   request.abort_seq = request.length && request.bytes[0] == ble::kOpAbort
                           ? current + 1
                           : current;
+  return {};
 }
 
 // Transport tasks, once the queue accepted the request. Only an accepted ABORT
 // advances the sequence, so a refused one stops nothing and the stop it causes
 // always meets its marker.
 inline void commit(const ble::ControlRequest &request) {
-  if (request.length && request.bytes[0] == ble::kOpAbort)
-    sequences[slot(request.link, request.peer)].store(request.abort_seq);
+  const auto index = slot(request.link, request.peer);
+  if (index != kNoSlot && request.length && request.bytes[0] == ble::kOpAbort)
+    sequences[index].store(request.abort_seq);
 }
 
-// Worker. True once an ABORT arrived after this request was received.
-inline bool pending(const Tag &request) {
-  return sequences[slot(request.link, request.peer)].load() != request.sequence;
+// Worker. True once an ABORT arrived after this request was received. A
+// request with no slot never had a stamp, so it reads as aborted and any job
+// it started stops.
+[[nodiscard]] inline bool pending(const Tag &request) {
+  const auto index = slot(request.link, request.peer);
+  return index == kNoSlot || sequences[index].load() != request.sequence;
 }
-inline bool pending(const ble::ControlRequest &request) {
+[[nodiscard]] inline bool pending(const ble::ControlRequest &request) {
   return pending(tag(request));
 }
 
 // Worker. Remembers the first op an ABORT stopped on this connection; the
 // following ABORT marker names it in ABORTED.
 inline void note_stopped(const Tag &request, ble::Op op) {
-  auto &entry = stopped[slot(request.link, request.peer)];
+  const auto index = slot(request.link, request.peer);
+  if (index == kNoSlot)
+    return;
+  auto &entry = stopped[index];
   if (entry.op && entry.generation == request.generation)
     return;
   entry.generation = request.generation;
@@ -85,8 +108,12 @@ inline void note_stopped(const ble::ControlRequest &request, ble::Op op) {
 
 // Worker, for the ABORT marker. Returns the stopped op, or 0 when nothing was
 // running, and clears it so every ABORT gets exactly one ABORTED.
-inline std::uint8_t take_stopped(const ble::ControlRequest &request) {
-  auto &entry = stopped[slot(request.link, request.peer)];
+[[nodiscard]] inline std::uint8_t
+take_stopped(const ble::ControlRequest &request) {
+  const auto index = slot(request.link, request.peer);
+  if (index == kNoSlot)
+    return 0;
+  auto &entry = stopped[index];
   const std::uint8_t op =
       entry.generation == request.link_generation ? entry.op : 0;
   entry = Stopped{};
