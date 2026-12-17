@@ -12,6 +12,7 @@
 #include "os_logger_directory.h"
 #include "os_logger_emergency_close.h"
 #include "os_logger_encoding.h"
+#include "os_logger_export.h"
 #include "os_logger_flash_copy.h"
 #include "os_logger_footer.h"
 #include "os_logger_hold.h"
@@ -1973,13 +1974,10 @@ void send_file(const char *name) {
   const std::uint32_t size = check.size, expected_crc = check.crc;
   oslog.printf("PARQUET DATA BEGIN name=%s bytes=%lu\n", name,
                static_cast<unsigned long>(size));
-  std::array<std::uint8_t, 256> block;
-  // One DATA line, "PARQUET DATA offset=<u32> hex=<512 hex>\n". It goes to
-  // the physical console only, like `wifi-profile`, so archive bytes never
-  // enter the log ring or LOG_TAIL, and no block takes a heap line.
-  constexpr std::string_view kDataPrefix = "PARQUET DATA offset=";
-  std::array<char, kDataPrefix.size() + 10 + 5 + 2 * block.size() + 2> line;
-  constexpr char digits[] = "0123456789abcdef";
+  std::array<std::uint8_t, serial_export::kBlockBytes> block;
+  // DATA lines go to the physical console only, like `wifi-profile`, so
+  // archive bytes never enter the log ring or LOG_TAIL (#258).
+  std::array<char, serial_export::kLineBytes> line;
   std::uint32_t offset = 0;
   bool preempted = false;
   while (offset < size) {
@@ -1996,19 +1994,11 @@ void send_file(const char *name) {
     }
     if (!count)
       break;
-    const int head = std::snprintf(
-        line.data(), line.size(),
-        "PARQUET DATA offset=%lu hex=", static_cast<unsigned long>(offset));
-    // The array is sized for a u32 offset and a full block, so this holds.
-    if (head <= 0 ||
-        static_cast<std::size_t>(head) + 2 * count + 1 > line.size())
+    const std::size_t length =
+        serial_export::data_line(offset, std::span(block).first(count), line);
+    // The line holds a full block at any u32 offset, so this never stops.
+    if (!length)
       break;
-    std::size_t length = static_cast<std::size_t>(head);
-    for (std::size_t i = 0; i < count; ++i) {
-      line[length++] = digits[block[i] >> 4];
-      line[length++] = digits[block[i] & 15];
-    }
-    line[length++] = '\n';
     opensensor::console::write(
         reinterpret_cast<const std::uint8_t *>(line.data()), length);
     offset += count;

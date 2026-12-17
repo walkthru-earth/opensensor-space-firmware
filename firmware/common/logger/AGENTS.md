@@ -135,9 +135,11 @@ initialization and each board's schema/provenance remain in its own trial.
   The poll() line buffer, the worker copy, the decoded `ControlRequest` and
   the `enqueue_request` copy are wiped with `wipe_bytes` after use. The
   FreeRTOS queue slot keeps its copy until a later command overwrites it.
-  `parquet get` writes its `PARQUET DATA offset=` lines with
+  `parquet get` builds its `PARQUET DATA offset=` lines with
+  `serial_export::data_line()` (`os_logger_export.h`) and writes them with
   `opensensor::console::write`, never `oslog`, so archive bytes stay out of
-  the log ring and LOG_TAIL.
+  the log ring and LOG_TAIL. `pixi run logger-export-test` checks the format
+  against `tools/parquet_device.py` and pins the console path.
 - The compile fixture is generic ESP32-S3 with no M5 libraries. Compilation is
   not a board measurement. Host/board contract tests and real readback belong to
   the consuming trial's gates and board bench record.

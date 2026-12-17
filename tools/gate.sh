@@ -124,6 +124,7 @@ tasks=(
   "logger-power-test"
   "notices-test"
   "logger-hold-test"
+  "logger-export-test"
   "storage-governor-test"
   "logger-flash-fallback-test"
   "crc-cache-test"
