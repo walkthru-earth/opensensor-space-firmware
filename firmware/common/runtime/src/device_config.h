@@ -134,22 +134,44 @@ std::uint32_t owner_pin();
 // The pairing mode alone, for the same reason.
 PairMode pair_mode();
 
-// Why a factory reset stopped. Error only, there is no Ok value.
+// Why a factory reset step failed. Error only, there is no Ok value.
 enum class [[nodiscard]] ResetError : std::uint8_t {
   Config, // opening, erasing or committing the `oscfg` namespace failed
   Upload, // the same for the upload `osup` namespace
+  Wifi,   // the same for the Wi-Fi driver's own `nvs.net80211` namespace
+  Bonds,  // the same for NimBLE's bond store `nimble_bond`
 };
 [[nodiscard]] constexpr const char *reset_error_name(ResetError error) {
-  return error == ResetError::Config ? "config" : "upload";
+  switch (error) {
+  case ResetError::Config:
+    return "config";
+  case ResetError::Upload:
+    return "upload";
+  case ResetError::Wifi:
+    return "wifi";
+  case ResetError::Bonds:
+    return "bonds";
+  }
+  return "unknown";
 }
 // The settings half of `parquet factory-reset <pin>` (#170, owner decision
 // 2026-12-17). Wipes the live copies of every setting, then erases every key
 // of NVS `oscfg` (`cfg` with the Wi-Fi SSID and PSK, the PIN and the LAN
-// token, `owner` and `setup`) and of `osup` when that namespace exists. The
-// next boot is a first boot with a new PIN and token. NVS only marks the old
-// entries erased, so their bytes stay in flash until NVS reclaims the page.
-// The caller clears the BLE bonds and reboots right after.
-std::expected<void, ResetError> factory_reset();
+// token, `owner` and `setup`), of `osup` and of `nvs.net80211` when those
+// namespaces exist. `nvs.net80211` is where the ESP-IDF Wi-Fi driver keeps
+// its own copy of a station SSID and PSK under WIFI_STORAGE_FLASH. This
+// firmware runs the driver with WIFI_STORAGE_RAM, but an image flashed before
+// it may have left one. Each namespace is erased even when an earlier one
+// failed, and the first failure is returned. The next boot is a first boot
+// with a new PIN and token. NVS only marks the old entries erased, so their
+// bytes stay in flash until NVS reclaims the page. The caller clears the BLE
+// bonds and reboots right after.
+[[nodiscard]] std::expected<void, ResetError> factory_reset();
+// Erases NimBLE's bond store, NVS `nimble_bond`, for a factory reset while
+// the BLE host is not running. With CONFIG_BT_NIMBLE_NVS_PERSIST the bonds
+// stay in NVS when BLE is off or failed to start, so they still have to go.
+// Never call it while the host runs, use ble::clear_bonds() then.
+[[nodiscard]] std::expected<void, ResetError> erase_ble_bonds();
 // Only the location settings, for tasks that must not copy credentials.
 LocationSettings location_settings();
 // Runtime view for JSON/UI: whether a `ble.*` change is waiting for a reboot.

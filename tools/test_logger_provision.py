@@ -23,8 +23,9 @@ WIPES = (
     (LOGGER, r"bool enqueue_line\(const Command &input\) \{\s*"
              r"if \(!secret_command::carries_secret\(input\.text\)\)\s*"
              r"return work::enqueue\(commands, &input, worker_wakeup\);\s*"
-             r"SerialLine line\{\};[\s\S]{0,120}?const bool held = serial_secret\.put\(line\);\s*"
-             r"wipe_bytes\(line\);[\s\S]{0,300}?marker\.source = Command::Source::SerialSecret;"
+             r"(?://[^\n]*\n\s*)*if \(!serial_secret\.put_with\(\[&input\]\(SerialLine &slot\) \{\s*"
+             r"std::memcpy\(slot\.data\(\), input\.text, slot\.size\(\)\);\s*\}\)\)\s*"
+             r"return false;[\s\S]{0,300}?marker\.source = Command::Source::SerialSecret;"
              r"[\s\S]{0,200}?serial_secret\.release\(\);\s*return false;",
      "poll() moves a secret line into serial_secret and queues only a marker"),
     (LOGGER, r"void poll\(\) \{[\s\S]*?!enqueue_line\(input\)[\s\S]{0,400}?wipe_bytes\(input\.text\);",
@@ -59,6 +60,10 @@ WIPES = (
              r"control_secret\.release\(\);\s*parked\.waiting = false;\s*"
              r"parked\.secret = false;\s*wipe_bytes\(parked\.request\);",
      "an archive erase wipes the slots and the parked request it drops"),
+    (LOGGER, r"void release_secrets\(\) \{\s*(?://[^\n]*\n\s*)*serial_secret\.release\(\);\s*"
+             r"control_secret\.release\(\);\s*parked\.waiting = false;\s*"
+             r"parked\.secret = false;\s*wipe_bytes\(parked\.request\);\s*\}",
+     "a factory reset wipes the slots and the parked request before the restart"),
     (LOGGER, r"std::optional<secret_command::Verb> serve_secret_line\(\) \{\s*"
              r"struct Release \{\s*~Release\(\) \{ serial_secret\.release\(\); \}\s*\} release;"
              r"[\s\S]{0,900}?auto pin = ::config::owner_pin\(\);[\s\S]{0,300}?wipe_bytes\(pin\);",
@@ -79,7 +84,7 @@ WIPES = (
 )
 WIPE_COUNTS = {LOGGER: 13, PROVISION: 1}
 # Every slot claim has its release on each path, pinned the same way.
-RELEASE_COUNTS = {LOGGER: 7}
+RELEASE_COUNTS = {LOGGER: 9}  # 7, plus both slots in the factory reset
 
 
 def check_wipes(root: Path) -> None:

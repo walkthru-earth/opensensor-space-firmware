@@ -4,9 +4,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <string_view>
 
 #include <os_wipe.h>
+
+#include "os_logger_pin_gate.h"
 
 // Keeps secrets out of the FreeRTOS command queue (#171). xQueueReset only
 // rewinds the queue pointers (pinned FreeRTOS queue.c xQueueGenericReset), so
@@ -34,13 +37,19 @@ public:
   // Copies `value` into the slot. False, and nothing copied, while the slot
   // holds an earlier value or has no storage.
   [[nodiscard]] bool put(const T &value) {
+    return put_with([&value](T &slot) { slot = value; });
+  }
+
+  // Lets `fill(T &)` write the value straight into the slot, so a producer
+  // keeps no copy of the secret on its own stack. Same refusals as put().
+  template <typename Fill> [[nodiscard]] bool put_with(Fill &&fill) {
     if (value_ == nullptr)
       return false;
     auto expected = State::Free;
     if (!state_.compare_exchange_strong(expected, State::Writing,
                                         std::memory_order_acquire))
       return false;
-    *value_ = value;
+    fill(*value_);
     state_.store(State::Full, std::memory_order_release);
     return true;
   }
@@ -194,6 +203,44 @@ parse(std::string_view line) {
     return std::unexpected(ParseError::Extra);
   }
   return parsed;
+}
+
+// What the worker does with one held line. `run` is set only after the PIN
+// check passed, so a refused PIN or a line that is not a form runs nothing.
+// `refused` and `unparsed` say why not, for the refusal log line, which
+// names the verb and never the digits.
+struct Decision {
+  std::optional<Verb> run;
+  Verb verb = Verb::ConfigHex;
+  std::optional<pin_gate::Refusal> refused;
+  std::optional<ParseError> unparsed;
+  std::string_view hex; // config-hex only, a view into the line
+};
+
+// Parses `line` and checks its PIN against `pin` through `gate`. No gate, as
+// before begin() made it, refuses as Locked.
+[[nodiscard]] inline Decision decide(std::string_view line, std::uint32_t pin,
+                                     pin_gate::Gate *gate,
+                                     std::int64_t now_us) {
+  Decision decision;
+  const auto parsed = parse(line);
+  if (!parsed) {
+    decision.unparsed = parsed.error();
+    return decision;
+  }
+  decision.verb = parsed->verb;
+  if (gate == nullptr) {
+    decision.refused = pin_gate::Refusal::Locked;
+    return decision;
+  }
+  const auto checked = gate->check(parsed->pin, pin, now_us);
+  if (!checked) {
+    decision.refused = checked.error();
+    return decision;
+  }
+  decision.run = parsed->verb;
+  decision.hex = parsed->hex;
+  return decision;
 }
 
 } // namespace secret_command

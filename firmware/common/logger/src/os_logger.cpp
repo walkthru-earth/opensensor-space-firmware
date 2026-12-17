@@ -14,6 +14,7 @@
 #include "os_logger_emergency_close.h"
 #include "os_logger_encoding.h"
 #include "os_logger_export.h"
+#include "os_logger_factory_reset.h"
 #include "os_logger_flash_copy.h"
 #include "os_logger_footer.h"
 #include "os_logger_hold.h"
@@ -620,7 +621,7 @@ void fill_salt(device_id::Salt &salt) {
 
 // The salted device id of this device (#172). The MAC and the salt are wiped
 // before it returns.
-std::expected<std::int64_t, device_id::Error> device_identity() {
+[[nodiscard]] std::expected<std::int64_t, device_id::Error> device_identity() {
   device_id::Salt salt{};
   DeviceSaltStore store;
   if (auto loaded = device_id::load_or_create(store, salt, fill_salt); !loaded)
@@ -3252,35 +3253,34 @@ std::optional<secret_command::Verb> serve_secret_line() {
   if (!line)
     return std::nullopt;
   line->back() = '\0';
-  const auto parsed = secret_command::parse(std::string_view{line->data()});
-  if (!parsed) {
-    oslog.printf("OS PIN ok=0 reason=%s\n",
-                 secret_command::parse_error_name(parsed.error()));
-    return std::nullopt;
-  }
-  const auto name = secret_command::verb_name(parsed->verb);
   const auto now = esp_timer_get_time();
   auto pin = ::config::owner_pin();
-  const auto checked = pin_gate_state
-                           ? pin_gate_state->check(parsed->pin, pin, now)
-                           : std::expected<void, pin_gate::Refusal>{
-                                 std::unexpect, pin_gate::Refusal::Locked};
+  const auto decision =
+      secret_command::decide(std::string_view{line->data()}, pin,
+                             pin_gate_state ? &*pin_gate_state : nullptr, now);
   wipe_bytes(pin);
-  if (!checked) {
+  if (decision.unparsed) {
+    oslog.printf("OS PIN ok=0 reason=%s\n",
+                 secret_command::parse_error_name(*decision.unparsed));
+    return std::nullopt;
+  }
+  if (!decision.run) {
+    const auto name = secret_command::verb_name(decision.verb);
     oslog.printf(
         "OS PIN ok=0 command=%.*s reason=%s failures=%lu retry_after_s=%lu\n",
         static_cast<int>(name.size()), name.data(),
-        pin_gate::refusal_name(checked.error()),
+        pin_gate::refusal_name(
+            decision.refused.value_or(pin_gate::Refusal::Locked)),
         static_cast<unsigned long>(pin_gate_state ? pin_gate_state->failures()
                                                   : 0U),
         static_cast<unsigned long>(
             pin_gate_state ? pin_gate_state->retry_after_s(now) : 0U));
     return std::nullopt;
   }
-  if (parsed->verb != secret_command::Verb::ConfigHex)
-    return parsed->verb;
+  if (*decision.run != secret_command::Verb::ConfigHex)
+    return decision.run;
   // The hex runs to the end of the NUL terminated line.
-  const auto result = apply_config_hex(parsed->hex.data());
+  const auto result = apply_config_hex(decision.hex.data());
   if (result.ok) {
     publish_advert(); // the setup bit flips now, as after a BLE SET_CONFIG
     opensensor::console::printf("OS CONFIG ok=1 reboot_required=%u\n",
@@ -3291,7 +3291,7 @@ std::optional<secret_command::Verb> serve_secret_line() {
 }
 
 // How the factory reset left the upload CA files in /flash/osup/.
-enum class CaFiles : std::uint8_t { None, Removed, Error };
+enum class [[nodiscard]] CaFiles : std::uint8_t { None, Removed, Error };
 
 // Removes every regular file in /flash/osup/, the CA slot files and any
 // `.tmp` of NVS `osup` (#170, decision record 0006). The folder stays. No
@@ -3346,45 +3346,101 @@ CaFiles remove_upload_ca() {
   return "unknown";
 }
 
-// `parquet factory-reset <pin>` after its PIN check (#170, owner decision
-// 2026-12-17). Never returns, the device restarts. Rows of the old Thing id
-// finish in their own file first. A file that cannot finish stays .partial
-// and the next boot quarantines it. The archive, the flash fallback files and
-// finalized Parquet are never touched.
-void factory_reset(std::size_t &count, bool &storage_ready) {
-  bool finished = true;
-  if (count || writer_state->telemetry.open())
-    finished =
-        commit_writable(count, storage_ready) && governed_commit(count, true);
+// The device side of `parquet factory-reset <pin>` (#170, owner decision
+// 2026-12-17), run in the order os_logger_factory_reset.h fixes and the host
+// test checks. Rows of the old Thing id finish in their own file first. A
+// file that cannot finish stays .partial and the next boot quarantines it.
+// The archive, the flash fallback files and finalized Parquet are never
+// touched, no step here removes a file outside /flash/osup/.
+struct ResetSteps {
+  std::size_t &count;
+  bool &storage_ready;
+
+  bool finish_file() {
+    if (!count && !writer_state->telemetry.open())
+      return true;
+    return commit_writable(count, storage_ready) &&
+           governed_commit(count, true);
+  }
   // No new row, request or line from here on.
-  archive_reset = true;
-  copy_back::cancel("reset");
-  ble::clear_bonds();
-  // Erases NVS `oscfg` and `osup`, then the CA files `osup` names.
-  const auto settings = ::config::factory_reset();
-  const auto ca = remove_upload_ca();
-  ThingIdStore thing_store;
-  const auto thing = thing_id::renew(
-      thing_store, std::span<char, thing_id::kTextBytes>{thing_text},
-      [](std::array<std::uint8_t, 16> &id) {
-        esp_fill_random(id.data(), id.size());
-      });
-  DeviceSaltStore salt_store;
-  const auto salt = device_id::renew(salt_store, fill_salt);
-  if (pin_gate_state)
-    pin_gate_state->clear();
-  const bool ok = settings && thing && salt && ca != CaFiles::Error;
-  oslog.printf("OS FACTORY_RESET ok=%u settings=%s ca=%s thing=%s device=%s "
-               "file=%s reboot=1\n",
-               ok ? 1U : 0U,
-               settings ? "erased"
-                        : ::config::reset_error_name(settings.error()),
-               ca_files_name(ca),
-               thing ? "renewed" : thing_id::stage_name(thing.error().stage),
-               salt ? "renewed" : device_id::stage_name(salt.error().stage),
-               finished ? "closed" : "partial");
-  stamp_heartbeat();
-  vTaskDelay(pdMS_TO_TICKS(500));
+  static void stop() {
+    archive_reset = true;
+    copy_back::cancel("reset");
+  }
+  // Through the host while BLE runs. With BLE off or failed to start the
+  // bonds still sit in NVS `nimble_bond` (CONFIG_BT_NIMBLE_NVS_PERSIST), so
+  // the namespace is erased directly, the host is not there to race.
+  static factory_reset::Step clear_bonds() {
+    const auto result = ble::clear_bonds();
+    if (result == ble::BondClear::Cleared)
+      return {.ok = true, .name = "cleared"};
+    if (result != ble::BondClear::NotRunning)
+      return {.ok = false, .name = ble::bond_clear_name(result)};
+    const auto erased = ::config::erase_ble_bonds();
+    return erased ? factory_reset::Step{.ok = true, .name = "erased"}
+                  : factory_reset::Step{.ok = false, .name = "error"};
+  }
+  // NVS `oscfg`, `osup` and `nvs.net80211`, and the RAM copies.
+  static factory_reset::Step erase_settings() {
+    const auto settings = ::config::factory_reset();
+    if (settings)
+      return {.ok = true, .name = "erased"};
+    return {.ok = false, .name = ::config::reset_error_name(settings.error())};
+  }
+  static factory_reset::Step remove_ca() {
+    const auto ca = remove_upload_ca();
+    return {.ok = ca != CaFiles::Error, .name = ca_files_name(ca)};
+  }
+  static factory_reset::Step renew_thing() {
+    ThingIdStore store;
+    const auto thing = thing_id::renew(
+        store, std::span<char, thing_id::kTextBytes>{thing_text},
+        [](std::array<std::uint8_t, 16> &id) {
+          esp_fill_random(id.data(), id.size());
+        });
+    if (thing)
+      return {.ok = true, .name = "renewed"};
+    return {.ok = false, .name = thing_id::stage_name(thing.error().stage)};
+  }
+  static factory_reset::Step renew_device() {
+    DeviceSaltStore store;
+    const auto salt = device_id::renew(store, fill_salt);
+    if (salt)
+      return {.ok = true, .name = "renewed"};
+    return {.ok = false, .name = device_id::stage_name(salt.error().stage)};
+  }
+  static void clear_gate() {
+    if (pin_gate_state)
+      pin_gate_state->clear();
+  }
+  static void report(const factory_reset::Report &report) {
+    oslog.printf("OS FACTORY_RESET ok=%u bonds=%s settings=%s ca=%s thing=%s "
+                 "device=%s file=%s reboot=1\n",
+                 report.ok() ? 1U : 0U, report.bonds.name, report.settings.name,
+                 report.ca.name, report.thing.name, report.device.name,
+                 report.file_closed ? "closed" : "partial");
+  }
+  // The line leaves the console before the restart.
+  static void settle() {
+    stamp_heartbeat();
+    vTaskDelay(pdMS_TO_TICKS(500));
+  }
+  // As on the erase path. PSRAM keeps its bytes over a software restart, so
+  // no secret line or request may stay in a slot.
+  static void release_secrets() {
+    serial_secret.release();
+    control_secret.release();
+    parked.waiting = false;
+    parked.secret = false;
+    wipe_bytes(parked.request);
+  }
+  [[noreturn]] static void restart() { esp_restart(); }
+};
+
+[[noreturn]] void run_factory_reset(std::size_t &count, bool &storage_ready) {
+  ResetSteps steps{.count = count, .storage_ready = storage_ready};
+  (void)factory_reset::run(steps);
+  // run() ends in steps.restart(), which does not return.
   esp_restart();
 }
 
@@ -3594,7 +3650,7 @@ void storage_worker(void *) {
         continue;
     }
     if (authorised == secret_command::Verb::FactoryReset) {
-      factory_reset(count, storage_ready);
+      run_factory_reset(count, storage_ready);
     } else if (authorised == secret_command::Verb::EraseArchive) {
       // Physical UART only: radio controls cannot reach this dispatcher.
       // Pause acquisition before closing files or deleting the archive. Stay
@@ -4650,11 +4706,11 @@ bool begin(const Config &configuration, const Hooks &board_hooks,
 bool enqueue_line(const Command &input) {
   if (!secret_command::carries_secret(input.text))
     return work::enqueue(commands, &input, worker_wakeup);
-  SerialLine line{};
-  std::memcpy(line.data(), input.text, line.size());
-  const bool held = serial_secret.put(line);
-  wipe_bytes(line);
-  if (!held)
+  // The line goes straight from the console buffer into the PSRAM slot, no
+  // copy of it stays on this stack.
+  if (!serial_secret.put_with([&input](SerialLine &slot) {
+        std::memcpy(slot.data(), input.text, slot.size());
+      }))
     return false;
   Command marker{};
   marker.source = Command::Source::SerialSecret;

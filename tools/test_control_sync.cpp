@@ -793,7 +793,10 @@ LinkState link() {
   state.bonds = 3;
   return state;
 }
-void clear_bonds() { ++bonds_cleared; }
+BondClear clear_bonds() {
+  ++bonds_cleared;
+  return BondClear::Cleared;
+}
 } // namespace ble
 namespace lan {
 Status status() {

@@ -1,5 +1,6 @@
 #include "mdns_txt.h"
 #include "os_logger_device_id.h"
+#include "os_logger_factory_reset.h"
 #include "os_logger_pin_gate.h"
 #include "os_logger_secret_slot.h"
 #include "os_logger_thing_id.h"
@@ -24,6 +25,7 @@ namespace pg = oslogger::pin_gate;
 namespace di = oslogger::device_id;
 namespace sc = oslogger::secret_command;
 namespace ti = oslogger::thing_id;
+namespace fr = oslogger::factory_reset;
 
 // --- wipe -----------------------------------------------------------------
 void wipe() {
@@ -131,6 +133,139 @@ void pin_gate() {
   assert(capped.failures() == UINT32_MAX);
 }
 
+// Every digit is compared whatever the first wrong one, so a compare that
+// leaves the loop early fails here. The loop runs from the last digit down,
+// so a mismatch at either end catches an early exit.
+void constant_time_compare() {
+  for (const std::string_view given :
+       {"246810", "946810", "246819", "000000", "24681x"}) {
+    std::array<int, pg::kPinDigits> touched{};
+    std::size_t touches = 0;
+    (void)pg::same_pin_each(given, kPin, [&](std::size_t i) {
+      ++touched[i];
+      ++touches;
+    });
+    assert(touches == pg::kPinDigits);
+    for (const int count : touched)
+      assert(count == 1);
+  }
+  // The public length check is the only early answer.
+  std::size_t touches = 0;
+  assert(!pg::same_pin_each("24681", kPin, [&](std::size_t) { ++touches; }));
+  assert(touches == 0);
+}
+
+// The worker runs a secret verb only after the PIN check passed.
+void decide() {
+  pg::Retained retained{};
+  pg::Gate gate{retained, 0};
+  auto d = sc::decide("parquet factory-reset 246810", kPin, &gate, 0);
+  assert(d.run && *d.run == sc::Verb::FactoryReset && !d.refused &&
+         !d.unparsed);
+  d = sc::decide("parquet factory-reset 246811", kPin, &gate, 0);
+  assert(!d.run && d.refused && *d.refused == pg::Refusal::Wrong &&
+         d.verb == sc::Verb::FactoryReset);
+  d = sc::decide("parquet erase-archive CONFIRM", kPin, &gate, 0);
+  assert(!d.run && d.refused && *d.refused == pg::Refusal::Malformed);
+  d = sc::decide("parquet config-hex 135790 6869", kPin, &gate, 0);
+  assert(!d.run && d.refused && *d.refused == pg::Refusal::Wrong &&
+         d.hex.empty());
+  // Three failures lock even the right PIN.
+  d = sc::decide("parquet erase-archive 246810", kPin, &gate, 0);
+  assert(!d.run && d.refused && *d.refused == pg::Refusal::Locked);
+  gate.clear();
+  d = sc::decide("parquet config-hex 246810 6869", kPin, &gate, 0);
+  assert(d.run && *d.run == sc::Verb::ConfigHex && d.hex == "6869");
+  // No gate, as before begin() made it, refuses as locked.
+  d = sc::decide("parquet factory-reset 246810", kPin, nullptr, 0);
+  assert(!d.run && d.refused && *d.refused == pg::Refusal::Locked);
+  // A line that is not a form never reaches the gate.
+  d = sc::decide("parquet factory-reset", kPin, &gate, 0);
+  assert(!d.run && !d.refused && d.unparsed &&
+         *d.unparsed == sc::ParseError::Missing);
+  assert(gate.failures() == 0);
+}
+
+// --- factory reset order ----------------------------------------------------
+struct FakeSteps {
+  std::vector<std::string> calls;
+  bool file = true;
+  fr::Step bonds{.ok = true, .name = "cleared"};
+  fr::Step settings{.ok = true, .name = "erased"};
+  fr::Step ca{.ok = true, .name = "removed"};
+  fr::Step thing{.ok = true, .name = "renewed"};
+  fr::Step device{.ok = true, .name = "renewed"};
+  std::optional<fr::Report> printed;
+
+  bool finish_file() {
+    calls.emplace_back("finish_file");
+    return file;
+  }
+  void stop() { calls.emplace_back("stop"); }
+  fr::Step clear_bonds() {
+    calls.emplace_back("clear_bonds");
+    return bonds;
+  }
+  fr::Step erase_settings() {
+    calls.emplace_back("erase_settings");
+    return settings;
+  }
+  fr::Step remove_ca() {
+    calls.emplace_back("remove_ca");
+    return ca;
+  }
+  fr::Step renew_thing() {
+    calls.emplace_back("renew_thing");
+    return thing;
+  }
+  fr::Step renew_device() {
+    calls.emplace_back("renew_device");
+    return device;
+  }
+  void clear_gate() { calls.emplace_back("clear_gate"); }
+  void report(const fr::Report &report) {
+    calls.emplace_back("report");
+    printed = report;
+  }
+  void settle() { calls.emplace_back("settle"); }
+  void release_secrets() { calls.emplace_back("release_secrets"); }
+  void restart() { calls.emplace_back("restart"); }
+};
+
+void factory_reset_order() {
+  const std::vector<std::string> order{
+      "finish_file", "stop",        "clear_bonds",     "erase_settings",
+      "remove_ca",   "renew_thing", "renew_device",    "clear_gate",
+      "report",      "settle",      "release_secrets", "restart"};
+  FakeSteps steps;
+  const auto report = fr::run(steps);
+  assert(steps.calls == order);
+  assert(report.ok() && report.file_closed && steps.printed &&
+         steps.printed->ok());
+
+  // A failed step is reported, and every later step and wipe still runs.
+  const auto failing = [&](auto fail) {
+    FakeSteps broken;
+    fail(broken);
+    const auto result = fr::run(broken);
+    assert(broken.calls == order);
+    assert(!result.ok() && broken.printed && !broken.printed->ok());
+  };
+  failing([](FakeSteps &s) { s.bonds = {.ok = false, .name = "timeout"}; });
+  failing([](FakeSteps &s) { s.settings = {.ok = false, .name = "config"}; });
+  failing([](FakeSteps &s) { s.ca = {.ok = false, .name = "error"}; });
+  failing([](FakeSteps &s) { s.thing = {.ok = false, .name = "write"}; });
+  failing([](FakeSteps &s) { s.device = {.ok = false, .name = "write"}; });
+
+  // A file that could not finish stays .partial and is not a failure.
+  FakeSteps partial;
+  partial.file = false;
+  const auto kept = fr::run(partial);
+  assert(kept.ok() && !kept.file_closed);
+  // A default step is a failure, so a step left unset never reads as ok.
+  assert(!fr::Report{}.ok());
+}
+
 // --- secret slot and the serial verbs ---------------------------------------
 static_assert(sc::carries_secret("parquet config-hex 123456 00"));
 static_assert(sc::carries_secret("parquet erase-archive"));
@@ -198,6 +333,19 @@ void secret_slot() {
     assert(c == 0);
   assert(slot.put(other) && (*slot.held())[0] == 'o');
   slot.release();
+
+  // put_with() fills the slot in place, and a full slot never calls the fill.
+  int fills = 0;
+  const auto fill = [&fills](std::array<char, 16> &value) {
+    ++fills;
+    std::memcpy(value.data(), "in-place", 8);
+  };
+  assert(slot.put_with(fill) && fills == 1 && slot.held() == &storage);
+  assert(std::memcmp(storage.data(), "in-place", 8) == 0);
+  assert(!slot.put_with(fill) && fills == 1);
+  slot.release();
+  oslogger::SecretSlot<std::array<char, 16>> bare;
+  assert(!bare.put_with(fill) && fills == 1);
 
   // Producers race for the slot, exactly one wins each round.
   for (int round = 0; round < 200; ++round) {
@@ -406,7 +554,10 @@ void mdns_txt() {
 int main() {
   wipe();
   pin_gate();
+  constant_time_compare();
   parse();
+  decide();
+  factory_reset_order();
   secret_slot();
   device_id();
   thing_renew();

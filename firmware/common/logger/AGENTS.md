@@ -145,7 +145,10 @@ initialization and each board's schema/provenance remain in its own trial.
   values sit in PSRAM, attached by `attach_psram()` before the worker starts,
   so they add no internal DRAM next to Wi-Fi and NimBLE. The worker
   serves the slot and `release()` wipes it, also after an archive erase drops
-  the marker. The poll() line buffer, the decoded `ControlRequest` and every
+  the marker and right before a factory reset restarts. A producer fills a
+  slot in place with `put_with()`, never through a stack copy. The factory
+  reset order lives in `os_logger_factory_reset.h` and its device steps in
+  `ResetSteps`, and no step may remove a file outside `/flash/osup/`. The poll() line buffer, the decoded `ControlRequest` and every
   stack copy are wiped with `wipe_bytes` from `firmware/common/src/os_wipe.h`,
   the one wipe helper. Never write another volatile wipe loop.
   `logger-provision-test` pins every wipe and release site, and

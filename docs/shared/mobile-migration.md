@@ -49,12 +49,19 @@ LIVE keys, decimals and columns are those of the previous dictionary. Each
   failures=N retry_after_s=N`, or `OS PIN ok=0 reason=unknown-command|missing-argument|extra-argument`,
   and never the digits.
 - New `parquet factory-reset <pin>`. It erases NVS `oscfg` (Wi-Fi, PIN, LAN
-  token, owner and setup records) and `osup` (upload target), removes the CA
-  files in `/flash/osup/`, clears the BLE bonds, gives a new Thing id and a
-  new `device_id`, keeps every archive and finalized Parquet file, logs
-  `OS FACTORY_RESET ok=0|1 settings=erased|config|upload ca=none|removed|error
+  token, owner and setup records), `osup` (upload target) and `nvs.net80211`
+  (the Wi-Fi driver's own store), removes the CA files in `/flash/osup/`,
+  clears the BLE bonds (through the host, or in NVS `nimble_bond` when BLE is
+  not running), gives a new Thing id and a new `device_id`, keeps every
+  archive and finalized Parquet file, logs
+  `OS FACTORY_RESET ok=0|1 bonds=cleared|erased|busy|timeout|error
+  settings=erased|config|upload|wifi ca=none|removed|error
   thing=renewed|<stage> device=renewed|<stage> file=closed|partial reboot=1`
-  and reboots into first boot setup.
+  and reboots into first boot setup. `ok=1` needs every step but the file.
+- The PIN lockout count is kept over a reset only when RTC memory keeps it.
+  That is unproven on boards whose USB bridge pulls EN, until bench step 3 of
+  #277 passes. The app must not promise the owner that a lockout outlasts a
+  reset.
 - `parquet wifi-profile` answers `OS WIFI_PROFILE ERROR reason=disabled` on
   every shipped image. The PSK readback needs an owner build with
   `CONFIG_OS_LOGGER_SERIAL_WIFI_PROFILE=y`.

@@ -66,9 +66,12 @@ enum class [[nodiscard]] Refusal : std::uint8_t {
 
 // True when `given` is the six digit form of `pin` (leading zeros kept). Every
 // digit is compared, so the time does not depend on where the first wrong
-// digit sits. The length is public, six digits, and is checked first.
-[[nodiscard]] constexpr bool same_pin(std::string_view given,
-                                      std::uint32_t pin) {
+// digit sits. The length is public, six digits, and is checked first. `touch`
+// sees each compared position, so a host test can prove there is no early
+// exit (logger/tests/test_privacy.cpp). Never return from inside the loop.
+template <typename Touch>
+[[nodiscard]] constexpr bool same_pin_each(std::string_view given,
+                                           std::uint32_t pin, Touch &&touch) {
   if (given.size() != kPinDigits)
     return false;
   unsigned difference = pin > 999'999U ? 1U : 0U;
@@ -76,9 +79,15 @@ enum class [[nodiscard]] Refusal : std::uint8_t {
   for (std::size_t i = kPinDigits; i-- > 0;) {
     const auto expected = static_cast<unsigned char>('0' + rest % 10U);
     rest /= 10U;
+    touch(i);
     difference |= static_cast<unsigned char>(given[i]) ^ expected;
   }
   return difference == 0;
+}
+
+[[nodiscard]] constexpr bool same_pin(std::string_view given,
+                                      std::uint32_t pin) {
+  return same_pin_each(given, pin, [](std::size_t) {});
 }
 
 [[nodiscard]] constexpr bool well_formed(std::string_view given) {

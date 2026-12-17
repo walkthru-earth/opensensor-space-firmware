@@ -291,11 +291,20 @@ exclude it from captures and artifacts.
 `parquet factory-reset <pin>` need the six digit device PIN, compared in
 constant time and never echoed (`os_logger_pin_gate.h`). Three failures in a
 row are free, then a lockout of 30 s doubles per failure up to 15 min. The
-count lives in RTC_NOINIT memory, so a chip reset keeps it and a power cycle
-clears it. A refusal is `OS PIN ok=0 command=<verb> reason=<why>
-failures=<n> retry_after_s=<n>`. The factory reset erases NVS `oscfg` and
-`osup`, the `/flash/osup/` CA files and the BLE bonds, renews the Thing id and
-the `device_id` salt, keeps the archive and restarts, see
+count lives in RTC_NOINIT memory and a power cycle clears it. Whether a reset
+from the cable keeps it is unproven until bench step 3 of #277 passes on a
+bridge board and a USB-Serial-JTAG board, because a bridge that pulls EN
+makes a chip reset, see
+[security hardening](../../../docs/shared/security-hardening.md#serial-console).
+A refusal is `OS PIN ok=0 command=<verb> reason=<why>
+failures=<n> retry_after_s=<n>`. The secret slots live in PSRAM. When their
+allocation fails at boot every secret line and SET_CONFIG is refused, so a
+board that is not set up yet cannot be set up over BLE until a restart
+allocates them. The factory reset (`os_logger_factory_reset.h`) clears the
+BLE bonds (in NVS `nimble_bond` when BLE is not running), erases NVS `oscfg`,
+`osup` and `nvs.net80211` and the `/flash/osup/` CA files, renews the Thing id
+and the `device_id` salt, wipes the secret slots, keeps the archive and
+restarts, see
 [factory reset](../../../docs/shared/security-hardening.md#factory-reset).
 
 Rows carry the salted `device_id` (#172), the first six bytes of SHA-256 over

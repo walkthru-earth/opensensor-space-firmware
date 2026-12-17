@@ -11,6 +11,11 @@ and the mDNS TXT) and checks the sources for what a host binary cannot see.
 * The PIN gate count lives in RTC_NOINIT memory, never in NVS.
 * The mDNS TXT is built from mdns_txt.h, with no `dev` or `thing` key.
 * The device_id column is derived from the salt, not the factory MAC.
+* The PIN compare has no early exit and the retained lockout block is never
+  cleared before the gate reads it.
+* A secret verb runs only after decide() passed the PIN check, and the
+  factory reset runs its fixed steps through os_logger_factory_reset.h with no
+  archive removal.
 
 The golden hashes in the C++ test are recomputed here with hashlib, so the
 two can only agree when both follow the documented recipe.
@@ -97,12 +102,35 @@ def check_pin_gate_storage() -> None:
         "the PIN failure count must live in RTC_NOINIT memory"
     assert "pin_gate_state.emplace(pin_retained, " in logger
     gate = (COMMON / "logger/src/os_logger_pin_gate.h").read_text(encoding="utf-8")
+    # The retained block is read only by the gate. A boot that cleared it
+    # before the emplace would let a DTR or RTS reset clear the lockout.
+    uses = re.findall(r"\bpin_retained\b", logger)
+    assert len(uses) == 2, f"pin_retained must appear only in its declaration and the emplace, found {len(uses)}"
+    # The compare touches every digit, a mismatch does not leave the loop.
+    each = re.search(r"same_pin_each\(std::string_view given,[\s\S]*?\n\}\n", gate)
+    assert each, "same_pin_each is missing"
+    loop = re.search(r"for \(std::size_t i = kPinDigits; i-- > 0;\) \{([\s\S]*?)\n  \}", each[0])
+    assert loop and "return" not in loop[1] and "break" not in loop[1] and "difference |=" in loop[1], \
+        "the PIN compare loop must not exit early"
+    assert re.search(r"same_pin\(std::string_view given,\s*std::uint32_t pin\) \{\s*"
+                     r"return same_pin_each\(given, pin,", gate), "same_pin must be same_pin_each"
     assert "nvs_" not in gate, "the PIN gate never writes NVS"
     # The PIN is never formatted into a reply of the gated commands.
     secret = re.search(r"std::optional<secret_command::Verb> serve_secret_line\(\) \{([\s\S]*?)\n\}\n",
                        logger)
     assert secret, "serve_secret_line() is missing"
-    assert "parsed->pin" in secret[1]
+    # The verb runs only when decide() set `run`, after the PIN check.
+    assert "secret_command::decide(" in secret[1]
+    assert "parse(" not in secret[1].replace("decide(", ""), "serve_secret_line must not parse past decide()"
+    returns = re.findall(r"return ([^;]+);", secret[1])
+    assert set(returns) == {"std::nullopt", "decision.run"}, returns
+    assert re.search(r"if \(!decision\.run\) \{[\s\S]*?return std::nullopt;", secret[1])
+    slot = (COMMON / "logger/src/os_logger_secret_slot.h").read_text(encoding="utf-8")
+    decide = re.search(r"inline Decision decide\([\s\S]*?\n\}\n", slot)
+    assert decide, "decide() is missing"
+    body = decide[0]
+    assert body.index("gate->check(") < body.index("decision.run = parsed->verb;"), \
+        "decide() must set run only after the PIN check"
     for call in re.findall(r"(?:printf|println)\(([\s\S]*?)\);", secret[1]):
         assert "pin" not in call.replace("OS PIN", "").replace("pin_gate", "").lower(), \
             f"a reply formats the PIN: {call.strip()[:80]}"
@@ -120,6 +148,67 @@ def check_slot_storage() -> None:
         assert 0 <= call < worker, f"{slot} must be attached before the worker starts"
     slot_header = (COMMON / "logger/src/os_logger_secret_slot.h").read_text(encoding="utf-8")
     assert "T *value_ = nullptr;" in slot_header, "the slot holds a pointer, not the value"
+    # The console line goes straight into the slot, with no stack copy.
+    enqueue = function_body(logger, "bool enqueue_line(const Command &input) {")
+    assert "serial_secret.put_with(" in enqueue and "SerialLine line" not in enqueue, \
+        "enqueue_line must fill the slot in place"
+
+
+def function_body(text: str, signature: str) -> str:
+    start = text.index(signature)
+    end = text.index("\n}\n", start)
+    return text[start:end]
+
+
+def check_factory_reset() -> None:
+    """The device factory reset runs through the seam with the real steps, and
+    no step can remove an archive file."""
+    logger = (COMMON / "logger/src/os_logger.cpp").read_text(encoding="utf-8")
+    steps = function_body(logger, "struct ResetSteps {")
+    wanted = {
+        "clear_bonds": ["ble::clear_bonds()", "::config::erase_ble_bonds()",
+                        "result != ble::BondClear::NotRunning"],
+        "erase_settings": ["::config::factory_reset()"],
+        "remove_ca": ["remove_upload_ca()", "ca != CaFiles::Error"],
+        "renew_thing": ["thing_id::renew("],
+        "renew_device": ["device_id::renew("],
+        "clear_gate": ["pin_gate_state->clear()"],
+        "stop": ["archive_reset = true;", "copy_back::cancel(\"reset\")"],
+        "release_secrets": ["serial_secret.release();", "control_secret.release();",
+                            "parked.waiting = false;", "parked.secret = false;",
+                            "wipe_bytes(parked.request);"],
+        "restart": ["esp_restart()"],
+        "settle": ["vTaskDelay("],
+    }
+    for step, calls in wanted.items():
+        body = (re.search(r"\b" + step + r"\(\) \{([^\n]*)\}\n", steps)
+                or re.search(r"\b" + step + r"\(\) \{([\s\S]*?)\n  \}\n", steps))
+        assert body, f"ResetSteps::{step} is missing"
+        for call in calls:
+            assert call in body[1], f"ResetSteps::{step} must call {call}"
+    for banned in ("erase_archive", "unlink(", "rmdir(", "remove(", "format", "nvs_flash_erase"):
+        assert banned not in steps.replace("remove_upload_ca()", "").replace("remove_ca()", ""), \
+            f"the factory reset must not call {banned}"
+    ca = function_body(logger, "CaFiles remove_upload_ca() {")
+    assert "opensensor::storage::kFlashUploadDirectory" in ca
+    runner = function_body(logger, "void run_factory_reset(std::size_t &count, bool &storage_ready) {")
+    assert "factory_reset::run(steps)" in runner
+    assert logger.count("run_factory_reset(") == 2, "one definition and one call"
+    dispatch = re.search(r"authorised = serve_secret_line\(\);\s*if \(!authorised\)\s*continue;\s*\}\s*"
+                         r"if \(authorised == secret_command::Verb::FactoryReset\) \{\s*"
+                         r"run_factory_reset\(count, storage_ready\);", logger)
+    assert dispatch, "the reset must run only for an authorised serial line"
+    seam = (COMMON / "logger/src/os_logger_factory_reset.h").read_text(encoding="utf-8")
+    order = ["finish_file", "stop", "clear_bonds", "erase_settings", "remove_ca", "renew_thing",
+             "renew_device", "clear_gate", "report", "settle", "release_secrets", "restart"]
+    run = function_body(seam, "template <typename Steps> Report run(Steps &steps) {")
+    positions = [run.index(f"steps.{step}(") for step in order]
+    assert positions == sorted(positions), "the factory reset order changed"
+    # BLE off is not a skip, the bonds stay in NVS `nimble_bond`.
+    config = (COMMON / "runtime/src/device_config.cpp").read_text(encoding="utf-8")
+    assert 'erase_namespace("nimble_bond")' in config
+    assert 'erase("nvs.net80211", ResetError::Wifi);' in config
+    assert "nvs_flash_erase" not in config, "never a raw NVS partition erase"
 
 
 def check_mdns() -> None:
@@ -162,6 +251,7 @@ def main() -> None:
     check_wifi_profile_option()
     check_pin_gate_storage()
     check_slot_storage()
+    check_factory_reset()
     check_mdns()
     check_device_id_source()
     golden()

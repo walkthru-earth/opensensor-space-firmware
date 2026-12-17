@@ -603,7 +603,7 @@ for a line that is not one of the forms below. Neither names the digits.
 | `parquet wifi-profile` | Owner builds with `CONFIG_OS_LOGGER_SERIAL_WIFI_PROFILE=y` only: one raw `OS WIFI_PROFILE ssid=<hex UTF-8> psk=<hex UTF-8> wifi_on=<0/1> lan_on=<0/1>` line, no PIN or token. Every shipped image answers `OS WIFI_PROFILE ERROR reason=disabled` |
 | `parquet config-hex <pin> <hex>` | Up to 511 decoded bytes of complete `key=value` lines, validated through the shared SET_CONFIG handler. Returns secret-free `OS CONFIG ok=1 reboot_required=<0/1>`, or an allowlisted invalid-key error |
 | `parquet erase-archive <pin>` | Erases the card archive roots, `PARQUET ERASE_ARCHIVE ok=<0/1> ...`. The old `CONFIRM` word is refused as a malformed PIN |
-| `parquet factory-reset <pin>` | The [factory reset](security-hardening.md#factory-reset). `OS FACTORY_RESET ok=<0/1> settings=erased\|config\|upload ca=none\|removed\|error thing=renewed\|<stage> device=renewed\|<stage> file=closed\|partial reboot=1`, then a restart into first boot setup |
+| `parquet factory-reset <pin>` | The [factory reset](security-hardening.md#factory-reset). `OS FACTORY_RESET ok=<0/1> bonds=cleared\|erased\|busy\|timeout\|error settings=erased\|config\|upload\|wifi ca=none\|removed\|error thing=renewed\|<stage> device=renewed\|<stage> file=closed\|partial reboot=1`, then a restart into first boot setup. `bonds=erased` is the NVS `nimble_bond` erase while BLE is not running, bonds persist there with BLE off |
 
 A line that names `config-hex`, `erase-archive` or `factory-reset` anywhere, in
 any case, waits in one worker owned slot instead of the command queue and is
@@ -1044,7 +1044,8 @@ before the commit point, so the new slots are erased, the request answers
 that finds no room never lands, and the re-read rule above finds the old
 record.
 
-The Wi-Fi driver's own namespace `nvs.net80211` is not counted. The firmware
+The Wi-Fi driver's own namespace `nvs.net80211` is not counted. A factory
+reset erases it (#170). The firmware
 calls `esp_wifi_set_storage(WIFI_STORAGE_RAM)`, but the closed driver may
 still write defaults, beyond the legacy entries above. So the implementation
 PR sets `CONFIG_ESP_WIFI_NVS_ENABLED=n` or measures that namespace. Its

@@ -49,10 +49,20 @@ A refusal logs `OS PIN ok=0 command=<verb> reason=malformed|wrong|locked
 failures=N retry_after_s=N`. Three failures in a row are free, then every
 further attempt waits a lockout of 30 s that doubles per failure up to 15 min.
 A locked attempt is refused without a compare and does not count. The count
-lives in RTC_NOINIT memory with a magic and a check word, so a chip reset
-from the cable's DTR or RTS line keeps it and the lockout starts again in full
-after the reset. A power cycle clears it. It is never written to NVS, which
-would wear the flash. A good PIN or a factory reset clears it.
+lives in RTC_NOINIT memory with a magic and a check word, and a boot that
+finds the magic and the check word intact keeps the count and starts the
+lockout again in full. A power cycle clears it. It is never written to NVS,
+which would wear the flash. A good PIN or a factory reset clears it.
+
+Whether the count survives a reset from the cable is not proven yet. The
+ESP-IDF guide promises RTC_NOINIT contents only across deep sleep, and
+`esp_attr.h` says the data is kept after a restart. On a board whose USB to
+UART bridge drives EN from DTR and RTS (Waveshare V2, CrowPanel) that reset
+is a chip reset like the EN button, and the RTC slow memory may or may not
+keep its bytes through it. Until bench step 3 of #277 has passed on one bridge
+board and one USB-Serial-JTAG board (CoreS3, Waveshare ePaper-3.97), treat the
+lockout as lasting only until the next reset. The host test proves only that
+an intact block is kept and that a bad magic or check word starts at zero.
 
 **Threat model.** The PIN gate stops accidents and casual use of a borrowed or
 found cable, such as a bench script that sends the wrong command or a visitor
@@ -66,7 +76,14 @@ Treat physical access to the port as owner access.
 PIN, a PSK or a token never enters the FreeRTOS command queue, whose slots
 keep their bytes after `xQueueReset`. It waits in one worker owned slot, the
 queue carries only a marker, and the slot is wiped once served, or when an
-archive erase drops its marker. Every wipe goes through the one helper
+archive erase or a factory reset drops its marker. The slot values live in
+PSRAM. A console line goes from the console buffer straight into its slot,
+with no copy on a task stack. When the PSRAM allocation for the slots fails
+at boot (`PARQUET ERROR operation=allocate mem=psram ... purpose=serial-secret`
+or `purpose=control-secret`), every secret line and every SET_CONFIG is
+refused for that boot. A board that is not set up yet then cannot be set up
+over BLE or with `parquet config-hex` until a restart allocates the slots.
+Every wipe goes through the one helper
 `opensensor::wipe_bytes` (`firmware/common/src/os_wipe.h`), whose volatile
 stores the compiler cannot drop. `pixi run privacy-test` fails when another
 file defines its own wipe loop.
@@ -79,16 +96,39 @@ storage worker, in this order.
 
 1. Finishes the open Parquet file under the old Thing id. A file that cannot
    finish stays `.partial` and the next boot quarantines it.
-2. Stops acquisition, cancels the flash copy back and clears the BLE bonds.
-3. Wipes the RAM copies of the settings and erases every key of NVS `oscfg`
+2. Stops acquisition and cancels the flash copy back.
+3. Clears the BLE bonds. While BLE runs the NimBLE host clears its store.
+   When BLE never started, or failed to start, the bonds are still in NVS
+   `nimble_bond`, because the boards build with
+   `CONFIG_BT_NIMBLE_NVS_PERSIST=y`, so the reset erases that namespace
+   directly. BLE off is never a skip. A clear that finds the host busy or
+   not done within 5 s is a failed step.
+4. Wipes the RAM copies of the settings and erases every key of NVS `oscfg`
    (the `cfg` record with the Wi-Fi SSID and PSK, the PIN and the LAN token,
-   the `owner` and `setup` records and any older single keys) and of `osup`
-   (the upload target and its secrets, [decision 0006](decisions/0006-upload-to-any-object-storage.md)).
-4. Removes every file in `/flash/osup/`, the upload CA slot files.
-5. Writes a new Thing id to NVS `parquet/thing` and a new device_id salt to
+   the `owner` and `setup` records and any older single keys), of `osup`
+   (the upload target and its secrets, [decision 0006](decisions/0006-upload-to-any-object-storage.md))
+   and of `nvs.net80211`. The last is the Wi-Fi driver's own store, where a
+   driver running with `WIFI_STORAGE_FLASH` keeps the station SSID and PSK
+   (ESP-IDF v6.1.1 example `examples/wifi/wifi_nvs_config` names the keys
+   `sta.ssid` and `sta.pswd`). This firmware runs the driver with
+   `WIFI_STORAGE_RAM`, but an image flashed before it may have left a PSK
+   there. Each is a namespace erase with `nvs_erase_all`, never a raw
+   partition erase, and every namespace is tried even after one fails.
+5. Removes every file in `/flash/osup/`, the upload CA slot files.
+6. Writes a new Thing id to NVS `parquet/thing` and a new device_id salt to
    `parquet/devsalt`, and clears the PIN gate count.
-6. Logs `OS FACTORY_RESET ok=0|1 settings=... ca=... thing=... device=...
-   file=closed|partial reboot=1` and restarts.
+7. Logs `OS FACTORY_RESET ok=0|1 bonds=cleared|erased|busy|timeout|error
+   settings=erased|config|upload|wifi ca=none|removed|error
+   thing=renewed|<stage> device=renewed|<stage> file=closed|partial
+   reboot=1`. `ok=1` only when the bonds, the settings, the CA files, the
+   Thing id and the salt all worked. A `.partial` file is not a failure,
+   its rows are kept. A failed step does not stop the later ones.
+8. Waits 500 ms for the line to leave, wipes both secret slots and any parked
+   request, since PSRAM keeps its bytes over a software restart, and restarts.
+
+The order is fixed in `firmware/common/logger/src/os_logger_factory_reset.h`.
+`pixi run privacy-test` runs it with a fake and checks that the device steps
+call the real functions and that no step removes a file outside `/flash/osup/`.
 
 The next boot is a first boot. It makes a new PIN and LAN token, starts with
 Wi-Fi off and location unset, and waits for setup before it stores a row

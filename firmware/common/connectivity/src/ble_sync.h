@@ -225,8 +225,32 @@ bool begin(const Identity &identity, config::PairMode mode,
 const char *local_name();
 const char *info_json();
 config::PairMode pair_mode();
-// Forgets every bonded peer (ble.clear_bonds). Safe from any task.
-void clear_bonds();
+// How clear_bonds() ended.
+enum class [[nodiscard]] BondClear : std::uint8_t {
+  Cleared,    // the host task cleared the bond store
+  NotRunning, // BLE never started, the bonds stay in NVS `nimble_bond`
+  Busy,       // another clear held the lock for the whole wait
+  Timeout,    // queued on the host task and not done within the wait
+  Error,      // ble_store_clear() failed
+};
+[[nodiscard]] constexpr const char *bond_clear_name(BondClear result) {
+  switch (result) {
+  case BondClear::Cleared:
+    return "cleared";
+  case BondClear::NotRunning:
+    return "not-running";
+  case BondClear::Busy:
+    return "busy";
+  case BondClear::Timeout:
+    return "timeout";
+  case BondClear::Error:
+    return "error";
+  }
+  return "unknown";
+}
+// Forgets every bonded peer (ble.clear_bonds). Safe from any task. Bounded,
+// see kClearBondsWaitMs in ble_sync.cpp.
+BondClear clear_bonds();
 // Ends the current link and records `reason` as its disconnect event. Safe
 // from any task; a no-op without a connection. link().connected turns false
 // only after the event is recorded.

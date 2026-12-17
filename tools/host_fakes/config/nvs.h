@@ -46,6 +46,10 @@ struct Nvs : Values {
   std::string other_namespace;
   Values other;
   bool other_open = false;
+  // Every name nvs_open was asked for, in order, and one name whose open
+  // fails while the others work.
+  std::vector<std::string> opened_names;
+  std::string fail_open_name;
 };
 inline Nvs nvs;
 inline bool allow_write(const char *key) {
@@ -67,6 +71,11 @@ inline esp_err_t nvs_open(const char *name, unsigned, nvs_handle_t *handle) {
   nvs.pending = {};
   nvs.erase_pending = false;
   *handle = 1;
+  nvs.opened_names.emplace_back(name);
+  if (!nvs.fail_open_name.empty() && nvs.fail_open_name == name) {
+    nvs.opened = nvs.other_open = false;
+    return ESP_FAIL;
+  }
   if (std::strcmp(name, "oscfg") != 0) {
     nvs.opened = false;
     nvs.other_open = !nvs.fail_open && !nvs.other_namespace.empty() &&

@@ -1316,10 +1316,21 @@ std::expected<void, ResetError> factory_reset() {
   // The staged and readback records of the last save hold the PSK too.
   opensensor::wipe_bytes(staged_buffer);
   opensensor::wipe_bytes(readback_buffer);
-  if (erase_namespace(kNamespace) != ESP_OK)
-    return std::unexpected(ResetError::Config);
-  if (erase_namespace("osup") != ESP_OK)
-    return std::unexpected(ResetError::Upload);
+  // Every namespace is tried, the first failure is the one reported.
+  std::expected<void, ResetError> result;
+  const auto erase = [&result](const char *name, ResetError error) {
+    if (erase_namespace(name) != ESP_OK && result)
+      result = std::unexpected(error);
+  };
+  erase(kNamespace, ResetError::Config);
+  erase("osup", ResetError::Upload);
+  erase("nvs.net80211", ResetError::Wifi);
+  return result;
+}
+
+std::expected<void, ResetError> erase_ble_bonds() {
+  if (erase_namespace("nimble_bond") != ESP_OK)
+    return std::unexpected(ResetError::Bonds);
   return {};
 }
 

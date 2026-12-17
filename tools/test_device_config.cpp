@@ -10,6 +10,7 @@
 #include <os_location.h>
 #include <os_logger_location.h>
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstdio>
@@ -1954,7 +1955,48 @@ void factory_reset() {
   assert(fake_platform::nvs.other.blobs.empty() &&
          fake_platform::nvs.other.types.empty());
 
-  // A failed erase is reported, and the RAM copies are wiped anyway.
+  // The Wi-Fi driver's own store goes too, a PSK an older image left there
+  // under WIFI_STORAGE_FLASH (ESP-IDF example wifi_nvs_config names its keys
+  // sta.ssid and sta.pswd).
+  fake_platform::nvs.other_namespace = "nvs.net80211";
+  fake_platform::nvs.other.blobs["sta.pswd"] = {'p', 's', 'k'};
+  fake_platform::nvs.other.types["sta.pswd"] = 9;
+  fake_platform::nvs.opened_names.clear();
+  assert(config::factory_reset().has_value());
+  assert(fake_platform::nvs.other.blobs.empty() &&
+         fake_platform::nvs.other.types.empty());
+  for (const char *name : {"oscfg", "osup", "nvs.net80211"})
+    assert(std::ranges::find(fake_platform::nvs.opened_names, name) !=
+           fake_platform::nvs.opened_names.end());
+  // The bond store is never part of the settings erase, the BLE host owns
+  // it while it runs.
+  assert(std::ranges::find(fake_platform::nvs.opened_names, "nimble_bond") ==
+         fake_platform::nvs.opened_names.end());
+
+  // With the host down the bonds are erased in NVS `nimble_bond`.
+  fake_platform::nvs.other_namespace = "nimble_bond";
+  fake_platform::nvs.other.blobs["our_sec_1"] = {1};
+  fake_platform::nvs.other.types["our_sec_1"] = 9;
+  assert(config::erase_ble_bonds().has_value());
+  assert(fake_platform::nvs.other.blobs.empty());
+  fake_platform::nvs.fail_open_name = "nimble_bond";
+  const auto bonds = config::erase_ble_bonds();
+  assert(!bonds && bonds.error() == config::ResetError::Bonds);
+  assert(std::string_view{config::reset_error_name(bonds.error())} == "bonds");
+
+  // A failed Wi-Fi erase is reported and the namespaces before it still go.
+  fake_platform::nvs.fail_open_name = "nvs.net80211";
+  fake_platform::nvs.other_namespace = "osup";
+  fake_platform::nvs.other.blobs["cred"] = {1, 2, 3};
+  fake_platform::nvs.other.types["cred"] = 9;
+  const auto wifi = config::factory_reset();
+  assert(!wifi && wifi.error() == config::ResetError::Wifi);
+  assert(std::string_view{config::reset_error_name(wifi.error())} == "wifi");
+  assert(fake_platform::nvs.other.blobs.empty());
+  fake_platform::nvs.fail_open_name.clear();
+
+  // A failed erase is reported, and the RAM copies are wiped anyway. The
+  // first failure is the one reported.
   assert(config::load(false));
   fake_platform::nvs.fail_open = true;
   const auto failed = config::factory_reset();

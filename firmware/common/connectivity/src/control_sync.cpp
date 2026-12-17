@@ -208,8 +208,9 @@ bool handle_common_control(const ble::ControlRequest &request,
                     ble::kErrInvalidConfig, bad_key);
       return true;
     }
+    // A failure already printed its BLE ERROR line, and the config was saved.
     if (actions.clear_bonds)
-      ble::clear_bonds();
+      (void)ble::clear_bonds();
     if (actions.wifi_changed)
       lan::apply_settings();
     else if (actions.ntp_changed)
