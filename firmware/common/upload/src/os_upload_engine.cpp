@@ -518,12 +518,12 @@ void Engine::fail(ErrClass err, std::uint64_t mono_ms, std::int64_t utc_s) {
 }
 
 StepResult Engine::run(const Environment &env) {
-  StepResult step{.state = State::Uploading};
+  StepResult out{.state = State::Uploading};
   const auto stop_or_back_off = [&](ErrClass err) {
     fail(err, env.mono_ms, env.utc_s);
-    step.err = err;
-    step.state = status_.state;
-    return step;
+    out.err = err;
+    out.state = status_.state;
+    return out;
   };
   if (const auto err = resolve(env.utc_s))
     return stop_or_back_off(*err);
@@ -560,23 +560,23 @@ StepResult Engine::run(const Environment &env) {
   const std::string_view key(key_.data(), *key_size);
 
   FileBody body(storage_, object);
-  step.attempted = true;
-  step.kind = object.kind;
-  step.bytes = object.bytes;
+  out.attempted = true;
+  out.kind = object.kind;
+  out.bytes = object.bytes;
   PutResult put_result = put(object.kind, key, body, object.bytes, env.utc_s);
-  step.verdict = put_result.verdict;
-  step.http = status_.http;
+  out.verdict = put_result.verdict;
+  out.http = status_.http;
   if (put_result.verdict == Verdict::Failed) {
     // A planned file that moved, such as a flash file copied to the card,
     // is planned again on the next step without a backoff.
     if (body.error() == StorageError::Gone) {
-      step.err = ErrClass::None;
-      return step;
+      out.err = ErrClass::None;
+      return out;
     }
     if (body.error() == StorageError::NotReady) {
       status_.state = State::WaitStorage;
-      step.state = State::WaitStorage;
-      return step;
+      out.state = State::WaitStorage;
+      return out;
     }
     return stop_or_back_off(put_result.err);
   }
@@ -602,7 +602,7 @@ StepResult Engine::run(const Environment &env) {
   // The worker's count drops with the same record, the next plan says so.
   if (status_.queued != kQueuedUnknown && status_.queued > 0)
     --status_.queued;
-  return step;
+  return out;
 }
 
 StepResult Engine::run_collection(const Environment &env) {
@@ -611,7 +611,7 @@ StepResult Engine::run_collection(const Environment &env) {
     status_.state = State::Idle;
     return {.state = State::Idle};
   }
-  StepResult step{.state = State::Uploading};
+  StepResult out{.state = State::Uploading};
   const Destination dest{.tree = config_.tree,
                          .board = config_.board,
                          .prod_prefix = {},
@@ -658,28 +658,28 @@ StepResult Engine::run_collection(const Environment &env) {
       return {.state = status_.state, .err = ErrClass::Config};
     }
     SpanBody body(*rendered);
-    step.attempted = true;
-    step.kind = kind;
-    step.bytes = rendered->size();
+    out.attempted = true;
+    out.kind = kind;
+    out.bytes = rendered->size();
     const PutResult result = put(kind, std::string_view(key_.data(), *key_size),
                                  body, rendered->size(), env.utc_s);
-    step.verdict = result.verdict;
-    step.http = status_.http;
+    out.verdict = result.verdict;
+    out.http = status_.http;
     if (result.verdict != Verdict::Created) {
       // These are plain overwrites, so only a 2xx counts.
       const ErrClass err =
           result.verdict == Verdict::Failed ? result.err : ErrClass::Rejected;
       fail(err, env.mono_ms, env.utc_s);
-      step.err = err;
-      step.state = status_.state;
-      return step;
+      out.err = err;
+      out.state = status_.state;
+      return out;
     }
     succeed(rendered->size(), env.utc_s);
   }
   collection_due_ = false;
   status_.state = State::Idle;
-  step.state = State::Idle;
-  return step;
+  out.state = State::Idle;
+  return out;
 }
 
 void Engine::run_test(const Environment &env) {

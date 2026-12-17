@@ -231,6 +231,7 @@ bool columns_ok(std::string_view columns) {
     if (!is_object(c->value) || !plain_member(c->value, "name") ||
         !plain_member(c->value, "type"))
       return false;
+    // cppcheck-suppress useStlAlgorithm
     for (const auto key : {"unit", "opensensor:property", "cf:standard_name"}) {
       const auto value = optional_plain(c->value, key);
       if (value.present && !value.text)
@@ -434,9 +435,9 @@ public:
       deliver({staging_.data(), used_});
     used_ = 0;
   }
-  void fail(MarkdownError error) {
+  void fail(MarkdownError why) {
     if (!error_)
-      error_ = error;
+      error_ = why;
   }
   [[nodiscard]] std::optional<MarkdownError> error() const { return error_; }
   [[nodiscard]] std::size_t total() const { return total_; }
@@ -499,14 +500,14 @@ public:
     size_ = 0;
     over_ = false;
   }
-  Line &raw(std::string_view text) {
-    for (const char c : text)
+  Line &raw(std::string_view bytes) {
+    for (const char c : bytes)
       put(c);
     return *this;
   }
   // portolan.mjs escapeText, a backslash before < > | [ ] and \.
-  Line &escaped(std::string_view text) {
-    for (const char c : text) {
+  Line &escaped(std::string_view bytes) {
+    for (const char c : bytes) {
       if (markdown_special(c))
         put('\\');
       put(c);

@@ -114,7 +114,7 @@ private:
     std::size_t recorded = 0;
   };
 
-  [[nodiscard]] std::expected<std::optional<Day>, StorageError>
+  [[nodiscard]] static std::expected<std::optional<Day>, StorageError>
   next_day(ArchiveFs &fs, std::string_view thing, std::uint32_t from);
   [[nodiscard]] std::expected<Loaded, StorageError>
   load_day(ArchiveFs &fs, std::string_view thing, const Day &day);

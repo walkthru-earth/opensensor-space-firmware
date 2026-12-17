@@ -248,7 +248,10 @@ std::expected<void, up::StorageError> append(const up::LedgerEntry &entry) {
   bool ok = true;
   if (std::fseek(file, -1, SEEK_END) == 0) {
     const int last = std::fgetc(file);
-    if (last != EOF && last != '\n')
+    // C requires a positioning call between a read and a write on one
+    // stream. Append mode writes at the end whatever the position is.
+    ok = std::fseek(file, 0, SEEK_END) == 0;
+    if (ok && last != EOF && last != '\n')
       ok = std::fputc('\n', file) != EOF;
   }
   ok = ok && std::fwrite(line.data(), 1, *n, file) == *n &&
@@ -381,7 +384,7 @@ up::ClockSource clock(std::int64_t &utc_s, void *) {
   return static_cast<up::ClockSource>(view.source);
 }
 
-bool storage_ready(void *) { return start_config.card_ready(); }
+bool card_ready_probe(void *) { return start_config.card_ready(); }
 
 void owner(std::span<char> provider, std::size_t &provider_size,
            std::span<char> url, std::size_t &url_size, void *) {
@@ -433,7 +436,7 @@ void start_enabled(const StartConfig &config) {
                       .target = &no_target,
                       .probes = {.network_up = network_up,
                                  .clock = clock,
-                                 .storage_ready = storage_ready,
+                                 .storage_ready = card_ready_probe,
                                  .owner = owner,
                                  .log = log_line},
                       .priority = kTaskPriority,

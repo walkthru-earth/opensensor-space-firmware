@@ -249,7 +249,7 @@ Planner::load_day(ArchiveFs &fs, std::string_view thing, const Day &day) {
     return std::unexpected(read.error());
   // Complete lines only. A torn last line has no newline and is ignored, a
   // bad line is skipped, exactly as LedgerScan does.
-  std::size_t recorded = 0;
+  std::size_t kept = 0;
   std::string_view text(buffers_.ledger.data(), *read);
   while (!text.empty()) {
     const auto end = text.find('\n');
@@ -259,11 +259,11 @@ Planner::load_day(ArchiveFs &fs, std::string_view thing, const Day &day) {
     text.remove_prefix(end + 1);
     if (!entry)
       continue;
-    if (recorded == buffers_.recorded.size())
+    if (kept == buffers_.recorded.size())
       return std::unexpected(StorageError::Io);
-    buffers_.recorded[recorded++] = entry->name;
+    buffers_.recorded[kept++] = entry->name;
   }
-  return Loaded{.files = files.count(), .recorded = recorded};
+  return Loaded{.files = files.count(), .recorded = kept};
 }
 
 std::expected<PlanReply, StorageError>

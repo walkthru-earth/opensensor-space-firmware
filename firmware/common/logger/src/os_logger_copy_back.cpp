@@ -477,12 +477,12 @@ bool service(bool storage_ready) {
       drain.parquet_moved = true;
     // A LIST_SINCE cursor from before the move never reads as current.
     worker::file_moved(copied);
-    // The uploader plans the file from the card now (#144).
-    upload_port::copied_back(relative);
     remove_empty_flash_directories(relative);
     // A committed copy took card space, so the governor sees it now and not
     // at the next batch commit (#213).
     worker::measure_after_move(copied, now);
+    // The uploader plans the file from the card now (#144).
+    upload_port::copied_back(relative);
     break;
   }
   case flash_copy::Outcome::Conflict: {

@@ -46,6 +46,7 @@ bool is_sidecar(std::string_view name) {
 // The rules ExtentScan reads an Item with, so a line never holds a box the
 // scan would refuse. West may exceed east across the antimeridian.
 bool extent_ok(const ItemExtent &e) {
+  // cppcheck-suppress useStlAlgorithm
   for (const double v : e.bbox)
     if (!std::isfinite(v))
       return false;
