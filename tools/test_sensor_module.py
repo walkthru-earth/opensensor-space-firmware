@@ -42,7 +42,9 @@ from host_cxx import CXX_STD
 
 ROOT = gate.ROOT
 COMMON = ROOT / "firmware/common"
-INCLUDES = ("src", "sensors/src", "logger/src", "connectivity/src", "runtime/src", "location/src", "power/src")
+# The sensors component exports src and modules (firmware/common/sensors/CMakeLists.txt).
+# The Waveshare telemetry_contract.h includes generated module headers by that path.
+INCLUDES = ("src", "sensors/src", "sensors/modules", "logger/src", "connectivity/src", "runtime/src", "location/src", "power/src")
 # Each board app's telemetry_contract.h holds its column table here.
 FIELDS = "telemetry::contract::kFields"
 CORES3 = "m5stack-cores3"
@@ -317,7 +319,7 @@ def main() -> None:
             units[label] = board
             print(f"PASS {label} resolves {count} module headers against its kFields", flush=True)
 
-        # The example module carries init_errors, which no board module has yet.
+        # The example module carries init_errors, like the board sensor modules.
         example = gate.load_module(ROOT, ROOT / gate.EXAMPLES / "bme280.module.json", checks)
         (directory / "bme280_module.h").write_text(gate.module_header(ROOT, example))
         source = directory / "example.cpp"
