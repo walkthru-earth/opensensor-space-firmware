@@ -94,6 +94,8 @@ common_sources=(
   firmware/common/upload/src/os_upload_sigv4.cpp
   firmware/common/upload/src/os_upload_sts.cpp
   firmware/common/upload/src/os_upload_policy.cpp
+  firmware/common/upload/src/os_upload_target.cpp
+  firmware/common/upload/src/os_upload_request.cpp
   firmware/common/upload/src/os_upload_ledger.cpp
   firmware/common/upload/src/os_upload_session.cpp
   firmware/common/logger/src/os_logger.cpp

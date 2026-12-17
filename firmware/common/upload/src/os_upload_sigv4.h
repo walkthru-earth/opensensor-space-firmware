@@ -66,6 +66,7 @@ struct SignRequest {
   std::string_view amz_date;
   std::string_view region;
   std::string_view service;
+  // 3 to 128 of 0x21 to 0x7E, as up.s3.key_id.
   std::string_view access_key_id;
   std::string_view secret_access_key;
 };
@@ -79,6 +80,16 @@ enum class SignError : std::uint8_t {
   Hash,
   Overflow,
 };
+
+// up.s3.key_id, 3 to 128 bytes of printable ASCII 0x21 to 0x7E except '/'
+// and ','. A MinIO or Garage user name such as "thing-01" is a key id. The
+// id goes only in the Credential of the Authorization header, never in the
+// string to sign. A '/' would split the Credential scope and a ',' the
+// Authorization parameters, so no store could parse either. The signer
+// checks it, and the config commit (#144) refuses such a key.
+inline constexpr std::size_t kMinKeyId = 3;
+inline constexpr std::size_t kMaxKeyId = 128;
+[[nodiscard]] bool key_id_ok(std::string_view id);
 
 // The 64 hex signature of `request`.
 [[nodiscard]] std::expected<HexDigest, SignError>

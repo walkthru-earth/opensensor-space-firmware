@@ -9,6 +9,7 @@
 
 namespace ossensor::ltr553 {
 inline constexpr std::string_view kProcedure = "ltr553";
+enum class [[nodiscard]] InitError : std::uint8_t { unavailable };
 enum class Column : std::uint8_t {
   light_ch0_raw,
   light_ch1_raw,

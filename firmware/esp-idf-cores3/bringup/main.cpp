@@ -417,7 +417,8 @@ void note_pms_frame() {
   ++pms_frame_count;
 }
 
-bool start_pms() {
+// The PMS UART, owned by the board. Boot only, before the module inits.
+bool start_pms_uart() {
   uart_config_t uart{};
   uart.baud_rate = 9600;
   uart.data_bits = UART_DATA_8_BITS;
@@ -439,6 +440,14 @@ bool start_pms() {
     return false;
   }
   pms_uart_ready = true;
+  return true;
+}
+} // namespace
+
+// The pmsa003 module init, telemetry_logger.cpp calls it through the module
+// table once board_begin installed the UART. Waits up to kPmsProbeDurationMs
+// for the first frame and logs it.
+bool telemetry::probe_pms() {
   const std::uint32_t started = monotonic_ms();
   bool received = false;
 
@@ -484,6 +493,8 @@ bool start_pms() {
       latest_pms_frame.particle_counts[4], latest_pms_frame.particle_counts[5]);
   return latest_pms_frame.sensor_error == 0;
 }
+
+namespace {
 
 void poll_pms() {
   for (;;) {
@@ -1056,7 +1067,10 @@ static void board_begin() {
   report_dma_memory("sd-mounted");
   const char *fallback_directory = opensensor::storage::mount_flash_fallback(
       [](const char *text) { oslog.printf("%s", text); });
-  start_pms();
+  start_pms_uart();
+  // The modules bring up their sensors in table order, the PMSA003 first
+  // frame wait and then the LTR-553 start.
+  telemetry::init_modules(pms_uart_ready);
   // os_logger prints the cause. The device page shows "not started".
   if (!telemetry::begin_logger(sd_mounted, fallback_directory))
     oslog.println("DIAG logger status=start_failed logging=false");

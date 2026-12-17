@@ -99,7 +99,8 @@ BatteryHealth read_gauge(std::int64_t now) {
   return health;
 }
 
-// Boot only, before logging starts. A set reset indicator means the gauge
+// The max17048 module init, boot only, before logging starts and after
+// init_board started the gauge bus. A set reset indicator means the gauge
 // lost power or reset, so its SOC needs the settling window. Clear it once
 // so a later reset is visible again.
 void check_gauge_reset() {
@@ -118,10 +119,25 @@ void check_gauge_reset() {
                board::gauge_last_error());
 }
 
+// The battery_health module init, boot only. The thresholds are compile time
+// values, so this only logs a bad build.
+bool check_thresholds() {
+  if (!kBatteryInstalled || battery_monitor.configured())
+    return true;
+  oslog.println("OS ERROR operation=battery-thresholds reason=invalid");
+  return false;
+}
+
 // The sensor modules of board.json (#17 step 5). config::get and read_gauge
-// run once per row, in table order, as before the split.
+// run once per row, in table order, as before the split. The two init
+// entries run once from init_board.
 constinit board_modules::Sources sources{
-    .latest = &latest, .settings = config::get, .read_gauge = read_gauge};
+    .latest = &latest,
+    .settings = config::get,
+    .read_gauge = read_gauge,
+    .check_gauge_reset = check_gauge_reset,
+    .check_thresholds = check_thresholds,
+};
 static constexpr auto kModules = board_modules::table(sources);
 
 void collect(oslogger::Row &row, std::int64_t now, std::int64_t, void *) {
@@ -281,16 +297,17 @@ bool init_board() {
     board::indicator(8, 0, 0);
     return false;
   }
+  // The board starts the gauge bus, the modules bring up their sensors on
+  // it in table order (the max17048 reset check, then the battery_health
+  // thresholds), then the board starts the PMS UART.
   if (kBatteryInstalled) {
     gauge_bus_ready = board::start_gauge();
     oslog.printf("OS GAUGE bus_ready=%u sda=%d scl=%d addr=0x%02x\n",
                  gauge_bus_ready, kGaugeSda, kGaugeScl,
                  opensensor::Max17048::kAddress);
-    if (gauge_bus_ready)
-      check_gauge_reset();
-    if (!battery_monitor.configured())
-      oslog.println("OS ERROR operation=battery-thresholds reason=invalid");
   }
+  sources.gauge_bus_ready = gauge_bus_ready;
+  ossensor::init_all(kModules);
   const bool sensor_ready = board::start_sensor();
   const bool mounted = board::mount_card();
   storage_mounted = mounted;

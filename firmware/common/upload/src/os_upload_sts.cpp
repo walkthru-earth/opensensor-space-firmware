@@ -145,15 +145,35 @@ void Credentials::wipe() {
 }
 
 std::expected<std::int64_t, StsParseError> parse_iso8601(std::string_view t) {
-  // 2026-10-27T09:00:00Z with an optional .fraction of 1 to 9 digits.
-  if (t.size() < 20 || t.size() > 30 || t.back() != 'Z' || t[4] != '-' ||
+  // 2026-10-27T09:00:00 with an optional .fraction of 1 to 9 digits, then Z
+  // or a +HH:MM or -HH:MM offset. The source.coop proxy writes chrono
+  // to_rfc3339(), which gives "+00:00" and 0, 3, 6 or 9 fraction digits.
+  const auto bad = std::unexpected(StsParseError::BadExpiration);
+  if (t.size() < 20 || t.size() > kMaxExpiration || t[4] != '-' ||
       t[7] != '-' || t[10] != 'T' || t[13] != ':' || t[16] != ':')
-    return std::unexpected(StsParseError::BadExpiration);
-  if (t.size() > 20) {
-    if (t[19] != '.' || t.size() == 21)
-      return std::unexpected(StsParseError::BadExpiration);
-    if (text::parse_digits(t.substr(20, t.size() - 21)) < 0)
-      return std::unexpected(StsParseError::BadExpiration);
+    return bad;
+  std::string_view rest = t.substr(19);
+  if (rest.starts_with('.')) {
+    std::size_t digits = 1;
+    while (digits < rest.size() && text::is_digit(rest[digits]))
+      ++digits;
+    // One to nine digits after the dot.
+    if (digits < 2 || digits > 10)
+      return bad;
+    rest.remove_prefix(digits);
+  }
+  std::int64_t offset_s = 0;
+  if (rest == "Z") {
+    offset_s = 0;
+  } else if (rest.size() == 6 && (rest[0] == '+' || rest[0] == '-') &&
+             rest[3] == ':') {
+    const std::int64_t oh = text::parse_digits(rest.substr(1, 2));
+    const std::int64_t om = text::parse_digits(rest.substr(4, 2));
+    if (oh < 0 || oh > 23 || om < 0 || om > 59)
+      return bad;
+    offset_s = (oh * 3600 + om * 60) * (rest[0] == '-' ? -1 : 1);
+  } else {
+    return bad;
   }
   const std::int64_t year = text::parse_digits(t.substr(0, 4));
   const std::int64_t month = text::parse_digits(t.substr(5, 2));
@@ -164,14 +184,15 @@ std::expected<std::int64_t, StsParseError> parse_iso8601(std::string_view t) {
   if (year < 2020 || year > 2099 || month < 1 || month > 12 || day < 1 ||
       day > 31 || hour < 0 || hour > 23 || minute < 0 || minute > 59 ||
       second < 0 || second > 59)
-    return std::unexpected(StsParseError::BadExpiration);
+    return bad;
   const std::int64_t days =
       utc::days_from_civil(static_cast<int>(year), static_cast<unsigned>(month),
                            static_cast<unsigned>(day));
   const text::Civil back = text::civil_from_days(days);
   if (back.year != year || back.month != month || back.day != day)
-    return std::unexpected(StsParseError::BadExpiration);
-  return days * 86400 + hour * 3600 + minute * 60 + second;
+    return bad;
+  // Local time minus its offset is UTC.
+  return days * 86400 + hour * 3600 + minute * 60 + second - offset_s;
 }
 
 std::expected<void, StsParseError> parse_sts_response(std::string_view xml,
@@ -225,7 +246,7 @@ std::expected<void, StsParseError> parse_sts_response(std::string_view xml,
   const auto token = field(block, "SessionToken", kSessionTokenMax);
   if (!token)
     return fail(token.error());
-  const auto expiration = field(block, "Expiration", 30);
+  const auto expiration = field(block, "Expiration", kMaxExpiration);
   if (!expiration)
     return fail(expiration.error());
   const auto expires = parse_iso8601(*expiration);

@@ -157,6 +157,8 @@ void read_input(const char *path, Store &store) {
       owner.prefix = store.hex(t[1]);
     else if (kind == "primary")
       owner.primary = store.hex(t[1]);
+    else if (kind == "glob_scheme")
+      owner.glob_scheme = store.hex(t[1]);
     else if (kind == "provider") {
       auto &roles = store.roles.emplace_back();
       for (std::size_t i = 4; i < t.size(); ++i)

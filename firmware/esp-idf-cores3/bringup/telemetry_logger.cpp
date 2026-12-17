@@ -21,6 +21,15 @@ PmsSnapshot latest;
 // The power module's read of this row, kept for the battery stop so the
 // PMIC is read once per row. Main task only.
 board_modules::PowerRead row_power{};
+// The ltr553 module init. Starts the LTR-553 on the M5Unified internal I2C
+// bus and prints whether it answered.
+bool start_light() {
+  const bool light = light_sensor.begin();
+  oslog.printf("PARQUET HARDWARE board=cores3 light_available=%s\n",
+               light ? "true" : "false");
+  return light;
+}
+
 // The sensor modules (#17 step 6) read through these, in table order. The
 // table holds a non-const pointer to them, so they are constinit, not const.
 constinit board_modules::Sources sources{
@@ -34,6 +43,8 @@ constinit board_modules::Sources sources{
         },
     .read_rtc = m5_sources::read_rtc,
     .read_touch = m5_sources::read_touch,
+    .probe_pms = probe_pms,
+    .start_light = start_light,
 };
 constexpr auto kModules = board_modules::table(sources);
 
@@ -213,10 +224,12 @@ bool begin_logger(bool sd_mounted, const char *fallback_directory) {
       .thing_id_fault = [](const oslogger::thing_id::Error &error,
                            void *) { thing_fault = error; },
   };
-  const bool light = light_sensor.begin();
-  oslog.printf("PARQUET HARDWARE board=cores3 light_available=%s\n",
-               light ? "true" : "false");
   return oslogger::begin(logger_config, hooks, sd_mounted);
+}
+
+void init_modules(bool pms_uart_ready) {
+  sources.pms_uart_ready = pms_uart_ready;
+  ossensor::init_all(kModules);
 }
 PmsReading pms_reading(bool present, std::int64_t now_us,
                        std::int64_t received_mono_us, std::int64_t wake_mono_us,

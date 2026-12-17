@@ -99,7 +99,7 @@ class FakeBoard:
         self.sequence += 1
         self.buffer.append(sequence)
         self.mine()["seen"].add(sequence)
-        self.emit(when, f"I (1) aq: PARQUET ROW sequence={sequence} monotonic_us={int(when * 1e6)} "
+        self.emit(when, f"I (1) os: PARQUET ROW sequence={sequence} monotonic_us={int(when * 1e6)} "
                         f"jitter_us=12 buffered={len(self.buffer)} dropped=0")
         self.next_row = when + self.row_s
 
@@ -183,7 +183,7 @@ class FakeBoard:
         rows, self.buffer = self.buffer, []
         self.flushed = True
         self.pending = {"rows": rows, "grouped": False, "group_t": now + self.group_s,
-                        "ready_t": now + self.ready_s, "stem": f"Y=2026/M=10/aq_{self.boot}_{rows[0]}"}
+                        "ready_t": now + self.ready_s, "stem": f"Y=2026/M=10/data_1200_{self.boot}_{rows[0]}"}
 
     # Port surface ---------------------------------------------------------
 
@@ -261,19 +261,19 @@ def make_bench(out: Path, *, cycles=20, lag=0.0, reaction=0.0, act=True, seed=35
 
 
 def test_parse_line() -> None:
-    begin = bpc.parse_line("I (812) aq: PARQUET BEGIN schema=v5 columns=62 sample_s=10 interval_s=900 max_rows=90 "
+    begin = bpc.parse_line("I (812) os: PARQUET BEGIN schema=v5 columns=62 sample_s=10 interval_s=900 max_rows=90 "
                            "max_row_groups=8 psram_workspace_bytes=1 row_bytes=2 boot=abc123 thing=s1 "
                            "codec=lz4 crc32_check=on")
     require(begin["kind"] == "BEGIN" and begin["boot"] == "abc123" and begin["columns"] == 62, f"BEGIN {begin}")
     row = bpc.parse_line("PARQUET ROW sequence=17 monotonic_us=99 jitter_us=-3 buffered=4 dropped=1")
     require(row == {"kind": "ROW", "sequence": 17, "monotonic_us": 99, "jitter_us": "-3", "buffered": 4,
                     "dropped": 1}, f"ROW {row}")
-    group = bpc.parse_line("PARQUET GROUP file=Y=2026/M=10/aq_b_0 ordinal=0 rows=90 first=0 last=89 bytes=9 "
+    group = bpc.parse_line("PARQUET GROUP file=Y=2026/M=10/data_1200_b_0 ordinal=0 rows=90 first=0 last=89 bytes=9 "
                            "writer_us=1 codec=lz4 codec_us=2")
-    require(group["file"] == "Y=2026/M=10/aq_b_0" and group["first"] == 0 and group["last"] == 89, f"GROUP {group}")
-    ready = bpc.parse_line("PARQUET READY name=Y=2026/M=10/aq_b_0-89-1.parquet rows=90 row_groups=1 first=0 last=89")
-    require(bpc.ready_stem(ready["name"]) == "Y=2026/M=10/aq_b_0", "READY stem")
-    require(bpc.partial_stem("Y=2026/M=10/aq_b_0-3.partial") == "Y=2026/M=10/aq_b_0", "partial stem")
+    require(group["file"] == "Y=2026/M=10/data_1200_b_0" and group["first"] == 0 and group["last"] == 89, f"GROUP {group}")
+    ready = bpc.parse_line("PARQUET READY name=Y=2026/M=10/data_1200_b_0-89-1.parquet rows=90 row_groups=1 first=0 last=89")
+    require(bpc.ready_stem(ready["name"]) == "Y=2026/M=10/data_1200_b_0", "READY stem")
+    require(bpc.partial_stem("Y=2026/M=10/data_1200_b_0-3.partial") == "Y=2026/M=10/data_1200_b_0", "partial stem")
     cross = bpc.parse_line("PARQUET RECOVERY crosslink-suspect file=Y=1/x-1.partial action=none")
     require(cross["kind"] == "CROSSLINK" and cross["file"] == "Y=1/x-1.partial", f"crosslink {cross}")
     remount = bpc.parse_line("PARQUET RECOVERY quarantined=2 repaired=0 deleted=0 origin=remount")
@@ -286,32 +286,32 @@ def test_account() -> None:
     lines = [
         "PARQUET BEGIN boot=A columns=62",
         *[f"PARQUET ROW sequence={i} buffered={i % 5 + 1} dropped=0" for i in range(14)],
-        "PARQUET GROUP file=P/aq_A_0 ordinal=0 rows=5 first=0 last=4",
-        "PARQUET READY name=P/aq_A_0-4-1.parquet rows=5 row_groups=1 first=0 last=4",
-        "PARQUET GROUP file=P/aq_A_5 ordinal=0 rows=5 first=5 last=9",
+        "PARQUET GROUP file=P/data_1200_A_0 ordinal=0 rows=5 first=0 last=4",
+        "PARQUET READY name=P/data_1200_A_0-4-1.parquet rows=5 row_groups=1 first=0 last=4",
+        "PARQUET GROUP file=P/data_1200_A_5 ordinal=0 rows=5 first=5 last=9",
         "PARQUET BEGIN boot=B columns=62",
-        "PARQUET QUARANTINE source=P/aq_A_5-1.partial target=q/aq_A_5-1.partial bytes=10 origin=boot",
-        "PARQUET QUARANTINE source=P/aq_A_0-1.partial target=q/aq_A_0-1.partial bytes=10 origin=boot",
+        "PARQUET QUARANTINE source=P/data_1200_A_5-1.partial target=q/data_1200_A_5-1.partial bytes=10 origin=boot",
+        "PARQUET QUARANTINE source=P/data_1200_A_0-1.partial target=q/data_1200_A_0-1.partial bytes=10 origin=boot",
         "PARQUET RECOVERY quarantined=2 repaired=0 deleted=0",
-        "PARQUET RECOVERY crosslink-suspect file=P/aq_A_0-1.partial action=none",
+        "PARQUET RECOVERY crosslink-suspect file=P/data_1200_A_0-1.partial action=none",
         "PARQUET SCAN files=1 retained_partials=0 quarantine_files=2 quarantine_bytes=20",
         "PARQUET ROW sequence=0 buffered=1 dropped=0",
         "PARQUET ROW sequence=2 buffered=2 dropped=3",
-        "PARQUET GROUP file=P/aq_B_0 ordinal=0 rows=3 first=0 last=2",
-        "PARQUET READY name=P/aq_B_0-2-1.parquet rows=3 row_groups=1 first=0 last=2",
+        "PARQUET GROUP file=P/data_1200_B_0 ordinal=0 rows=3 first=0 last=2",
+        "PARQUET READY name=P/data_1200_B_0-2-1.parquet rows=3 row_groups=1 first=0 last=2",
         "PARQUET BEGIN boot=C columns=62",
-        "PARQUET READY name=P/aq_A_0-4-1.parquet rows=5 row_groups=1 first=0 last=4",
+        "PARQUET READY name=P/data_1200_A_0-4-1.parquet rows=5 row_groups=1 first=0 last=4",
     ]
     report = bpc.account(bpc.parse_line(line) for line in lines)
     a, b, c = report["boots"]
     require(a["boot"] == "A" and a["finalized_rows"] == 5 and a["in_partial_rows"] == 5, f"boot A {a}")
     require(a["ram_lost_rows"] == 4 and a["ram_lost_ranges"] == [[10, 13]], f"boot A RAM {a}")
-    require(a["open_files_at_end"] == ["P/aq_A_5"], "boot A open file")
-    require(b["recovery_quarantined"] == 2 and b["crosslink_suspects"] == ["P/aq_A_0-1.partial"], f"boot B {b}")
-    require(b["quarantined_after_ready"] == ["P/aq_A_0-1.partial"], "finalized stem quarantined is flagged")
+    require(a["open_files_at_end"] == ["P/data_1200_A_5"], "boot A open file")
+    require(b["recovery_quarantined"] == 2 and b["crosslink_suspects"] == ["P/data_1200_A_0-1.partial"], f"boot B {b}")
+    require(b["quarantined_after_ready"] == ["P/data_1200_A_0-1.partial"], "finalized stem quarantined is flagged")
     require(b["log_gap_rows"] == 0 and b["finalized_rows"] == 3 and b["dropped_max"] == 3, f"boot B rows {b}")
     totals = report["totals"]
-    require(totals["duplicate_ready_names"] == ["P/aq_A_0-4-1.parquet"], f"duplicates {totals}")
+    require(totals["duplicate_ready_names"] == ["P/data_1200_A_0-4-1.parquet"], f"duplicates {totals}")
     require(totals["ram_lost_rows"] == 4 and totals["in_partial_rows"] == 5, f"totals {totals}")
     require(c["boot"] == "C" and c["finalized_rows"] == 5 and totals["boots"] == 3, f"boot C {c}")
     gap = bpc.account(bpc.parse_line(l) for l in ["PARQUET ROW sequence=1", "PARQUET ROW sequence=4"])
@@ -324,7 +324,7 @@ def test_account() -> None:
         "PARQUET RECOVERY quarantined=7 repaired=0 deleted=0",
         "PARQUET ROW sequence=40 buffered=1 dropped=0",
         "PARQUET BEGIN boot=A columns=62",
-        "PARQUET QUARANTINE source=P/aq_Z_0-1.partial target=q/aq_Z_0-1.partial bytes=10 origin=boot",
+        "PARQUET QUARANTINE source=P/data_1200_Z_0-1.partial target=q/data_1200_Z_0-1.partial bytes=10 origin=boot",
         "PARQUET RECOVERY quarantined=1 repaired=0 deleted=0",
         "PARQUET SCAN files=0 retained_partials=0 quarantine_files=1 quarantine_bytes=10",
         "PARQUET ROW sequence=0 buffered=1 dropped=0",
@@ -336,7 +336,7 @@ def test_account() -> None:
     require(early["boot"] == "unknown" and early["recovery_quarantined"] == 7 and early["rows_seen"] == 1,
             f"lines before the first BEGIN {early}")
     require(first["boot"] == "A" and first["recovery_quarantined"] == 1
-            and first["quarantined"] == ["P/aq_Z_0-1.partial"] and first["scan"]["files"] == 0
+            and first["quarantined"] == ["P/data_1200_Z_0-1.partial"] and first["scan"]["files"] == 0
             and first["rows_seen"] == 1, f"boot A keeps its own recovery {first}")
     require(second["boot"] == "B" and second["recovery_quarantined"] == 0 and second["quarantined"] == []
             and second["rows_seen"] == 0, f"boot B {second}")
@@ -552,7 +552,7 @@ def main() -> None:
     test_account()
     test_classify_and_plan()
     test_cutters()
-    with tempfile.TemporaryDirectory(prefix="aq-powercut-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="os-powercut-") as temporary:
         work = Path(temporary)
         test_bench_run(work)
         test_reaction_and_missed_cut(work)

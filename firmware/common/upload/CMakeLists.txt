@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "src/os_upload_sigv4.cpp" "src/os_upload_sts.cpp" "src/os_upload_policy.cpp" "src/os_upload_ledger.cpp" "src/os_upload_session.cpp" "src/os_upload_device.cpp"
+    SRCS "src/os_upload_sigv4.cpp" "src/os_upload_sts.cpp" "src/os_upload_policy.cpp" "src/os_upload_target.cpp" "src/os_upload_request.cpp" "src/os_upload_ledger.cpp" "src/os_upload_session.cpp" "src/os_upload_device.cpp"
     INCLUDE_DIRS "src"
     REQUIRES common
     PRIV_REQUIRES esp_http_client mbedtls)

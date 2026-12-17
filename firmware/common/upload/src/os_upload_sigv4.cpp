@@ -13,7 +13,6 @@ namespace {
 constexpr std::string_view kAlgorithm = "AWS4-HMAC-SHA256";
 constexpr std::string_view kTerminator = "aws4_request";
 constexpr std::size_t kMaxScopePart = 32;
-constexpr std::size_t kMaxKeyId = 128;
 constexpr std::size_t kMaxSecret = 128;
 constexpr std::size_t kMaxHeaderName = 64;
 constexpr std::size_t kMaxHeaderValue = 4096;
@@ -95,9 +94,8 @@ std::expected<void, SignError> validate(const SignRequest &r) {
   if (r.payload_sha256_hex.size() != 64 ||
       !std::ranges::all_of(r.payload_sha256_hex, text::is_lower_hex))
     return std::unexpected(SignError::BadPayloadHash);
-  if (r.access_key_id.empty() || r.access_key_id.size() > kMaxKeyId ||
-      !std::ranges::all_of(r.access_key_id, text::is_alnum) ||
-      r.secret_access_key.empty() || r.secret_access_key.size() > kMaxSecret ||
+  if (!key_id_ok(r.access_key_id) || r.secret_access_key.empty() ||
+      r.secret_access_key.size() > kMaxSecret ||
       !std::ranges::all_of(r.secret_access_key, text::is_graph))
     return std::unexpected(SignError::BadCredentials);
   bool host = false;
@@ -188,6 +186,13 @@ void to_hex(std::span<const std::uint8_t, kSha256Bytes> digest,
     out[2 * i] = text::kLowerHex[digest[i] >> 4];
     out[2 * i + 1] = text::kLowerHex[digest[i] & 0x0f];
   }
+}
+
+bool key_id_ok(std::string_view id) {
+  return id.size() >= kMinKeyId && id.size() <= kMaxKeyId &&
+         std::ranges::all_of(id, [](char c) {
+           return text::is_graph(c) && c != '/' && c != ',';
+         });
 }
 
 std::expected<HexDigest, SignError> signature(Sha256 &hash,

@@ -8,20 +8,34 @@
 
 ```mermaid
 flowchart LR
-    S[Sensors] --> P[Immutable Parquet on SD]
+    S[Sensors] --> P[Immutable Parquet on SD or internal flash]
     P -- BLE and LAN sync --> A[Phone: private archive and analysis]
-    A -. optional .-> H[Owner-controlled processing hub]
-    A -. encrypted backup .-> B[Private object storage]
-    A -. approved reduced contribution .-> C[Restricted intake]
-    C -. privacy checks .-> R[Public aggregate Parquet and manifest]
-    R -. region download .-> A
-    O[Overture region pack] -. download .-> A
-    A -. separate export consent .-> W[Connector worker]
-    R -. if destination accepts .-> W
-    W -. supported integration .-> V[External platforms]
+    P -. planned upload, decision 0006 .-> U[Upload target the owner picks in the app]
+    A -. proposed encrypted backup .-> B[Backup storage the owner holds]
+    A -. proposed optional hub .-> H[Owner-controlled processing hub]
+    A -. proposed reduced contribution .-> C[Restricted intake]
+    C -. proposed privacy checks .-> R[Public aggregate Parquet and manifest]
+    R -. proposed region download .-> A
+    O[Overture region pack] -. proposed download .-> A
+    A -. proposed export with consent .-> W[Connector worker]
+    R -. proposed, if destination accepts .-> W
+    W -. proposed integration .-> V[External platforms]
 ```
 
-**Solid arrows:** the sensor-to-SD path and the BLE and LAN sync to the phone, both built (protocol in the [sync contract](../docs/shared/ble-sync-protocol.md)). **Dashed arrows:** proposed work. Existing evidence lives in the [bench record](../docs/boards/m5stack-cores3/bench-verified.md); measurement/file rules remain in the [telemetry pipeline](../docs/shared/telemetry-pipeline.md).
+**Solid arrows** are built. The Thing writes immutable Parquet to its card, or
+to internal flash while no card is usable
+([decision 0004](../docs/shared/decisions/0004-flash-fallback-archive.md)), and
+the phone syncs it over BLE and LAN (protocol in the
+[sync contract](../docs/shared/ble-sync-protocol.md)). **Dashed arrows** are not
+built. The one marked planned is the direct upload from the Thing to the
+upload target the owner picks in the app. Its contract is
+[decision 0006](../docs/shared/decisions/0006-upload-to-any-object-storage.md),
+and the code is not wired into any board yet (#144). The phone's encrypted
+backup goes to separate storage the owner holds, and it and every other arrow
+marked proposed are proposals in this note only. Existing evidence lives in the
+[bench record](../docs/boards/m5stack-cores3/bench-verified.md), and
+measurement and file rules remain in the
+[telemetry pipeline](../docs/shared/telemetry-pipeline.md).
 
 ## Compute placement
 

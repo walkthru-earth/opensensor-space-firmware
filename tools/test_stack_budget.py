@@ -584,23 +584,34 @@ def check_exact_rules(root: Path) -> None:
 
 
 # The GCC name and file of the function behind each Sources callback member
-# that a board's module entries call, from the board builds of 2026-12-17. The
-# real build check fails when a rule pattern matches nothing, so a rename
-# shows there.
+# that a board's module entries call, the collect reads from the board builds
+# of 2026-12-17 and the init calls of #17. The real build check fails when a
+# rule pattern matches nothing, so a rename shows there.
 M5 = "firmware/esp-idf-cores3/bringup/m5_sources.h"
+CORES3_LOGGER = "firmware/esp-idf-cores3/bringup/telemetry_logger.cpp"
+WAVESHARE_MAIN = "firmware/esp-idf-waveshare-sim7670g/logger/main.cpp"
 SOURCE_READS = {
     "esp-idf-cores3": {
         "read_imu": ("board_modules::ImuRead telemetry::m5_sources::read_imu()", M5),
         "read_light": ("static constexpr board_modules::LightRead telemetry::{anonymous}::<lambda()>::_FUN()",
-                       "firmware/esp-idf-cores3/bringup/telemetry_logger.cpp"),
+                       CORES3_LOGGER),
         "read_power": ("board_modules::PowerRead telemetry::m5_sources::read_supply()", M5),
         "read_rtc": ("board_modules::RtcRead telemetry::m5_sources::read_rtc()", M5),
         "read_touch": ("board_modules::TouchRead telemetry::m5_sources::read_touch()", M5),
+        "probe_pms": ("bool telemetry::probe_pms()", "firmware/esp-idf-cores3/bringup/main.cpp"),
+        "start_light": ("bool telemetry::{anonymous}::start_light()", CORES3_LOGGER),
     },
     "esp-idf-waveshare-sim7670g": {
         "settings": ("config::Settings config::get()", "firmware/common/runtime/src/device_config.cpp"),
-        "read_gauge": ("telemetry::contract::BatteryHealth {anonymous}::read_gauge(int64_t)",
-                       "firmware/esp-idf-waveshare-sim7670g/logger/main.cpp"),
+        "read_gauge": ("telemetry::contract::BatteryHealth {anonymous}::read_gauge(int64_t)", WAVESHARE_MAIN),
+        "check_gauge_reset": ("void {anonymous}::check_gauge_reset()", WAVESHARE_MAIN),
+        "check_thresholds": ("bool {anonymous}::check_thresholds()", WAVESHARE_MAIN),
+    },
+    "esp-idf-crowpanel-epaper": {
+        "start_sensor": ("bool {anonymous}::start_sen63c()", "firmware/esp-idf-crowpanel-epaper/logger/main.cpp"),
+    },
+    "esp-idf-waveshare-epaper-397": {
+        "start_sensor": ("bool {anonymous}::start_sen63c()", "firmware/esp-idf-waveshare-epaper-397/logger/main.cpp"),
     },
 }
 
@@ -608,7 +619,7 @@ SOURCE_READS = {
 @dataclass
 class ModuleTable:
     entries: list[str]  # Module::collect functions in table order
-    calls: dict[str, set[str]]  # entry to the Sources callback members it calls
+    calls: dict[str, set[str]]  # collect or init entry to the Sources callback members it calls
     inits: list[str]  # Module::init functions other than nullptr
     pointers: set[str]  # every Sources callback member
 
@@ -632,7 +643,7 @@ def module_table(header: Path) -> ModuleTable:
             f"{header}: .{field_name} = {value} must name a function defined in this header")
         values[field_name].append(value)
     calls = {}
-    for entry in values["collect"]:
+    for entry in values["collect"] + values["init"]:
         body = re.search(rf"\b{entry}\([^)]*\)\s*\{{(.*?)\n\}}", text, re.S)
         assert body, f"{header}: no body for {entry}"
         calls[entry] = pointers & set(re.findall(r"\.\s*(\w+)\s*\(", body.group(1)))
@@ -646,19 +657,26 @@ def check_module_table_parser(root: Path) -> None:
     good = """struct Sources {
   int (*read_a)() = nullptr;
   int (*read_b)() = nullptr;
+  bool bus_ready = false;
+  bool (*start_c)() = nullptr;
 };
 inline void collect_a(oslogger::Row &row, std::int64_t, void *context) {
   write_a(row, sources_of(context).read_a());
   write_b(row, sources_of(context).read_b());
 }
-inline std::expected<void, InitErrorCode> init_a(void *) { return {}; }
+inline std::expected<void, InitErrorCode> init_a(void *context) {
+  if (!sources_of(context).start_c())
+    return std::unexpected(InitErrorCode{});
+  return {};
+}
 table = {{.procedure = a, .init = init_a, .collect = collect_a, .context = &sources},
          {.procedure = b, .init = nullptr, .collect = collect_a, .context = &sources}};
 """
     header.write_text(good)
     table = module_table(header)
     assert table.entries == ["collect_a", "collect_a"] and table.inits == ["init_a"], table
-    assert table.calls == {"collect_a": {"read_a", "read_b"}} and table.pointers == {"read_a", "read_b"}, table
+    assert table.calls == {"collect_a": {"read_a", "read_b"}, "init_a": {"start_c"}}, table
+    assert table.pointers == {"read_a", "read_b", "start_c"}, table
     for bad in (".collect = [](oslogger::Row &, std::int64_t, void *) {}", ".collect = other::collect_b",
                 ".collect = collect_missing", ".init = [](void *) { return ok; }"):
         header.write_text(good.replace(".collect = collect_a, .context", f"{bad}, .context", 1))
@@ -677,8 +695,9 @@ def check_module_tables_traced(root: Path) -> None:
     committed budget must be reached through the committed rules, from the
     board task for an entry and from that same entry for a read. With only the
     rules main had before (no image rules), the planted entries pass, which is
-    the gap the rules close. A Module::init needs an exact rule from
-    ossensor::init_module the day a board sets one."""
+    the gap the rules close. Each Module::init needs an exact rule from
+    ossensor::init_module, and each Sources callback an init calls an exact
+    rule from that init (#17)."""
     budgets = json.loads(sb.DEFAULT_BUDGETS.read_text())
     headers = sorted((sb.ROOT / "firmware").glob("esp-idf-*/*/sensor_modules.h"))
     assert len(headers) >= 4, "no board sensor_modules.h found"
@@ -714,15 +733,16 @@ def check_module_tables_traced(root: Path) -> None:
                          where=f"{base}/main.cpp:2:1"),
                     node("table", "void board_modules::collect(std::span<const ossensor::Module>, oslogger::Row&, "
                          "int64_t)", 48, where=f"{relative}:9:1"),
-                    node("init_module", "constexpr std::expected<void, ossensor::InitErrorCode> "
-                         "ossensor::init_module(const ossensor::Module&)", 32,
-                         where="firmware/common/logger/src/os_sensor_module.h:60:1"),
+                    # GCC prints the parameter as declared, inside namespace ossensor.
+                    node("init_module", "std::expected<void, ossensor::InitErrorCode> "
+                         "ossensor::init_module(const Module&)", 32,
+                         where="firmware/common/logger/src/os_sensor_module.h:62:1"),
                     edge("board_task", "poll"), edge("poll", "__indirect_call"), edge("hook", "table"),
                     edge("table", "__indirect_call"), edge("init_module", "__indirect_call"),
                 ]
                 for entry in dict.fromkeys(table.entries + table.inits):
                     signature = (f"void board_modules::{entry}(oslogger::Row&, int64_t, void*)"
-                                 if entry in table.calls else
+                                 if entry in table.entries else
                                  f"std::expected<void, ossensor::InitErrorCode> board_modules::{entry}(void*)")
                     lines.append(node(entry, signature, budget if planted == entry else 32, where=f"{relative}:20:1"))
                     if table.calls.get(entry):
@@ -753,9 +773,14 @@ def check_module_tables_traced(root: Path) -> None:
                     assert worst > budget, f"{image}: {entry} calls Sources.{member}, no exact rule reaches it"
             for init in dict.fromkeys(table.inits):
                 graph = graph_with(init)
+                assert sb.exact_rule_findings(graph, "board", spec.get("indirect", [])) == [], (image, init)
                 worst = sb.analyse(graph, ["init_module"], rules(graph), depth).worst
                 assert worst > budget, (f"{image}: Module::init {init} needs an exact rule from "
                                         "ossensor::init_module on the task that runs it")
+                for member in sorted(table.calls[init]):
+                    graph = graph_with(f"read_{member}")
+                    worst = sb.analyse(graph, [init], rules(graph), depth).worst
+                    assert worst > budget, f"{image}: {init} calls Sources.{member}, no exact rule reaches it"
             assert gaps, f"{image}: no planted frame shows the gap the rules close"
 
 

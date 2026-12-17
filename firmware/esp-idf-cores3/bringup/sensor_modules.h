@@ -15,12 +15,19 @@
 //
 // sht20 has no entry. Its procedure is sht20_unresolved and no driver reads
 // it, so ambient_temperature_c and relative_humidity_percent stay null.
+//
+// The board owns the buses. M5.begin starts the internal I2C bus with the
+// IMU, PMIC, RTC and touch controller on it, so those four modules have no
+// init. board_begin installs the PMS UART, then runs every Module::init in
+// table order through telemetry::init_modules, the PMSA003 first frame wait
+// and then the LTR-553 start.
 
 #include "pms_snapshot.h"
 #include "power_registers.h"
 #include "telemetry_contract.h"
 #include <array>
 #include <cstdint>
+#include <expected>
 #include <ltr553/ltr553_module.h>
 #include <optional>
 #include <os_ltr553.h>
@@ -99,6 +106,15 @@ struct Sources {
   PowerRead (*read_power)() = nullptr;
   RtcRead (*read_rtc)() = nullptr;
   TouchRead (*read_touch)() = nullptr;
+  // Boot only, on the board task before logging starts. The board sets it
+  // once it has installed the PMS UART driver.
+  bool pms_uart_ready = false;
+  // The pmsa003 init. Waits up to 5 s for the first frame and logs it, true
+  // for a frame with no sensor error, telemetry::probe_pms on the device.
+  bool (*probe_pms)() = nullptr;
+  // The ltr553 init. Starts the LTR-553 on the internal I2C bus and logs
+  // whether it answered, start_light on the device.
+  bool (*start_light)() = nullptr;
 };
 
 inline constexpr auto kPmsSlots =
@@ -302,14 +318,36 @@ inline void collect_touch(oslogger::Row &row, std::int64_t, void *context) {
   write_touch(row, sources_of(context).read_touch());
 }
 
+// Module::init entries. Boot only, on the board task, in table order. The
+// board read logs its own result, so a failed init adds no line and leaves
+// the module columns to collect.
+// cppcheck-suppress constParameterCallback
+inline std::expected<void, ossensor::InitErrorCode> init_pms(void *context) {
+  const auto &sources = sources_of(context);
+  if (!sources.pms_uart_ready)
+    return std::unexpected(
+        ossensor::init_error(pmsa003::InitError::bus_unavailable));
+  if (!sources.probe_pms())
+    return std::unexpected(
+        ossensor::init_error(pmsa003::InitError::no_valid_frame));
+  return {};
+}
+// cppcheck-suppress constParameterCallback
+inline std::expected<void, ossensor::InitErrorCode> init_light(void *context) {
+  if (!sources_of(context).start_light())
+    return std::unexpected(
+        ossensor::init_error(ltr553::InitError::unavailable));
+  return {};
+}
+
 // The module table in board.json order, which is also the read order of the
-// collect before modules. None has an init yet, main.cpp and begin_logger
-// still own the M5Unified and LTR-553 bring-up.
+// collect before modules. The init order, PMSA003 then LTR-553, is the
+// bring-up order of the board before modules.
 [[nodiscard]] consteval std::array<ossensor::Module, 6>
 table(Sources &sources) {
   return {{
       {.procedure = pmsa003::kProcedure,
-       .init = nullptr,
+       .init = init_pms,
        .collect = collect_pms,
        .context = &sources},
       {.procedure = m5_imu::kProcedure,
@@ -317,7 +355,7 @@ table(Sources &sources) {
        .collect = collect_imu,
        .context = &sources},
       {.procedure = ltr553::kProcedure,
-       .init = nullptr,
+       .init = init_light,
        .collect = collect_light,
        .context = &sources},
       {.procedure = axp2101::kProcedure,

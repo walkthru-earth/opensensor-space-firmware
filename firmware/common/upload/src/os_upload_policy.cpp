@@ -1,5 +1,6 @@
 #include "os_upload_policy.h"
 
+#include "os_upload_target.h"
 #include "os_upload_text.h"
 
 #include <sync_codec.h>
@@ -9,6 +10,23 @@
 namespace opensensor::upload {
 namespace {
 
+// No "." or ".." segment, the only key text a store could read as a
+// relative path. ".." inside a segment, as in "a..b", is a plain name.
+bool dot_segment_free(std::string_view key) {
+  std::size_t start = 0;
+  while (true) {
+    const std::size_t slash = key.find('/', start);
+    const std::string_view segment = key.substr(
+        start, slash == std::string_view::npos ? std::string_view::npos
+                                               : slash - start);
+    if (segment == "." || segment == "..")
+      return false;
+    if (slash == std::string_view::npos)
+      return true;
+    start = slash + 1;
+  }
+}
+
 bool slug(std::string_view s, std::size_t max) {
   return !s.empty() && s.size() <= max && s.front() != '-' && s.back() != '-' &&
          std::ranges::all_of(s, [](char c) {
@@ -17,8 +35,9 @@ bool slug(std::string_view s, std::size_t max) {
 }
 
 bool prefix_ok(std::string_view p) {
-  if (p.empty() || p.size() > 128 || p.back() != '/' || p.front() == '/' ||
-      p.starts_with("dev/") || p.find("//") != std::string_view::npos ||
+  if (p.empty() || p.size() > kMaxProdPrefix || p.back() != '/' ||
+      p.front() == '/' || p.starts_with("dev/") ||
+      p.find("//") != std::string_view::npos ||
       p.find("..") != std::string_view::npos)
     return false;
   return std::ranges::all_of(p, [](char c) {
@@ -215,46 +234,64 @@ std::expected<ObjectKind, NameError> admit_object(std::string_view name,
   return a->kind;
 }
 
-std::expected<std::size_t, KeyError> object_key(const Destination &dest,
-                                                std::string_view name,
-                                                std::span<char> out) {
-  if (!slug(dest.product, 64))
-    return std::unexpected(KeyError::BadProduct);
-  if (!slug(dest.board, 32))
+std::expected<std::size_t, KeyError>
+tree_root(const Destination &dest, std::string_view root, std::span<char> out) {
+  if (!key_root_ok(root))
+    return std::unexpected(KeyError::BadRoot);
+  if (!slug(dest.board, kMaxBoard))
     return std::unexpected(KeyError::BadBoard);
-  if (dest.target == Target::Prod && !prefix_ok(dest.prod_prefix))
+  if (dest.tree == Tree::Prod && !prefix_ok(dest.prod_prefix))
     return std::unexpected(KeyError::BadPrefix);
-  if (dest.target == Target::Dev && !dest.prod_prefix.empty())
+  if (dest.tree == Tree::Dev && !dest.prod_prefix.empty())
     return std::unexpected(KeyError::BadPrefix);
-  if (!admit_object(name, dest.thing))
-    return std::unexpected(KeyError::BadName);
   text::Writer w(out.size() > kMaxObjectKey ? out.first(kMaxObjectKey) : out);
-  w.put(dest.product);
-  w.put('/');
-  if (dest.target == Target::Dev) {
+  if (!root.empty()) {
+    w.put(root);
+    w.put('/');
+  }
+  if (dest.tree == Tree::Dev) {
     w.put(kDevPrefix);
     w.put(dest.board);
-    w.put('/');
   } else {
-    w.put(dest.prod_prefix);
+    // prefix_ok makes it end in '/', which the root leaves out.
+    w.put(dest.prod_prefix.substr(0, dest.prod_prefix.size() - 1));
   }
-  w.put(name);
   if (!w.ok())
     return std::unexpected(KeyError::Overflow);
-  if (!key_within_target(dest, w.view()))
-    return std::unexpected(KeyError::OutsideTarget);
   return w.size();
 }
 
-bool key_within_target(const Destination &dest, std::string_view key) {
-  if (key.empty() || key.size() > kMaxObjectKey ||
-      key.find("..") != std::string_view::npos ||
-      key.find("//") != std::string_view::npos)
+std::expected<std::size_t, KeyError> object_key(const Destination &dest,
+                                                std::string_view root,
+                                                std::string_view name,
+                                                std::span<char> out) {
+  const std::span<char> bounded =
+      out.size() > kMaxObjectKey ? out.first(kMaxObjectKey) : out;
+  const auto base = tree_root(dest, root, bounded);
+  if (!base)
+    return std::unexpected(base.error());
+  if (!admit_object(name, dest.thing))
+    return std::unexpected(KeyError::BadName);
+  text::Writer w(bounded.subspan(*base));
+  w.put('/');
+  w.put(name);
+  if (!w.ok())
+    return std::unexpected(KeyError::Overflow);
+  const std::string_view key(bounded.data(), *base + w.size());
+  if (!key_within_target(dest, root, key))
+    return std::unexpected(KeyError::OutsideTarget);
+  return key.size();
+}
+
+bool key_within_target(const Destination &dest, std::string_view root,
+                       std::string_view key) {
+  if (key.empty() || key.size() > kMaxObjectKey || !dot_segment_free(key) ||
+      key.find("//") != std::string_view::npos || !key_root_ok(root))
     return false;
   std::string_view rest = key;
-  if (!take(rest, dest.product) || !take(rest, "/"))
+  if (!root.empty() && (!take(rest, root) || !take(rest, "/")))
     return false;
-  if (dest.target == Target::Dev)
+  if (dest.tree == Tree::Dev)
     return take(rest, kDevPrefix) && take(rest, dest.board) &&
            take(rest, "/") && admit_object(rest, dest.thing).has_value();
   return !rest.starts_with("dev/") && take(rest, dest.prod_prefix) &&
@@ -375,11 +412,24 @@ void apply(PolicyState &state, Outcome outcome, const Inputs &in) {
   }
 }
 
+bool throttling_code(std::string_view code) {
+  constexpr std::array<std::string_view, 8> kCodes = {
+      "SlowDown",         "Throttling",        "ThrottlingException",
+      "RequestThrottled", "TooManyRequests",   "RequestLimitExceeded",
+      "ServerBusy",       "OperationTimedOut",
+  };
+  return std::ranges::find(kCodes, code) != kCodes.end();
+}
+
 PutClass classify_put(int status, std::string_view code) {
   if (status >= 200 && status < 300)
     return PutClass::Created;
   if (status == 412)
     return PutClass::Exists;
+  // A busy store or a clock step, back off and try again.
+  if (status >= 400 &&
+      (throttling_code(code) || code == "RequestTimeTooSkewed"))
+    return PutClass::Transient;
   if ((status == 400 || status == 403) &&
       (code == "ExpiredToken" || code == "TokenRefreshRequired"))
     return PutClass::Expired;
@@ -391,7 +441,11 @@ PutClass classify_put(int status, std::string_view code) {
   return PutClass::Rejected;
 }
 
-Outcome classify_sts_failure(int status) {
+Outcome classify_sts_failure(int status, std::string_view code) {
+  if (code == "InvalidIdentityToken")
+    return Outcome::AuthRejected;
+  if (throttling_code(code) || code == "IDPCommunicationError")
+    return Outcome::Transient;
   if (status >= 400 && status < 500 && status != 408 && status != 429)
     return Outcome::AuthRejected;
   return Outcome::Transient;
