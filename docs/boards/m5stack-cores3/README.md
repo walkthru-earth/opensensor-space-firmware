@@ -19,7 +19,8 @@ The development guide describes the native workflow; dated Arduino API/build com
 | --- | --- |
 | Wiring, power, onboard peripherals, boot | [Hardware](cores3-hardware.md) |
 | Current native build and component pins | [Application workflow](../../../firmware/esp-idf-cores3/README.md), [shared development](../../shared/development.md) |
-| Native drivers/runtime and historical toolchain notes | [Development](cores3-development.md) |
+| Native drivers/runtime | [Development](cores3-development.md) |
+| Arduino era app, toolchain and radio notes | [History](../../history/README.md) |
 | Wi-Fi/BLE/ESP-NOW | [Wireless](cores3-wireless.md) |
 | microSD, SPI and recovery | [Storage](cores3-storage.md) |
 | Optional add-ons | [Add-ons](addons.md), [M134/PMSA003](addon-air-quality.md) |
