@@ -100,7 +100,7 @@ be encrypted, and in the passkey modes also authenticated, within 30 s of
 connecting. Once a passkey is shown the deadline moves to 60 s after it, the
 time the pairing display shows it, and no link stays insecure past 120 s from
 its connect. At the deadline the device logs `BLE AUTH result=timeout
-action=disconnect waited_ms=N passkey=0|1` and closes the link with
+action=disconnect waited_ms=N passkey=0|1` once per link and closes it with
 [`handshake-timeout`](#disconnect-reasons) (2). A bonded phone encrypts within
 about a second and a new phone asks to pair on its first read, so the
 companion app never meets the deadline. Before it closes, the device checks
@@ -112,8 +112,9 @@ missing (#51) is kept. The rules are pure and host tested in
 `ble.clear_bonds=1` runs on the NimBLE host task. The storage worker waits at
 most 5 s for the host to take the request and 5 s more for it to finish. If
 the host does not answer, the device logs `BLE ERROR operation=clear-bonds
-waited_ms=5000 state=busy|queued`, still answers the `SET_CONFIG` with
-`CONFIG`, and a queued clear runs once the host task frees. `ble.bonds` in
+waited_ms=5000 state=busy|queued` and still answers the `SET_CONFIG` with
+`CONFIG`. After `state=queued` the clear runs once the host task frees.
+`state=busy` queued nothing, so the owner sends the clear again. `ble.bonds` in
 that `CONFIG` then still counts the old bonds, and a later `GET_CONFIG` shows
 0 once the clear ran.
 

@@ -135,6 +135,9 @@ ble_npl_callout retry_callout{}, relax_callout{}, advertise_callout{},
 std::int64_t auth_connect_us = 0;
 std::optional<std::int64_t> auth_passkey_us;
 std::uint16_t auth_passkey_handle = BLE_HS_CONN_HANDLE_NONE;
+// The timeout line prints once per link, so a terminate that keeps failing
+// and retries each second does not flood serial.
+bool auth_timeout_logged = false;
 
 void forget_auth_passkey() {
   auth_passkey_us.reset();
@@ -663,7 +666,8 @@ void arm_auth_deadline(std::int64_t now) {
 
 // The deadline timer. Closes a link that is still not secure, as
 // handshake-timeout, so a central that never pairs cannot keep the one link
-// (#258). A failed terminate tries again in a second.
+// (#258). A failed terminate tries again in a second, and the log line
+// prints once per link.
 void auth_deadline_on_host(ble_npl_event *) {
   if (!connected.load())
     return;
@@ -681,10 +685,13 @@ void auth_deadline_on_host(ble_npl_event *) {
   case AuthCheck::Close:
     break;
   }
-  oslog.printf("BLE AUTH result=timeout action=disconnect waited_ms=%lld "
-               "passkey=%u\n",
-               static_cast<long long>((now - auth_connect_us) / 1000),
-               unsigned(auth_passkey_us.has_value()));
+  if (!auth_timeout_logged) {
+    auth_timeout_logged = true;
+    oslog.printf("BLE AUTH result=timeout action=disconnect waited_ms=%lld "
+                 "passkey=%u\n",
+                 static_cast<long long>((now - auth_connect_us) / 1000),
+                 unsigned(auth_passkey_us.has_value()));
+  }
   if (terminate(handle, DisconnectReason::HandshakeTimeout) ==
       CloseStart::Failed)
     ble_npl_callout_reset(&auth_callout, ble_npl_time_ms_to_ticks32(1000));
@@ -866,6 +873,7 @@ int gap_event(ble_gap_event *event, void *) {
     // Already secure at connect, which ENC_CHANGE would never report.
     // Otherwise the link has until its deadline to turn secure (#258).
     auth_connect_us = esp_timer_get_time();
+    auth_timeout_logged = false;
     if (auth_passkey_handle != event->connect.conn_handle)
       forget_auth_passkey();
     if (!confirm_secure(event->connect.conn_handle, "connect"))

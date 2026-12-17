@@ -25,12 +25,13 @@ dictionary or digest changes. Proto stays 3.
   `handshake-timeout` (2), so `DIAG` events, the `dr` STATUS key and the
   reason counters can now show code 2 on the BLE link, where before it was
   LAN only. A new serial and LOG_TAIL line `BLE AUTH result=timeout
-  action=disconnect waited_ms=N passkey=0|1` comes before `BLE DISCONNECT
-  reason=handshake-timeout`.
+  action=disconnect waited_ms=N passkey=0|1`, once per link, comes before
+  `BLE DISCONNECT reason=handshake-timeout`.
 - `ble.clear_bonds=1` waits at most 5 s for the NimBLE host to take the
   request and 5 s more for it to finish. On a timeout the new line
   `BLE ERROR operation=clear-bonds waited_ms=5000 state=busy|queued` is
-  logged, `SET_CONFIG` still answers `CONFIG`, and a queued clear runs later.
+  logged and `SET_CONFIG` still answers `CONFIG`. After `state=queued` the
+  clear runs later. After `state=busy` nothing was queued, so send it again.
   Then `ble.bonds` in that `CONFIG` can still count the old bonds.
 - A second LAN connect from an address whose earlier connection has not sent
   its token yet is refused with `ERROR` op=0 code 7

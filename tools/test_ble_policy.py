@@ -196,6 +196,10 @@ def check_auth_deadline_wiring(source: str) -> None:
     assert body.index("confirm_secure(") < body.index("auth_check("), body
     assert "terminate(handle, DisconnectReason::HandshakeTimeout)" in body, body
     assert "BLE AUTH result=timeout action=disconnect" in body, body
+    # One timeout line per link, even when terminate keeps failing.
+    assert re.search(r"if \(!auth_timeout_logged\) \{\s*auth_timeout_logged = true;\s*"
+                     r"oslog\.printf\(\"BLE AUTH result=timeout", body), body
+    assert "auth_timeout_logged = false;" in case_body(source, "BLE_GAP_EVENT_CONNECT")
     assert "ble_npl_callout_init(&auth_callout" in source
     body = gate_body(source, "clear_bonds")
     assert "portMAX_DELAY" not in body, "clear_bonds must bound its waits"
@@ -230,6 +234,16 @@ def main() -> None:
     check_link_sequence_wiring(transport)
     check_hci_timeout_wiring(transport)
     check_auth_deadline_wiring(transport)
+    for good, bad in (
+            ("  if (!auth_timeout_logged) {\n    auth_timeout_logged = true;\n",
+             "  {\n"),
+            ("    auth_timeout_logged = false;\n", "")):
+        assert good in transport, good
+        try:
+            check_auth_deadline_wiring(transport.replace(good, bad, 1))
+        except AssertionError:
+            continue
+        raise AssertionError(f"auth log mutant passed: {bad!r}")
     with tempfile.TemporaryDirectory(prefix="aq-ble-policy-test-") as directory:
         executable = Path(directory) / "ble-policy-test"
         command = ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror",
