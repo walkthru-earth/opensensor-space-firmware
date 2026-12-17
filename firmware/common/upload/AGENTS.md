@@ -38,3 +38,37 @@
   zeroing. That is outside our code, so never claim full zeroing on device.
 - `PolicyState` is RAM only. A reboot clears a stop, so a revoked key gets
   one STS attempt per boot.
+
+## Planned for the #144 implementation PRs
+
+Decision record [0006](../../../docs/shared/decisions/0006-upload-to-any-object-storage.md)
+and [Upload target](../../../docs/shared/ble-sync-protocol.md#upload-target)
+fix the contract. None of this is built yet.
+
+- Target kinds. `s3` signs SigV4 with a static key id, a secret and an
+  optional session token, flavour `aws`, `gcs` or `generic`. It covers AWS,
+  R2, B2, Wasabi, Spaces, Hetzner, MinIO, Ceph RGW, Garage, SeaweedFS, RustFS
+  and GCS through HMAC keys. `sourcecoop` trades an `sck_` key for STS
+  credentials, the flow this component has today. `azure_sas` sends Put Blob
+  with a container SAS. Never add Azure Shared Key. One target per device.
+- Config lives in NVS namespace `osup`, one key per secret, set through the
+  `up.` keys of `SET_CONFIG` with a draft and `up.commit`. Secrets arrive only
+  over authenticated BLE and never read back, the pages show `*_set` flags.
+- An upload task with explicit stack, priority and core
+  (`CONFIG_OS_UPLOAD_TASK_STACK`, `_PRIO`, `_CORE`) owns the TLS socket and
+  esp_http_client. It never opens a file. It posts plan, read (at most 4096
+  bytes into a static buffer) and ledger jobs to the storage worker queue and
+  waits on each reply with a timeout. The worker renders the Collection,
+  README.md and AGENTS.md into a bounded PSRAM buffer.
+- Fixes to land with it. The STS `Expiration` parser takes `Z`, `+HH:MM` or
+  `-HH:MM` with 0 to 9 fraction digits. Content-Type and create only follow
+  the object kind and the target (`If-None-Match: *`,
+  `x-goog-if-generation-match: 0` for GCS, or none). `x-amz-security-token`
+  only when a token exists. http (private IPv4 literal behind
+  `up.s3.http_lan` only) and virtual host style. The `partition:glob` scheme
+  follows the target. The owner prefix replaces the dev and prod `Target`.
+- Always sign the full SHA-256 payload hash. Never send `x-amz-checksum-*`,
+  aws-chunked bodies or `UNSIGNED-PAYLOAD`. Never follow a redirect. Never
+  skip TLS verification. Trust the cert bundle, or only the owner CA from
+  `up.ca`.
+- Log lines start `UPLOAD` and never hold a secret, a SAS or a signed URL.
