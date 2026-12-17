@@ -11,6 +11,7 @@
 #include <cstring>
 #include <iterator>
 #include <numeric_sample.h>
+#include <os_battery_health.h>
 #include <os_logger.h>
 #include <os_logger_live.h>
 #include <pinned_uri.h>
@@ -55,6 +56,24 @@ static_assert(opensensor::pinned::names(kDictionaryUri,
               "kDictionaryUri is the raw field table at a full commit");
 // Version the acquisition procedure separately from the physical file codec.
 constexpr const char *kConfigurationId = "cores3-acquisition-v7";
+// The battery stop (#167) reads the AXP2101 VBAT ADC (REG 34H) and takes
+// external power from VBUS good (STATUS1 00H bit 5), never from a voltage.
+// The thresholds are the shared opensensor::battery defaults, uncalibrated
+// until the #61 discharge run. Sources, AXP2101 datasheet V1.0. Critical
+// 3350 mV sits 350 mV above VBATLOWV, the 3.0 V where the charger treats the
+// cell as deeply discharged (6.7.3.1), and 750 mV above the 2.6 V default
+// VOFF power off (6.5.4.3, REG 24H, set by EFUSE), a margin for the sag under
+// the PMS fan and the radios. Low 3500 mV only warns. External 4240 mV is
+// above the 4.2 V target M5Unified sets in REG 64H, so a cell never reads it
+// and VBUS good decides. Change only with a dated discharge run and a new
+// configuration id, kConfiguration embeds the same numbers.
+constexpr opensensor::battery::Thresholds kBatteryThresholds{};
+// REG 62H constant charge current (#167 step 4). The CoreS3 kit cell is a
+// 500 mAh LiPo (docs/boards/m5stack-cores3/cores3-hardware.md), and 200 mA,
+// 0.4 C, is the largest datasheet step at or below 0.5 C. The EFUSE power on
+// value is otherwise unknown, 300 mA by the datasheet table. kConfiguration
+// embeds it.
+constexpr std::int32_t kChargeCurrentMa = 200;
 // kConfiguration embeds the same numbers.
 constexpr std::int64_t kPmsWarmupUs = 30000000;
 constexpr std::uint32_t kPmsStaleAfterMs = 5000;
@@ -68,7 +87,24 @@ constexpr const char *kConfiguration =
     "\"pms_stale_after_ms\":5000,\"pms_uart_rx\":18,\"pms_uart_tx\":17,"
     "\"pms_baud\":9600,\"m5unified\":\"0.3.1\",\"esp_idf\":\"6.1.1\","
     "\"ltr553\":\"raw-v1\","
-    "\"snapshot\":\"latest-available-not-average\"}";
+    "\"snapshot\":\"latest-available-not-average\","
+    "\"charge_current_ma\":200,"
+    "\"battery_health\":{\"source\":\"axp2101-vbat-adc\","
+    "\"external_power\":\"axp2101-vbus-good\","
+    "\"external_power_mv\":4240,\"external_power_hysteresis_mv\":20,"
+    "\"low_enter_mv\":3500,\"critical_enter_mv\":3350,"
+    "\"hysteresis_mv\":75,\"debounce_samples\":3,\"settling_minutes\":60,"
+    "\"calibration\":\"uncalibrated-defaults\","
+    "\"critical_action\":\"finalize-and-pause-until-recovery\"}}";
+static_assert(kBatteryThresholds.external_power_mv == 4240 &&
+                  kBatteryThresholds.external_power_hysteresis_mv == 20 &&
+                  kBatteryThresholds.low_enter_mv == 3500 &&
+                  kBatteryThresholds.critical_enter_mv == 3350 &&
+                  kBatteryThresholds.hysteresis_mv == 75 &&
+                  kBatteryThresholds.debounce_samples == 3 &&
+                  kBatteryThresholds.settling_minutes == 60 &&
+                  kChargeCurrentMa == 200,
+              "kConfiguration embeds these numbers, update both");
 constexpr const char *kUnknown = "unknown";
 // Footer thing.board, the board slug of the template path. The free text name
 // is the template title (stac-opensensor 83787768).

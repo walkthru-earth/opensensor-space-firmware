@@ -152,18 +152,23 @@ const char *reset_reason_name(esp_reset_reason_t reason) {
   }
 }
 
-// Same rule as the charging_status column, so DIAG, the device page and the
-// header battery mark agree on charging.
-bool is_charging(m5::charge_state_t state) {
-  return m5::charge_states_any_charging.contains(state);
+// The charging_status column value of the same read, so DIAG, the device
+// page and the header battery mark agree on charging (#199). A charge state
+// that was not read, an I2C error included, is unknown.
+bool is_charging(telemetry::contract::ChargingStatus status) {
+  return status == telemetry::contract::kChargingCharging;
 }
 
 // Charging, discharging and unknown names for DIAG and the screen.
-const char *charging_name(m5::charge_state_t state) {
-  if (is_charging(state))
+const char *charging_name(telemetry::contract::ChargingStatus status) {
+  switch (status) {
+  case telemetry::contract::kChargingCharging:
     return "charging";
-  if (m5::charge_states_any_not_charging.contains(state))
+  case telemetry::contract::kChargingDischarging:
     return "discharging";
+  case telemetry::contract::kChargingUnknown:
+    break;
+  }
   return "unknown";
 }
 
@@ -276,23 +281,26 @@ void report_i2c() {
 }
 
 void report_power() {
-  // Status returning reads, so a failed read prints null, not 0 (#199).
-  const auto supply = telemetry::read_power_now();
-  const auto charging = M5.Power.getChargeState();
+  // Status returning reads, so a failed read prints null or unknown, not 0
+  // (#199). pmic_type is the PMIC M5Unified picked from the board id at
+  // begin, not a register read. CoreS3 has no battery current sense, the
+  // library getter is a constant 0, so the line prints null.
+  const auto power = telemetry::read_power_now();
+  const auto &supply = power.supply;
   namespace pw = telemetry::power;
   pw::IntText vbus_buffer;
   pw::IntText battery_buffer;
   pw::IntText percent_buffer;
   oslog.printf(
       "DIAG power pmic_type=%d external_5v=%s usb_output=%s vbus_mv=%s "
-      "battery_mv=%s battery_percent=%s charging=%s battery_current_ma=%ld\n",
+      "battery_mv=%s battery_percent=%s charging=%s battery_current_ma=null\n",
       static_cast<int>(M5.Power.getType()),
       pw::bool_text(supply.external_5v, "on", "off", "null"),
       pw::bool_text(supply.usb_output, "source", "input", "null"),
       pw::int_text(supply.vbus_mv, vbus_buffer, "null"),
       pw::int_text(supply.battery_mv, battery_buffer, "null"),
       pw::int_text(supply.battery_percent, percent_buffer, "null"),
-      charging_name(charging), static_cast<long>(M5.Power.getBatteryCurrent()));
+      charging_name(power.charging));
 }
 
 void report_rtc_imu_touch() {
@@ -564,8 +572,8 @@ std::uint16_t battery_colour(screen_header::Band band) {
 // Header battery icon and percent, from the same reading as the device page
 // and the battery columns. Nothing is drawn without a cell in the plausible
 // voltage range and a fuel gauge percent, so no battery means no icon.
-void draw_header_battery(const telemetry::power::Reading &supply,
-                         m5::charge_state_t charge) {
+void draw_header_battery(const board_modules::PowerRead &power) {
+  const auto &supply = power.supply;
   if (!supply.battery_mv || !supply.battery_percent)
     return;
   namespace sh = screen_header;
@@ -582,7 +590,7 @@ void draw_header_battery(const telemetry::power::Reading &supply,
   M5.Display.setTextSize(1);
   M5.Display.setCursor(sh::kPercentX, sh::kPercentY);
   M5.Display.printf("%ld%%", static_cast<long>(percent));
-  if (!is_charging(charge))
+  if (!is_charging(power.charging))
     return;
   // A lightning bolt from two triangles in a 7 x 10 box.
   constexpr int x = sh::kBoltX;
@@ -592,8 +600,7 @@ void draw_header_battery(const telemetry::power::Reading &supply,
 }
 
 void draw_screen_header(std::string_view title,
-                        const telemetry::power::Reading &supply,
-                        m5::charge_state_t charge) {
+                        const board_modules::PowerRead &power) {
   namespace sh = screen_header;
   M5.Display.setTextSize(sh::kTitleSize);
   M5.Display.setCursor(sh::kTitleX, sh::kTitleY);
@@ -620,7 +627,7 @@ void draw_screen_header(std::string_view title,
                         : "WiFi ..");
     M5.Display.setTextColor(TFT_WHITE, TFT_BLACK);
   }
-  draw_header_battery(supply, charge);
+  draw_header_battery(power);
 
   constexpr int bar_top = 31;
   constexpr int bar_height = 184;
@@ -737,8 +744,8 @@ void draw_counts_page(const telemetry::PmsReading &reading) {
                     static_cast<unsigned long>(reading.age_ms));
 }
 
-void draw_device_page(const telemetry::power::Reading &supply,
-                      m5::charge_state_t charge) {
+void draw_device_page(const board_modules::PowerRead &power) {
+  const auto &supply = power.supply;
   M5.Display.setTextSize(1);
   M5.Display.setCursor(8, 35);
   // Live from the logger, not the boot mount result (#165).
@@ -771,7 +778,7 @@ void draw_device_page(const telemetry::power::Reading &supply,
   M5.Display.setCursor(8, 75);
   M5.Display.printf("Battery: %s%s  %s",
                     pw::int_text(supply.battery_percent, percent_buffer, "--"),
-                    unit_percent, charging_name(charge));
+                    unit_percent, charging_name(power.charging));
 
   M5.Display.setCursor(8, 103);
   M5.Display.printf(
@@ -932,13 +939,12 @@ void show_pms_screen() {
   }
   // One power read per redraw serves the header and the device page. It runs
   // before the clear, so the I2C reads do not lengthen the blank frame.
-  const auto supply = telemetry::read_power_now();
-  const auto charge = M5.Power.getChargeState();
+  const auto power = telemetry::read_power_now();
   M5.Display.fillScreen(TFT_BLACK);
   M5.Display.setTextColor(TFT_WHITE, TFT_BLACK);
 
   static_assert(screen_header::kTitles.size() == kScreenPageCount);
-  draw_screen_header(screen_header::kTitles[screen_page], supply, charge);
+  draw_screen_header(screen_header::kTitles[screen_page], power);
 
   const auto reading = pms_reading();
   if (reading.status != kPmsValid && screen_page < 2) {
@@ -948,7 +954,7 @@ void show_pms_screen() {
   } else if (screen_page == 1) {
     draw_counts_page(reading);
   } else if (screen_page == 2) {
-    draw_device_page(supply, charge);
+    draw_device_page(power);
   } else {
     draw_bluetooth_page();
   }
@@ -1043,6 +1049,7 @@ static void board_begin() {
   report_chip();
   report_memory();
   report_i2c();
+  telemetry::set_charge_current();
   report_power();
   report_rtc_imu_touch();
   sd_mounted = report_sd();

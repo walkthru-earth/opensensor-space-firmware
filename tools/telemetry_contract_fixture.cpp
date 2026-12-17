@@ -33,7 +33,7 @@ constexpr Word14 ok14(std::int32_t mv) {
 constexpr Reading failed = decode(Registers{});
 static_assert(!failed.vbus_mv && !failed.battery_mv &&
               !failed.battery_percent && !failed.external_5v &&
-              !failed.usb_output);
+              !failed.usb_output && !failed.vbus_good);
 // A normal row on USB with a charged cell and both outputs on.
 constexpr Reading normal =
     decode({.status = ok(kVbusGood),
@@ -43,7 +43,7 @@ constexpr Reading normal =
             .port0 = ok(kExternal5vBit | kUsbOutputBit)});
 static_assert(normal.vbus_mv == 5012 && normal.battery_mv == 4105 &&
               normal.battery_percent == 87 && normal.external_5v == true &&
-              normal.usb_output == true);
+              normal.usb_output == true && normal.vbus_good == true);
 // Each expander bit drives only its own output.
 constexpr Reading only_5v = decode({.status = {},
                                     .vbus = {},
@@ -64,7 +64,15 @@ constexpr Reading off = decode({.status = ok(0),
                                 .level = ok(0),
                                 .port0 = ok(0)});
 static_assert(off.vbus_mv == 0 && off.battery_percent == 0 &&
-              off.external_5v == false && off.usb_output == false);
+              off.external_5v == false && off.usb_output == false &&
+              off.vbus_good == false);
+// VBUS good stays known when only its ADC read failed (#167).
+static_assert(decode({.status = ok(kVbusGood),
+                      .vbus = {},
+                      .battery = {},
+                      .level = {},
+                      .port0 = {}})
+                  .vbus_good == true);
 // VBUS good but its ADC read failed, and an ADC near full scale.
 static_assert(!vbus_mv_of(ok(kVbusGood), {}));
 static_assert(vbus_mv_of(ok(kVbusGood), ok14(kAdcInvalidMin)) == 0 &&
