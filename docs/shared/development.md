@@ -509,6 +509,7 @@ job name `CI result` stable. If a merge queue is enabled later, add a
 | Logger queues and lifecycle | `logger-build-test`, `logger-work-queue-test`, `logger-watchdog-test`, `logger-codec-store-test`, `logger-encoding-test`, `logger-rotation-test`, `logger-footer-test`, `logger-directory-test`, `logger-archive-reset-test` |
 | Storage governor, CRC cache or DMA buffer | `storage-governor-test`, `crc-cache-test`, `sd-transfer-buffer-test` |
 | Backup tooling | `backup-test` with offline fake esptool |
+| `chip`, `flash-id`, `mac` or `efuse` wrappers | `esp-read-test` with a fake python |
 | App signing or the tracked secrets guard | `release-sign-test`, `secrets-check-test` |
 | Release workflow | `release-workflow-test`, then `actionlint` and `zizmor` as in CI |
 | IDF Python lock or `tools/idf-env.sh` | `idf-python-lock-test`, `idf-setup`, `idf-python-check`, all three board builds |
