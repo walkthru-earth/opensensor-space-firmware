@@ -12,4 +12,7 @@
   configuration identity that embeds them.
 - The classifier never resets, sleeps or sheds loads. Actions belong to the
   logger power hooks and the board.
+- `with_external_power(state, input)` lets a PMIC board report its own input
+  flag (AXP2101 or TG28 VBUS good) as external power. A null input, a failed
+  read, leaves the voltage state as it is.
 - Host gate is `pixi run battery-health-test` with ASan and UBSan.

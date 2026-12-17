@@ -97,11 +97,13 @@ GOLDEN = {
     "status-battery-charging": "073c7f3b6b3fca5af41cc13f4021c8180b718ab0274c9d2ec57786da11c18300",
     # The notices (decision record 0005), the header word and the footer line.
     "dashboard-notice-flash_fallback": "b552c439d1e748f978511f6d09c5e94b512e2d0608b403f0d74bdc9e0dc9fbcd",
+    "dashboard-notice-battery_low": "410dd8eab7623d4bb2e0db3dccabf2df76db6d8c289373f81e121577101ca9de",
     "dashboard-notice-hold_full": "da2ebfcc00ea8b71d5f42fc56b705667306eda5d709d37f75560bf63c954f664",
     "dashboard-notice-setup_needed": "530b96fc912969bfb71cdc4258a94ffacd39a1ef226a93dec1ee7bf92610683d",
     "dashboard-notice-storage_stopped": "680a6431afdc4439316932f7648fd6f266bc1b919b57416488423eb401fc4a9f",
     "dashboard-notice-time_needed": "74c99acb4c97804fa7cd18c5262168748bf4392ff9c02e2b2515e677f09ab48a",
     "status-notice-flash_fallback": "2d4d7da3e278b2cc362c67e2d33e8690997ea83dec44f0798d6caefd737d2e0b",
+    "status-notice-battery_low": "5dc811e69e5d4814826b169653e81928d5951ffc57eb56895bfe0ea3e53ddc0f",
     "status-notice-hold_full": "782d01a5e6965a702c635603b4319fad3be8757ffeb0599beb350e5dd8e86fbe",
     "status-notice-setup_needed": "26c41a3f1da3532cc388261ce568035f629d9e8ed95b18636a63848c1c0fc9cd",
     "status-notice-storage_stopped": "4bdc435dff527bc1eb276a4b452288cda39a332efbfc109bc589443eb76b2df5",

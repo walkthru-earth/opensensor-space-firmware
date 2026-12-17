@@ -86,8 +86,11 @@ initialization and each board's schema/provenance remain in its own trial.
   `power_shed` hook and raises the emergency close intent. Only the worker
   runs the close, at the top of each pass or after a transfer stops at a
   data frame checkpoint, never from a timer, ISR or the main loop. Only Ok or
-  external power re-arms it. Never reset, sleep or drop rows from a power
-  state.
+  external power re-arms it. A critical entry also pauses recording until
+  that re-arm (#167). The paused rows are not stored, held or counted as
+  dropped, and LIVE, STATUS and the `battery_low` notice go on. That pause
+  is the only way a power state may stop rows. Never reset or sleep from a
+  power state.
 - The SD space governor never deletes. A full card pauses and alarms; space
   returning or a successful probe resumes. Keep its logic pure in
   `storage_governor.h`; boards only supply the free, cluster, remount and presence hooks.
