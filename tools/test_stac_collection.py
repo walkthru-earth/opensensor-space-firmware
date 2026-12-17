@@ -29,6 +29,7 @@ board calls the builder yet (#144).
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import os
 import re
@@ -131,12 +132,17 @@ def input_text(case: dict, template: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+# Each run has its own input file, so runs can go side by side.
+INPUTS = itertools.count()
+
+
 def run(executable: Path, directory: Path, text: str, limit: int = LIMIT, chunk: int = 64,
         fail_after: int = -1) -> str:
-    path = directory / "input.txt"
+    path = directory / f"input-{next(INPUTS)}.txt"
     path.write_text(text)
     result = subprocess.run([str(executable), "collection", str(path), str(limit), str(chunk),
                              str(fail_after)], capture_output=True, text=True)
+    path.unlink()
     if result.returncode != 0:
         return f"crash {result.returncode} {result.stderr.strip()[:200]}"
     return result.stdout.strip()
@@ -320,20 +326,36 @@ def latest_line(files: list[dict]) -> str:
 
 
 def case_problems(executable: Path, directory: Path, cases: dict, validators: dict,
-                  registry: dict, chunks: tuple[int, ...] = CHUNKS) -> tuple[list[str], int]:
+                  registry: dict, chunks: tuple[int, ...] = CHUNKS,
+                  first: bool = False) -> tuple[list[str], int]:
+    """With first, returns at the first problem, which is all a mutant needs.
+    Without it, the builds run side by side and are checked in order."""
     problems: list[str] = []
     count = 0
+    jobs = [(input_text(case, text), chunk) for case in cases["collections"]
+            for _, _, text in template_texts(case) for chunk in chunks]
+
+    def collection(job: tuple[str, int]) -> str:
+        return run(executable, directory, job[0], chunk=job[1])
+
+    if first:
+        results = map(collection, jobs)
+    else:
+        with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
+            results = iter(list(pool.map(collection, jobs)))
     for case in cases["collections"]:
-        for variant, template, text in template_texts(case):
+        for variant, template, _ in template_texts(case):
             for chunk in chunks:
                 label = f"{case['name']} ({variant}, chunk {chunk})"
-                output = run(executable, directory, input_text(case, text), chunk=chunk)
+                output = next(results)
                 problems += collection_problems(output, case["collection"], template, label,
                                                 validators, registry)
                 count += 1
                 if case["name"] == case["base"] and output.startswith("{"):
                     example = json.loads((FIXTURES / EXAMPLES[case["base"]]).read_text())
                     problems += [f"{label} example {d}" for d in differences(json.loads(output), example)]
+                if first and problems:
+                    return problems, count
     for case in cases["refused"]:
         base = next(c for c in cases["collections"] if c["name"] == case["base"])
         refused = dict(base, name=case["name"], owner=case["owner"], target=case["target"])
@@ -341,6 +363,8 @@ def case_problems(executable: Path, directory: Path, cases: dict, validators: di
         if output != f"error {case['error']} sent 0":
             problems.append(f"{case['name']} gave {output[:100]}, buildCollection refuses it")
         count += 1
+        if first and problems:
+            return problems, count
     latest_path = directory / "latest.txt"
     latest_path.write_text("".join(latest_line(entry["files"]) + "\n" for entry in cases["latest"]))
     got = subprocess.run([str(executable), "latest", str(latest_path)], capture_output=True,
@@ -546,7 +570,9 @@ def lines_with(text: str, kind: str, line: str) -> str:
     return text + f"{kind} {line}\n"
 
 
-def error_problems(executable: Path, directory: Path, base: dict) -> tuple[list[str], int]:
+def error_problems(executable: Path, directory: Path, base: dict,
+                   first: bool = False) -> tuple[list[str], int]:
+    """With first, returns at the first problem, which is all a mutant needs."""
     problems: list[str] = []
     count = 0
     stored = template_texts(base)[0][2]
@@ -558,6 +584,8 @@ def error_problems(executable: Path, directory: Path, base: dict) -> tuple[list[
         if output != f"error {error} sent 0":
             problems.append(f"{name} gave {output[:100]}, want error {error} sent 0")
         count += 1
+        if first and problems:
+            return problems, count
     # A repeated hint pair and a repeated scale id, which a dict cannot hold.
     text = input_text(base, stored)
     pm25 = hx("pm25_atmospheric_ug_m3")
@@ -577,6 +605,8 @@ def error_problems(executable: Path, directory: Path, base: dict) -> tuple[list[
         if output != f"error {error} sent 0":
             problems.append(f"{name} gave {output[:100]}, want error {error} sent 0")
         count += 1
+        if first and problems:
+            return problems, count
     # The edges that must still pass. No title is a generated case, so its
     # bytes are checked there.
     for name, edit in [
@@ -593,9 +623,13 @@ def error_problems(executable: Path, directory: Path, base: dict) -> tuple[list[
         if not output.startswith("{"):
             problems.append(f"{name} gave {output[:100]}, want a Collection")
         count += 1
+        if first and problems:
+            return problems, count
     # The writer stops at the limit and when the sink refuses.
     full = run(executable, directory, text)
-    require(full.startswith("{"), f"base case gave {full[:100]}")
+    if not full.startswith("{"):
+        problems.append(f"base case gave {full[:100]}")
+        return problems, count
     size = len(full.encode())
     for name, limit, chunk, fail_after, want in [
         ("one byte short", size - 1, 64, -1, "error json-overflow"),
@@ -680,7 +714,11 @@ def comparator_proofs(case: dict, validators: dict, registry: dict) -> None:
 # ---- build and mutants ----
 
 def build(directory: Path, h3_objects: list[str], sanitize: bool, sources: Path = COMMON,
-          name: str = "test") -> Path:
+          name: str = "test", shared: list[str] | None = None, compile_only: bool = False) -> Path:
+    """Links the test binary. With shared, the harness and os_stac_item.cpp
+    come as objects built once, and only os_stac_collection.cpp compiles.
+    With compile_only, builds those two objects into the mutant-shared folder
+    instead."""
     executable = directory / f"collection-{name}"
     library = checkout(ROOT)
     command = ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror", "-ffp-contract=off",
@@ -691,15 +729,18 @@ def build(directory: Path, h3_objects: list[str], sanitize: bool, sources: Path 
         command += ["-I", str(sources / path)]
     if sanitize:
         command += SANITIZE
-    if sources != COMMON:
+    if sources != COMMON or compile_only:
         # A mutant may leave a helper unused, and the static proofs of the
         # tie break would stop the build before the runtime checks run.
         command.remove("-Werror")
         command.append("-w")
         command.append("-DSTAC_COLLECTION_MUTANT")
-    command += [str(ROOT / "tools/test_stac_collection.cpp"),
-                str(sources / "stac/src/os_stac_collection.cpp"),
-                str(sources / "stac/src/os_stac_item.cpp"), *h3_objects, "-o", str(executable)]
+    harness = [str(ROOT / "tools/test_stac_collection.cpp"), str(sources / "stac/src/os_stac_item.cpp")]
+    if compile_only:
+        subprocess.run(command + ["-c", *harness], check=True, cwd=directory / "mutant-shared")
+        return directory / "mutant-shared"
+    command += [*(shared if shared else harness), str(sources / "stac/src/os_stac_collection.cpp"),
+                *h3_objects, "-o", str(executable)]
     subprocess.run(command, check=True)
     return executable
 
@@ -830,12 +871,32 @@ def mutation_proofs(directory: Path, h3_objects: list[str], cases: dict, validat
         text = target.read_text()
         require(text.count(old) == 1, f"mutation '{name}' text is not in {relative} once")
         target.write_text(text.replace(old, new))
-        executable = build(directory, h3_objects, False, sources, f"mutant-{index}")
-        problems, _ = case_problems(executable, sources, cases, validators, registry, chunks=(64,))
-        problems += error_problems(executable, sources, base)[0]
+        # A mutant of os_stac_collection.cpp alone links the shared objects.
+        executable = build(directory, h3_objects, False, sources, f"mutant-{index}",
+                           shared=shared if relative == SOURCE else None)
+        # One problem catches a mutant. The cheap checks run first, then the
+        # base case alone, which catches the most, then the error inputs,
+        # and the schema checks of every case, slow and under the GIL, last.
         if subprocess.run([str(executable), "unit"], capture_output=True).returncode != 0:
-            problems.append("unit checks failed")
-        return problems
+            return ["unit checks failed"]
+        probe = {"collections": [base], "refused": [], "latest": []}
+        for check in (lambda: case_problems(executable, sources, probe, validators, registry,
+                                            chunks=(64,), first=True),
+                      lambda: error_problems(executable, sources, base, first=True),
+                      lambda: case_problems(executable, sources, cases, validators, registry,
+                                            chunks=(64,), first=True)):
+            problems = check()[0]
+            if problems:
+                return problems
+        return []
+
+    # The harness and os_stac_item.cpp, built once with the mutant flags from
+    # the unchanged sources, for every mutant that changes only SOURCE.
+    objects = directory / "mutant-shared"
+    objects.mkdir()
+    build(directory, h3_objects, False, COMMON, "shared", compile_only=True)
+    shared = [str(objects / "test_stac_collection.o"), str(objects / "os_stac_item.o")]
+    require(all(Path(o).is_file() for o in shared), "the shared mutant objects are missing")
 
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
         futures = [pool.submit(prove, index, *mutation) for index, mutation in enumerate(MUTATIONS)]

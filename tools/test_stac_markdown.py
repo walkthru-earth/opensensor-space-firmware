@@ -21,6 +21,7 @@ the renderer yet (#144).
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import os
 import re
@@ -103,12 +104,17 @@ def resolve_collections(cases: dict) -> None:
                                   for m in case["members"]}
 
 
+# Each run has its own input file, so runs can go side by side.
+INPUTS = itertools.count()
+
+
 def run(executable: Path, directory: Path, kind: str, collection: str, line: int = LINE, chunk: int = 64,
         limit: int = LIMIT, fail_after: int = -1) -> bytes:
-    path = directory / "collection.json"
+    path = directory / f"collection-{next(INPUTS)}.json"
     path.write_text(collection)
     result = subprocess.run([str(executable), "render", kind, str(path), str(line), str(chunk), str(limit),
                              str(fail_after)], capture_output=True)
+    path.unlink()
     if result.returncode != 0:
         return f"crash {result.returncode} {result.stderr.decode(errors='replace')[:200]}".encode()
     return result.stdout
@@ -119,23 +125,41 @@ def compact(doc: dict) -> str:
 
 
 def case_problems(executable: Path, directory: Path, cases: dict,
-                  chunks: tuple[int, ...] = CHUNKS) -> tuple[list[str], int]:
+                  chunks: tuple[int, ...] = CHUNKS, first: bool = False) -> tuple[list[str], int]:
+    """With first, returns at the first problem, which is all a mutant needs.
+    Without it, the renders run side by side and are checked in order."""
     problems: list[str] = []
     count = 0
+    jobs = []
     for case in cases["cases"]:
         texts = [("compact", compact(case["collection"])),
                  ("ascii", json.dumps(case["collection"], indent=2, ensure_ascii=True))]
-        for kind, name in KINDS.items():
-            want = case[kind].encode()
+        for kind in KINDS:
             for variant, text in texts:
                 for chunk in chunks if variant == "compact" else chunks[-1:]:
-                    got = run(executable, directory, kind, text, chunk=chunk)
+                    jobs.append((kind, text, chunk))
+    def render(job: tuple[str, str, int]) -> bytes:
+        return run(executable, directory, job[0], job[1], chunk=job[2])
+
+    if first:
+        results = map(render, jobs)
+    else:
+        with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
+            results = iter(list(pool.map(render, jobs)))
+    for case in cases["cases"]:
+        for kind, name in KINDS.items():
+            want = case[kind].encode()
+            for variant in ("compact", "ascii"):
+                for chunk in chunks if variant == "compact" else chunks[-1:]:
+                    got = next(results)
                     count += 1
                     if got != want:
                         problems.append(f"{case['name']} {kind} ({variant}, chunk {chunk}) "
                                         f"differs from portolan.mjs: {first_difference(got, want)}")
             for error in markdown_errors(name, case[kind], case["collection"]):
                 problems.append(f"{case['name']} {kind} {error}")
+            if first and problems:
+                return problems, count
     for case in cases["refused"]:
         require(case["throws"], f"portolan.mjs renders the refused case {case['name']}")
         for kind in KINDS:
@@ -143,6 +167,8 @@ def case_problems(executable: Path, directory: Path, cases: dict,
             count += 1
             if got.strip() != f"error {case['error']} sent 0":
                 problems.append(f"{case['name']} {kind} gave {got[:100]}, want error {case['error']} sent 0")
+            if first and problems:
+                return problems, count
     return problems, count
 
 
@@ -212,7 +238,9 @@ def error_cases(base: dict) -> list[tuple[str, str, str]]:
     ]
 
 
-def error_problems(executable: Path, directory: Path, base: dict) -> tuple[list[str], int]:
+def error_problems(executable: Path, directory: Path, base: dict,
+                   first: bool = False) -> tuple[list[str], int]:
+    """With first, returns at the first problem, which is all a mutant needs."""
     problems: list[str] = []
     count = 0
     for name, text, error in error_cases(base):
@@ -221,6 +249,8 @@ def error_problems(executable: Path, directory: Path, base: dict) -> tuple[list[
             count += 1
             if got.strip() != f"error {error} sent 0":
                 problems.append(f"{name} {kind} gave {got[:100]}, want error {error} sent 0")
+            if first and problems:
+                return problems, count
     # A gate equals that portolan.mjs prints as its JSON text.
     for equals, want in [(True, "pms = true)"), (None, "pms = null)"), (12, "pms = 12)"),
                          ("a'b", "pms = 'a''b')")]:
@@ -230,6 +260,8 @@ def error_problems(executable: Path, directory: Path, base: dict) -> tuple[list[
         count += 1
         if f"FILTER (WHERE {want} AS mean_pm25_atmospheric_ug_m3" not in got:
             problems.append(f"gate equals {equals!r} gave no FILTER (WHERE {want}")
+        if first and problems:
+            return problems, count
     # kMarkdownLineBytes fits a description of 2000 bytes that all escape,
     # and refuses one past the buffer.
     for size, want in [(2000, None), (2100, "error line-too-long sent 0")]:
@@ -240,6 +272,8 @@ def error_problems(executable: Path, directory: Path, base: dict) -> tuple[list[
         fits = not got.startswith(("error", "crash")) and "\\|" * 8 in got
         if (got.strip() != want) if want else not fits:
             problems.append(f"a {size} byte description gave {got[:80]!r}")
+        if first and problems:
+            return problems, count
     text = compact(base)
     for kind in KINDS:
         full = run(executable, directory, kind, text)
@@ -256,6 +290,8 @@ def error_problems(executable: Path, directory: Path, base: dict) -> tuple[list[
             count += 1
             if got.strip() != want.strip():
                 problems.append(f"{kind} {name} gave {got[:80]!r}")
+            if first and problems:
+                return problems, count
         # The longest line before the wrap is at least the longest output
         # line, so a buffer that short fails and sends nothing.
         got = run(executable, directory, kind, text, line=longest - 1)
@@ -348,9 +384,9 @@ def mutation_proofs(directory: Path, cases: dict, base: dict) -> None:
         require(text.count(old) == 1, f"mutation '{name}' text is not in {relative} once")
         target.write_text(text.replace(old, new))
         executable = build(sources, False, sources, f"mutant-{index}")
-        problems, _ = case_problems(executable, sources, cases, chunks=(64,))
-        problems += error_problems(executable, sources, base)[0]
-        return problems
+        # One problem catches a mutant, so each check returns at its first.
+        problems, _ = case_problems(executable, sources, cases, chunks=(64,), first=True)
+        return problems or error_problems(executable, sources, base, first=True)[0]
 
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
         futures = [pool.submit(prove, index, *mutation) for index, mutation in enumerate(MUTATIONS)]
