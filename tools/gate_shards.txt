@@ -70,6 +70,7 @@
 2 config-test 10
 2 location-test 6
 2 h3-polygon-test 9
+2 stac-markdown-test 124
 2 coredump-report-test 2
 2 flash-volume-test 2
 2 logger-work-queue-test 0
