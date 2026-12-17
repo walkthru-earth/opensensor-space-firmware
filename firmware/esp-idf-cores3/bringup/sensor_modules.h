@@ -109,9 +109,10 @@ struct Sources {
   // Boot only, on the board task before logging starts. The board sets it
   // once it has installed the PMS UART driver.
   bool pms_uart_ready = false;
-  // The pmsa003 init. Waits up to 5 s for the first frame and logs it, true
-  // for a frame with no sensor error, telemetry::probe_pms on the device.
-  bool (*probe_pms)() = nullptr;
+  // The pmsa003 init. Waits up to 5 s for the first frame and logs it,
+  // telemetry::probe_pms on the device. no_valid_frame when none arrived,
+  // sensor_error for a first frame whose sensor error byte is not zero.
+  std::expected<void, pmsa003::InitError> (*probe_pms)() = nullptr;
   // The ltr553 init. Starts the LTR-553 on the internal I2C bus and logs
   // whether it answered, start_light on the device.
   bool (*start_light)() = nullptr;
@@ -327,9 +328,8 @@ inline std::expected<void, ossensor::InitErrorCode> init_pms(void *context) {
   if (!sources.pms_uart_ready)
     return std::unexpected(
         ossensor::init_error(pmsa003::InitError::bus_unavailable));
-  if (!sources.probe_pms())
-    return std::unexpected(
-        ossensor::init_error(pmsa003::InitError::no_valid_frame));
+  if (const auto probed = sources.probe_pms(); !probed)
+    return std::unexpected(ossensor::init_error(probed.error()));
   return {};
 }
 // cppcheck-suppress constParameterCallback
