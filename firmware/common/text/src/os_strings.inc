@@ -85,7 +85,7 @@ OS_TEXT(BitPm, "PM error", "عطل PM")
 OS_TEXT(BitRht, "RH/T error", "عطل RH/T")
 OS_TEXT(BitFan, "fan error", "عطل المروحة")
 OS_TEXT(ListSep, ", ", "، ")
-OS_TEXT(BandFootnote, "PM2.5 word uses the US EPA 24 h AQI bands as a guide", "وصف PM2.5 حسب درجات AQI بتاعة EPA الأمريكية")
+OS_TEXT(BandFootnote, "PM2.5 word uses the WHO 2021 24 h steps as a guide", "وصف PM2.5 حسب إرشادات الصحة العالمية 2021")
 
 // Pairing. PairDeviceFmt takes the device name as %.*s.
 OS_TEXT(PairTitle, "Pair with phone", "اربط بالموبايل")
@@ -163,13 +163,14 @@ OS_TEXT_LTR(UnitPpm, "ppm")
 OS_TEXT_LTR(UnitCelsius, "°C")
 OS_TEXT_LTR(UnitPercentRh, "%RH")
 
-// PM2.5 band words.
-OS_TEXT(BandGood, "Good", "كويس")
-OS_TEXT(BandModerate, "Moderate", "متوسط")
-OS_TEXT(BandSensitive, "Sensitive groups", "مش كويس للحساسين")
-OS_TEXT(BandUnhealthy, "Unhealthy", "وحش")
-OS_TEXT(BandVeryUnhealthy, "Very unhealthy", "وحش قوي")
-OS_TEXT(BandHazardous, "Hazardous", "خطر")
+// PM2.5 band words, the WHO 2021 steps of air_band.h. Short forms of the
+// who-2021-pm25 scale labels, which do not fit the hero pill.
+OS_TEXT(BandGuideline, "WHO guideline", "إرشاد الصحة العالمية")
+OS_TEXT(BandTarget4, "WHO interim target 4", "الهدف المرحلي 4")
+OS_TEXT(BandTarget3, "WHO interim target 3", "الهدف المرحلي 3")
+OS_TEXT(BandTarget2, "WHO interim target 2", "الهدف المرحلي 2")
+OS_TEXT(BandTarget1, "WHO interim target 1", "الهدف المرحلي 1")
+OS_TEXT(BandAboveTargets, "Above every WHO target", "فوق كل الأهداف")
 
 // The settings storage fault page (#177), drawn when NVS cannot start. Both
 // languages show at once, because the language setting lives in NVS too.

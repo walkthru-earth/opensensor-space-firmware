@@ -653,22 +653,31 @@ void test_chart() {
 }
 
 void test_bands() {
-  CHECK(pm25_band(0.0F).band == AirBand::Good);
-  CHECK(pm25_band(9.0F).band == AirBand::Good);
-  CHECK(pm25_band(9.09F).band == AirBand::Good); // Truncates to 9.0.
-  CHECK(pm25_band(9.1F).band == AirBand::Moderate);
-  CHECK(pm25_band(35.4F).band == AirBand::Moderate);
-  CHECK(pm25_band(35.49F).band == AirBand::Moderate);
-  CHECK(pm25_band(35.5F).band == AirBand::SensitiveGroups);
-  CHECK(pm25_band(55.4F).band == AirBand::SensitiveGroups);
-  CHECK(pm25_band(55.5F).band == AirBand::Unhealthy);
-  CHECK(pm25_band(125.4F).band == AirBand::Unhealthy);
-  CHECK(pm25_band(125.5F).band == AirBand::VeryUnhealthy);
-  CHECK(pm25_band(225.4F).band == AirBand::VeryUnhealthy);
-  CHECK(pm25_band(225.5F).band == AirBand::Hazardous);
-  CHECK(pm25_band(1000.0F).band == AirBand::Hazardous);
-  for (const auto &row : kPm25Bands)
-    CHECK(text_width(kFonts.label, tr(row.word)) + 16 < 200);
+  // The who-2021-pm25 steps, upper bounds inclusive after rounding to the
+  // one decimal the hero shows.
+  CHECK(pm25_band(0.0F).band == AirBand::Guideline);
+  CHECK(pm25_band(15.0F).band == AirBand::Guideline);
+  CHECK(pm25_band(15.04F).band == AirBand::Guideline); // Reads 15.0.
+  CHECK(pm25_band(15.06F).band == AirBand::Target4);   // Reads 15.1.
+  CHECK(pm25_band(15.1F).band == AirBand::Target4);
+  CHECK(pm25_band(25.0F).band == AirBand::Target4);
+  CHECK(pm25_band(25.1F).band == AirBand::Target3);
+  CHECK(pm25_band(37.5F).band == AirBand::Target3);
+  CHECK(pm25_band(37.54F).band == AirBand::Target3);
+  CHECK(pm25_band(37.6F).band == AirBand::Target2);
+  CHECK(pm25_band(50.0F).band == AirBand::Target2);
+  CHECK(pm25_band(50.1F).band == AirBand::Target1);
+  CHECK(pm25_band(75.0F).band == AirBand::Target1);
+  CHECK(pm25_band(75.1F).band == AirBand::AboveTargets);
+  CHECK(pm25_band(1000.0F).band == AirBand::AboveTargets);
+  // Every word fits the hero pill left of the 400x300 plot in both
+  // languages, the widest is the English last step at 174 px.
+  for (const Language lang : {Language::English, Language::Arabic}) {
+    set_language(lang);
+    for (const auto &row : kPm25Bands)
+      CHECK(text_width(kFonts.label, tr(row.word)) + 16 < 200);
+  }
+  set_language(Language::English);
 }
 
 void test_quality_and_format() {

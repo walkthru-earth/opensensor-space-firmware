@@ -50,7 +50,9 @@ GOLDEN_DIR = "400x300/r0"
 # sha256 of each 400x300 r0 PBM, header and frame. The four settings popups
 # moved when the Rotation row was added and again when the Language row was.
 # Every frame that shows a reading moved when digits got fixed slots, the
-# settings popups with them as the dashboard shows behind them. Every other
+# settings popups with them as the dashboard shows behind them. The
+# dashboards, settings popups and status pages moved again when the PM2.5
+# words and the status footer became the WHO 2021 steps (#184). Every other
 # frame is the one the CrowPanel drew before the UI became shared.
 GOLDEN = {
     "asleep-dark": "126b725c87cc81fadf7efd504174090c6fa87c82f162d6d5fbb9265f4ce91ca5",
@@ -68,40 +70,40 @@ GOLDEN = {
     "chart-restart-dark": "34ae15c7776f41b00c65b2516d785b796725cb93fb6eab742483d0342b40ced5",
     "chart-restart": "5ab5c199eacb02a1078b02f989c5c986c660073b2bafd3925f4f6ee554a0a816",
     "chart-warming": "500d28a2327c70507e2b404dd6ee514be0a7722b6cba8c9851cb26f5aa768e1f",
-    "dashboard-bad-air": "88db9db31e920f41779de4a54a1a3f9b5c33ae79703652a9d7cf6d0af7008448",
-    "dashboard-dark": "4cd9bdb214b52bf50dd4d02f4a87216c3958387bafe632305bd848f638b12135",
-    "dashboard-gap": "caeb56d85b9e30e7e79fcff817caf0cdb5ef314629da0b20e19b6993a95db625",
+    "dashboard-bad-air": "510c6ec909683e721f69d406b50d31048c7c1293aefccfd3d991243c6382c55c",
+    "dashboard-dark": "9a1151b24765adb6ee4e927661fb7462829b5096c53cf72a4afab047463eecf8",
+    "dashboard-gap": "f2316185daedf2853a38b449c42eaf7576e8e7ec1e813435872e1ec011a18002",
     "dashboard-no-sensor": "fcbea4371dea810a9556bde5fc8dc8375514d1ed678de02d3ad1d2c0f37083b2",
-    "dashboard-restart-dark": "088164f0684e5e7cbb9b010cc882794ab25eb2f6d4534b280030ea7eb55796d1",
-    "dashboard-restart": "01aeff0f6efcfbc96808085bc89f13e1a7f6e5924c5eb4757594d7b5717fe3ba",
+    "dashboard-restart-dark": "510485e9e0e73b99d202f76659dc3c06ef6c24c72f3a0e9747e0a52660bac3ea",
+    "dashboard-restart": "ed47b6ee26cab7cc0ad5771954342cab9a8ea70828d2c806a5478b99c73881d4",
     "dashboard-warming": "90dec131a399082b8dc061c3b7d3f028a669aa5ff547260927f38f9c5c4ae4de",
-    "dashboard": "472f9f7d4fdbe9bc655994fe64b2b99a28fbe58e4e91d6deaf7d11b6634a8a31",
+    "dashboard": "29ce2973307e3e11c620a99e693750f7b4ba755c03b22a90c1b959dac0ffc5a7",
     "pairing-dark": "d93fc4c58df213a0f03ee4c668743837d1782e44f9f093cbd018f43774e5f6a9",
     "pairing": "30c93f6ca15036d4add6f5bf5b36a1c034bb85a421df628d4fc14a69d804970e",
-    "settings-edit-altitude": "6b01295158a1060e12458e77b5514bd86b44a79251ad7e7542b2653ea7ca36e8",
-    "settings-no-wifi-no-sensor": "46ddc56238550e22841bbd93f97ed4d440f0f4ee968613702f0edd128757d4e2",
-    "settings-theme-dark": "935bfc0fa01358206ef9440d7aa95d4be2d8facc580910211e630bdb7cd3db23",
-    "settings": "a57a55a8161b17967155fdb25287f904f1296164d63ce9831c2874fd403b8e98",
-    "status-dark": "a0af7f50991ae40ec3e62b30dd4659e90eecbcb6dfc177e888053abcad7bf5b2",
-    "status-fault": "35f039edd6ce4d2d1e9f940d053149ab5632e18a728d0aaf9504b3b755ef96ae",
-    "status-warming": "c71ce893885c2b861f6806d9bfa399eea86ae707c6cb9588e81ab65fb1d87373",
-    "status": "00c8c182626ebd0c10d3e79fdda2757c7cc91449f4c9f36c5d9cf714dc059b5d",
+    "settings-edit-altitude": "d28985ec9b05db4ed153654d74afe62aa79d3caad6f6692200884bbca3ed4f6f",
+    "settings-no-wifi-no-sensor": "5200df0044284590d2ff749c977a4f88ae702b866ad7afa3b0ba5921c71d379e",
+    "settings-theme-dark": "b09abb2714883a9c7e70dbb382fbe47f22e4b29da0c7f83b8a3686af40e2f976",
+    "settings": "51207aef3c9f96ede72c76a96c396e59545c95278f602a474fec34212670dda5",
+    "status-dark": "4a9ba6e9e16814dc3f96ba707274b52a56f85eac448beba713f2bb733b0bd296",
+    "status-fault": "b263f830b4b8331d76ceb39c92c15212562f7803611ca6a299832e1ed301d7e7",
+    "status-warming": "202187864844563e0edcc702987c8cecb54011bded9b9d62f629af0ec9371058",
+    "status": "f512b48a0793330d52f75f777c11b60b29c258edf1c570ad66067a52c1db281e",
     "storage-fault": "d4884180575902b99bef3df73a5727b46a11b245945b3c4136f3e4d296e4a3d9",
     "thing-id-fault": "3e6ffb8df4b7eb628ecac12c6bd22e96c45b6122e9f8a83a4059e331acf1b3ab",
     # No CrowPanel reports a battery, so it never draws these. They pin the
     # header battery icon a board with a PMIC adds.
     "chart-battery-empty": "fc602b5d2864e1896380ce975f888a8cef5630d71a2cb6de77237adb6c4fb33d",
-    "dashboard-battery-dark": "ea648ac0569fe9076a1fec4601dca1354fbcb4db6cb251efa47c7f5e710f267c",
-    "dashboard-battery": "d9afb75af2c3be8ff138f42617e4af24cced477566f0874fc0c8c71aead977ce",
-    "dashboard-gap-battery": "9f07559487e7e358ab8575c747ea3d8a4d1b7e15985f17058ba239c0d2755afc",
-    "status-battery-charging": "073c7f3b6b3fca5af41cc13f4021c8180b718ab0274c9d2ec57786da11c18300",
+    "dashboard-battery-dark": "741ba6c10e8c8bf46f1f1dbdfc9b299f1780e205c37bae2995b5a9326c8f4fc3",
+    "dashboard-battery": "6b1b8341dd49c0718ca91ab735ccdd14a71ad164b8ca1fbc07127874f06e7daf",
+    "dashboard-gap-battery": "9bd4bc0ed5eb973bfeb45364abde89766b45698533d03c1726f49d4411b77cc7",
+    "status-battery-charging": "f69ff283c182a9064d3101c5f933ecaefec34e17280b7e47ffb51fd2fe033525",
     # The notices (decision record 0005), the header word and the footer line.
-    "dashboard-notice-flash_fallback": "b552c439d1e748f978511f6d09c5e94b512e2d0608b403f0d74bdc9e0dc9fbcd",
-    "dashboard-notice-battery_low": "410dd8eab7623d4bb2e0db3dccabf2df76db6d8c289373f81e121577101ca9de",
-    "dashboard-notice-hold_full": "da2ebfcc00ea8b71d5f42fc56b705667306eda5d709d37f75560bf63c954f664",
-    "dashboard-notice-setup_needed": "530b96fc912969bfb71cdc4258a94ffacd39a1ef226a93dec1ee7bf92610683d",
-    "dashboard-notice-storage_stopped": "680a6431afdc4439316932f7648fd6f266bc1b919b57416488423eb401fc4a9f",
-    "dashboard-notice-time_needed": "74c99acb4c97804fa7cd18c5262168748bf4392ff9c02e2b2515e677f09ab48a",
+    "dashboard-notice-flash_fallback": "a550d6b9d3bd1185a3473b66cabfe420a307a307eac15db0ec23c57f84407b6e",
+    "dashboard-notice-battery_low": "92341ce6bf3da5a736c532773b0fd11bcb4c89c427987c61a76b8d77c258f363",
+    "dashboard-notice-hold_full": "c8965dc5163846c858c5f4d554d3570eb49dc7170b65a21ab1bf13579a46c599",
+    "dashboard-notice-setup_needed": "63ef56c6569a7ba92a3f54753a9c1c8adbd422ee381cb35be3517d1c994b0254",
+    "dashboard-notice-storage_stopped": "6f20ed906c838cefa209615c0e95f37ed8fb3884785ab5e66e2f9dfc82ec6782",
+    "dashboard-notice-time_needed": "c4c3b907624377141854a0a8cdc56a9e66872695d514cd102ac585540fbd070f",
     "status-notice-flash_fallback": "2d4d7da3e278b2cc362c67e2d33e8690997ea83dec44f0798d6caefd737d2e0b",
     "status-notice-battery_low": "5dc811e69e5d4814826b169653e81928d5951ffc57eb56895bfe0ea3e53ddc0f",
     "status-notice-hold_full": "782d01a5e6965a702c635603b4319fad3be8757ffeb0599beb350e5dd8e86fbe",
@@ -114,9 +116,9 @@ GOLDEN = {
 AR_GOLDEN_DIR = "ar/400x300/r0"
 AR_GOLDEN = {
     "chart-PM2.5": "ff9083d985159f88a8a835add40dae1b1371a6f9ef341581232fe3f87ac80304",
-    "dashboard": "600be9948b1080715ef6d5a49d1ed379cf22013804bb63d028f7b576bac02d85",
-    "settings": "4152e7d6ae7dc4bd3f5b608f73f50302e4e1da56f756f280ab684d8d6f343ca4",
-    "status": "2c3c77122de04ab8a6e7bf5a43d7f273832df2a255970edf9ac6cf260bdc5ba5",
+    "dashboard": "548275eb6f32b66617636cb13741f74a903296b330dadf2a6ff432ddbabca448",
+    "settings": "f51ba73f7d03cd33525a6392a88d8fcb4e8221e5d62e1ba49db1de0a5ea30530",
+    "status": "e4d65a4323f159c20b8679004b599d3a00c536d105fe444cab3df3886410e158",
 }
 
 
