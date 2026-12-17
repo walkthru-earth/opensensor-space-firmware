@@ -141,7 +141,9 @@ initialization and each board's schema/provenance remain in its own trial.
   No secret enters the FreeRTOS command queue, whose slots keep their bytes
   after `xQueueReset`. A serial line that names a secret verb goes to
   `serial_secret` and a SET_CONFIG to `control_secret`
-  (`os_logger_secret_slot.h`), and the queue gets a marker only. The worker
+  (`os_logger_secret_slot.h`), and the queue gets a marker only. The slot
+  values sit in PSRAM, attached by `attach_psram()` before the worker starts,
+  so they add no internal DRAM next to Wi-Fi and NimBLE. The worker
   serves the slot and `release()` wipes it, also after an archive erase drops
   the marker. The poll() line buffer, the decoded `ControlRequest` and every
   stack copy are wiped with `wipe_bytes` from `firmware/common/src/os_wipe.h`,

@@ -231,6 +231,22 @@ QueueHandle_t commands = nullptr;
 using SerialLine = std::array<char, sizeof(Command::text)>;
 SecretSlot<SerialLine> serial_secret;
 SecretSlot<ble::ControlRequest> control_secret;
+
+// Puts a slot's value in PSRAM, so the two slots add no 1.6 KiB to internal
+// DRAM next to Wi-Fi and NimBLE. Without it every secret command is refused
+// as busy and logging goes on.
+template <typename T>
+void attach_psram(SecretSlot<T> &slot, const char *purpose) {
+  void *memory =
+      heap_caps_calloc(1, sizeof(T), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (memory == nullptr) {
+    oslog.printf("PARQUET ERROR operation=allocate mem=psram bytes=%u "
+                 "purpose=%s logging=true\n",
+                 unsigned(sizeof(T)), purpose);
+    return;
+  }
+  slot.attach(new (memory) T{});
+}
 // The PIN gate failure count, kept across a chip reset and lost on power-on
 // (os_logger_pin_gate.h). begin() builds the gate, only the worker checks.
 RTC_NOINIT_ATTR pin_gate::Retained pin_retained;
@@ -4581,6 +4597,9 @@ bool begin(const Config &configuration, const Hooks &board_hooks,
     return false;
   }
   new (writer_state) WriterState{};
+  // Before the worker, the BLE host and the LAN task can produce.
+  attach_psram(serial_secret, "serial-secret");
+  attach_psram(control_secret, "control-secret");
   writer_state->telemetry.staging = staging_telemetry;
   prepare_columns();
   begin_stac();

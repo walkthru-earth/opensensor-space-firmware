@@ -175,10 +175,15 @@ void parse() {
 
 void secret_slot() {
   oslogger::SecretSlot<std::array<char, 16>> slot;
-  assert(!slot.busy() && slot.held() == nullptr);
   std::array<char, 16> psk{};
   std::memcpy(psk.data(), "hunter2-psk", 11);
-  assert(slot.put(psk));
+  // No storage attached, as after a failed PSRAM allocation, refuses all.
+  assert(!slot.put(psk) && !slot.busy() && slot.held() == nullptr);
+  slot.release();
+  std::array<char, 16> storage{};
+  slot.attach(&storage);
+  assert(!slot.busy() && slot.held() == nullptr);
+  assert(slot.put(psk) && slot.held() == &storage);
   assert(slot.busy() && slot.held() &&
          std::memcmp(slot.held()->data(), "hunter2-psk", 11) == 0);
   // A second secret while the first waits is refused, not overwritten.
@@ -187,10 +192,9 @@ void secret_slot() {
   assert(!slot.put(other));
   assert(std::memcmp(slot.held()->data(), "hunter2-psk", 11) == 0);
   // release() wipes the storage itself, not only the state.
-  auto *storage = slot.held();
   slot.release();
   assert(!slot.busy() && slot.held() == nullptr);
-  for (const char c : *storage)
+  for (const char c : storage)
     assert(c == 0);
   assert(slot.put(other) && (*slot.held())[0] == 'o');
   slot.release();

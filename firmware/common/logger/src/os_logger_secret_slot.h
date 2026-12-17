@@ -20,26 +20,34 @@
 // BLE host, the LAN task and the main loop may race for it, and a second
 // caller gets false while the first value is held. The caller then answers
 // busy, as for a full queue. Only the worker calls held() and release().
+// The value lives in storage the owner attaches once before any producer
+// runs, PSRAM on the device, so the slot itself costs internal DRAM only its
+// state and a pointer. A slot with no storage refuses every put().
 // Pure and host tested (logger/tests/test_privacy.cpp).
 namespace oslogger {
 
 template <typename T> class SecretSlot {
 public:
+  // Points the slot at its storage. Once, before any producer runs.
+  void attach(T *storage) { value_ = storage; }
+
   // Copies `value` into the slot. False, and nothing copied, while the slot
-  // holds an earlier value.
+  // holds an earlier value or has no storage.
   [[nodiscard]] bool put(const T &value) {
+    if (value_ == nullptr)
+      return false;
     auto expected = State::Free;
     if (!state_.compare_exchange_strong(expected, State::Writing,
                                         std::memory_order_acquire))
       return false;
-    value_ = value;
+    *value_ = value;
     state_.store(State::Full, std::memory_order_release);
     return true;
   }
 
   // The held value, or null when the slot holds none. Worker only.
   [[nodiscard]] T *held() {
-    return state_.load(std::memory_order_acquire) == State::Full ? &value_
+    return state_.load(std::memory_order_acquire) == State::Full ? value_
                                                                  : nullptr;
   }
 
@@ -47,7 +55,8 @@ public:
   // the value, after a queue reset dropped its marker, and by the producer
   // when its marker could not be queued.
   void release() {
-    opensensor::wipe_bytes(value_);
+    if (value_ != nullptr)
+      opensensor::wipe_bytes(*value_);
     state_.store(State::Free, std::memory_order_release);
   }
 
@@ -58,7 +67,7 @@ public:
 private:
   enum class State : std::uint8_t { Free, Writing, Full };
   std::atomic<State> state_{State::Free};
-  T value_{};
+  T *value_ = nullptr;
 };
 
 // The serial commands that carry the device PIN or a credential. A line that

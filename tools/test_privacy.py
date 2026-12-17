@@ -108,6 +108,20 @@ def check_pin_gate_storage() -> None:
             f"a reply formats the PIN: {call.strip()[:80]}"
 
 
+def check_slot_storage() -> None:
+    """The slot values live in PSRAM and are attached before any producer."""
+    logger = (COMMON / "logger/src/os_logger.cpp").read_text(encoding="utf-8")
+    helper = re.search(r"void attach_psram\(SecretSlot<T> &slot.*?\n\}", logger, re.S)
+    assert helper and "MALLOC_CAP_SPIRAM" in helper[0] and "slot.attach(" in helper[0], \
+        "attach_psram must put the slot value in PSRAM"
+    worker = logger.index("xTaskCreate(storage_worker")
+    for slot in ("serial_secret", "control_secret"):
+        call = logger.find(f"attach_psram({slot}, ")
+        assert 0 <= call < worker, f"{slot} must be attached before the worker starts"
+    slot_header = (COMMON / "logger/src/os_logger_secret_slot.h").read_text(encoding="utf-8")
+    assert "T *value_ = nullptr;" in slot_header, "the slot holds a pointer, not the value"
+
+
 def check_mdns() -> None:
     wifi = (COMMON / "connectivity/src/wifi_link.cpp").read_text(encoding="utf-8")
     assert "ossync::mdns::txt_items(" in wifi, "the TXT record must come from mdns_txt.h"
@@ -147,6 +161,7 @@ def main() -> None:
     check_one_wipe()
     check_wifi_profile_option()
     check_pin_gate_storage()
+    check_slot_storage()
     check_mdns()
     check_device_id_source()
     golden()
