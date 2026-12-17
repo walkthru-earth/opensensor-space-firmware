@@ -95,6 +95,30 @@ def check_graph(root: Path) -> None:
     assert graph.functions["blob"].indirect
     assert "helper" not in graph.functions, "a static function's bare symbol keeps its .ci frame"
 
+    # Bytes after a jump that a branch enters mid-instruction were decoded
+    # from the wrong byte, so a call8 there is dropped until the decode meets
+    # a branch target again. A call after a jump with no such branch stays.
+    sb.add_disassembly(graph, "\n".join([
+        "50000000 <printer>:",
+        "50000000:\tentry\ta1, 32",
+        "50000003:\tbeqz.n\ta12, 50000010 <printer+0x10>",
+        "50000005:\tj\t50000019 <printer+0x19>",
+        "5000000f:\taddx4\ta9, a2, a0",
+        "50000012:\tcall8\t50000040 <flusher>",
+        "50000015:\tmovi.n\ta15, 0",
+        "50000019:\tcall8\t50000050 <kept>",
+        "5000001c:\tj\t50000030 <printer+0x30>",
+        "5000001f:\tcall8\t50000060 <after_jump>",
+        "50000030:\tretw.n",
+        "50000040 <flusher>:",
+        "50000040:\tentry\ta1, 4000",
+        "50000050 <kept>:",
+        "50000050:\tentry\ta1, 16",
+        "50000060 <after_jump>:",
+        "50000060:\tentry\ta1, 16",
+    ]))
+    assert graph.functions["printer"].calls == {"kept", "after_jump"}, graph.functions["printer"].calls
+
     # No rule, so the pointer call is unresolved and adds nothing.
     result = sb.analyse(graph, ["worker"], [], 2)
     assert result.worst == 200 + 64 + 352, result.worst

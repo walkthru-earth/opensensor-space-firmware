@@ -87,6 +87,11 @@ ENTRY_RE = re.compile(r"\tentry\ta1, (\d+)")
 # pool word decoded as an instruction, so it is ignored.
 CALL_RE = re.compile(r"\tcall(0|4|8|12)\t[0-9a-f]+ <([^>+]+)>$")
 CALLX_RE = re.compile(r"\tcallx(?:0|4|8|12)\t")
+INSN_RE = re.compile(r"^([0-9a-f]{8}):\t(\S+)")
+TARGET_RE = re.compile(r"[\t ]([0-9a-f]{8}) <[^>]+>$")
+# After these, the next bytes are reached only through a branch, so objdump
+# can start decoding them at the wrong byte.
+UNCONDITIONAL = frozenset({"j", "jx", "ret", "ret.n", "retw", "retw.n"})
 
 
 class BudgetError(RuntimeError):
@@ -176,35 +181,81 @@ def load_ci(paths: list[Path]) -> Graph:
     return graph
 
 
+def desynced(lines: list[tuple[int, str, str]]) -> set[int]:
+    """Addresses of instructions objdump decoded from the wrong byte. Bytes
+    after an unconditional jump are reached only through a branch, and objdump
+    decodes them from the first byte. When a branch of the same function lands
+    inside one of those instructions, the run from the jump up to the first
+    instruction that starts on a branch target is out of step, and a call
+    decoded there is data, not a call. It lands on a function start only by
+    the chance of the image layout (`call8 __bufio_flush_locked` decoded from
+    __d_vfprintf on CrowPanel CI for #277, a branch to +0x355 inside the
+    `addx4` at +0x354, 2026-12-17)."""
+    starts = [address for address, _, _ in lines]
+    targets = {int(match.group(1), 16) for _, mnemonic, line in lines
+               if not mnemonic.startswith("call") and (match := TARGET_RE.search(line))}
+    bad: set[int] = set()
+    run: list[int] = []
+    in_run = broken = False
+    for index, (address, mnemonic, _) in enumerate(lines):
+        if in_run and address in targets:
+            if broken:
+                bad.update(run)
+            in_run = False
+        if in_run:
+            run.append(address)
+            following = starts[index + 1] if index + 1 < len(starts) else address + 1
+            broken |= any(address < target < following for target in targets)
+        if mnemonic in UNCONDITIONAL:
+            if in_run and broken:
+                bad.update(run)
+            in_run, broken, run = True, False, []
+    if in_run and broken:
+        bad.update(run)
+    return bad
+
+
 def add_disassembly(graph: Graph, listing: str) -> None:
     """Frames and calls for linked code that has no .ci, from `objdump -d`."""
     # A static function's .ci title is `path:symbol`, its ELF symbol is bare.
     known = set(graph.functions) | {title.rsplit(":", 1)[1] for title in graph.functions if ":" in title}
-    current: Function | None = None
-    frame_seen = False
     windowed: set[str] = set()
     call0: list[tuple[Function, str]] = []
+
+    def finish(function: Function | None, lines: list[tuple[int, str, str]]) -> None:
+        if function is None:
+            return
+        bad = desynced(lines)
+        frame_seen = False
+        for address, _, line in lines:
+            if not frame_seen and (match := ENTRY_RE.search(line)):
+                function.frame = int(match.group(1))
+                frame_seen = True
+                windowed.add(function.name)
+            elif match := CALL_RE.search(line):
+                if address in bad:
+                    continue
+                if match.group(1) == "0":
+                    call0.append((function, match.group(2)))
+                else:
+                    function.calls.add(match.group(2))
+            elif CALLX_RE.search(line):
+                function.indirect = True
+
+    current: Function | None = None
+    lines: list[tuple[int, str, str]] = []
     for line in listing.splitlines():
         if match := FUNC_RE.match(line):
+            finish(current, lines)
             name = match.group(2)
             current = None if name in known else Function(name=name, source="disassembly")
             if current is not None:
                 graph.functions[name] = current
-            frame_seen = False
+            lines = []
             continue
-        if current is None:
-            continue
-        if not frame_seen and (match := ENTRY_RE.search(line)):
-            current.frame = int(match.group(1))
-            frame_seen = True
-            windowed.add(current.name)
-        elif match := CALL_RE.search(line):
-            if match.group(1) == "0":
-                call0.append((current, match.group(2)))
-            else:
-                current.calls.add(match.group(2))
-        elif CALLX_RE.search(line):
-            current.indirect = True
+        if current is not None and (match := INSN_RE.match(line)):
+            lines.append((int(match.group(1), 16), match.group(2), line))
+    finish(current, lines)
     # A call0 cannot enter a windowed function, whose `entry` needs the window
     # a call4, call8 or call12 sets up, and GCC emits only those for the
     # windowed ABI. So a call0 is real only when it targets prebuilt code with
