@@ -28,8 +28,9 @@ decimals, dictionary, digest or schema string changes.
   run the battery classifier from their PMIC, with VBUS good as external
   power. Waveshare V2 already did, from the MAX17048 voltage only. The
   CrowPanel has no battery gauge and never stops.
-- STATUS `nt` gains bit 4 `battery_low`, which outranks every other bit.
-  Priority is now bit 4, 0, 1, 3, 2. The widest STATUS stays within 480 bytes.
+- STATUS `nt` gains bit 5 `battery_low`, which outranks every other bit.
+  Bit 4 is `flash_fallback` from #216, see the entry below. Priority is now
+  bit 5, 0, 1, 3, 2, 4. The widest STATUS stays within 480 bytes.
 - The logging state text reads `battery low` during the stop.
 - The footer `acquisition.config` of CoreS3 and the ePaper-3.97 gains a
   `battery_health` object like Waveshare V2's, and CoreS3 adds
@@ -55,6 +56,45 @@ library values after a failed PMIC read.
 - Accept the new configuration ids and the `battery_health` object on
   CoreS3 and the ePaper-3.97 footers, and the new `critical_action` text.
 - A log parser that reads `battery_current_ma` must accept `null`.
+
+## Flash fallback notice and serial export off LOG_TAIL (fix/logger-hardening, #216, #258)
+
+**STATUS notice bit and LOG_TAIL content.** Needs a reflash of every board
+and a matched app build. No STATUS key, column, field id, LIVE key, decimals,
+dictionary, digest, schema string or firmware identity changes. The widest
+STATUS stays 478 of 480 bytes, since `nt` was already sized for a full u16.
+
+**What changed.**
+
+- STATUS `nt` gains bit 4 `flash_fallback`. It is raised while new rows go
+  to the internal flash volume because the card cannot take them (decision
+  record 0004). Bit 1 `storage_stopped` stays clear then, as before, and the
+  two never rise together. Priority is now bit 0, 1, 3, 2, 4, so every other
+  notice outranks it. Its English line is "Saving to internal memory, check
+  the storage card". The e-paper boards show "Memory only" in the header and
+  the line on the status page, in English or Egyptian Arabic. The CoreS3
+  shows the line in its footer. `PARQUET NOTICE bits=<n> top=flash_fallback`
+  logs the change.
+- The serial `parquet get` export now writes its `PARQUET DATA offset=...
+  hex=...` lines to the physical console only. They no longer enter the log
+  ring, so BLE and LAN `LOG_TAIL` stop returning hex encoded archive bytes.
+  `PARQUET DATA BEGIN` and `PARQUET DATA END` still appear in `LOG_TAIL`.
+  The serial bytes are unchanged, `tools/parquet_device.py` reads them as
+  before.
+
+**Why.** #216 asked that the phone can tell a board saving to its internal
+flash from one saving to the card, and the owner chose a notice bit over a
+new STATUS key. The export change comes from the #258 review, archive bytes
+in the log ring outlived an `erase-archive` and filled `LOG_TAIL`.
+
+**What the app must do.**
+
+- Treat `nt` bit 4 as a known notice. Show its line as a low priority
+  banner, below every other raised bit, and show the higher one when two are
+  raised. Do not treat it as a fault, rows are still saved and copied back to
+  the card once one is ready.
+- Do not parse `PARQUET DATA offset=` lines from `LOG_TAIL`. Use `OPEN` and
+  `READ` for file bytes, as before.
 
 ## Managed component refresh (chore/component-pins, #261)
 

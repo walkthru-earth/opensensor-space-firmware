@@ -97,10 +97,13 @@ struct Anchor {
 // A first in, first out ring of packed rows. Full means the oldest row drops.
 // Rows keep their own file labels (location and deployment) through a few
 // label slots. A row whose labels match no slot takes a free one, and when
-// every slot is in use the oldest rows drop until one frees. `Same` compares
-// the labels of two samples, as the file split rule does.
-template <typename Sample, typename Same, std::size_t Labels = 4> class Ring {
-  static_assert(Labels > 0 && Labels <= 255);
+// every slot is in use the oldest rows drop until one frees. A slot keeps the
+// labels only, never a whole Sample (#260). `Labels` is a value type with
+//   static Labels of(const Sample &);   the labels of a row
+//   bool same(const Sample &) const;     the file split rule
+//   void apply(Sample &) const;          writes them into a row
+template <typename Sample, typename Labels, std::size_t Slots = 4> class Ring {
+  static_assert(Slots > 0 && Slots <= 255);
 
 public:
   Ring(const Layout &shape, std::span<std::byte> storage)
@@ -132,18 +135,26 @@ public:
     ++count_;
   }
 
-  // Unpacks the oldest row into `out`, labels included. False when empty.
+  // Writes the oldest row into `out` in place, labels included, and clears
+  // every other field, so `out` holds nothing of the row it held before.
+  // False when empty.
   [[nodiscard]] bool front(Sample &out) const {
     if (!count_)
       return false;
     const std::byte *record = at(head_);
-    out = slots_[static_cast<std::uint8_t>(record[0])].labels;
+    slots_[static_cast<std::uint8_t>(record[0])].labels.apply(out);
     const std::byte *valid = record + 1;
     const std::byte *value = valid + layout_.valid_bytes;
     for (std::size_t i = 0; i < layout_.fields; ++i) {
       out.valid[i] = (static_cast<std::uint8_t>(valid[i / 8]) >> (i % 8)) & 1U;
+      // A narrow field fills the low bytes of a zeroed slot.
+      out.data[i] = 0;
       std::memcpy(&out.data[i], value, layout_.width[i]);
       value += layout_.width[i];
+    }
+    for (std::size_t i = layout_.fields; i < out.data.size(); ++i) {
+      out.data[i] = 0;
+      out.valid[i] = 0;
     }
     return true;
   }
@@ -161,7 +172,7 @@ public:
 
 private:
   struct Slot {
-    Sample labels{}; // data and validity zero, only the labels count
+    Labels labels{};
     std::size_t refs = 0;
   };
 
@@ -188,7 +199,7 @@ private:
     };
     const auto match =
         std::find_if(slots_.begin(), slots_.end(), [&](const Slot &slot) {
-          return slot.refs && Same{}(slot.labels, sample);
+          return slot.refs && slot.labels.same(sample);
         });
     if (match != slots_.end())
       return index(match);
@@ -197,19 +208,12 @@ private:
           std::find_if(slots_.begin(), slots_.end(),
                        [](const Slot &slot) { return !slot.refs; });
       if (free != slots_.end()) {
-        copy_labels(free->labels, sample);
+        free->labels = Labels::of(sample);
         return index(free);
       }
       // Every slot holds rows, so the ring is not empty.
       drop_front();
     }
-  }
-
-  // A sample with the labels of `from` and no field values.
-  static void copy_labels(Sample &to, const Sample &from) {
-    to = from;
-    to.data = {};
-    to.valid = {};
   }
 
   Layout layout_;
@@ -218,7 +222,7 @@ private:
   std::size_t head_ = 0;
   std::size_t count_ = 0;
   std::uint32_t dropped_ = 0;
-  std::array<Slot, Labels> slots_{};
+  std::array<Slot, Slots> slots_{};
 };
 
 } // namespace oslogger::hold

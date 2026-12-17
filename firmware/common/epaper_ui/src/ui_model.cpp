@@ -53,6 +53,8 @@ Str notice_word(opensensor::notice::Notice n) {
     return Str::NoticeTimeWord;
   case HoldFull:
     return Str::NoticeHoldWord;
+  case FlashFallback:
+    return Str::NoticeFlashWord;
   case BatteryLow:
     return Str::NoticeBatteryWord;
   }
@@ -70,6 +72,8 @@ Str notice_line(opensensor::notice::Notice n) {
     return Str::NoticeTimeLine;
   case HoldFull:
     return Str::NoticeHoldLine;
+  case FlashFallback:
+    return Str::NoticeFlashLine;
   case BatteryLow:
     return Str::NoticeBatteryLine;
   }

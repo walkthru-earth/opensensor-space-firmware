@@ -14,8 +14,9 @@ void bits_are_fixed() {
   static_assert(Set{}.with(Notice::StorageStopped).bits == 1U << 1);
   static_assert(Set{}.with(Notice::TimeNeeded).bits == 1U << 2);
   static_assert(Set{}.with(Notice::HoldFull).bits == 1U << 3);
-  static_assert(Set{}.with(Notice::BatteryLow).bits == 1U << 4);
-  static_assert(opensensor::notice::kAll.size() == 5);
+  static_assert(Set{}.with(Notice::FlashFallback).bits == 1U << 4);
+  static_assert(Set{}.with(Notice::BatteryLow).bits == 1U << 5);
+  static_assert(opensensor::notice::kAll.size() == 6);
 }
 
 void top_follows_priority() {
@@ -37,9 +38,21 @@ void top_follows_priority() {
                                .with(Notice::StorageStopped)
                                .with(Notice::HoldFull)
                                .with(Notice::TimeNeeded)
+                               .with(Notice::FlashFallback)
                                .with(Notice::BatteryLow);
   static_assert(*opensensor::notice::top(battery) == Notice::BatteryLow);
   static_assert(opensensor::notice::key(Notice::BatteryLow) == "battery_low");
+  // Rows on the internal flash are still saved, so every other notice
+  // outranks it (#216).
+  for (const auto other : opensensor::notice::kAll) {
+    if (other == Notice::FlashFallback)
+      continue;
+    assert(*opensensor::notice::top(
+               Set{}.with(Notice::FlashFallback).with(other)) == other);
+  }
+  static_assert(*opensensor::notice::top(Set{}.with(Notice::FlashFallback)) ==
+                Notice::FlashFallback);
+  static_assert(opensensor::notice::kAll.back() == Notice::FlashFallback);
 }
 
 void raise_is_idempotent() {

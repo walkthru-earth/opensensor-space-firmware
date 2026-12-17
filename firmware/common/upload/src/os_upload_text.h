@@ -3,6 +3,7 @@
 // Small bounded text helpers shared by the upload modules (#81). Internal to
 // the component, nothing here allocates.
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -35,6 +36,22 @@ constexpr bool is_graph(char c) { return c > 0x20 && c < 0x7f; }
 // RFC 3986 unreserved characters.
 constexpr bool unreserved(char c) {
   return is_alnum(c) || c == '-' || c == '.' || c == '_' || c == '~';
+}
+
+// An RFC 9110 token character, the set a header field name may use.
+constexpr bool is_tchar(char c) {
+  return is_alnum(c) || std::string_view{"!#$%&'*+-.^_`|~"}.contains(c);
+}
+
+// A header the transport may hand to esp_http_client, which copies it to the
+// wire as is. The name is a non empty token. The value is printable ASCII and
+// the space, so a CR, LF, NUL, tab, DEL or any byte past 0x7e never reaches
+// the request. Callers build safe headers already, this is the last guard.
+[[nodiscard]] constexpr bool header_safe(std::string_view name,
+                                         std::string_view value) {
+  return !name.empty() && std::ranges::all_of(name, is_tchar) &&
+         std::ranges::all_of(value,
+                             [](char c) { return c >= 0x20 && c <= 0x7e; });
 }
 
 // Zeroes secrets through a volatile pointer so the store is not dropped.

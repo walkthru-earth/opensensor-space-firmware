@@ -260,7 +260,10 @@ retains full `PARQUET FILE` entries, partial summary and `PARQUET LIST END`.
 While a BLE or LAN `LIST` runs, `parquet list` answers
 `PARQUET ERROR operation=list reason=busy-list` instead, because the card
 reserves directory handles for one walk only. Run it again once the radio
-`LIST` ends. `parquet get` reads one file and is not refused.
+`LIST` ends. `parquet get` reads one file and is not refused. Its
+`PARQUET DATA offset=` lines go to the physical console only, like
+`wifi-profile`, so archive bytes never enter the log ring or LOG_TAIL. The
+`PARQUET DATA BEGIN` and `END` lines still go through the log.
 No filesystem ownership, retention or sampling-clock policy changes with this
 output choice.
 
@@ -417,7 +420,7 @@ the pause, the same rule as the close. A fresh boot starts unpaused.
   does not count in `rows_dropped`.
 - The hold drain and the flash copy back wait, so no card write starts on a
   dying cell.
-- STATUS `nt` raises `battery_low` (bit 4), which outranks every other
+- STATUS `nt` raises `battery_low` (bit 5), which outranks every other
   notice, and `logging_view()` reads `battery low`. The screens show it.
 - Rows already queued when the close ran can open a new file. The worker
   then asks for one more close once the queue is empty

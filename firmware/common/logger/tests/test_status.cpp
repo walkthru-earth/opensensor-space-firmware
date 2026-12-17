@@ -197,6 +197,28 @@ int main() {
   assert(with(calm, [](auto &in) {
            in.writer_parked = true;
          }).has(Notice::StorageStopped));
+  // Rows going to the flash fallback raise flash_fallback, bit 4, and keep
+  // storage_stopped clear, so the phone can tell spooling from saving
+  // nothing (#216).
+  static_assert(derive_notices({.storage_decided = true,
+                                .rows_writable = true,
+                                .anchored = true,
+                                .rows_to_flash = true})
+                    .bits == 1U << 4);
+  // A parked writer or no writable root is stopped, never on flash.
+  assert(with(calm, [](auto &in) {
+           in.rows_to_flash = true;
+           in.writer_parked = true;
+         }).bits == 1U << 1);
+  assert(with(calm, [](auto &in) {
+           in.rows_to_flash = true;
+           in.rows_writable = false;
+         }).bits == 1U << 1);
+  // Nothing before the first storage decision, flash or not.
+  assert(with(calm, [](auto &in) {
+           in.rows_to_flash = true;
+           in.storage_decided = false;
+         }).empty());
   // Before the worker's first storage decision nothing is said about it, so
   // a boot never flashes "Not saving".
   assert(with(calm, [](auto &in) {
@@ -211,7 +233,7 @@ int main() {
            in.hold_dropped = true;
          }).bits == ((1U << 2) | (1U << 3)));
   assert(with(calm, [](auto &in) { in.hold_dropped = true; }).empty());
-  // A battery pause is bit 4 (#167).
+  // A battery pause is bit 5 (#167).
   assert(with(calm, [](auto &in) { in.battery_paused = true; }).bits ==
-         1U << 4);
+         1U << 5);
 }

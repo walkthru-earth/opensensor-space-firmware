@@ -206,11 +206,12 @@ A notice is one bit of the STATUS `nt` u16, fixed and never reused
 
 | Bit | Key | Screen line in English |
 | --- | --- | --- |
-| 4 | `battery_low` | Battery low, not recording, connect power |
+| 5 | `battery_low` | Battery low, not recording, connect power |
 | 0 | `setup_needed` | Not recording, finish setup in the OpenSensor app |
 | 1 | `storage_stopped` | Not saving, check the storage card |
 | 3 | `hold_full` | Still no time, oldest waiting readings dropped |
 | 2 | `time_needed` | Waiting for time, connect Wi-Fi or open the app |
+| 4 | `flash_fallback` | Saving to internal memory, check the storage card |
 
 Priority is not bit order. `battery_low` comes first because the cell can
 run out. It rises on a critical battery with no external power and clears on
@@ -218,14 +219,16 @@ ok or external power (#167), see the logger README Battery pause. `hold_full`
 rises only while there is no anchor, so it outranks `time_needed`, which is
 raised beside it. `storage_stopped`
 rises only after the storage worker's first pass, and not while a board spools
-to its flash fallback. A screen shows the raised notice with the highest priority. The CoreS3 prints
+to its flash fallback. While new rows go to that internal flash volume
+`flash_fallback` rises instead (#216). Rows are still saved, so it ranks
+last. A screen shows the raised notice with the highest priority. The CoreS3 prints
 its line in yellow in the footer of every page. The e-paper boards show a
 short word in the header clock slot on every page, dropping the link tags
 where the word needs the room, and the full line in the status page footer,
 in English or Egyptian Arabic. A phone near the board, over BLE, or on the
 same network, over LAN, reads the same bits from STATUS. Each change logs
-`PARQUET NOTICE bits=<n> top=<key>` and posts `OS_NOTICE_EVENT` on the
-ESP-IDF default event loop, so a later consumer can wake on it.
+`PARQUET NOTICE bits=<n> top=<key>`. No event is posted, each screen polls
+`oslogger::notices()` when it redraws (#260).
 
 Since decision record 0005 nothing is recorded while setup is pending, see
 [Recording gate](#recording-gate). A change of the owner cell splits the open
