@@ -20,6 +20,7 @@
 // to its day again.
 
 #include "os_upload_engine.h"
+#include "os_upload_extent.h"
 #include "os_upload_policy.h"
 
 #include <array>
@@ -74,6 +75,21 @@ protected:
   ~ArchiveFs() = default;
 };
 
+// Sees each File Item extent the census finds in the ledger, so the worker
+// can rebuild the extent summary of a ledger it has no summary for (#144).
+// begin() comes before the first day of a census and end() after the last.
+// A census that starts again calls begin() again. A day walked twice folds
+// its extents twice, which changes no union.
+class CensusSink {
+public:
+  virtual void begin() = 0;
+  virtual void extent(const ItemExtent &extent) = 0;
+  virtual void end() = 0;
+
+protected:
+  ~CensusSink() = default;
+};
+
 // Caller owned memory, PSRAM on the device.
 struct PlannerBuffers {
   std::span<Candidate> candidates;
@@ -87,14 +103,18 @@ class Planner {
 public:
   explicit Planner(const PlannerBuffers &buffers) : buffers_(buffers) {}
 
+  // `destination` is the target's ledger_id(). A new one starts a new census
+  // against its own ledger files. `sink` may be null.
   [[nodiscard]] std::expected<PlanReply, StorageError>
-  plan(ArchiveFs &fs, std::string_view own_thing);
+  plan(ArchiveFs &fs, std::string_view own_thing, std::uint32_t destination,
+       CensusSink *sink = nullptr);
 
   // A new card mount or a boot. Starts a new census.
   void reset();
-  // `name` was finalized on either root, or copied back to the card. A new
-  // file adds to `queued` once it is known, a copy back does not.
-  void changed(std::string_view name, bool new_file);
+  // `name` was finalized on either root, or copied back to the card.
+  // `new_objects` adds to `queued` once it is known, 2 for a Parquet with
+  // its File Item, 0 for a copy back.
+  void changed(std::string_view name, std::uint32_t new_objects);
   // One more Parquet or File Item is in the ledger.
   void recorded();
 
@@ -119,10 +139,14 @@ private:
   [[nodiscard]] static std::expected<std::optional<Day>, StorageError>
   next_day(ArchiveFs &fs, std::string_view thing, std::uint32_t from);
   [[nodiscard]] std::expected<Loaded, StorageError>
-  load_day(ArchiveFs &fs, std::string_view thing, const Day &day);
+  load_day(ArchiveFs &fs, std::string_view thing, const Day &day,
+           CensusSink *sink);
 
   PlannerBuffers buffers_;
+  std::uint32_t ledger_ = 0;
+  bool ledger_known_ = false;
   bool census_ = true;
+  bool census_begun_ = false;
   std::uint32_t census_from_ = 0;
   std::uint32_t census_count_ = 0;
   std::uint32_t cursor_ = 0;

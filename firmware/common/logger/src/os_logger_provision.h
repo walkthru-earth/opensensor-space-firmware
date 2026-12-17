@@ -1,5 +1,6 @@
 #pragma once
 
+#include <control_sync.h>
 #include <cstddef>
 #include <device_config.h>
 #include <os_wipe.h>
@@ -18,5 +19,8 @@ struct ProvisionResult {
 // Physical serial worker only. Reuses the real common SET_CONFIG handler and
 // its validators/actions with replies captured locally instead of transported.
 // The decoded request is wiped on every exit. The caller wipes `hex`.
-ProvisionResult apply_config_hex(const char *hex);
+// `upload` takes the up. keys (#144) as a console caller, which may never
+// set a secret. nullptr answers them unknown-key.
+ProvisionResult apply_config_hex(const char *hex,
+                                 const ossync::UploadConfig *upload = nullptr);
 } // namespace oslogger

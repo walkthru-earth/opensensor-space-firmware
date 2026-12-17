@@ -7,10 +7,10 @@
 // requests stay first, and never while a LIST walk or a copy back holds card
 // handles. The ledger and the Collection extent live here too.
 //
-// Off unless CONFIG_OS_UPLOAD_ENABLE. The target comes from a
-// opensensor::upload::TargetSource, which the config side (up. keys, NVS
-// `osup`) supplies. Until it lands the logger's source reports upload off.
+// Off unless CONFIG_OS_UPLOAD_ENABLE. The target comes from the up. keys in
+// NVS `osup` through os_logger_upload_config.h.
 
+#include "control_sync.h"
 #include "os_upload_engine.h"
 
 #include <cstdint>
@@ -45,12 +45,17 @@ void start(const StartConfig &config);
 // ran, so the loop yields a tick.
 [[nodiscard]] bool service(bool storage_ready);
 
-// Storage worker only. A dated Parquet file was finalized, or copied back
-// from flash to the card. The planner looks at its day again.
-void finalized(const char *relative);
+// Storage worker only. A dated Parquet file was finalized, with its File
+// Item when `sidecar`, or copied back from flash to the card. The planner
+// looks at its day again.
+void finalized(const char *relative, bool sidecar);
 void copied_back(const char *relative);
 // Storage worker only. A card mounted again, so a new census starts.
 void mounted();
+
+// The up. key hooks for ossync::ControlReplies, nullptr on an image without
+// the uploader or when its config memory could not be had.
+[[nodiscard]] const ossync::UploadConfig *config_hooks();
 
 // True while the uploader is in state stopped, for notices(). Any task.
 [[nodiscard]] bool stopped();

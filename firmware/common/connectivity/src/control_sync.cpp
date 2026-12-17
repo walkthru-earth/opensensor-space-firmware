@@ -14,6 +14,26 @@ namespace ossync {
 namespace {
 using namespace opensensor::sync;
 constexpr std::size_t kPayloadCapacity = 1024;
+// GET_CONFIG pages the upload config answers (#144).
+constexpr std::uint8_t kFirstUploadPage = 8;
+constexpr std::uint8_t kLastUploadPage = 12;
+
+// True when a line of the body starts with up., so the upload config takes
+// the whole body and answers up-mixed when another key shares it.
+bool has_upload_key(std::string_view body) {
+  while (!body.empty()) {
+    const std::size_t end = body.find('\n');
+    if (body.substr(0, end).starts_with("up."))
+      return true;
+    if (end == std::string_view::npos)
+      break;
+    body.remove_prefix(end + 1);
+  }
+  return false;
+}
+
+void deliver_config(ble::Link link, ble::Op op, std::uint8_t *frame,
+                    std::size_t length, const ControlReplies &replies);
 
 void send_config(ble::Link link, ble::Op op, const ControlReplies &replies,
                  std::uint8_t page = 0) {
@@ -54,6 +74,27 @@ void send_config(ble::Link link, ble::Op op, const ControlReplies &replies,
     replies.error(replies.context, link, op, ble::kErrMalformed, "json");
     return;
   }
+  deliver_config(link, op, frame, length, replies);
+}
+
+// The upload pages 8 to 12 (#144), the same CONFIG framing.
+void send_upload_page(ble::Link link, std::uint8_t page,
+                      const ControlReplies &replies) {
+  std::uint8_t frame[2 + ble::kMaxJson];
+  const std::size_t length = replies.upload->page(
+      page, std::span(reinterpret_cast<char *>(frame + 2), ble::kMaxJson));
+  if (!length || length > ble::kMaxJson) {
+    replies.error(replies.context, link, ble::kOpGetConfig, ble::kErrMalformed,
+                  "json");
+    return;
+  }
+  deliver_config(link, ble::kOpGetConfig, frame, length, replies);
+}
+
+// `frame + 2` holds `length` bytes of JSON. Sends one CONFIG frame, or
+// CONFIG_CHUNK frames when the BLE payload is smaller.
+void deliver_config(ble::Link link, ble::Op op, std::uint8_t *frame,
+                    std::size_t length, const ControlReplies &replies) {
   frame[0] = ble::kFrameConfig;
   frame[1] = config::reboot_required() ? 1 : 0;
   const auto payload_max = replies.payload_max(replies.context, link);
@@ -192,7 +233,10 @@ bool handle_common_control(const ble::ControlRequest &request,
   const std::size_t length = request.length - 1;
   switch (request.bytes[0]) {
   case ble::kOpGetConfig:
-    if (length > 1 || (length == 1 && body[0] > config::kLastConfigPage))
+    if (length == 1 && body[0] >= kFirstUploadPage &&
+        body[0] <= kLastUploadPage && replies.upload && replies.upload->page)
+      send_upload_page(request.link, body[0], replies);
+    else if (length > 1 || (length == 1 && body[0] > config::kLastConfigPage))
       replies.error(replies.context, request.link, ble::kOpGetConfig,
                     ble::kErrMalformed, "page");
     else
@@ -200,6 +244,16 @@ bool handle_common_control(const ble::ControlRequest &request,
                   length ? body[0] : 0);
     return true;
   case ble::kOpSetConfig: {
+    const std::string_view text(reinterpret_cast<const char *>(body), length);
+    if (replies.upload && replies.upload->set && has_upload_key(text)) {
+      const UploadReply reply = replies.upload->set(request, text);
+      if (!reply.ok)
+        replies.error(replies.context, request.link, ble::kOpSetConfig,
+                      reply.code, reply.detail);
+      else
+        send_config(request.link, ble::kOpSetConfig, replies);
+      return true;
+    }
     char bad_key[48];
     config::Actions actions;
     if (!config::apply_lines(reinterpret_cast<const char *>(body), length,

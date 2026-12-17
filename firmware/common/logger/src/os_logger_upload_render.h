@@ -2,10 +2,12 @@
 
 // The Thing Collection, its README.md and AGENTS.md for the uploader (#144,
 // #145), rendered on the storage worker into one PSRAM buffer. The extent
-// comes from the NVS summary `osup/ext`, the union of every uploaded File
-// Item, so the Collection extent never shrinks and a reset loses none of it.
+// comes from the NVS summary `osup/ext`, the union of every File Item
+// uploaded to the destination's ledger, so the Collection extent never
+// shrinks and a reset loses none of it. A new destination starts its own.
 
 #include "os_upload_engine.h"
+#include "os_upload_planner.h"
 
 #include <cstddef>
 #include <expected>
@@ -27,7 +29,11 @@ void begin(const Inputs &inputs);
 // is written only when the union changed. Io when the stored record could not
 // be read or the union not saved, so the caller leaves the Item unrecorded.
 [[nodiscard]] std::expected<void, opensensor::upload::StorageError>
-add_extent(const opensensor::upload::ItemExtent &extent);
+add_extent(const opensensor::upload::ItemExtent &extent, std::uint32_t ledger);
+// Storage worker only. The planner's census sink for `ledger`. It folds every
+// extent of that ledger's lines and, at the end of the census, makes the
+// stored union the union of that ledger, saved to NVS when it changed.
+[[nodiscard]] opensensor::upload::CensusSink *census(std::uint32_t ledger);
 // Storage worker only. The bytes stay valid until the next render.
 [[nodiscard]] std::expected<std::span<const char>,
                             opensensor::upload::RenderError>

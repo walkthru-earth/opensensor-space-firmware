@@ -36,6 +36,10 @@ private:
 };
 
 // One HTTPS request per send(). The response body is never logged.
+// One DER certificate parses as X.509 (mbedtls_x509_crt_parse_der), the
+// up.ca check. Heap for the parse only, freed before it returns.
+[[nodiscard]] bool certificate_ok(std::span<const std::uint8_t> der);
+
 class HttpsTransport final : public Transport {
 public:
   // 30 s per request, the contract's `timeout` class.

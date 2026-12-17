@@ -25,6 +25,7 @@ SOURCES = (
     "os_upload_status.cpp",
     "os_upload_engine.cpp",
     "os_upload_planner.cpp",
+    "os_upload_config.cpp",
 )
 
 # Each load bearing guard, broken one at a time. The tests must fail on every
@@ -142,8 +143,8 @@ MUTATIONS = (
     ("a moved flash file backs off", "os_upload_engine.cpp",
      "    if (body.error() == StorageError::Gone) {", "    if (false) {"),
     ("plan the flash copy over the card", "os_upload_planner.cpp",
-     "        if (b_.sources[i] == Source::Card && b_.candidates[i].name == name)",
-     "        if (false)"),
+     "        if (b_.sources[i] == Source::Card && same(b_.candidates[i].name))",
+     "        if (b_.sources[i] == Source::Card && same(b_.candidates[i].name) && false)"),
     ("count recorded files as queued", "os_upload_planner.cpp",
      "        pending += ledger.contains(c.name) ? 0 : 1;", "        pending += 1;"),
     # #281 review.
@@ -154,6 +155,35 @@ MUTATIONS = (
      "      if (rendered.error() == RenderError::Unavailable) {", "      if (false) {"),
     ("a bare bucket glob ends in /", "os_upload_target.cpp",
      "  if (*folder == 0)\n    return GlobLocation", "  if (false)\n    return GlobLocation"),
+    # The up. config keys (#144).
+    ("a secret over LAN or serial", "os_upload_config.cpp",
+     "  if (secret && caller.origin != Origin::Ble)", "  if (false)"),
+    ("a secret over an open BLE link", "os_upload_config.cpp",
+     "  if (secret && !caller.authenticated)", "  if (false)"),
+    ("another link edits the draft", "os_upload_config.cpp",
+     "  if (draft_open_ && !owns)\n    return {.code = Code::Busy",
+     "  if (false)\n    return {.code = Code::Busy"),
+    ("a draft outlives its link", "os_upload_config.cpp",
+     "(mono_us - last_us_ >= kDraftIdleUs || !host_.link_open(owner_)))",
+     "(mono_us - last_us_ >= kDraftIdleUs))"),
+    ("a source.coop key without its checksum", "os_upload_config.cpp",
+     "  return std::string_view(digits.data(), digits.size()) == check;",
+     "  return true;"),
+    ("a secret of 7 bytes", "os_upload_config.cpp",
+     "  return v.size() >= kMinSecret && v.size() <= kSecretKeyMax &&",
+     "  return v.size() >= kMinSecret - 1 && v.size() <= kSecretKeyMax &&"),
+    ("a third CA block", "os_upload_config.cpp",
+     "++blocks > kMaxCaBlocks)", "++blocks > kMaxCaBlocks + 1)"),
+    ("a mirror without source_url", "os_upload_config.cpp",
+     "  if (at_commit && p.host_name.size != 0 && p.source_url.size == 0) {",
+     "  if (false) {"),
+    ("boot keeps unnamed slots", "os_upload_config.cpp",
+     "  } else {\n    erase_unnamed(committed_);\n  }\n  load_ca();",
+     "  } else {\n  }\n  load_ca();"),
+    ("the ledger id ignores the prefix", "os_upload_target.cpp",
+     "  feed(target.prefix);\n  return", "  return"),
+    ("the ledger id ignores the bucket", "os_upload_target.cpp",
+     "  feed(target.bucket);\n", ""),
 )
 
 # The footer thing.board slug in a board's telemetry_contract.h.

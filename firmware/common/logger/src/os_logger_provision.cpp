@@ -3,6 +3,7 @@
 #include <control_sync.h>
 #include <cstdio>
 #include <cstring>
+#include <string_view>
 
 namespace oslogger {
 namespace {
@@ -50,6 +51,15 @@ void safe_error(ProvisionResult &result, const char *key) {
   for (const auto *candidate : keys)
     if (key && std::strcmp(key, candidate) == 0)
       safe = candidate;
+  // The upload config (#144) answers an up. key name or a fixed up- word,
+  // ble-only or ble-auth, never request text, so each may be printed.
+  if (key) {
+    const std::string_view detail(key);
+    if ((detail.starts_with("up.") || detail.starts_with("up-") ||
+         detail == "ble-only" || detail == "ble-auth") &&
+        detail.size() < sizeof(result.bad_key))
+      safe = key;
+  }
   // The owner keys and thing.deployment_id come from the owner key table, so
   // a refused owner value names its key too (#178).
   if (key && config::owner_key(key))
@@ -78,7 +88,8 @@ std::size_t format_wifi_profile(const config::Settings &settings, char *out,
   return written > 0 && std::size_t(written) < capacity ? std::size_t(written)
                                                         : 0;
 }
-ProvisionResult apply_config_hex(const char *hex) {
+ProvisionResult apply_config_hex(const char *hex,
+                                 const ossync::UploadConfig *upload) {
   ProvisionResult result;
   const std::size_t length = hex ? std::strlen(hex) : 0;
   if (!length || length % 2 || length / 2 > ble::kMaxControlBytes - 1) {
@@ -93,6 +104,8 @@ ProvisionResult apply_config_hex(const char *hex) {
   } wipe{request};
   request.bytes[0] = ble::kOpSetConfig;
   request.length = static_cast<std::uint16_t>(1 + length / 2);
+  // No BLE link behind it, so never an upload secret (#144).
+  request.console = true;
   for (std::size_t i = 0; i < length; i += 2) {
     const int high = nibble(hex[i]), low = nibble(hex[i + 1]);
     if (high < 0 || low < 0) {
@@ -101,7 +114,7 @@ ProvisionResult apply_config_hex(const char *hex) {
     }
     request.bytes[1 + i / 2] = static_cast<std::uint8_t>((high << 4) | low);
   }
-  const ossync::ControlReplies replies{
+  ossync::ControlReplies replies{
       &result, [](void *, ble::Link) { return ble::kMaxFrame; },
       [](void *context, ble::Link, const std::uint8_t *frame,
          std::size_t size) {
@@ -116,6 +129,7 @@ ProvisionResult apply_config_hex(const char *hex) {
         safe_error(*static_cast<ProvisionResult *>(context), detail);
         return true;
       }};
+  replies.upload = upload;
   ossync::handle_common_control(request, replies);
   return result;
 }

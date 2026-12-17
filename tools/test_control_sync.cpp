@@ -183,6 +183,98 @@ void paged_configuration() {
   assert(wifi_reapplied == previous_wifi);
 }
 
+// #144. Pages 8 to 12 and up. keys go to the upload config when the board
+// wires one. Without it page 8 is ERROR 1 page and up. keys fall through to
+// the shared parser, which refuses them.
+namespace upload_hook {
+std::string last_body;
+unsigned sets = 0;
+std::size_t page(std::uint8_t number, std::span<char> out) {
+  if (number == 11)
+    return 0;
+  const int n = std::snprintf(out.data(), out.size(), "{\"up\":{\"page\":%u}}",
+                              static_cast<unsigned>(number));
+  return n > 0 ? static_cast<std::size_t>(n) : 0;
+}
+ossync::UploadReply set(const ble::ControlRequest &, std::string_view body) {
+  ++sets;
+  last_body.assign(body);
+  if (body.starts_with("up.s3.secret="))
+    return {.ok = false, .code = ble::kErrNotOnThisLink, .detail = "ble-only"};
+  return {.ok = true, .code = ble::kErrInvalidConfig, .detail = nullptr};
+}
+constexpr ossync::UploadConfig kHooks{.page = page, .set = set};
+} // namespace upload_hook
+
+void upload_configuration() {
+  for (std::uint8_t number = 8; number <= 12; ++number) {
+    Peer peer;
+    handle(request(ble::kOpGetConfig, ble::Link::Lan,
+                   std::string(1, char(number))),
+           peer);
+    assert(peer.successful.empty() && peer.errors.size() == 1 &&
+           peer.errors[0].code == ble::kErrMalformed &&
+           peer.errors[0].detail == "page");
+  }
+  {
+    Peer peer;
+    handle(request(ble::kOpSetConfig, ble::Link::Lan, "up.on=1"), peer);
+    assert(peer.successful.empty() && peer.errors.size() == 1 &&
+           peer.errors[0].code == ble::kErrInvalidConfig);
+  }
+  for (std::uint8_t number = 8; number <= 13; ++number) {
+    Peer peer;
+    auto replies = peer.callbacks();
+    replies.upload = &upload_hook::kHooks;
+    assert(
+        ossync::handle_common_control(request(ble::kOpGetConfig, ble::Link::Ble,
+                                              std::string(1, char(number))),
+                                      replies));
+    if (number == 11 || number == 13) {
+      assert(peer.successful.empty() && peer.errors.size() == 1 &&
+             peer.errors[0].code == ble::kErrMalformed);
+      continue;
+    }
+    assert(peer.errors.empty() && peer.successful.size() == 1);
+    const auto &frame = peer.successful[0].bytes;
+    assert(frame[0] == ble::kFrameConfig);
+    assert(std::string(frame.begin() + 2, frame.end()) ==
+           "{\"up\":{\"page\":" + std::to_string(number) + "}}");
+  }
+  {
+    // The whole body goes to the upload config, a mixed one included, so it
+    // answers up-mixed.
+    Peer peer;
+    auto replies = peer.callbacks();
+    replies.upload = &upload_hook::kHooks;
+    const unsigned before = upload_hook::sets;
+    assert(
+        ossync::handle_common_control(request(ble::kOpSetConfig, ble::Link::Lan,
+                                              "ntp.interval_s=3600\nup.on=1"),
+                                      replies));
+    assert(upload_hook::sets == before + 1 &&
+           upload_hook::last_body == "ntp.interval_s=3600\nup.on=1");
+    assert(peer.errors.empty() && peer.successful.size() == 1 &&
+           peer.successful[0].bytes[0] == ble::kFrameConfig);
+    peer = Peer{};
+    replies = peer.callbacks();
+    replies.upload = &upload_hook::kHooks;
+    assert(ossync::handle_common_control(
+        request(ble::kOpSetConfig, ble::Link::Lan, "up.s3.secret=x"), replies));
+    assert(peer.successful.empty() && peer.errors.size() == 1 &&
+           peer.errors[0].code == ble::kErrNotOnThisLink &&
+           peer.errors[0].detail == "ble-only");
+    // A body with no up. line never reaches it.
+    peer = Peer{};
+    replies = peer.callbacks();
+    replies.upload = &upload_hook::kHooks;
+    assert(ossync::handle_common_control(
+        request(ble::kOpSetConfig, ble::Link::Lan, "ntp.interval_s=7200"),
+        replies));
+    assert(upload_hook::sets == before + 2 && peer.errors.empty());
+  }
+}
+
 void configuration() {
   config::set_sensor_policy({pms5003t::kVendor, pms5003t::kModel,
                              pms5003t::valid_serial, pms5003t::batch_eligible});
@@ -820,6 +912,7 @@ int main(int argc, char **argv) {
   assert(argc == 2); // directory for the downloaded descriptors
   configuration();
   paged_configuration();
+  upload_configuration();
   config_chunks();
   token_guard();
   logs();

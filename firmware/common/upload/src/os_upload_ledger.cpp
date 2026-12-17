@@ -188,21 +188,30 @@ parse_ledger_line(std::string_view line) {
   return entry;
 }
 
-std::expected<std::size_t, LedgerError> ledger_day_path(std::string_view name,
+std::expected<std::size_t, LedgerError>
+ledger_folder_path(std::uint32_t ledger, std::string_view folder,
+                   std::span<char> out) {
+  text::Writer w(out);
+  w.put(kLedgerRoot);
+  for (int shift = 28; shift >= 0; shift -= 4)
+    w.put(text::kLowerHex[(ledger >> shift) & 0x0fU]);
+  w.put('/');
+  w.put(folder);
+  w.put(".log");
+  if (!w.terminate())
+    return std::unexpected(LedgerError::Overflow);
+  return w.size();
+}
+
+std::expected<std::size_t, LedgerError> ledger_day_path(std::uint32_t ledger,
+                                                        std::string_view name,
                                                         std::span<char> out) {
   const auto kind = admit_object(name, {});
   if (!kind || *kind == ObjectKind::Collection)
     return std::unexpected(LedgerError::BadName);
   // "thing=<id>/year=YYYY/month=MM/day=DD" is everything before the last '/',
   // so a sidecar shares its Parquet's day file.
-  const std::string_view directory = name.substr(0, name.rfind('/'));
-  text::Writer w(out);
-  w.put(kLedgerRoot);
-  w.put(directory);
-  w.put(".log");
-  if (!w.terminate())
-    return std::unexpected(LedgerError::Overflow);
-  return w.size();
+  return ledger_folder_path(ledger, name.substr(0, name.rfind('/')), out);
 }
 
 void LedgerScan::feed(std::span<const char> chunk) {

@@ -174,6 +174,26 @@ parse_endpoint(std::string_view url);
 // RFC 1918 IPv4 literal.
 [[nodiscard]] bool http_allowed(Scheme scheme, std::string_view host);
 
+// The per key name rules of the contract, which validate_target applies and
+// the config side checks line by line (os_upload_config.h).
+// up.s3.region, 1 to 32 of [a-z0-9-].
+[[nodiscard]] bool region_ok(std::string_view region);
+// up.sc.product, 1 to 64 of [a-z0-9-] with alphanumeric ends.
+[[nodiscard]] bool product_ok(std::string_view product);
+// up.sc.account, 3 to 40 of [a-z0-9-] with alphanumeric ends and no "--".
+[[nodiscard]] bool sc_account_ok(std::string_view account);
+// up.az.account, 3 to 24 of [a-z0-9].
+[[nodiscard]] bool azure_account_ok(std::string_view account);
+// up.s3.bucket, the profile rule (canonical.mjs BUCKET) of 3 to 63 bytes of
+// [a-z0-9.-] with alphanumeric ends, no ".." and not an IPv4 literal, plus
+// the AWS general purpose rules for Aws (no xn--, sthree- or amzn-s3-demo-
+// prefix, no -s3alias, --ol-s3, .mrap, --x-s3 or --table-s3 suffix) and the
+// GCS rules for Gcs (no goog prefix, no google anywhere). GCS also allows
+// '_' and dotted names up to 222 bytes, which the profile refuses.
+[[nodiscard]] bool s3_bucket_ok(std::string_view bucket, S3Flavor flavor);
+// up.az.container, 3 to 63 of [a-z0-9-] with alphanumeric ends and no "--".
+[[nodiscard]] bool container_ok(std::string_view container);
+
 // Empty, or at most 128 bytes of '/' separated segments, each an
 // alphanumeric then [A-Za-z0-9._-] (the canonical.mjs SEGMENT rule). So no
 // segment is "." or "..", while "a..b" is a plain segment.
@@ -282,6 +302,15 @@ struct StorageFields {
 [[nodiscard]] std::expected<StorageFields, TargetError>
 storage_fields(const ResolvedTarget &target, std::string_view region,
                std::span<char> platform);
+
+// The upload ledger of a destination (#144, upload/AGENTS.md). A CRC-32
+// over the kind, the flavour, the endpoint scheme, host and port, the bucket
+// (source.coop account, Azure container), the product, the Azure account and
+// the prefix, each followed by a 0 byte. A switch to another bucket or
+// prefix starts a fresh ledger, and a switch back finds its old one. Region,
+// style, create only and the credentials do not change where an object
+// lands, so they keep the ledger.
+[[nodiscard]] std::uint32_t ledger_id(const ResolvedTarget &target);
 
 // What a container SAS says about itself.
 struct SasInfo {

@@ -15,18 +15,22 @@
 #include <cstdint>
 #include <cstring>
 #include <new>
+#include <optional>
 
 namespace oslogger::upload_port::render {
 namespace {
 
 namespace up = opensensor::upload;
 
-// NVS osup/ext. Version, start and end in microseconds, the box as four
-// doubles, all little endian, then a CRC-32 of the bytes before it.
+// NVS osup/ext. Version, the ledger id the union belongs to, start and end
+// in microseconds, the box as four doubles, all little endian, then a CRC-32
+// of the bytes before it. Version 1 had no ledger id, so it reads as no
+// record and the census rebuilds the union from the ledger.
 constexpr const char *kNamespace = "osup";
 constexpr const char *kExtentKey = "ext";
-constexpr std::uint8_t kExtentVersion = 1;
-constexpr std::size_t kExtentBytes = 1 + 8 + 8 + 4 * 8 + 4;
+constexpr std::uint8_t kExtentVersion = 2;
+constexpr std::size_t kExtentBytes = 1 + 4 + 8 + 8 + 4 * 8 + 4;
+static_assert(kExtentBytes == 57);
 
 Inputs inputs{};
 // Unread until a read worked. None is a fresh store, no record yet. An
@@ -35,6 +39,9 @@ Inputs inputs{};
 enum class Stored : std::uint8_t { Unread, None, Loaded };
 Stored state = Stored::Unread;
 up::ItemExtent stored{};
+// The ledger `stored` belongs to. Another ledger's union is no union for
+// this one.
+std::uint32_t stored_ledger = 0;
 
 namespace stac = opensensor::stac;
 
@@ -79,13 +86,16 @@ std::uint64_t get64(const std::uint8_t *at) {
   return v;
 }
 
-std::array<std::uint8_t, kExtentBytes> encode(const up::ItemExtent &e) {
+std::array<std::uint8_t, kExtentBytes> encode(const up::ItemExtent &e,
+                                              std::uint32_t ledger) {
   std::array<std::uint8_t, kExtentBytes> out{};
   out[0] = kExtentVersion;
-  put64(&out[1], static_cast<std::uint64_t>(e.start_us));
-  put64(&out[9], static_cast<std::uint64_t>(e.end_us));
+  for (int i = 0; i < 4; ++i)
+    out[1 + i] = static_cast<std::uint8_t>(ledger >> (8 * i));
+  put64(&out[5], static_cast<std::uint64_t>(e.start_us));
+  put64(&out[13], static_cast<std::uint64_t>(e.end_us));
   for (std::size_t i = 0; i < 4; ++i)
-    put64(&out[17 + 8 * i], std::bit_cast<std::uint64_t>(e.bbox[i]));
+    put64(&out[21 + 8 * i], std::bit_cast<std::uint64_t>(e.bbox[i]));
   const std::uint32_t crc = opensensor::crc::crc32(
       std::span<const std::uint8_t>(out.data(), kExtentBytes - 4));
   for (int i = 0; i < 4; ++i)
@@ -93,18 +103,49 @@ std::array<std::uint8_t, kExtentBytes> encode(const up::ItemExtent &e) {
   return out;
 }
 
-bool decode(std::span<const std::uint8_t, kExtentBytes> in, up::ItemExtent &e) {
+bool decode(std::span<const std::uint8_t, kExtentBytes> in, up::ItemExtent &e,
+            std::uint32_t &ledger) {
   std::uint32_t crc = 0;
   for (int i = 0; i < 4; ++i)
     crc |= static_cast<std::uint32_t>(in[kExtentBytes - 4 + i]) << (8 * i);
   if (in[0] != kExtentVersion ||
       crc != opensensor::crc::crc32(in.first(kExtentBytes - 4)))
     return false;
-  e.start_us = static_cast<std::int64_t>(get64(&in[1]));
-  e.end_us = static_cast<std::int64_t>(get64(&in[9]));
+  ledger = 0;
+  for (int i = 0; i < 4; ++i)
+    ledger |= static_cast<std::uint32_t>(in[1 + i]) << (8 * i);
+  e.start_us = static_cast<std::int64_t>(get64(&in[5]));
+  e.end_us = static_cast<std::int64_t>(get64(&in[13]));
   for (std::size_t i = 0; i < 4; ++i)
-    e.bbox[i] = std::bit_cast<double>(get64(&in[17 + 8 * i]));
+    e.bbox[i] = std::bit_cast<double>(get64(&in[21 + 8 * i]));
   return true;
+}
+
+// The union of two extents by the canonical.mjs rules through the STAC
+// builder, so the stored union is the one the Collection writes. Empty for
+// an extent the builder refuses, which the ledger parser already rules out.
+std::optional<up::ItemExtent> merge(const up::ItemExtent &a,
+                                    const up::ItemExtent &b) {
+  const std::array files{opensensor::stac::FileSummary{.name = "a",
+                                                       .start_us = a.start_us,
+                                                       .end_us = a.end_us,
+                                                       .bbox = a.bbox},
+                         opensensor::stac::FileSummary{.name = "b",
+                                                       .start_us = b.start_us,
+                                                       .end_us = b.end_us,
+                                                       .bbox = b.bbox}};
+  const auto merged = opensensor::stac::extent_of(files);
+  if (!merged)
+    return std::nullopt;
+  up::ItemExtent next = b;
+  next.start_us = merged->start_us;
+  next.end_us = std::max(a.end_us, b.end_us);
+  next.bbox = merged->bbox;
+  return next;
+}
+
+bool same(const up::ItemExtent &a, const up::ItemExtent &b) {
+  return a.start_us == b.start_us && a.end_us == b.end_us && a.bbox == b.bbox;
 }
 
 // Reads osup/ext once it is known. A missing namespace or key is a fresh
@@ -138,7 +179,8 @@ void load() {
                  static_cast<int>(got), unsigned(size));
     return;
   }
-  if (size != kExtentBytes || !decode(blob, stored)) {
+  if (size != kExtentBytes || !decode(blob, stored, stored_ledger)) {
+    // A version 1 record or a torn one. The next census folds the ledger.
     oslog.printf("UPLOAD ERROR operation=extent-load reason=corrupt size=%u\n",
                  unsigned(size));
     state = Stored::None;
@@ -147,11 +189,11 @@ void load() {
   state = Stored::Loaded;
 }
 
-bool save(const up::ItemExtent &e) {
+bool save(const up::ItemExtent &e, std::uint32_t ledger) {
   nvs_handle_t handle;
   if (nvs_open(kNamespace, NVS_READWRITE, &handle) != ESP_OK)
     return false;
-  const auto blob = encode(e);
+  const auto blob = encode(e, ledger);
   const bool ok =
       nvs_set_blob(handle, kExtentKey, blob.data(), blob.size()) == ESP_OK &&
       nvs_commit(handle) == ESP_OK;
@@ -166,42 +208,94 @@ void begin(const Inputs &in) {
   load();
 }
 
-std::expected<void, up::StorageError> add_extent(const up::ItemExtent &extent) {
+std::expected<void, up::StorageError> add_extent(const up::ItemExtent &extent,
+                                                 std::uint32_t ledger) {
   load();
   if (state == Stored::Unread)
     return std::unexpected(up::StorageError::Io);
   up::ItemExtent next = extent;
-  if (state == Stored::Loaded) {
-    // canonical.mjs extent rules through the STAC builder, so the stored
-    // union is the one the Collection writes.
-    const std::array files{
-        opensensor::stac::FileSummary{.name = "a",
-                                      .start_us = stored.start_us,
-                                      .end_us = stored.end_us,
-                                      .bbox = stored.bbox},
-        opensensor::stac::FileSummary{.name = "b",
-                                      .start_us = extent.start_us,
-                                      .end_us = extent.end_us,
-                                      .bbox = extent.bbox}};
-    const auto merged = opensensor::stac::extent_of(files);
+  // Another ledger's union starts over. The census of this ledger ran
+  // before its first record, so `stored` already holds its earlier Items.
+  if (state == Stored::Loaded && stored_ledger == ledger) {
+    const auto merged = merge(stored, extent);
     // The ledger parser checked the extent, so this is not expected. The
     // union keeps what it had and the Item still records.
     if (!merged)
       return {};
-    next.start_us = merged->start_us;
-    next.end_us = std::max(stored.end_us, extent.end_us);
-    next.bbox = merged->bbox;
-    if (next.start_us == stored.start_us && next.end_us == stored.end_us &&
-        next.bbox == stored.bbox)
+    if (same(*merged, stored))
       return {};
+    next = *merged;
   }
-  if (!save(next)) {
+  if (!save(next, ledger)) {
     oslog.printf("UPLOAD ERROR operation=extent-save\n");
     return std::unexpected(up::StorageError::Io);
   }
   stored = next;
+  stored_ledger = ledger;
   state = Stored::Loaded;
   return {};
+}
+
+namespace {
+// Folds every extent the census reads from the destination's ledger. At the
+// end the union holds every uploaded Item of that ledger, so a new or
+// switched destination, a lost NVS record or a version 1 record is rebuilt
+// before the first Collection (decision 0006, one active target).
+class Census final : public up::CensusSink {
+public:
+  void use(std::uint32_t ledger) { ledger_ = ledger; }
+  void begin() override {
+    have_ = false;
+    folding_ = ledger_;
+  }
+  void extent(const up::ItemExtent &e) override {
+    if (!have_) {
+      acc_ = e;
+      have_ = true;
+    } else if (const auto merged = merge(acc_, e)) {
+      acc_ = *merged;
+    }
+  }
+  void end() override {
+    load();
+    // Unreadable NVS. Nothing replaces it, the next census tries again.
+    if (state == Stored::Unread || folding_ != ledger_)
+      return;
+    up::ItemExtent next = acc_;
+    if (state == Stored::Loaded && stored_ledger == ledger_) {
+      if (!have_)
+        return;
+      const auto merged = merge(stored, acc_);
+      if (!merged || same(*merged, stored))
+        return;
+      next = *merged;
+    } else if (!have_) {
+      // Nothing uploaded to this ledger yet, so no Collection extent.
+      state = Stored::None;
+      stored_ledger = ledger_;
+      return;
+    }
+    // The ledger lines are the durable copy, so a failed save still serves
+    // the union from RAM and the next record saves it.
+    if (!save(next, ledger_))
+      oslog.printf("UPLOAD ERROR operation=extent-save\n");
+    stored = next;
+    stored_ledger = ledger_;
+    state = Stored::Loaded;
+  }
+
+private:
+  std::uint32_t ledger_ = 0;
+  std::uint32_t folding_ = 0;
+  bool have_ = false;
+  up::ItemExtent acc_{};
+};
+Census census_sink;
+} // namespace
+
+up::CensusSink *census(std::uint32_t ledger) {
+  census_sink.use(ledger);
+  return &census_sink;
 }
 
 std::expected<std::span<const char>, up::RenderError>
@@ -209,7 +303,7 @@ render(up::ObjectKind kind, const up::CollectionContext &context) {
   load();
   if (state == Stored::Unread)
     return std::unexpected(up::RenderError::Unavailable);
-  if (state == Stored::None)
+  if (state == Stored::None || stored_ledger != context.ledger)
     return std::unexpected(up::RenderError::NoFile);
   if (!context.target)
     return std::unexpected(up::RenderError::Refused);

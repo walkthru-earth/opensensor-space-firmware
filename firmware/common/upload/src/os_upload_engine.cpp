@@ -292,6 +292,7 @@ std::optional<ErrClass> Engine::resolve(std::int64_t utc_s) {
   if (!root)
     return ErrClass::Config;
   root_size_ = *root;
+  ledger_ = ledger_id(resolved_);
   if (target_.kind == TargetKind::AzureSas) {
     // A SAS that passed at commit and fails now has passed its se.
     if (!validate_sas(stored_.sas.view(), 0))
@@ -532,7 +533,7 @@ StepResult Engine::run(const Environment &env) {
                          .prod_prefix = {},
                          .thing = config_.thing};
 
-  const auto plan = storage_.plan(config_.thing);
+  const auto plan = storage_.plan(config_.thing, ledger_);
   if (!plan) {
     if (plan.error() == StorageError::NotReady) {
       status_.state = State::WaitStorage;
@@ -593,10 +594,12 @@ StepResult Engine::run(const Environment &env) {
       .etag = put_result.etag,
       .extent = put_result.extent,
   };
-  if (!storage_.record(entry))
+  if (!storage_.record(entry, ledger_))
     // The object is up. The next run gets a 412 and records it then.
     return stop_or_back_off(ErrClass::Io);
-  succeed(object.bytes, env.utc_s);
+  // kib counts bytes put, so an object that was already there adds none
+  // (#281 nit 3).
+  succeed(put_result.verdict == Verdict::Created ? object.bytes : 0, env.utc_s);
   collection_due_ = true;
   status_.state = State::Uploading;
   // The worker's count drops with the same record, the next plan says so.
@@ -621,7 +624,8 @@ StepResult Engine::run_collection(const Environment &env) {
                                   .host_name = stored_.host_name.view(),
                                   .host_url = stored_.host_url.view(),
                                   .source_url = stored_.source_url.view(),
-                                  .region = stored_.region.view()};
+                                  .region = stored_.region.view(),
+                                  .ledger = ledger_};
   // README.md and AGENTS.md first, so the Collection that links them goes
   // last in the batch.
   constexpr std::array<std::pair<ObjectKind, std::string_view>, 3> kFiles = {

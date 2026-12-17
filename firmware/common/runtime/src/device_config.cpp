@@ -1156,10 +1156,12 @@ void set_board_keys(const BoardKeys &keys) {
 }
 
 bool reserved_key(std::string_view key) {
-  // The contract's reserved prefixes, and ntp. for the runtime's own keys.
-  static constexpr std::array<std::string_view, 8> kReserved = {
-      "ble.",   "wifi.",  "lan.",    "location.",
-      "thing.", "owner.", "sensor.", "ntp."};
+  // The contract's reserved prefixes, ntp. for the runtime's own keys and
+  // up. for the upload config (#144), which never reaches apply_lines on an
+  // image with the uploader.
+  static constexpr std::array<std::string_view, 9> kReserved = {
+      "ble.",   "wifi.",   "lan.", "location.", "thing.",
+      "owner.", "sensor.", "ntp.", "up."};
   return std::any_of(
       kReserved.begin(), kReserved.end(),
       [key](std::string_view prefix) { return key.starts_with(prefix); });

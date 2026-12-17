@@ -102,6 +102,8 @@ struct CollectionContext {
   std::string_view source_url{};
   // up.s3.region as stored, for storage_fields().
   std::string_view region{};
+  // The destination's ledger_id. The extent summary belongs to it.
+  std::uint32_t ledger = 0;
 };
 
 enum class [[nodiscard]] RenderError : std::uint8_t {
@@ -119,8 +121,10 @@ class StoragePort {
 public:
   // The next own Thing object, oldest first, from the card and the flash
   // fallback root. Parquet before its sidecar, never the Collection.
+  // `ledger` is the destination's ledger_id, whose ledger files say what is
+  // already up.
   [[nodiscard]] virtual std::expected<PlanReply, StorageError>
-  plan(std::string_view own_thing) = 0;
+  plan(std::string_view own_thing, std::uint32_t ledger) = 0;
   // Up to `out.size()` bytes of a planned file from `offset`.
   [[nodiscard]] virtual std::expected<std::size_t, StorageError>
   read(const PlannedObject &object, std::uint64_t offset,
@@ -129,7 +133,7 @@ public:
   // syncs one ledger line. A failed fold leaves the line unwritten, so the
   // file is planned again and its extent is never lost.
   [[nodiscard]] virtual std::expected<void, StorageError>
-  record(const LedgerEntry &entry) = 0;
+  record(const LedgerEntry &entry, std::uint32_t ledger) = 0;
   // Renders the Thing Collection, its README.md or its AGENTS.md. The bytes
   // stay valid until the next call on the port.
   [[nodiscard]] virtual std::expected<std::span<const char>, RenderError>
@@ -327,6 +331,8 @@ private:
   ResolvedTarget resolved_{};
   std::array<char, kMaxKeyRoot> root_{};
   std::size_t root_size_ = 0;
+  // ledger_id(resolved_), set by resolve().
+  std::uint32_t ledger_ = 0;
 
   PolicyState policy_{};
   ErrClass stop_err_ = ErrClass::None;

@@ -1445,9 +1445,10 @@ bool finalize_file(OutputFile &target) {
     write_sidecar(target, ready, size, digest ? &*digest : nullptr, sha_error);
   }
   // The uploader looks at the file's day again (#144). Its sidecar, if any,
-  // is already durable.
+  // is already durable. A sidecar that failed leaves queued one high until
+  // the next census.
   if (!target.benchmark && target.dated)
-    upload_port::finalized(ready + std::strlen(target.root) + 1);
+    upload_port::finalized(ready + std::strlen(target.root) + 1, sidecar);
   return true;
 }
 
@@ -3069,6 +3070,8 @@ void handle_control_request(const ble::ControlRequest &request,
   if (archive_session.handle(request, archive_ready(state.storage_ready)) ||
       ossync::ota::handle(request, control_replies))
     return;
+  // The up. keys and pages 8 to 12 (#144), once the uploader has its config.
+  control_replies.upload = upload_port::config_hooks();
   if (ossync::handle_common_control(request, control_replies)) {
     // A cell or mobility change flips the setup bit now, not at the next
     // sample. The BLE host applies it and starts its 60 s fast window.
@@ -3286,7 +3289,8 @@ std::optional<secret_command::Verb> serve_secret_line() {
   if (*decision.run != secret_command::Verb::ConfigHex)
     return decision.run;
   // The hex runs to the end of the NUL terminated line.
-  const auto result = apply_config_hex(decision.hex.data());
+  const auto result =
+      apply_config_hex(decision.hex.data(), upload_port::config_hooks());
   if (result.ok) {
     publish_advert(); // the setup bit flips now, as after a BLE SET_CONFIG
     opensensor::console::printf("OS CONFIG ok=1 reboot_required=%u\n",
@@ -4215,6 +4219,7 @@ void service_self_test(std::int64_t now) {
 // The storage worker task alone calls these.
 namespace copy_back::worker {
 const char *flash_root() { return oslogger::flash_root; }
+bool flash_mounted() { return oslogger::flash_ready; }
 const char *card_root() { return kDirectory; }
 bool may_copy(bool storage_ready) {
   return flash_ready && flash_holds_files && storage_ready &&

@@ -1,5 +1,7 @@
 #include "os_upload_target.h"
 
+#include "os_crc32.h"
+
 #include "os_upload_sts.h"
 #include "os_upload_text.h"
 
@@ -71,13 +73,14 @@ std::expected<std::array<int, 4>, TargetError> octets(std::string_view host) {
   return out;
 }
 
+} // namespace
+
 bool region_ok(std::string_view region) {
   return !region.empty() && region.size() <= kMaxRegion &&
          std::ranges::all_of(region,
                              [](char c) { return lower_alnum(c) || c == '-'; });
 }
 
-// up.sc.product, 1 to 64 of [a-z0-9-] with alphanumeric ends.
 bool product_ok(std::string_view s) {
   return !s.empty() && s.size() <= kMaxProduct && lower_alnum(s.front()) &&
          lower_alnum(s.back()) && std::ranges::all_of(s, [](char c) {
@@ -85,20 +88,18 @@ bool product_ok(std::string_view s) {
          });
 }
 
-// up.sc.account, 3 to 40 of [a-z0-9-] with alphanumeric ends and no "--".
 bool sc_account_ok(std::string_view s) {
   return s.size() >= kMinScAccount && s.size() <= kMaxScAccount &&
          product_ok(s) && s.find("--") == std::string_view::npos;
 }
 
-// up.az.account, 3 to 24 of [a-z0-9].
 bool azure_account_ok(std::string_view s) {
   return s.size() >= kMinAzureAccount && s.size() <= kMaxAzureAccount &&
          std::ranges::all_of(s, lower_alnum);
 }
 
 // The '/' separated segment rule of target_prefix_ok and key_root_ok.
-bool segments_ok(std::string_view prefix) {
+static bool segments_ok(std::string_view prefix) {
   // Every segment is an alphanumeric then [A-Za-z0-9._-], so no empty
   // segment, no slash at either end and no "." or ".." segment.
   bool segment_start = true;
@@ -119,7 +120,7 @@ bool segments_ok(std::string_view prefix) {
 }
 
 // "s3.<region>.amazonaws.com", the Aws host before any bucket label.
-void put_aws_host(text::Writer &w, std::string_view region) {
+static void put_aws_host(text::Writer &w, std::string_view region) {
   w.put("s3.");
   w.put(region);
   w.put(".amazonaws.com");
@@ -127,7 +128,7 @@ void put_aws_host(text::Writer &w, std::string_view region) {
 
 // up.s3.bucket and the profile bucket rule (canonical.mjs BUCKET), 3 to 63
 // of [a-z0-9.-] with alphanumeric ends, and never ".." or an IPv4 literal.
-bool bucket_ok(std::string_view b) {
+static bool bucket_ok(std::string_view b) {
   return b.size() >= 3 && b.size() <= kMaxBucket && lower_alnum(b.front()) &&
          lower_alnum(b.back()) && b.find("..") == std::string_view::npos &&
          !ipv4_literal(b) && std::ranges::all_of(b, [](char c) {
@@ -135,8 +136,6 @@ bool bucket_ok(std::string_view b) {
          });
 }
 
-// The bucket rule plus the AWS general purpose and GCS name rules. GCS also
-// allows '_' and dotted names up to 222 bytes, which the profile refuses.
 bool s3_bucket_ok(std::string_view b, S3Flavor flavor) {
   if (!bucket_ok(b))
     return false;
@@ -155,13 +154,14 @@ bool s3_bucket_ok(std::string_view b, S3Flavor flavor) {
   return true;
 }
 
-// Azure container names, 3 to 63 of [a-z0-9-], alphanumeric ends, no "--".
 bool container_ok(std::string_view c) {
   return c.size() >= 3 && c.size() <= kMaxBucket && lower_alnum(c.front()) &&
          lower_alnum(c.back()) && c.find("--") == std::string_view::npos &&
          std::ranges::all_of(c,
                              [](char x) { return lower_alnum(x) || x == '-'; });
 }
+
+namespace {
 
 bool key_char(char c) {
   return text::is_alnum(c) || c == '.' || c == '_' || c == '=' || c == '-';
@@ -687,6 +687,30 @@ std::expected<SasInfo, TargetError> validate_sas(std::string_view sas,
     info.expires_utc_s = *expires;
   }
   return info;
+}
+
+std::uint32_t ledger_id(const ResolvedTarget &target) {
+  std::uint32_t state = crc::kCrc32Init;
+  const auto feed = [&state](std::string_view bytes) {
+    state = crc::crc32_update(
+        state, std::span(reinterpret_cast<const std::uint8_t *>(bytes.data()),
+                         bytes.size()));
+    constexpr std::array<std::uint8_t, 1> kEnd{0};
+    state = crc::crc32_update(state, kEnd);
+  };
+  const std::array<std::uint8_t, 5> head{
+      static_cast<std::uint8_t>(target.kind),
+      static_cast<std::uint8_t>(target.flavor),
+      static_cast<std::uint8_t>(target.endpoint.scheme),
+      static_cast<std::uint8_t>(target.endpoint.port & 0xffU),
+      static_cast<std::uint8_t>(target.endpoint.port >> 8)};
+  state = crc::crc32_update(state, head);
+  feed(target.endpoint.host);
+  feed(target.bucket);
+  feed(target.product);
+  feed(target.account);
+  feed(target.prefix);
+  return crc::crc32_finish(state);
 }
 
 } // namespace opensensor::upload

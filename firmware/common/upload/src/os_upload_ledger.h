@@ -66,11 +66,18 @@ format_ledger_line(const LedgerEntry &entry, std::span<char> out);
 [[nodiscard]] std::expected<LedgerEntry, LedgerError>
 parse_ledger_line(std::string_view line);
 
-// "upload/ledger/thing=<id>/year=YYYY/month=MM/day=DD.log" for a dated
-// archive name or its sidecar, so a ledger file stays small and is found by
-// name.
+// "upload/ledger/<ledger>/thing=<id>/year=YYYY/month=MM/day=DD.log" for a
+// dated archive name or its sidecar, so a ledger file stays small and is
+// found by name. <ledger> is the destination's ledger_id (os_upload_target.h)
+// as 8 lowercase hex digits, so each bucket and prefix keeps its own ledger.
 [[nodiscard]] std::expected<std::size_t, LedgerError>
-ledger_day_path(std::string_view name, std::span<char> out);
+ledger_day_path(std::uint32_t ledger, std::string_view name,
+                std::span<char> out);
+// "upload/ledger/<ledger>/<folder>.log" for a day folder
+// "thing=<id>/year=YYYY/month=MM/day=DD".
+[[nodiscard]] std::expected<std::size_t, LedgerError>
+ledger_folder_path(std::uint32_t ledger, std::string_view folder,
+                   std::span<char> out);
 
 // Streams a ledger file in chunks of any size and answers whether one name
 // is recorded. Bad lines are counted and skipped. A final line without its
