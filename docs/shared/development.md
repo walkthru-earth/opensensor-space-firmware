@@ -445,7 +445,8 @@ and Linux, so local runs and CI see the same tools.
 `<shard> <task> <seconds>`, the seconds being the task's time in a CI run, and
 the shards are balanced by those times. Every run, sharded or not, refuses to
 start when a gate task is in no shard or in two, when a line names no gate
-task or when a shard is empty, and `--shard` refuses an M that is not the
+task, when a line is not `<shard> <task> <seconds>` with a shard of 1 or more,
+or when a shard is empty, and `--shard` refuses an M that is not the
 number of shards in the file. Put a new task in the lightest shard. A local
 run with no `--shard` still runs every task, and `gate-shards-test` proves
 each of these rules.
