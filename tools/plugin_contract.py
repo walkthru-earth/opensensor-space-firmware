@@ -22,7 +22,10 @@ renders telemetry_fields.inc, telemetry_semantics.inc, telemetry_classes.inc
 and a first shipped.lock from the new board.json, and refuses when any of
 the four already exists. From then on they are frozen like any other.
 Both write modes refuse a board.json, local module manifest, header or board
-file reached through a symlink at any part of its path below the root.
+file reached through a symlink at any part of its path below the root. Every
+write, create and remove then walks from the root one folder at a time with
+directory descriptors and O_NOFOLLOW, so a folder swapped for a link after
+that check is refused, never followed out of the repo.
 
 Each shared and board local module manifest also has a checked-in C++ header
 beside it, <id>_module.h, with the module's Column enum, kColumns, status
@@ -97,6 +100,54 @@ def unlinked(root: Path, path: Path, what: str) -> Path:
                 f"refuses it so a link cannot send a write outside the repo. Replace the link with the real "
                 f"file or folder")
     return lexical
+
+
+def _walk_beneath(root: Path, path: Path) -> tuple[int, str]:
+    """(descriptor of the folder holding path, leaf name). Each folder from
+    root down is opened relative to the one before with O_NOFOLLOW, so a
+    folder that became a link after unlinked() checked it fails here, and
+    the leaf is then reached through the descriptor, never by path text.
+    The caller closes the descriptor."""
+    parts = path.relative_to(root).parts
+    require(bool(parts), f"{path}: write mode needs a file below {root}")
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for index, part in enumerate(parts[:-1]):
+            try:
+                folder = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            except OSError as error:
+                if error.errno in (errno.ELOOP, errno.ENOTDIR):
+                    relative = Path(*parts[:index + 1]).as_posix()
+                    raise AssertionError(f"{relative}: a folder became a symlink during the run, write mode "
+                                         f"refuses it") from error
+                raise
+            os.close(fd)
+            fd = folder
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd, parts[-1]
+
+
+def open_beneath(root: Path, path: Path, flags: int, mode: int = 0o644) -> int:
+    """os.open of path under root with every folder walked by descriptor
+    and O_NOFOLLOW on the leaf too. Raises OSError for the leaf, ELOOP when
+    it is a link, and AssertionError for a linked folder."""
+    folder, leaf = _walk_beneath(root, path)
+    try:
+        return os.open(leaf, flags | os.O_NOFOLLOW, mode, dir_fd=folder)
+    finally:
+        os.close(folder)
+
+
+def unlink_beneath(root: Path, path: Path) -> None:
+    """Remove path under root through its folder descriptor. A leaf that is
+    a link is removed as a link, never followed."""
+    folder, leaf = _walk_beneath(root, path)
+    try:
+        os.unlink(leaf, dir_fd=folder)
+    finally:
+        os.close(folder)
 
 
 def unlinked_board(root: Path, path: Path, what: str) -> Path:
@@ -976,13 +1027,14 @@ def generated(path: Path) -> bool:
         return handle.read(len(GENERATED_HEAD)) == GENERATED_HEAD
 
 
-def write_header(path: Path, data: bytes, relative: str) -> None:
-    """Write one generated header in place. O_NOFOLLOW refuses a link that
-    appeared after unlinked() checked the path, and a file with a second
-    hard link is refused before it is truncated, so the write never reaches
-    another name for the same file."""
+def write_header(root: Path, path: Path, data: bytes, relative: str) -> None:
+    """Write one generated header in place. The open walks from root by
+    folder descriptor with O_NOFOLLOW at each step, so a header or a folder
+    that became a link after unlinked() checked the path is refused, and a
+    file with a second hard link is refused before it is truncated, so the
+    write never reaches another name for the same file."""
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+        fd = open_beneath(root, path, os.O_WRONLY | os.O_CREAT, 0o644)
     except OSError as error:
         if error.errno == errno.ELOOP:
             raise AssertionError(f"{relative}: a generated module header became a symlink during the run, "
@@ -1011,7 +1063,7 @@ def check_headers(root: Path, modules: list[Module], boards: list[Board], write:
         require(generated(path), f"{relative}: hand written file with the generated {HEADER_SUFFIX} suffix and no "
                                  f"module manifest, rename it, nothing removes it")
         if write:
-            path.unlink()
+            unlink_beneath(root, path)
             print(f"REMOVED {relative}, no module manifest beside it", flush=True)
         else:
             raise AssertionError(f"{relative}: generated module header without a module manifest, "
@@ -1023,7 +1075,7 @@ def check_headers(root: Path, modules: list[Module], boards: list[Board], write:
             if not path.is_file() or path.read_bytes() != text.encode():
                 require(not path.exists() or generated(path),
                         f"{relative}: hand written file where the generated header goes, nothing overwrites it")
-                write_header(path, text.encode(), relative)
+                write_header(root, path, text.encode(), relative)
                 print(f"WROTE {relative}", flush=True)
         else:
             require(path.is_file(), f"{relative}: missing generated module header, run `{HEADER_WRITE}`")
@@ -1189,19 +1241,29 @@ def write_board(root: Path, path: Path) -> list[str]:
     cross_rules(label, columns, board, cap)
     live_keys_across({**{b.manifest["board"]: expand(b, common) for b in others}, label: columns})
     texts = board_texts(root, board, columns, checks)
-    created: list[Path] = []
+    # One descriptor for the board folder, walked from root without
+    # following a link, so every file lands in the folder checked above and
+    # the cleanup removes from that same folder.
+    folder, _ = _walk_beneath(root, path)
+    created: list[str] = []
     try:
         for name, data in texts.items():
             # Exclusive create, so a file that appeared since the check above
             # is still never overwritten.
-            with (path.parent / name).open("xb") as handle:
-                created.append(path.parent / name)
+            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=folder)
+            created.append(name)
+            with os.fdopen(fd, "wb") as handle:
                 handle.write(data)
     except BaseException:
         # Leave no partial board. Remove only what this run created.
-        for made in created:
-            made.unlink(missing_ok=True)
+        for name in created:
+            try:
+                os.unlink(name, dir_fd=folder)
+            except FileNotFoundError:
+                pass
         raise
+    finally:
+        os.close(folder)
     return [(path.parent / name).relative_to(root).as_posix() for name in texts]
 
 

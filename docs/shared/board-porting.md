@@ -114,8 +114,10 @@ example.
    board up with no code edit. Then add the `<alias>-build` and
    `<alias>-flash` Pixi tasks, the CI build, reproducible path and release
    legs, the
-   `tools/stack_budget.json` images and one `.clangd` fragment per variant that
-   points at `firmware/esp-idf-<board>/build/<variant>`. `pixi run boards-test`
+   `tools/stack_budget.json` images, with `exact` board task rules for the
+   sensor module table and its `Sources` reads (#254), and one `.clangd`
+   fragment per variant that points at
+   `firmware/esp-idf-<board>/build/<variant>`. `pixi run boards-test`
    fails until each of them lists exactly the registry boards. Run
    `pixi run plugin-new-board <path to board.json>` once. It writes the three
    `telemetry_*.inc` files and a first `shipped.lock`, and they are frozen from

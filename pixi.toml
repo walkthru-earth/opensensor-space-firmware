@@ -4,7 +4,7 @@ channels = ["conda-forge"]
 name = "opensensor-space-firmware"
 platforms = ["osx-arm64", "linux-64"]
 # CI pins the same pixi in setup-pixi (pixi-version).
-requires-pixi = ">=0.84.1"
+requires-pixi = ">=0.87.0"
 version = "0.1.0"
 
 [tasks]
@@ -18,6 +18,9 @@ mac = "tools/esptool-read.sh read-mac"
 # Read-only eFuse dump. Confirms flash type, wafer revision and that no
 # secure-boot or flash-encryption fuse has been burned.
 efuse = "tools/espefuse-summary.sh"
+# The chip, flash-id, mac and efuse wrappers run only their read command and
+# refuse any other command or option, with a fake python (#258).
+esp-read-test = "python tools/test_esp_read_wrappers.py"
 # Full 16 MB flash image before the first write. This is the anti-brick step.
 # Do NOT add a high --baud here. Measured on CoreS3 over USB-Serial/JTAG, the
 # esptool default read the whole 16 MB in 97 s, while --baud 921600 aborted
@@ -236,34 +239,32 @@ waveshare-psram-build = "tools/idf.sh -C tools/fixtures/waveshare_psram_probe -B
 compression-bench = "python tools/benchmark_compression.py"
 
 [dependencies]
-cmake = ">=4.4.5,<5"
+cmake = ">=4.5.1,<5"
 ninja = ">=1.13.2,<2"
-ccache = ">=4.14.3,<5"
+ccache = ">=4.14.4,<5"
 # Python 3.15.0 was released on 2026-10-09. On 2026-11-09 conda-forge has
 # cp315 builds for both platforms of every package in pixi.lock that is built
 # per Python version (pyarrow, python-duckdb, numpy, pyyaml, rpds-py, cffi,
 # websockets, reedsolo, esptool and cppcheck). PyPI has cp315 wheels
 # of the bleak backends (dbus-fast, pyobjc). DuckDB 2.0 does not support
 # free-threaded CPython, and the conda-forge build is the default GIL one.
-python = ">=3.15.2,<3.16"
-git = ">=2.56.0,<3"
-esptool = "==5.6.0"
+python = ">=3.15.3,<3.16"
+git = ">=2.56.1,<3"
+esptool = "==5.7.0"
 # Host fixtures, formatting and lint use these exact pins on macOS and Linux,
 # so local runs and CI see the same compiler, sanitizer runtime and diagnostics.
-# LLVM 23.1.5 is out upstream (2026-11-03), but on 2026-11-09 conda-forge has
-# clang-tools, clangxx and compiler-rt only up to 23.1.4. Move all three
-# together once 23.1.5 is packaged.
-clang-tools = "==23.1.4"
-clangxx = "==23.1.4"
-compiler-rt = "==23.1.4"
+# Move clang-tools, clangxx and compiler-rt together.
+clang-tools = "==23.1.7"
+clangxx = "==23.1.7"
+compiler-rt = "==23.1.7"
 # fmt and fmt-check list sources with rg.
-ripgrep = ">=15.2.0,<16"
-# pip 26.3 is on PyPI (2026-11-02). conda-forge has 26.2.2 on 2026-11-09.
-pip = ">=26.2.2,<27"
+ripgrep = ">=16.0.0,<17"
+pip = ">=26.3.1,<27"
 pyserial = ">=3.5,<4"
-cppcheck = "==2.22.0"
+cppcheck = "==2.23.0"
 pyarrow = "==26.0.1"
-duckdb = ">=2.0.0,<3"
+# 2.0.1 carries the vendored Brotli and Mbed TLS security fixes (#258).
+duckdb = ">=2.0.1,<3"
 # GNU timeout bounds each gate task on macOS and Linux alike. It also puts GNU
 # stat, date and friends first on PATH, so scripts must stay portable (wc -c,
 # not stat -f).
@@ -273,10 +274,10 @@ coreutils = ">=9.12,<10"
 jsonschema = "==4.26.0"
 rfc3986-validator = "==0.1.1"
 # tools/test_release_workflow.py parses release.yml (#45).
-pyyaml = "==6.0.3"
+pyyaml = "==6.0.5"
 # tools/release_sign.py and its test import it. Pinned here, not only reached
-# through esptool, at the version pixi.lock already resolves.
-cryptography = "==50.0.2"
+# through esptool.
+cryptography = "==51.0.1"
 # tools/epaper_gen_fonts.py and tools/gen_arabic_fonts.py bake the e-paper
 # bitmap fonts. Their output is
 # committed, so a firmware build needs no Pillow. conda-forge has 13.0.0 on
@@ -302,12 +303,11 @@ bleak = ">=3.1.0, <4"
 # See .claude/agents/cad-designer.md. It is a separate environment, so the
 # firmware gate and CI never install it. Use `pixi run -e cad <task>`.
 # conda-forge has Python, numpy, ezdxf and Pillow, so those come from there.
-# Its uv is a bare binary that does not satisfy cad's PyPI requirement on the
-# uv Python package, so uv is pinned once on PyPI instead of installed twice. `cad` itself is on PyPI only (0.11.13 is the newest, 2026-11-18), and
-# its CAD kernel stack (build123d 0.13, cadquery-ocp-novtk 8.0) is not on
-# conda-forge at those versions (it has build123d 0.9.1 on 2026-11-19), so cad
-# fetches that stack itself into its own cache on first build. cad 0.11.13
-# requires uv >=0.13.8.
+# `cad` itself is on PyPI only, and its CAD kernel stack (build123d 0.13,
+# cadquery-ocp-novtk 8.0) is not on conda-forge at those versions (it has
+# build123d 0.9.1 on 2026-12-17), so cad fetches that stack itself into its
+# own cache on first build. It does so with the uv it finds on PATH, which no
+# longer appears in its package requirements, so uv is pinned here on PyPI.
 [feature.cad.dependencies]
 python = ">=3.13,<3.14"
 numpy = ">=2.5,<3"
@@ -315,8 +315,8 @@ ezdxf = ">=1.4.2,<2"
 pillow = "==13.0.0"
 
 [feature.cad.pypi-dependencies]
-cad = "==0.11.13"
-uv = "==0.13.9"
+cad = "==0.11.30"
+uv = "==0.13.17"
 
 [feature.cad.activation.env]
 # Usage stats stay off for every cad process this workspace starts.

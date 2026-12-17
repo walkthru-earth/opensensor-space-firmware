@@ -20,8 +20,14 @@ header names it.
            1 drift, 2 when it cannot run (missing or malformed lock).
   write    Runs under the Pixi python with network. Builds a throwaway venv
            with the pinned SDK installer and a throwaway IDF_TOOLS_PATH, so the
-           shared ~/.espressif is never touched, then looks up the hashes of
-           each installed version on PyPI and writes the lock.
+           shared ~/.espressif is never touched. Then installs the repo's
+           overrides, if any, over that set and runs `pip check`. Then looks
+           up the hashes of each installed version on PyPI and writes the lock.
+
+Overrides are exact `name==version` pins in
+tools/idf-python/idf<X.Y>_overrides.txt that replace what the SDK constraints
+allow, for a security fix the constraints cap out. They depart from the set
+Espressif tested, so the lock's `overrides` header names each one.
 
 tools/idf-env.sh runs `install`. Use the pixi tasks `idf-python-check` and
 `idf-python-lock`, which pass the paths from tools/idf-env.sh.
@@ -50,13 +56,14 @@ PLATFORMS = {
     "linux-64": (("manylinux", ("_x86_64",)),),
 }
 HEADER_KEYS = ("esp-idf-version", "esp-idf-commit", "python", "platforms",
-               "requirements", "constraints", "from-source", "generated")
+               "requirements", "constraints", "overrides", "from-source", "generated")
 # The build backend every from-source package in the lock uses. It must be
 # locked itself, since those builds run without isolation.
 BUILD_BACKEND = "setuptools"
 SHA256 = re.compile(r"[0-9a-f]{64}")
 PIN = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==([^\s\\]+)\s*\\?$")
 HASH = re.compile(r"^--hash=sha256:([0-9a-f]{64})\s*\\?$")
+OVERRIDE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==([A-Za-z0-9][A-Za-z0-9.+!_-]*)$")
 
 
 class LockError(Exception):
@@ -116,6 +123,11 @@ def parse_lock(text: str) -> tuple[dict[str, str], dict[str, tuple[str, list[str
             raise LockError(f"{name} is built from source and needs exactly one sdist hash")
     if from_source(header) and BUILD_BACKEND not in pins:
         raise LockError(f"from-source packages need {BUILD_BACKEND} in the lock")
+    for name, version in header_overrides(header).items():
+        if name not in pins:
+            raise LockError(f"overrides names {name}, which the lock does not pin")
+        if pins[name][0] != version:
+            raise LockError(f"overrides pins {name}=={version}, the lock pins {pins[name][0]}")
     return header, pins
 
 
@@ -128,12 +140,51 @@ def from_source(header: dict[str, str]) -> list[str]:
     return names
 
 
+def read_overrides(text: str) -> dict[str, str]:
+    """{canonical name: version} of an overrides file, exact pins and # comments only."""
+    found: dict[str, str] = {}
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.partition("#")[0].strip()
+        if not line:
+            continue
+        match = OVERRIDE.match(line)
+        if not match:
+            raise LockError(f"overrides line {number}: expected name==version, got {line!r}")
+        name = canonical(match[1])
+        if name in found:
+            raise LockError(f"overrides line {number}: {name} is listed twice")
+        found[name] = match[2]
+    return found
+
+
+def format_overrides(pins: dict[str, str]) -> str:
+    """The `overrides` header value, 'none' or sorted name==version words."""
+    return " ".join(f"{name}=={pins[name]}" for name in sorted(pins)) or "none"
+
+
+def header_overrides(header: dict[str, str]) -> dict[str, str]:
+    """{canonical name: version} the lock header says replace the SDK's choice."""
+    value = header.get("overrides", "none")
+    words = [] if value == "none" else value.split()
+    pins: dict[str, str] = {}
+    for word in words:
+        match = OVERRIDE.match(word)
+        if not match or canonical(match[1]) != match[1] or match[1] in pins:
+            raise LockError("overrides must be 'none' or unique canonical name==version words")
+        pins[match[1]] = match[2]
+    if list(pins) != sorted(pins):
+        raise LockError("overrides must be sorted by name")
+    return pins
+
+
 def render_lock(header: dict[str, str], pins: dict[str, tuple[str, list[str]]]) -> str:
     """The lock text, in the form parse_lock reads and pip accepts with -r."""
     lines = [
         "# ESP-IDF Python build tools, pinned and hashed (#176). Generated, do not edit.",
         "# Refresh with `pixi run idf-python-lock`, see docs/shared/development.md.",
         "# tools/idf-env.sh installs exactly this set with --require-hashes --no-deps.",
+        "# An override replaces the version the SDK constraints allow and departs",
+        "# from the set Espressif tested. The overrides header names each one.",
         "# A from-source package has no wheel for every platform on this Python. The",
         "# lock pins its sdist, and pip builds it with the locked setuptools.",
         "# `pixi run idf-python-check` fails when the venv differs from this list.",
@@ -180,11 +231,12 @@ def wheel_platforms(filename: str, python: tuple[int, int]) -> set[str]:
     parts = filename[:-len(".whl")].split("-")
     if not filename.endswith(".whl") or len(parts) < 5:
         return set()
-    py_tags, abi_tag, plat_tags = parts[-3].split("."), parts[-2], parts[-1].split(".")
+    # The python and abi tags may each be compressed, such as cp315-abi3.abi3t.
+    py_tags, abi_tags, plat_tags = parts[-3].split("."), parts[-2].split("."), parts[-1].split(".")
     major, minor = python
     exact = f"cp{major}{minor}"
 
-    def python_ok(tag: str) -> bool:
+    def python_ok(tag: str, abi_tag: str) -> bool:
         if tag in (f"py{major}", f"py{major}{minor}"):
             return True
         if match := re.fullmatch(rf"(?:py|cp){major}(\d+)", tag):
@@ -196,7 +248,7 @@ def wheel_platforms(filename: str, python: tuple[int, int]) -> set[str]:
             return tag == exact and abi_tag == exact
         return False
 
-    if not any(python_ok(tag) for tag in py_tags):
+    if not any(python_ok(tag, abi) for tag in py_tags for abi in abi_tags):
         return set()
     found = set()
     for platform, rules in PLATFORMS.items():
@@ -259,6 +311,12 @@ def sha256_file(path: Path) -> str:
 def write(args: argparse.Namespace) -> int:
     idf_path = Path(args.idf_path)
     python = sys.version_info[:2]
+    overrides_path = Path(args.overrides)
+    try:
+        overrides = read_overrides(overrides_path.read_text()) if overrides_path.is_file() else {}
+    except LockError as error:
+        print(f"IDF Python overrides {overrides_path}: {error}", file=sys.stderr)
+        return 2
     with tempfile.TemporaryDirectory(prefix="idf-python-lock.") as scratch:
         tools = Path(scratch) / "tools"
         venv = Path(scratch) / f"idf{args.idf_version}_py{python[0]}.{python[1]}_env"
@@ -271,11 +329,25 @@ def write(args: argparse.Namespace) -> int:
         subprocess.run([sys.executable, str(idf_path / "tools/idf_tools.py"),
                         "install-python-env", "--features=core"], env=env, check=True)
         constraints = tools / f"espidf.constraints.v{args.idf_version}.txt"
-        listing = subprocess.run([str(venv / "bin/python"), "-m", "pip", "list", "--format=json",
-                                  "--disable-pip-version-check"],
+        pip = [str(venv / "bin/python"), "-m", "pip"]
+        if overrides:
+            # Over the SDK's set and without its constraints, binary only, so
+            # pip may move a dependency too. pip check proves the result holds
+            # together, and the listing below records whatever moved.
+            subprocess.run(pip + ["install", "--no-input", "--disable-pip-version-check",
+                                  "--only-binary=:all:", *(f"{name}=={version}" for name, version
+                                                           in sorted(overrides.items()))],
+                           env=env, check=True)
+            subprocess.run(pip + ["check", "--disable-pip-version-check"], env=env, check=True)
+        listing = subprocess.run(pip + ["list", "--format=json", "--disable-pip-version-check"],
                                  env=env, check=True, capture_output=True, text=True).stdout
         resolved = {canonical(item["name"]): item["version"] for item in json.loads(listing)}
         constraints_sha = sha256_file(constraints)
+    for name, version in overrides.items():
+        if resolved.get(name) != version:
+            print(f"override {name}=={version} did not install, the venv has {resolved.get(name)}",
+                  file=sys.stderr)
+            return 1
     pins, sources, problems = {}, [], []
     for name, version in sorted(resolved.items()):
         try:
@@ -296,6 +368,7 @@ def write(args: argparse.Namespace) -> int:
         "platforms": " ".join(PLATFORMS),
         "requirements": f"{REQUIREMENTS} sha256={sha256_file(idf_path / REQUIREMENTS)}",
         "constraints": f"{CONSTRAINTS_URL.format(idf=args.idf_version)} sha256={constraints_sha}",
+        "overrides": format_overrides(overrides),
         "from-source": " ".join(sources) or "none",
         "generated": datetime.datetime.now(datetime.timezone.utc).date().isoformat(),
     }
@@ -305,7 +378,7 @@ def write(args: argparse.Namespace) -> int:
     lock.parent.mkdir(parents=True, exist_ok=True)
     lock.write_text(text)
     print(f"wrote {lock}, {len(pins)} packages, from source {' '.join(sources) or 'none'}, "
-          f"constraints sha256 {constraints_sha}")
+          f"overrides {format_overrides(overrides)}, constraints sha256 {constraints_sha}")
     return 0
 
 
@@ -376,6 +449,8 @@ def main() -> int:
     write_parser.add_argument("--idf-path", required=True)
     write_parser.add_argument("--idf-version", required=True)
     write_parser.add_argument("--idf-commit", required=True)
+    write_parser.add_argument("--overrides", required=True,
+                              help="exact pins over the SDK constraints, a missing file means none")
     args = parser.parse_args()
     return {"check": check, "install": install, "write": write}[args.command](args)
 
