@@ -61,7 +61,7 @@ the CA files land in a later #144 PR, see the end of this file.
   `static_assert`s. The STAC Collection builder's `kMaxPrefixBytes` must
   stay at least `kMaxGlobLocation`, `tools/test_upload.py` checks it.
 - `glob_location`, `storage_scheme_type` and `storage_platform` match
-  stac-opensensor `targetOf` at 7af9be2. The glob is `s3://<bucket>`,
+  stac-opensensor `targetOf` at dbcc4a41, unchanged since 7af9be2. The glob is `s3://<bucket>`,
   `gs://<bucket>`, `s3://<account>/<product>` for source.coop or
   `az://<container>`, then the prefix and tree folder.
 - `validate_sas` holds the SAS rules. 1 to 512 bytes of
@@ -160,9 +160,9 @@ rules, the contract limits and others) and requires the tests to fail.
   `generation()` or `up.retry`.
 - Per file, the Parquet is put and recorded before its sidecar is planned.
   A sidecar record carries the File Item extent, and the worker folds it into
-  the NVS extent summary `osup/ext`. The Thing Collection, then README.md and
-  AGENTS.md, go last in a batch, once something new was recorded, and are
-  never recorded. A 412 or Azure 409 `BlobAlreadyExists` is recorded as
+  the NVS extent summary `osup/ext`. README.md, AGENTS.md and then the Thing
+  Collection that links them go last in a batch, once something new was
+  recorded, and are never recorded. A 412 or Azure 409 `BlobAlreadyExists` is recorded as
   uploaded, so a power cut between a put and its record never puts twice.
 - The engine copies the target into its own `StoredTarget` when the
   generation changes and wipes secrets on change, forget and destruction.
@@ -200,6 +200,13 @@ rules, the contract limits and others) and requires the tests to fail.
   is withdrawn and answers `io`.
 - `task_status()` is the page 11 getter, a copy under a spinlock.
   `task_retry()` and `task_test()` are `up.retry` and `up.test`.
+- The storage worker renders the Thing Collection with
+  `stac::write_collection` in `logger/src/os_logger_upload_render.cpp`.
+  `storage_fields()` gives the `storage:schemes` entry, the NVS extent
+  `osup/ext` stands in as one `FileSummary`, and the providers are the owner
+  settings plus the data host. README.md and AGENTS.md are rendered from the
+  Collection bytes with `stac::render_markdown`. The buffers are one PSRAM
+  block of about 89 KiB, allocated at the first render and kept.
 - Log lines start `UPLOAD`, are written only when the state, class or HTTP
   status changes, and hold only states, classes and counts.
 

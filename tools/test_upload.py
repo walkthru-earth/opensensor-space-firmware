@@ -28,6 +28,8 @@ SOURCES = (
 # Each load bearing guard, broken one at a time. The tests must fail on every
 # mutant (upload round decision 11). (name, file, text that occurs once, new).
 MUTATIONS = (
+    ("write the signing region for a generic target", "os_upload_target.cpp",
+     "      f.region = region;\n", "      f.region = region.empty() ? target.region : region;\n"),
     ("allow http to any host", "os_upload_target.cpp",
      "(!target.allow_http_lan || !rfc1918_ipv4(r.endpoint.host)))",
      "(!target.allow_http_lan))"),

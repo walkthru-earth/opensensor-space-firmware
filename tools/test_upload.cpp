@@ -1522,7 +1522,7 @@ void test_globs_and_hrefs() {
     return g ? std::string(g->scheme) + "://" + std::string(out.data(), g->size)
              : std::string();
   };
-  // The forms of stac-opensensor canonical.mjs targetOf at 7af9be2.
+  // The forms of stac-opensensor canonical.mjs targetOf at dbcc4a41.
   CHECK(glob(kCoopTarget, dev) == "s3://walkthru-earth/opensensor-space/dev/"
                                   "opensensor-space-firmware/cores3");
   CHECK(glob(kAwsTarget, dev) ==
@@ -1620,6 +1620,43 @@ void test_globs_and_hrefs() {
   CHECK(storage_platform(resolved(kGcsTarget), href).error() ==
         TargetError::BadFlavor);
   CHECK(storage_platform(resolved(kAwsTarget), tiny).error() ==
+        TargetError::Overflow);
+
+  // Every storage:schemes member, as the dbcc4a41 collection_cases.json
+  // "s3 aws", "s3 generic with region", "s3 generic bucket host",
+  // "sourcecoop with prefix", "azure with prefix" and "s3 gcs" entries.
+  const auto fields = [&](const Target &t, std::string_view region) {
+    const auto f = storage_fields(resolved(t), region, href);
+    CHECK(f.has_value());
+    return f.value_or(StorageFields{});
+  };
+  const auto aws = fields(kAwsTarget, "eu-central-1");
+  CHECK(aws.type == "aws-s3" && aws.bucket == "opensensor-test" &&
+        aws.region == "eu-central-1" && aws.title == "Amazon S3" &&
+        aws.account.empty() && aws.container.empty());
+  Target aws_default = kAwsTarget;
+  aws_default.region = "";
+  CHECK(fields(aws_default, "").region == "us-east-1");
+  const auto minio = fields(kMinioTarget, "");
+  CHECK(minio.type == "custom-s3" && minio.bucket == "opensensor" &&
+        minio.region.empty() && minio.platform == "http://192.168.1.20:9000" &&
+        minio.title == "S3 compatible object storage");
+  Target minio_region = kMinioTarget;
+  minio_region.region = "us-east-1";
+  CHECK(fields(minio_region, "us-east-1").region == "us-east-1");
+  const auto coop = fields(kCoopTarget, "");
+  CHECK(coop.type == "custom-s3" && coop.bucket == "walkthru-earth" &&
+        coop.region == "us-west-2" &&
+        coop.platform == "https://data.source.coop" &&
+        coop.title == "Source Cooperative" && coop.account.empty());
+  const auto azure = fields(kAzureTarget, "");
+  CHECK(azure.type == "ms-azure" && azure.account == "acct" &&
+        azure.container == "opensensor" && azure.bucket.empty() &&
+        azure.region.empty() && azure.title == "Azure Blob Storage");
+  const auto gcs = fields(kGcsTarget, "");
+  CHECK(gcs.type.empty() && gcs.platform.empty() && gcs.bucket.empty() &&
+        gcs.title.empty());
+  CHECK(storage_fields(resolved(kAwsTarget), "", tiny).error() ==
         TargetError::Overflow);
 }
 

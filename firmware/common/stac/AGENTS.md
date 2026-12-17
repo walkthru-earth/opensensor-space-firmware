@@ -47,8 +47,10 @@ the window that holds the earliest row.
 
 `src/os_stac_collection.*` builds the Thing Collection of one Thing, the
 canonical form of `scripts/canonical.mjs` `buildCollection`, `latestFile` and
-`compareFiles` at the same stac-opensensor commit. Nothing calls it yet.
-Wiring it into the storage worker and the upload ledger waits on #144.
+`compareFiles` at the same stac-opensensor commit. The storage worker calls
+it for the uploader (#144) in `logger/src/os_logger_upload_render.cpp`, with
+the NVS extent record `osup/ext` as one `FileSummary`, so the start, the end
+and the box are the union of every uploaded File Item.
 
 - Pure and board neutral, like the Item builder. `write_collection()` takes a
   `CollectionInputs` of views (the board template JSON, the template href and
@@ -101,9 +103,10 @@ Wiring it into the storage worker and the upload ledger waits on #144.
   entry, empty type for none, as for gs). A source.coop target puts the
   account as the bucket and the product before the owner prefix. The Storage
   extension is listed exactly when `Owner.storage` has a type, and the
-  Portolan extension is always listed. The wiring PR must prove
-  `glob_location` and the storage entry equal `targetOf` for every target
-  kind.
+  Portolan extension is always listed. `upload::storage_fields()` fills
+  `Owner.storage`, and `tools/test_upload.cpp` checks it and
+  `glob_location` against the `targetOf` values of the dbcc4a41 cases for
+  aws, generic with and without region, sourcecoop, azure_sas and gcs.
 - Input JSON (the template, contacts, hint and scale values) is read by a
   bounded scanner, at most 24 levels deep and with no escaped key, and copied
   token by token, so the output is compact whatever the input spacing. An
@@ -116,8 +119,8 @@ Wiring it into the storage worker and the upload ledger waits on #144.
 - A provider with no roles is written without `roles`, as the script passes
   providers through.
 - The builder does not check that a scale with a registry id equals the
-  registry entry (PROFILE line 257). It has no registry. The wiring PR must
-  ship the registry or refuse registry ids from owner config.
+  registry entry (PROFILE line 257). It has no registry. The device passes
+  no owner scales, so no registry id reaches it.
 - Names compare as UTF-8 bytes (PROFILE line 177), while `compareFiles` uses
   JS `<` on UTF-16 code units. The two orders differ only for names that mix
   characters in U+E000 to U+FFFF with characters past U+FFFF. Item names are
@@ -138,7 +141,8 @@ Wiring it into the storage worker and the upload ledger waits on #144.
 `src/os_stac_markdown.*` renders the README.md and AGENTS.md a host puts next
 to a Thing Collection, the text of `scripts/portolan.mjs`
 `renderCollectionReadme` and `renderCollectionAgents` at commit `dbcc4a41`,
-byte for byte. Nothing calls it yet, wiring waits on #144.
+byte for byte. The storage worker renders both from the Collection bytes
+for the uploader (#144).
 
 - `render_markdown(kind, collection, line, staging, sink, limit)` reads the
   Collection JSON text `write_collection()` made, so hints, fallbacks and

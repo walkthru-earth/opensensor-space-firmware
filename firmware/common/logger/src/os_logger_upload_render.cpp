@@ -1,9 +1,12 @@
 #include "os_logger_upload_render.h"
 
 #include "debug_log.h"
+#include "device_config.h"
 #include "os_crc32.h"
 #include "os_stac_collection.h"
+#include "os_stac_markdown.h"
 
+#include <esp_heap_caps.h>
 #include <nvs.h>
 
 #include <algorithm>
@@ -11,6 +14,7 @@
 #include <bit>
 #include <cstdint>
 #include <cstring>
+#include <new>
 
 namespace oslogger::upload_port::render {
 namespace {
@@ -27,6 +31,38 @@ constexpr std::size_t kExtentBytes = 1 + 8 + 8 + 4 * 8 + 4;
 Inputs inputs{};
 bool have_extent = false;
 up::ItemExtent stored{};
+
+namespace stac = opensensor::stac;
+
+// The largest Collection of the dbcc4a41 cases is 45,581 bytes and the
+// largest README.md 10,389, so each limit keeps headroom.
+constexpr std::size_t kCollectionLimit = 64 * 1024;
+constexpr std::size_t kMarkdownLimit = 16 * 1024;
+constexpr std::size_t kStagingBytes = 4096;
+
+// One PSRAM block, allocated at the first render, never freed.
+struct RenderMemory {
+  std::array<char, kCollectionLimit> collection;
+  std::array<char, kMarkdownLimit> markdown;
+  std::array<char, kStagingBytes> staging;
+  std::array<char, stac::kMarkdownLineBytes> line;
+  std::array<char, up::kMaxGlobLocation> glob;
+  std::array<char, up::kMaxGlobLocation> platform;
+};
+RenderMemory *memory = nullptr;
+
+struct BufferSink {
+  std::span<char> out;
+  std::size_t used = 0;
+};
+bool to_buffer(void *context, std::span<const char> bytes) {
+  auto &sink = *static_cast<BufferSink *>(context);
+  if (bytes.size() > sink.out.size() - sink.used)
+    return false;
+  std::memcpy(sink.out.data() + sink.used, bytes.data(), bytes.size());
+  sink.used += bytes.size();
+  return true;
+}
 
 void put64(std::uint8_t *at, std::uint64_t v) {
   for (int i = 0; i < 8; ++i)
@@ -138,10 +174,124 @@ void add_extent(const up::ItemExtent &extent) {
 }
 
 std::expected<std::span<const char>, up::RenderError>
-render(up::ObjectKind, const up::CollectionContext &) {
+render(up::ObjectKind kind, const up::CollectionContext &context) {
   if (!have_extent)
     return std::unexpected(up::RenderError::NoFile);
-  return std::unexpected(up::RenderError::NoFile);
+  if (!context.target)
+    return std::unexpected(up::RenderError::Refused);
+  if (!memory) {
+    void *block = heap_caps_malloc(sizeof(RenderMemory),
+                                   MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!block) {
+      oslog.printf("UPLOAD ERROR operation=allocate mem=psram bytes=%u "
+                   "purpose=render\n",
+                   unsigned(sizeof(RenderMemory)));
+      return std::unexpected(up::RenderError::Refused);
+    }
+    memory = new (block) RenderMemory;
+  }
+  const auto refused = [](const char *stage, const char *reason) {
+    oslog.printf("UPLOAD ERROR operation=render stage=%s reason=%s\n", stage,
+                 reason);
+    return std::unexpected(up::RenderError::Refused);
+  };
+
+  const auto glob =
+      up::glob_location(*context.target, context.destination, memory->glob);
+  if (!glob)
+    return refused("glob", "target");
+  const auto storage =
+      up::storage_fields(*context.target, context.region, memory->platform);
+  if (!storage)
+    return refused("storage", "target");
+
+  // Providers and mirrors (ble-sync-protocol.md). The owner is producer and
+  // licensor, and the host too when no data host is set. A data host is a
+  // second provider, listed last.
+  const ::config::OwnerSettings owner = ::config::owner_settings();
+  static constexpr std::array<std::string_view, 2> kOwnerRoles = {"producer",
+                                                                  "licensor"};
+  static constexpr std::array<std::string_view, 3> kOwnerHostRoles = {
+      "producer", "licensor", "host"};
+  static constexpr std::array<std::string_view, 1> kHostRoles = {"host"};
+  const bool owner_hosts = context.host_name.empty();
+  const std::array<stac::Provider, 2> providers = {
+      {{.name = owner.provider.data(),
+        .description = {},
+        .roles = owner_hosts
+                     ? std::span<const std::string_view>(kOwnerHostRoles)
+                     : std::span<const std::string_view>(kOwnerRoles),
+        .url = owner.url.data(),
+        .email = {}},
+       {.name = context.host_name,
+        .description = {},
+        .roles = kHostRoles,
+        .url = context.host_url,
+        .email = {}}}};
+
+  // The stored union stands in for every uploaded File Item. The builder
+  // takes its start, end and box, and writes one child link per year from
+  // the start through the end.
+  const std::array<stac::FileSummary, 1> files = {
+      {{.name = "uploaded",
+        .window_us = stored.start_us,
+        .start_us = stored.start_us,
+        .end_us = stored.end_us,
+        .bbox = stored.bbox}}};
+  const stac::CollectionInputs collection{
+      .thing = inputs.thing ? inputs.thing : "",
+      .mobility =
+          ::config::location_settings().mobility == ::config::Mobility::Moving
+              ? stac::Mobility::Moving
+              : stac::Mobility::Fixed,
+      .template_json = {inputs.template_json ? inputs.template_json : "",
+                        inputs.template_json ? inputs.template_bytes : 0},
+      .template_href = inputs.template_href ? inputs.template_href : "",
+      .template_sha256 = inputs.template_sha256 ? inputs.template_sha256 : "",
+      .files = files,
+      .owner = {.title = owner.title.data(),
+                .description = owner.description.data(),
+                .providers = std::span<const stac::Provider>(
+                    providers.data(), owner_hosts ? 1U : 2U),
+                .contacts = {},
+                .prefix = {memory->glob.data(), glob->size},
+                .glob_scheme = glob->scheme,
+                .storage = {.type = storage->type,
+                            .platform = storage->platform,
+                            .bucket = storage->bucket,
+                            .region = storage->region,
+                            .account = storage->account,
+                            .container = storage->container,
+                            .title = storage->title},
+                .source_url = context.source_url,
+                .primary = {},
+                .columns = {},
+                .scales = {}}};
+  BufferSink out{.out = memory->collection};
+  const auto written = stac::write_collection(
+      collection, memory->staging, {.write = to_buffer, .context = &out},
+      kCollectionLimit);
+  if (!written)
+    return refused("collection", stac::collection_error_name(written.error()));
+  const std::span<const char> document(memory->collection.data(), *written);
+  if (kind == up::ObjectKind::Collection)
+    return document;
+
+  // README.md and AGENTS.md come from the Collection text, as portolan.mjs
+  // renders them.
+  const auto markdown_kind = kind == up::ObjectKind::Readme
+                                 ? stac::MarkdownKind::CollectionReadme
+                                 : stac::MarkdownKind::CollectionAgents;
+  if (kind != up::ObjectKind::Readme && kind != up::ObjectKind::Agents)
+    return std::unexpected(up::RenderError::Refused);
+  BufferSink md{.out = memory->markdown};
+  const auto rendered = stac::render_markdown(
+      markdown_kind, std::string_view(document.data(), document.size()),
+      memory->line, memory->staging, {.write = to_buffer, .context = &md},
+      kMarkdownLimit);
+  if (!rendered)
+    return refused("markdown", stac::markdown_error_name(rendered.error()));
+  return std::span<const char>(memory->markdown.data(), *rendered);
 }
 
 } // namespace oslogger::upload_port::render

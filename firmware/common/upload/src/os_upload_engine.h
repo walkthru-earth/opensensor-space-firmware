@@ -100,6 +100,8 @@ struct CollectionContext {
   std::string_view host_url{};
   // up.source_url, the via link of a mirror.
   std::string_view source_url{};
+  // up.s3.region as stored, for storage_fields().
+  std::string_view region{};
 };
 
 enum class [[nodiscard]] RenderError : std::uint8_t {

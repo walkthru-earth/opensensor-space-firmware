@@ -620,7 +620,8 @@ StepResult Engine::run_collection(const Environment &env) {
                                   .destination = dest,
                                   .host_name = stored_.host_name.view(),
                                   .host_url = stored_.host_url.view(),
-                                  .source_url = stored_.source_url.view()};
+                                  .source_url = stored_.source_url.view(),
+                                  .region = stored_.region.view()};
   // README.md and AGENTS.md first, so the Collection that links them goes
   // last in the batch.
   constexpr std::array<std::pair<ObjectKind, std::string_view>, 3> kFiles = {

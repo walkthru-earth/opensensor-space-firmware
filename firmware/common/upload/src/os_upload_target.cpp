@@ -574,6 +574,42 @@ std::string_view azure_account(const ResolvedTarget &target) {
                                              : std::string_view{};
 }
 
+std::expected<StorageFields, TargetError>
+storage_fields(const ResolvedTarget &target, std::string_view region,
+               std::span<char> platform) {
+  StorageFields f{};
+  f.type = storage_scheme_type(target);
+  if (f.type.empty())
+    return f;
+  const auto size = storage_platform(target, platform);
+  if (!size)
+    return std::unexpected(size.error());
+  f.platform = std::string_view(platform.data(), *size);
+  switch (target.kind) {
+  case TargetKind::SourceCoop:
+    f.bucket = target.bucket;
+    f.region = kSourceCoopRegion;
+    f.title = "Source Cooperative";
+    break;
+  case TargetKind::AzureSas:
+    f.account = target.account;
+    f.container = target.bucket;
+    f.title = "Azure Blob Storage";
+    break;
+  case TargetKind::S3:
+    f.bucket = target.bucket;
+    if (target.flavor == S3Flavor::Aws) {
+      f.region = target.region;
+      f.title = "Amazon S3";
+    } else {
+      f.region = region;
+      f.title = "S3 compatible object storage";
+    }
+    break;
+  }
+  return f;
+}
+
 std::expected<SasInfo, TargetError> validate_sas(std::string_view sas,
                                                  std::int64_t now_utc_s) {
   const auto bad = std::unexpected(TargetError::BadSas);
