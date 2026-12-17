@@ -26,6 +26,11 @@ remains tied to each board image and is historical until native readback.
   UUIDs, MTU bounds, long reads and ordered responses. Existing Arduino-era
   bonds are not assumed compatible; qualify bonded reconnect or re-pairing on
   hardware without erasing Thing/config NVS.
+- A BLE link still not secure at its deadline closes as `handshake-timeout`
+  (#258). The rule is pure in `ble_link_auth.h` (30 s from connect, 60 s from
+  a shown passkey, 120 s cap) and the host task timer asks NimBLE's live
+  state before it closes. `clear_bonds()` waits at most 5 s per step and never
+  with `portMAX_DELAY`. One LAN address holds at most one pending handshake.
 - Preserve the ESP32-S3 `TWO` universal-MAC policy from both prior board images:
   Bluetooth uses the factory base + 1. IDF's `FOUR` default changes it to base +
   2, preventing the stored local IRK lookup and breaking phone identity matches.

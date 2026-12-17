@@ -36,7 +36,7 @@ def main() -> None:
             command += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
         subprocess.run(command, check=True)
         subprocess.run([str(executable)], check=True)
-    print("LAN transport: native lifecycle/scans, authentication, routing, pushes, stale sessions, typed BYE per close path, per peer rings, slow-peer isolation, the worker wait bound, the battery close wait preempt, ABORT of a LIST job on a full ring and ABORT stamping passed")
+    print("LAN transport: native lifecycle/scans, authentication, routing, pushes, stale sessions, typed BYE per close path, per peer rings, slow-peer isolation, the worker wait bound, the battery close wait preempt, ABORT of a LIST job on a full ring, ABORT stamping, one pending handshake per address and the clamped WIFI_AP name passed")
 
 
 if __name__ == "__main__":

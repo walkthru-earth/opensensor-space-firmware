@@ -157,6 +157,8 @@ struct Client {
   // see Full so the worker cannot refill the space the flush just freed.
   bool scan_reserve = false;
   // LAN task only from here on.
+  // The peer's IPv4 address in network order, set at accept.
+  std::uint32_t address = 0;
   std::uint8_t rx[2 + ble::kMaxControlBytes + kHandshakeBytes]{};
   std::size_t rx_length = 0;
   std::int64_t since_us = 0, last_rx_us = 0;
@@ -872,7 +874,10 @@ std::size_t reply_frame(std::uint16_t index, ScanFrame &frame) {
   }
   const auto &record = records[scan_job.picks[index]];
   const char *ssid = reinterpret_cast<const char *>(record.ssid);
-  const auto length = strnlen(ssid, sizeof(record.ssid));
+  // finish_scan already skips longer names. The clamp keeps this copy inside
+  // the frame on its own (#258).
+  const auto length = std::min<std::size_t>(strnlen(ssid, sizeof(record.ssid)),
+                                            config::kSsidMax);
   frame[0] = ble::kFrameWifiAp;
   frame[1] =
       static_cast<std::uint8_t>(std::max<std::int8_t>(-127, record.rssi));
@@ -1068,11 +1073,11 @@ void configure_client_socket(int fd) {
 }
 
 // A refused client never gets a slot or a ring: one non-blocking send carries
-// ERROR and BYE, then the socket closes.
-void refuse_client(int fd) {
+// ERROR and BYE, then the socket closes. `detail` is a constant word.
+void refuse_client(int fd, const char *detail) {
   std::uint8_t buffer[2 + kErrorFrameBytes + 2 + ble::kByeBytes];
-  const auto error_length = encode_error(buffer + 2, static_cast<ble::Op>(0),
-                                         ble::kErrBusy, "sessions-full");
+  const auto error_length =
+      encode_error(buffer + 2, static_cast<ble::Op>(0), ble::kErrBusy, detail);
   buffer[0] = error_length & 0xff;
   buffer[1] = (error_length >> 8) & 0xff;
   std::uint8_t *bye = buffer + 2 + error_length;
@@ -1088,6 +1093,18 @@ void refuse_client(int fd) {
                          0, 0, 0, esp_timer_get_time());
 }
 
+// True while another slot from `address` has not finished its handshake
+// (#258). One host then holds at most one unauthenticated slot, so a single
+// misbehaving client on the LAN cannot fill the pool with handshakes that
+// each last kHandshakeUs. A closing slot does not count, it is leaving.
+bool handshake_pending_from(std::uint32_t address) {
+  return std::any_of(
+      std::begin(clients), std::end(clients), [address](const Client &client) {
+        return client.fd.load() >= 0 && !client.authenticated.load() &&
+               !client.closing.load() && client.address == address;
+      });
+}
+
 void accept_client() {
   sockaddr_in address{};
   socklen_t address_length = sizeof(address);
@@ -1098,16 +1115,23 @@ void accept_client() {
   configure_client_socket(fd);
   char peer_text[INET_ADDRSTRLEN] = "?";
   inet_ntop(AF_INET, &address.sin_addr, peer_text, sizeof(peer_text));
+  if (handshake_pending_from(address.sin_addr.s_addr)) {
+    oslog.record_only().printf("LAN REFUSE peer=%s reason=handshake-pending\n",
+                               peer_text);
+    refuse_client(fd, "handshake-pending");
+    return;
+  }
   std::uint8_t peer = 0;
   for (; peer < ble::kMaxLanClients; ++peer)
     if (clients[peer].fd.load() < 0 && clients[peer].tx_lock)
       break;
   if (peer == ble::kMaxLanClients) {
     oslog.record_only().printf("LAN REFUSE peer=%s reason=busy\n", peer_text);
-    refuse_client(fd);
+    refuse_client(fd, "sessions-full");
     return;
   }
   auto &client = clients[peer];
+  client.address = address.sin_addr.s_addr;
   client.rx_length = 0;
   client.since_us = client.last_rx_us = esp_timer_get_time();
   client.stalled_since_us = -1;
@@ -1237,7 +1261,14 @@ void handle_client_bytes(std::uint8_t peer) {
     oslog.record_only().printf("LAN CMD slot=%u op=0x%02x bytes=%u\n",
                                unsigned(peer), unsigned(request.bytes[0]),
                                unsigned(request.length));
-    ossync::abort::stamp(request);
+    // Every pool slot has an ABORT slot. A peer without one is a bug, and
+    // its request is never queued, so it cannot touch another link's ABORT.
+    if (!ossync::abort::stamp(request)) {
+      oslog.record_only().printf("LAN ERROR operation=abort-slot slot=%u\n",
+                                 unsigned(peer));
+      begin_close(peer, DisconnectReason::Malformed);
+      return;
+    }
     if (request_handler(request)) {
       ossync::abort::commit(request);
       continue;
