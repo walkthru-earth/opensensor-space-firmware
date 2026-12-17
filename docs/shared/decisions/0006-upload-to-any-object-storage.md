@@ -7,6 +7,7 @@
 | Issue | [#81](https://github.com/walkthru-earth/opensensor-space-firmware/issues/81), [#144](https://github.com/walkthru-earth/opensensor-space-firmware/issues/144), [#261](https://github.com/walkthru-earth/opensensor-space-firmware/issues/261), mobile [#181](https://github.com/walkthru-earth/opensensor-space-mobile/issues/181) |
 | Code | `firmware/common/upload/` (today), the upload task and storage worker jobs (planned in the #144 implementation PRs) |
 | Contract | [Upload target](../ble-sync-protocol.md#upload-target) in the sync protocol, [provider how-to](../upload-providers.md), [mobile migration entry](../mobile-migration.md) |
+| Profile | stac-opensensor `PROFILE.md` [Upload targets, Providers and mirrors, Catalog host documents](https://github.com/walkthru-earth/stac-opensensor/blob/7af9be2e69a3a546d3012a272567a488331c6ceb/PROFILE.md#upload-targets) and `scripts/canonical.mjs` `targetOf` and `buildCollection` at `7af9be2e` (stac-opensensor PR 32). The profile is the contract, this record follows it |
 | Related | [0001](0001-standalone-thing-stac.md) (the board writes STAC), [0004](0004-flash-fallback-archive.md) (flash archive), [0005](0005-record-only-with-time-and-setup.md) (time gate), [security hardening](../security-hardening.md) |
 
 ## Context
@@ -48,7 +49,9 @@ source. Its findings that shape this record follow.
 
 1. **Three target kinds.** `s3` signs with SigV4 using a static access key,
    a secret and an optional session token. Its flavour `aws`, `gcs` or
-   `generic` only changes defaults, so `s3` covers AWS, R2, B2, Wasabi,
+   `generic` picks the host (fixed for `aws` and `gcs`, the owner's endpoint
+   for `generic`), the published glob and the create only header, so `s3`
+   covers AWS, R2, B2, Wasabi,
    Spaces, Hetzner, MinIO, Ceph RGW, Garage, SeaweedFS, RustFS and GCS
    through HMAC keys. `sourcecoop` trades an `sck_` key for STS credentials
    at `https://data.source.coop/.sts` and then signs like `s3`. `azure_sas`
@@ -94,7 +97,9 @@ source. Its findings that shape this record follow.
    upload task writes the upload socket. The storage worker stays the only
    task that touches files, see [handoff](#storage-worker-handoff).
 9. **Plain NVS for now.** The target lives in a new NVS namespace `osup`,
-   each secret in its own key. Flash and NVS encryption need eFuse writes,
+   each secret in two slot keys so a commit writes the new secret beside the
+   old one and switches with one `cfg` write, see
+   [Persistence](../ble-sync-protocol.md#persistence). Flash and NVS encryption need eFuse writes,
    which the repo forbids without an owner ceremony, so secrets sit in clear
    on the flash chip. The docs say so plainly, see the
    [threat model](#threat-model).
@@ -102,9 +107,19 @@ source. Its findings that shape this record follow.
     its File Item, the Thing Collection and the Collection README.md and
     AGENTS.md rendered from the board template. A host tool in this repo
     (planned pixi task `upload-catalog`) writes the root `catalog.json`,
-    `README.md`, `AGENTS.md` and the links to Items, and runs Portolan
-    validation for a bucket. New Collection fields for Portolan go into the
-    stac-opensensor profile first and then into the firmware builder.
+    `README.md`, `AGENTS.md`, the year and month Catalogs with their own
+    README.md and AGENTS.md, and the thumbnail, and runs Portolan validation
+    for a bucket. The stac-opensensor profile at `7af9be2e` fixes these
+    documents, and the firmware follows it.
+12. **Target fields follow the profile.** The `up.` keys hold exactly the
+    profile's owner `target` fields (`kind`, `flavor`, `bucket`, `region`,
+    `endpoint`, `prefix`, `account`, `product`, `container`) and refuse every
+    value the profile refuses, so the device never holds a target it cannot
+    publish. `up.s3.style=virtual` maps to the profile's `{bucket}.` endpoint
+    form. The owner keys `up.host_name`, `up.host_url` and `up.source_url`
+    give the host provider and the `via` link a Portolan mirror needs. A
+    mirror without `up.source_url` publishes no Collection, as the profile
+    says.
 11. **Fix the session bugs in the implementation.** The STS `Expiration`
     parser accepts `Z` or `+HH:MM` and `-HH:MM` with 0 to 9 fraction digits
     and normalises to UTC. Content-Type follows the object kind. Create only
@@ -120,7 +135,7 @@ settles it, so the `up.test` probe and a dated bench record decide.
 
 | Provider | Kind and flavour | Endpoint | Region | Style | Create only | Credentials | Notes | Sources |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| AWS S3 | `s3`, `aws` | `https://s3.<region>.amazonaws.com` | the bucket region | virtual, path when the bucket name has a dot | `If-None-Match: *`, 412 when it exists, 409 ConditionalRequestConflict means retry | IAM user key, `s3:PutObject` on the prefix | A bucket policy can require the header | AWS conditional writes, enforcing conditional writes, PutObject, virtual hosting |
+| AWS S3 | `s3`, `aws` | fixed, `s3.<region>.amazonaws.com` | the bucket region | virtual, path when the bucket name has a dot | `If-None-Match: *`, 412 when it exists, 409 ConditionalRequestConflict means retry | IAM user key, `s3:PutObject` on the prefix | A bucket policy can require the header | AWS conditional writes, enforcing conditional writes, PutObject, virtual hosting |
 | Cloudflare R2 | `s3`, `generic` | `https://<account_id>.r2.cloudflarestorage.com`, `.eu.` or `.fedramp.` before `r2` for jurisdiction buckets | `auto` | path | `If-None-Match: *` | Account API token, Object Read and Write, one bucket | The token can also read, list and delete in that bucket | R2 S3 API, conditional operations, tokens |
 | Backblaze B2 | `s3`, `generic` | `https://s3.<region>.backblazeb2.com` | the region in the endpoint, such as `us-west-004` | path | none, `auto` gives `off` | Application key restricted to the bucket and a file name prefix | B2 rejected `If-None-Match` in 2025. Bench | Proxmox pbs-devel 2025-07-28, B2 S3 docs |
 | Wasabi | `s3`, `generic` | `https://s3.<region>.wasabisys.com` | the region in the endpoint | path | not documented, bench | Access key of a sub user with a policy | | Wasabi service URLs |
@@ -131,8 +146,8 @@ settles it, so the `up.test` probe and a dated bench record decide.
 | Garage | `s3`, `generic` | owner URL, often port 3900 | `s3_region` from its config | path | none, the PUT overwrites silently, preset `off` | Key with write on the bucket | | Garage v2.6.0 `src/api/s3/put.rs` |
 | SeaweedFS | `s3`, `generic` | owner URL, often port 8333 | `us-east-1` | path | `If-None-Match: *` | Identity with `Write` on the bucket | | seaweedfs 4.58 `validateConditionalHeaders` |
 | RustFS | `s3`, `generic` | owner URL, often port 9000 | `us-east-1` | path | `If-None-Match: *` in `put_input.rs`, bench | User with a policy | Young project | rustfs 1.0.7 |
-| Google Cloud Storage | `s3`, `gcs` | `https://storage.googleapis.com` | `auto` or the bucket location | path | `x-goog-if-generation-match: 0` | HMAC key of a service account | Overwriting the Collection needs `storage.objects.delete` as well. Bench the header with AWS4 signing | GCS interoperability, XML PUT, request preconditions, signatures |
-| Azure Blob | `azure_sas` | `https://<account>.blob.core.windows.net`, or an override host | none | path | `If-None-Match: *`, 412, or 409 BlobAlreadyExists | Container SAS, `sr=c`, `sp` of `a`, `c` and `w` only, `spr=https`, tied to a stored access policy | Put Blob up to 5000 MiB | Put Blob, service SAS, conditional headers |
+| Google Cloud Storage | `s3`, `gcs` | fixed, `storage.googleapis.com` | `auto` or the bucket location | path | `x-goog-if-generation-match: 0` | HMAC key of a service account | Overwriting the Collection needs `storage.objects.delete` as well. Bench the header with AWS4 signing | GCS interoperability, XML PUT, request preconditions, signatures |
+| Azure Blob | `azure_sas` | fixed, `<account>.blob.core.windows.net` | none | path | `If-None-Match: *`, 412, or 409 BlobAlreadyExists | Container SAS, `sr=c`, `sp` of `a`, `c` and `w` only, `spr=https`, tied to a stored access policy | Put Blob up to 5000 MiB | Put Blob, service SAS, conditional headers |
 | source.coop | `sourcecoop` | fixed `https://data.source.coop` | ignored, signed as `us-west-2` | path, `/<account>/<product>/<key>` | `If-None-Match: *`, forwarded by multistore | `sck_` key of a service account, Read and write on one product | No prefix scope. Keys expire after 30 d, 90 d, 1 y or never | data.source.coop `2109f6c0`, multistore `d59372cb`, docs.source.coop automated access |
 
 The full source list with URLs and commits is in the research report the
@@ -144,19 +159,26 @@ R2 4.995 GiB, Azure 5000 MiB), so the device never uses multipart.
 
 The object key is the prefix, a slash, then the SD relative archive name
 verbatim, built only by `object_key()` and checked by `key_within_target()`.
-An empty prefix puts `thing=<uuid>/` at the bucket root. For `sourcecoop` the
-SigV4 bucket is the account and the key starts with the product.
+An empty prefix puts `thing=<uuid>/` at the bucket root with no leading
+slash. For `sourcecoop` the SigV4 bucket is the account and the key starts
+with the product. Only dated `year=/month=/day=` files and their File Items
+upload. Files under `unsynced/`, `flash-conflict/` or `legacy-parquet/` never
+do, which `os_upload_policy` already enforces, and the least privilege
+policies in the how-to rely on it.
 
 ```
-<prefix>/                            host tool
-  catalog.json  README.md  AGENTS.md
-  thing=<uuid>/                      device
-    collection.json                  overwrite
-    README.md  AGENTS.md             overwrite, rendered from the template
+<prefix>/
+  catalog.json  README.md  AGENTS.md          host
+  thing=<uuid>/
+    collection.json  README.md  AGENTS.md     device, overwritten together
+    thumbnail.png                             host
+    year=YYYY/catalog.json, README.md, AGENTS.md          host
+    year=YYYY/month=MM/catalog.json, README.md, AGENTS.md host
     year=YYYY/month=MM/day=DD/
-      data_HHMM_<boot>_<a>-<b>-<n>.parquet   create only
-      data_HHMM_<boot>_<a>-<b>-<n>.json      create only, the File Item
-  _probe/thing=<uuid>/<boot>-<n>.json        device, test action only
+      data_HHMM_<boot>_<a>-<b>-<n>.parquet    device, create only
+      data_HHMM_<boot>_<a>-<b>-<n>.json       device, create only, the File Item
+  _probe/thing=<uuid>/create/<boot>-<n>.json      device, test only, create only
+  _probe/thing=<uuid>/overwrite/<boot>-<n>.json   device, test only, overwrite
 ```
 
 | Object | Content-Type | Write |
@@ -164,23 +186,21 @@ SigV4 bucket is the account and the key starts with the product.
 | Parquet | `application/vnd.apache.parquet` | create only, ledger |
 | File Item | `application/geo+json` | create only after its Parquet, ledger |
 | Thing Collection | `application/json` | overwrite, last in a batch, never in the ledger |
-| Collection README.md, AGENTS.md | `text/markdown; charset=utf-8` | overwrite after the first batch of a boot and when their bytes change, never in the ledger |
+| Collection README.md, AGENTS.md | `text/markdown; charset=utf-8` | overwrite, rendered from the Collection and uploaded together with it each time, never in the ledger |
 | Probe | `application/json` | see [test target](../ble-sync-protocol.md#test-target) |
 
 Only files of the device's own Thing upload (#144 review note). A card moved
 in from another Thing keeps its files on the card and the phone archive.
 
-The Collection `partition:glob` is an absolute listable URL per target. The
-forms below are proposed to stac-opensensor, which owns the profile, and the
-firmware follows what it accepts.
-
-| Target | Glob root |
-| --- | --- |
-| `s3` flavour `aws` | `s3://<bucket>/<prefix>/thing=<uuid>/...` |
-| `s3` flavour `generic` | `s3://<bucket>/<prefix>/thing=<uuid>/...` plus a `storage:schemes` entry of type `custom-s3` with the endpoint as `platform` |
-| `s3` flavour `gcs` | `gs://<bucket>/<prefix>/thing=<uuid>/...` |
-| `sourcecoop` | `s3://us-west-2.opendata.source.coop/<account>/<product>/<prefix>/thing=<uuid>/...` |
-| `azure_sas` | `az://<account>.blob.core.windows.net/<container>/<prefix>/thing=<uuid>/...` |
+The Collection `partition:glob` and `storage:schemes` follow the profile's
+[Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/7af9be2e69a3a546d3012a272567a488331c6ceb/PROFILE.md#upload-targets)
+table exactly. [Endpoint, style and platform](../ble-sync-protocol.md#endpoint-style-and-platform)
+lists the request URL, glob and scheme for each target, including how
+`up.s3.style=virtual` gives the profile's `{bucket}.` platform. In short,
+`s3://<bucket>/<prefix>/` for `aws` and `generic`, `gs://<bucket>/<prefix>/`
+for `gcs`, `s3://<account>/<product>/<prefix>/` for `sourcecoop` with a
+`custom-s3` scheme on `https://data.source.coop`, and
+`az://<container>/<prefix>/` for `azure_sas` with an `ms-azure` scheme.
 
 ## Device and host
 
@@ -194,15 +214,19 @@ links with what is already there.
 | Writer | Writes | Needs |
 | --- | --- | --- |
 | Device | Parquet, File Items, `thing=<uuid>/collection.json`, its README.md and AGENTS.md | write only credential on the prefix, overwrite on the three Collection files |
-| Host tool, `pixi run upload-catalog` (planned) | root `catalog.json`, `README.md`, `AGENTS.md`, the links that contain the Items, an optional `items.parquet` mirror and thumbnail, then a rashid run | a separate read, list and write credential held by the owner or CI, never by a device or the phone |
+| Host tool, `pixi run upload-catalog` (planned) | root `catalog.json`, `README.md`, `AGENTS.md`, year and month Catalogs with their README.md and AGENTS.md, `thumbnail.png`, an optional `items.parquet` mirror, then a rashid run | a separate read, list and write credential held by the owner or CI, never by a device or the phone |
 
-The proposal for stac-opensensor is that the device Collection links `root`
-and `parent` to `../catalog.json` and adds one `child` link per year from the
-extent start year to the year of the newest file, `./year=YYYY/catalog.json`.
-The host writes the year, month and day catalogs and their `item` links. The
-device then never lists Items, and a late backlog upload never rewrites a
-host file. Without the host the bucket still holds a valid STAC Collection
-with Items beside it, but not a valid Portolan catalog.
+As the profile's
+[Catalog host documents](https://github.com/walkthru-earth/stac-opensensor/blob/7af9be2e69a3a546d3012a272567a488331c6ceb/PROFILE.md#catalog-host-documents)
+section says, the device Collection has one `child` link per UTC year from
+the extent start year to the year of `updated`, `./year=YYYY/catalog.json`
+(`yearsOf` in `canonical.mjs`). The host writes only year and month Catalogs.
+A year Catalog links each month with a File Item, `./month=MM/catalog.json`.
+A month Catalog links each File Item, `./day=DD/<file>.json`, and an Item's
+`parent` is `../catalog.json`. There are no day Catalogs. The device then
+never lists Items, and a late backlog upload never rewrites a host file.
+Without the host the bucket still holds a valid STAC Collection with Items
+beside it, but not a complete Portolan catalog.
 
 ## Storage worker handoff
 

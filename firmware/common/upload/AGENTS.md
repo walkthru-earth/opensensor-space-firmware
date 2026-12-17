@@ -51,9 +51,15 @@ fix the contract. None of this is built yet.
   and GCS through HMAC keys. `sourcecoop` trades an `sck_` key for STS
   credentials, the flow this component has today. `azure_sas` sends Put Blob
   with a container SAS. Never add Azure Shared Key. One target per device.
-- Config lives in NVS namespace `osup`, one key per secret, set through the
-  `up.` keys of `SET_CONFIG` with a draft and `up.commit`. Secrets arrive only
-  over authenticated BLE and never read back, the pages show `*_set` flags.
+- Config lives in NVS namespace `osup`, two slot keys per secret and the
+  `cfg` record as the commit point, set through the `up.` keys of
+  `SET_CONFIG` with a draft and `up.commit`. Secrets arrive only over
+  authenticated BLE and never read back, the pages show `*_set` flags.
+- The target fields, the `partition:glob` and `storage:schemes` follow the
+  stac-opensensor profile at `7af9be2e` (`targetOf` in `canonical.mjs`). The
+  host is fixed for `aws`, `gcs`, `sourcecoop` and `azure_sas`, and
+  `up.endpoint` is for `generic` only. A mirror without `up.source_url`
+  publishes no Collection.
 - An upload task with explicit stack, priority and core
   (`CONFIG_OS_UPLOAD_TASK_STACK`, `_PRIO`, `_CORE`) owns the TLS socket and
   esp_http_client. It never opens a file. It posts plan, read (at most 4096

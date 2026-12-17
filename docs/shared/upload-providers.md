@@ -19,7 +19,13 @@ A Thing only ever writes. It never reads, lists or deletes.
 | --- | --- |
 | `thing=<uuid>/year=*/month=*/day=*/*.parquet` and `*.json` | create, ideally create only |
 | `thing=<uuid>/collection.json`, `README.md`, `AGENTS.md` | overwrite |
-| `_probe/thing=<uuid>/*.json` | create and overwrite, for the test action |
+| `_probe/thing=<uuid>/create/*.json` | create, under the same rule as the data, for the test action |
+| `_probe/thing=<uuid>/overwrite/*.json` | overwrite, under the same rule as the Collection, for the test action |
+
+Give the create probe the same rule as the data and the overwrite probe the
+same rule as the Collection. The app's test then fails when the data rule
+would refuse a real upload, instead of passing on a probe the policy treats
+differently.
 
 Use one key per Thing when the provider allows it, and scope it to
 `<prefix>/thing=<uuid>/` plus `<prefix>/_probe/thing=<uuid>/`. With an empty
@@ -32,6 +38,22 @@ it, see the [threat model](decisions/0006-upload-to-any-object-storage.md#threat
 Scope it as tightly as the provider allows and revoke it at the provider when
 a board is lost or leaves you.
 
+## Who hosts the data
+
+The Thing Collection names you, from `owner.provider` and `owner.url`, as
+the producer. If you run the bucket yourself, leave the data host empty in
+the app and the Collection is the official copy. If a network or another
+organisation runs the bucket, enter its name and link as the data host and
+give a source URL, an https page about the Thing. The Collection is then a
+Portolan mirror that links back to that page. Without `owner.provider`, or
+for a mirror without a source URL, the Thing still uploads its files but
+publishes no Collection, and the app says why.
+
+Bucket and prefix names follow the stac-opensensor profile. A bucket, or a
+source.coop account, is 3 to 63 lower case letters, digits, dots and
+hyphens, with no underscore. Each prefix segment starts with a letter or
+digit and holds only letters, digits, `.`, `_` and `-`, so no `=`.
+
 The host tool that writes the root catalog (planned `pixi run upload-catalog`)
 needs its own key with read, list and write. Keep that key on your computer or
 in CI, never on a board or the phone.
@@ -42,9 +64,10 @@ in CI, never on a board or the phone.
    unless the data must be public.
 2. Create an IAM user for the Thing with no console access and an access
    key. It needs no identity policy when the bucket policy below names it.
-3. Add this bucket policy. The first statement allows Parquet and Items only
-   with `If-None-Match`, so they can never be overwritten. The second allows
-   the three Collection files and the probe to be overwritten.
+3. Add this bucket policy. The first statement allows Parquet, Items and the
+   create probe only with `If-None-Match`, so they can never be overwritten.
+   AWS documents the `s3:if-none-match` condition key. The second allows the
+   three Collection files and the overwrite probe to be overwritten.
 
 ```json
 {
@@ -55,7 +78,10 @@ in CI, never on a board or the phone.
       "Effect": "Allow",
       "Principal": {"AWS": "arn:aws:iam::<account id>:user/<thing user>"},
       "Action": "s3:PutObject",
-      "Resource": "arn:aws:s3:::<bucket>/<prefix>/thing=<uuid>/year=*",
+      "Resource": [
+        "arn:aws:s3:::<bucket>/<prefix>/thing=<uuid>/year=*",
+        "arn:aws:s3:::<bucket>/<prefix>/_probe/thing=<uuid>/create/*"
+      ],
       "Condition": {"Null": {"s3:if-none-match": "false"}}
     },
     {
@@ -67,7 +93,7 @@ in CI, never on a board or the phone.
         "arn:aws:s3:::<bucket>/<prefix>/thing=<uuid>/collection.json",
         "arn:aws:s3:::<bucket>/<prefix>/thing=<uuid>/README.md",
         "arn:aws:s3:::<bucket>/<prefix>/thing=<uuid>/AGENTS.md",
-        "arn:aws:s3:::<bucket>/<prefix>/_probe/thing=<uuid>/*"
+        "arn:aws:s3:::<bucket>/<prefix>/_probe/thing=<uuid>/overwrite/*"
       ]
     }
   ]
@@ -101,10 +127,14 @@ in CI, never on a board or the phone.
 ## Wasabi
 
 1. Create the bucket in your region.
-2. Create a sub user with programmatic access and attach a policy with the
-   same two statements as AWS, but as an identity policy, so without
-   `Principal`. If the test reports create only as `rejected`, drop the
-   `Condition` and set create only to `off`.
+2. Create a sub user with programmatic access and attach an identity policy
+   that allows only `s3:PutObject` on `<bucket>/<prefix>/thing=<uuid>/*` and
+   `<bucket>/<prefix>/_probe/thing=<uuid>/*`. Leave out the
+   `s3:if-none-match` condition of the AWS example, because Wasabi does not
+   document that condition key, and a store that does not fill it would deny
+   every upload.
+3. Wasabi does not document `If-None-Match` on PUT either. Run the test, and
+   set create only to `off` if it says `rejected`.
 
 ## DigitalOcean Spaces
 
@@ -124,10 +154,13 @@ By default every Hetzner key can read and write every bucket of its project.
    does not support conditional PUT on versioned buckets.
 2. Create a second project that holds no buckets and make the Thing's S3
    key there.
-3. On the bucket add a bucket policy that allows only `s3:PutObject` on the
-   paths from the AWS example, with the principal
-   `arn:aws:iam:::user/p<id of the key project>:<access key>`. Hetzner
-   ignores `NotAction`, so list actions explicitly.
+3. On the bucket add a bucket policy that allows only `s3:PutObject` on
+   `<bucket>/<prefix>/thing=<uuid>/*` and
+   `<bucket>/<prefix>/_probe/thing=<uuid>/*`, with the principal
+   `arn:aws:iam:::user/p<id of the key project>:<access key>`. Leave out the
+   `s3:if-none-match` condition of the AWS example, because Hetzner does not
+   document that condition key. Hetzner ignores `NotAction`, so list actions
+   explicitly.
 4. In the app pick Hetzner and the location `fsn1`, `nbg1` or `hel1`.
 
 ## MinIO and RustFS

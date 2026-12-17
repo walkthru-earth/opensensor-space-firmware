@@ -29,9 +29,16 @@ screen only when page 8 answers `CONFIG`.
 - New `SET_CONFIG` keys under `up.`, written into a draft and saved with
   `up.commit`, plus the actions `up.on`, `up.discard`, `up.forget`,
   `up.test` and `up.retry`. New `GET_CONFIG` pages 8 (target), 9 (endpoint),
-  10 (prefix and public URL) and 11 (status and test result).
-- New ERROR details `up-mixed`, `ble-auth`, `up-draft`, `up-no-draft`,
-  `up-test` and each `up.` key name. `nvs` now covers upload saves too.
+  10 (prefix and source URL), 11 (status and test result) and 12 (data host).
+- Each request has one of four fixed shapes and is all or nothing, see
+  [request shapes](ble-sync-protocol.md#request-shapes).
+- New ERROR details `up-mixed`, `up-shape`, `ble-auth`, `up-draft`,
+  `up-no-draft`, `up-test` and each `up.` key name. `nvs` now covers upload
+  saves too.
+- The target fields and the Collection glob and `storage:schemes` follow the
+  stac-opensensor profile at `7af9be2e`. The device writes a Collection only
+  when `owner.provider` is set, and a mirror (a data host other than the
+  owner) also needs `up.source_url`.
 - Secrets (access key id, secret key, session token, `sck_` key, SAS) are
   accepted only over a bonded BLE link in pairing mode `random` or `fixed`,
   and never read back.
@@ -42,17 +49,17 @@ to any object storage on premises or in the cloud, set only from the app.
 **What the app must do.**
 
 - **Per device Cloud upload screen** in that device's settings, never a
-  global one. It reads pages 8 to 11 and shows the target, `on`, `complete`,
+  global one. It reads pages 8 to 12 and shows the target, `on`, `complete`,
   the `*_set` flags (as "saved", never the value), the SAS expiry from
-  `az.se`, and the status from page 11 (`state`, `err`, `code`, `queued`,
-  `done`, `kib`, `last_ok`, `last_err`). Poll page 11 at most every 2 s
+  `az.se`, and the status from page 11 (`state`, `collection`, `err`, `code`,
+  `queued`, `done`, `kib`, `last_ok`, `last_err`). Poll page 11 at most every 2 s
   while the screen is open.
 - **Provider presets** prefill these fields and leave the rest to the owner.
   The owner can edit every prefilled value.
 
   | Preset | `up.kind`, `up.s3.flavor` | `up.endpoint` | `up.s3.region` | `up.s3.style` | `up.create_only` |
   | --- | --- | --- | --- | --- | --- |
-  | AWS S3 | `s3`, `aws` | `https://s3.<region>.amazonaws.com` | owner picks | `virtual`, or `path` when the bucket has a `.` | `auto` |
+  | AWS S3 | `s3`, `aws` | none, the device uses `s3.<region>.amazonaws.com` | owner picks | `virtual`, or `path` when the bucket has a `.` | `auto` |
   | Cloudflare R2 | `s3`, `generic` | `https://<account id>.r2.cloudflarestorage.com`, with `.eu` or `.fedramp` before `.r2` for those jurisdictions | `auto` | `path` | `auto` |
   | Backblaze B2 | `s3`, `generic` | `https://s3.<region>.backblazeb2.com` | owner picks, such as `us-west-004` | `path` | `off` |
   | Wasabi | `s3`, `generic` | `https://s3.<region>.wasabisys.com` | owner picks | `path` | `auto` |
@@ -63,25 +70,36 @@ to any object storage on premises or in the cloud, set only from the app.
   | Garage | `s3`, `generic` | owner URL | `garage` | `path` | `off` |
   | SeaweedFS | `s3`, `generic` | owner URL | `us-east-1` | `path` | `auto` |
   | RustFS | `s3`, `generic` | owner URL | `us-east-1` | `path` | `auto` |
-  | Google Cloud Storage (HMAC) | `s3`, `gcs` | `https://storage.googleapis.com` | `auto` | `path` | `auto` |
+  | Google Cloud Storage (HMAC) | `s3`, `gcs` | none, the device uses `storage.googleapis.com` | `auto` | `path` | `auto` |
   | Azure Blob (SAS) | `azure_sas` | none, built from the account | none | none | `auto` |
   | source.coop | `sourcecoop` | none | none | none | `auto` |
 
   For an owner URL of type `http://`, offer `up.s3.http_lan` only when the
-  host is a private IPv4 literal, and say the link is not encrypted.
+  host is a private IPv4 literal, and say the link is not encrypted. For a
+  store that serves only virtual host style, type the endpoint without the
+  bucket and set `up.s3.style=virtual`. The device then publishes the
+  profile's `{bucket}.` platform form.
+- **Data host and source URL.** Ask who runs the bucket. When it is the
+  owner, leave `up.host_name` empty. Otherwise send the host name and link as
+  `up.host_name` and `up.host_url`, and ask for `up.source_url`, an https page
+  about the Thing, which the commit requires for a mirror. Make sure
+  `owner.provider` is set, or page 11 shows `collection` `no_provider` and no
+  Collection is published.
 - **Secrets only over BLE.** Show the secret fields only on a BLE link that
   is bonded in pairing mode `random` or `fixed`. Over LAN, show them disabled
   with a line that says to connect over Bluetooth. Keep each secret in memory
   only, send it, then zero the buffer. Never store, sync, back up, log, copy
   to the clipboard or include it in a crash report. Use a secure screen that
-  blocks screenshots and screen recording. Send `up.az.sas` and `up.s3.token`
-  in 256 byte parts with `.add`, one part per request, and restart from the
-  first part if any part fails.
-- **Order.** Send the draft keys (non secret keys first), then
-  `up.commit=1`, read pages 8 to 10, run `up.test=1` and poll page 11 until
-  `test.state` is `done`, then ask for consent and send `up.on=1`. On `ERROR`
-  12 from `up.commit` highlight the field named by `detail` and keep the
-  draft. On `ERROR` 7 `up-draft` say another phone or session is editing.
+  blocks screenshots and screen recording. Send `up.az.sas`, `up.s3.token`
+  and `up.ca` in 256 byte parts with `.add`, one part per request. A refused
+  part changes nothing, so resend it or restart the value.
+- **Order.** Send Draft requests (non secret keys first), then a Commit
+  request with the secrets and `up.commit=1`, read pages 8 to 12, run
+  `up.test=1` and poll page 11 until `test.state` is `done`, then ask for
+  consent and send `up.on=1`. A failed request changes nothing, the draft
+  included. On `ERROR` 12 from a Commit request highlight the field named by
+  `detail` and resend that whole request after the fix. On `ERROR` 7
+  `up-draft` say another phone or session is editing.
 - **Test result.** Show `ok`, or the failing step with a plain reason per
   `err`. When `create_only` is `ignored` or `off`, say the store cannot refuse
   an overwrite, so a retried file is written again with the same bytes. When
