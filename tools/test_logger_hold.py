@@ -20,11 +20,28 @@ LOGGER_PINS = {
         r"::config::setup_pending\(labels\.location, labels\.setup\)",
     # Held rows wait while no root can take them, instead of dropping in the
     # worker.
-    "the drain waits for a writable root":
-        r"if \(!rows_writable\.load\(\)\)\s*return;",
-    # Each enqueue checks again, a pass can stop the worker taking rows.
+    # A battery pause holds the drain too (#167).
+    "the drain waits for a writable root and no battery pause":
+        r"if \(!rows_writable\.load\(\) \|\| battery_paused\.load\(\)\)\s*return;",
+    # Each enqueue checks again, a pass can stop the worker taking rows, and
+    # a critical battery can pause between two rows.
     "the drain rechecks before every enqueue":
-        r"if \(!rows_writable\.load\(\) \|\|\s*!work::enqueue\(samples, &row, worker_wakeup\)\)",
+        r"if \(!rows_writable\.load\(\) \|\| battery_paused\.load\(\) \|\|\s*"
+        r"!work::enqueue\(samples, &row, worker_wakeup\)\)",
+    # The battery pause (#167). A paused row is neither stored nor held, and
+    # the check comes before the setup and hold branches.
+    "collect stores and holds nothing during a battery pause":
+        r"if \(battery_paused\.load\(\)\) \{\s*fate = \"battery\";\s*\} else if "
+        r"\(admit == hold::Admit::Skip\)",
+    # No flash copy back starts during a pause.
+    "the copy back waits for a battery pause to end":
+        r"!emergency_close\.preempt\(uptime_ms\(\)\) && !battery_paused\.load\(\);",
+    # The worker closes a file that queued rows reopened, once per pause.
+    "the worker sweeps each pause once":
+        r"pause_sweep\.due\(pause_generation\.load\(\), battery_paused\.load\(\),",
+    # report_battery sets the pause before it wakes the worker.
+    "the pause is raised before the worker wakes":
+        r"pause_generation\.fetch_add\(1\);\s*battery_paused = true;\s*if \(worker_wakeup\)",
     # Rows taken before the first anchor are dated from it, rows held after
     # it keep the anchor they were stamped with when taken.
     # set_clock() pins the first accepted anchor of the boot under the clock
