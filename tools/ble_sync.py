@@ -420,6 +420,9 @@ class Session:
                     raise ProtocolError("CHUNK for a different handle")
                 if got_offset != offset + len(out):
                     raise ProtocolError(f"CHUNK offset {got_offset}, expected {offset + len(out)}")
+                # Never hold more than was asked for, whatever the device sends.
+                if len(out) + len(data) - 7 > length:
+                    raise ProtocolError(f"CHUNK runs past the {length} byte window at offset {offset}")
                 out.extend(data[7:])
             elif data[0] == F_READ_END:
                 got_handle, next_offset, status = struct.unpack_from("<HIB", data, 1)
@@ -440,6 +443,11 @@ class Session:
     async def fetch(self, name: str, max_read: int) -> tuple[bytes, dict]:
         started = time.monotonic()
         handle, size, expected_crc = await self.open(name)
+        # The size is the device's word. Hold no more than the serial path
+        # accepts, so a hostile or broken device cannot fill host memory.
+        if size > device.MAX_FILE_BYTES:
+            await self.close(handle)
+            raise ProtocolError(f"OPENED declares {size} bytes, over the {device.MAX_FILE_BYTES} byte host cap")
         payload = bytearray()
         windows = 0
         while len(payload) < size:

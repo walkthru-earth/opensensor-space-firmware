@@ -76,6 +76,11 @@ class FakeClient:
         self.callback = None
         self.handle = 0
         self.drop_frame = drop_frame
+        # OPENED declares this size instead of the real one, and READ sends
+        # this many extra bytes in its last CHUNK, as a hostile device would.
+        self.open_size = None
+        self.overrun = 0
+        self.closed = []
         self.mtu_size = 517
         # GET_DESCRIPTOR: served bytes (None answers ERROR 17), the frame
         # budget, offsets whose first reply is lost (or every reply when
@@ -155,7 +160,8 @@ class FakeClient:
                 return
             self.handle += 1
             crc = binascii.crc32(FILE) & 0xFFFFFFFF
-            self.emit(bytes([ble.F_OPENED]) + struct.pack("<HII", self.handle, len(FILE), crc) + name.encode())
+            size = len(FILE) if self.open_size is None else self.open_size
+            self.emit(bytes([ble.F_OPENED]) + struct.pack("<HII", self.handle, size, crc) + name.encode())
         elif op == ble.OP_READ:
             handle, offset, length = struct.unpack_from("<HII", data, 1)
             end = min(len(FILE), offset + length)
@@ -164,10 +170,13 @@ class FakeClient:
                 if self.drop_frame and first:
                     first = False
                     continue  # simulate a lost notification: parser must reject
-                self.emit(bytes([ble.F_CHUNK]) + struct.pack("<HI", handle, position) + FILE[position:min(end, position + self.chunk)])
-            self.emit(bytes([ble.F_READ_END]) + struct.pack("<HIB", handle, end, 0))
+                extra = b"x" * self.overrun if position + self.chunk >= end else b""
+                self.emit(bytes([ble.F_CHUNK]) + struct.pack("<HI", handle, position)
+                          + FILE[position:min(end, position + self.chunk)] + extra)
+            self.emit(bytes([ble.F_READ_END]) + struct.pack("<HIB", handle, end + self.overrun, 0))
         elif op == ble.OP_CLOSE:
             (handle,) = struct.unpack_from("<H", data, 1)
+            self.closed.append(handle)
             self.emit(bytes([ble.F_CLOSED]) + struct.pack("<H", handle))
         elif op == ble.OP_SET_TIME:
             (epoch,) = struct.unpack_from("<q", data, 1)
@@ -298,7 +307,53 @@ async def run_list_since():
     print("PASS ble_sync LIST_SINCE: request and end goldens, cursor per thing, corrupt cursor fallback, ERROR 11 fallback signal")
 
 
+async def run_fetch_bounds():
+    """#258. A device declared size over the serial path's 32 MiB cap is
+    refused before any READ, and a CHUNK past the requested window is
+    refused before it is kept."""
+    assert ble.device.MAX_FILE_BYTES == 32 * 1024 * 1024
+    for size in (ble.device.MAX_FILE_BYTES + 1, 0xFFFFFFFF):
+        client = FakeClient()
+        client.open_size = size
+        session = ble.Session(client)
+        await session.start()
+        writes = client.writes
+        try:
+            await session.fetch(NAME, 250)
+        except ble.ProtocolError as error:
+            assert "over the 33554432 byte host cap" in str(error), error
+        else:
+            raise AssertionError(f"declared size {size} must be refused")
+        # OPEN then CLOSE, no READ was sent.
+        assert client.writes == writes + 2 and client.closed == [client.handle], (client.writes, client.closed)
+    # The cap itself is allowed through to the reads, which then follow the
+    # real file and fail on the short READ_END, not on the size.
+    client = FakeClient()
+    client.open_size = ble.device.MAX_FILE_BYTES
+    session = ble.Session(client)
+    await session.start()
+    try:
+        await session.fetch(NAME, 250)
+    except ble.ProtocolError as error:
+        assert "host cap" not in str(error), error
+    else:
+        raise AssertionError("a size the file does not hold must fail")
+    for overrun in (1, 4096):
+        client = FakeClient()
+        client.overrun = overrun
+        session = ble.Session(client)
+        await session.start()
+        try:
+            await session.fetch(NAME, 250)
+        except ble.ProtocolError as error:
+            assert "runs past the 250 byte window" in str(error), error
+        else:
+            raise AssertionError("a CHUNK past the window must fail")
+    print("PASS ble_sync fetch bounds: declared size over 32 MiB refused before READ, no bytes kept past a window")
+
+
 async def run():
+    await run_fetch_bounds()
     await run_list_since()
     await run_discovery()
     await run_read_deadlines()
