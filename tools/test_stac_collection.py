@@ -30,10 +30,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -813,7 +815,10 @@ MUTATIONS = [
 def mutation_proofs(directory: Path, h3_objects: list[str], cases: dict, validators: dict,
                     registry: dict) -> None:
     base = next(case for case in cases["collections"] if case["name"] == "cores3")
-    for index, (name, relative, old, new) in enumerate(MUTATIONS):
+
+    def prove(index: int, name: str, relative: str, old: str, new: str) -> list[str]:
+        # Each mutant has its own folder for its sources, binary and inputs,
+        # so mutants run side by side.
         sources = directory / f"mutant-{index}"
         for part in ("location/src", "stac/src"):
             shutil.copytree(COMMON / part, sources / part)
@@ -826,12 +831,18 @@ def mutation_proofs(directory: Path, h3_objects: list[str], cases: dict, validat
         require(text.count(old) == 1, f"mutation '{name}' text is not in {relative} once")
         target.write_text(text.replace(old, new))
         executable = build(directory, h3_objects, False, sources, f"mutant-{index}")
-        problems, _ = case_problems(executable, directory, cases, validators, registry, chunks=(64,))
-        problems += error_problems(executable, directory, base)[0]
+        problems, _ = case_problems(executable, sources, cases, validators, registry, chunks=(64,))
+        problems += error_problems(executable, sources, base)[0]
         if subprocess.run([str(executable), "unit"], capture_output=True).returncode != 0:
             problems.append("unit checks failed")
-        require(bool(problems), f"mutation '{name}' was not caught")
-        print(f"stac collection mutation caught: {name} ({problems[0][:90]})")
+        return problems
+
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
+        futures = [pool.submit(prove, index, *mutation) for index, mutation in enumerate(MUTATIONS)]
+        for (name, *_), future in zip(MUTATIONS, futures):
+            problems = future.result()
+            require(bool(problems), f"mutation '{name}' was not caught")
+            print(f"stac collection mutation caught: {name} ({problems[0][:90]})")
 
 
 def main() -> None:

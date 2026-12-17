@@ -22,10 +22,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from host_cxx import CXX_STD
@@ -336,18 +338,26 @@ MUTATIONS = [
 
 
 def mutation_proofs(directory: Path, cases: dict, base: dict) -> None:
-    for index, (name, relative, old, new) in enumerate(MUTATIONS):
+    def prove(index: int, name: str, relative: str, old: str, new: str) -> list[str]:
+        # Each mutant has its own folder for its sources, binary and inputs,
+        # so mutants run side by side.
         sources = directory / f"mutant-{index}"
         shutil.copytree(COMMON / "stac/src", sources / "stac/src")
         target = sources / relative
         text = target.read_text()
         require(text.count(old) == 1, f"mutation '{name}' text is not in {relative} once")
         target.write_text(text.replace(old, new))
-        executable = build(directory, False, sources, f"mutant-{index}")
-        problems, _ = case_problems(executable, directory, cases, chunks=(64,))
-        problems += error_problems(executable, directory, base)[0]
-        require(bool(problems), f"mutation '{name}' was not caught")
-        print(f"stac markdown mutation caught: {name} ({problems[0][:90]})")
+        executable = build(sources, False, sources, f"mutant-{index}")
+        problems, _ = case_problems(executable, sources, cases, chunks=(64,))
+        problems += error_problems(executable, sources, base)[0]
+        return problems
+
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
+        futures = [pool.submit(prove, index, *mutation) for index, mutation in enumerate(MUTATIONS)]
+        for (name, *_), future in zip(MUTATIONS, futures):
+            problems = future.result()
+            require(bool(problems), f"mutation '{name}' was not caught")
+            print(f"stac markdown mutation caught: {name} ({problems[0][:90]})")
 
 
 def main() -> None:
