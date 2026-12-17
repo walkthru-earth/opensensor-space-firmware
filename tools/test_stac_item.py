@@ -521,7 +521,8 @@ FINALIZE_ORDER = (
     "if (sha)\n      sha->abort();\n    close_failed(target, \"finalize\"",
     "PARQUET READY name=",
     "if (sha) {\n      if (const auto finished = sha->finish(); finished)",
-    "write_sidecar(target, ready, size, digest ? &*digest : nullptr, sha_error);",
+    "item_written = write_sidecar(target, ready, size,\n"
+    "                                 digest ? &*digest : nullptr, sha_error);",
 )
 
 
@@ -544,7 +545,7 @@ def check_logger_sidecar(source: str) -> None:
     finalized = logger_body(source, "\nbool finalized_file(const char *path")
     require(len(SHA_READ.findall(finalized)) == 1,
             "finalized_file() must hash through check_file(path, file, check, false, sha)")
-    sidecar = logger_body(source, "\nvoid write_sidecar(const OutputFile &target")
+    sidecar = logger_body(source, "\nbool write_sidecar(const OutputFile &target")
     require(len(SIDECAR_NAMES.findall(sidecar)) == 1,
             "write_sidecar() must name <file>.json and <file>.json.partial from the ready name")
     require(len(SIDECAR_OPEN.findall(sidecar)) == 1 and sidecar.count("::open(") == 1,
