@@ -4,7 +4,8 @@ tools/esptool-read.sh backs the pixi chip, flash-id and mac tasks and
 tools/espefuse-summary.sh backs efuse. Each must run only its read command
 with connection options and refuse anything else before esptool starts. A
 fake python on PATH records the argv it would have run, so nothing touches a
-serial port.
+serial port. The reset and chip choices the wrappers allow must equal the
+click choices of the pinned esptool and espefuse.
 """
 
 from __future__ import annotations
@@ -19,9 +20,13 @@ import sys
 import tempfile
 import tomllib
 
+import espefuse
+import esptool
+
 ROOT = Path(__file__).resolve().parents[1]
 ESPTOOL = ROOT / "tools" / "esptool-read.sh"
 ESPEFUSE = ROOT / "tools" / "espefuse-summary.sh"
+OPTIONS = ROOT / "tools" / "esp-read-options.sh"
 PORT = "/dev/cu.fake-port"
 
 
@@ -63,6 +68,41 @@ def check_pixi_tasks(directory: Path) -> None:
             else:
                 assert calls == [["-m", "esptool", "--chip", "esp32s3", *extra, expected[name]]], (name, calls)
     print("PASS esp read wrappers: chip, flash-id, mac and efuse pixi tasks run their read command")
+
+
+def shell_choices(name: str) -> list[str]:
+    """The words of one choice array in esp-read-options.sh."""
+    script = f'source "$1" && printf "%s\\n" "${{{name}[@]}}"'
+    result = subprocess.run(["bash", "-c", script, "bash", str(OPTIONS)], capture_output=True, text=True,
+                            check=True)
+    return result.stdout.splitlines()
+
+
+def click_choices(command: object, name: str) -> list[str]:
+    params = [param for param in command.params if param.name == name]
+    assert len(params) == 1, (command, name)
+    return list(params[0].type.choices)
+
+
+def check_choices(directory: Path) -> None:
+    """The wrapper choice lists match the pinned tools, and each choice runs."""
+    lists = {name: shell_choices(name) for name in ("ESP_READ_BEFORE", "ESP_READ_AFTER", "ESP_READ_CHIP")}
+    assert lists["ESP_READ_BEFORE"] == click_choices(esptool.cli, "before"), lists["ESP_READ_BEFORE"]
+    assert lists["ESP_READ_BEFORE"] == click_choices(espefuse.cli, "before"), lists["ESP_READ_BEFORE"]
+    assert lists["ESP_READ_AFTER"] == click_choices(esptool.cli, "after"), lists["ESP_READ_AFTER"]
+    assert lists["ESP_READ_CHIP"] == click_choices(espefuse.cli, "chip"), lists["ESP_READ_CHIP"]
+    allowed = [[str(ESPTOOL), "chip-id", "--before", value] for value in lists["ESP_READ_BEFORE"]]
+    allowed += [[str(ESPTOOL), "chip-id", "--before=" + value] for value in lists["ESP_READ_BEFORE"]]
+    allowed += [[str(ESPEFUSE), "--before", value] for value in lists["ESP_READ_BEFORE"]]
+    allowed += [[str(ESPTOOL), "chip-id", option, value] for value in lists["ESP_READ_AFTER"]
+                for option in ("--after", "-a")]
+    allowed += [[str(ESPEFUSE), option, value] for value in lists["ESP_READ_CHIP"] for option in ("--chip", "-c")]
+    allowed += [[str(ESPEFUSE), "--chip=" + value] for value in lists["ESP_READ_CHIP"]]
+    for argv in allowed:
+        code, err, calls = run(directory, argv)
+        assert code == 0 and len(calls) == 1, (argv, err)
+    print(f"PASS esp read wrappers: before, after and chip choices equal esptool {esptool.__version__} and "
+          f"espefuse, {len(allowed)} choice invocations run")
 
 
 def check_refusals(directory: Path) -> None:
@@ -118,6 +158,25 @@ def check_refusals(directory: Path) -> None:
         [str(ESPTOOL), "chip-id", "--connect-attempts", "1x"],
         [str(ESPEFUSE), "--chip", "esp32s3 burn-efuse"],
         [str(ESPEFUSE), "--port", ""],
+        # A reset or chip value must be one exact choice of the pinned tool,
+        # never a command name, a case variant, a prefix or a suffix.
+        [str(ESPTOOL), "chip-id", "--before", "burn-efuse"],
+        [str(ESPTOOL), "chip-id", "--before=burn-efuse"],
+        [str(ESPEFUSE), "--before", "burn-efuse"],
+        [str(ESPEFUSE), "--before=burn-efuse"],
+        [str(ESPTOOL), "chip-id", "--after", "write-flash"],
+        [str(ESPTOOL), "chip-id", "-a", "erase-flash"],
+        [str(ESPTOOL), "chip-id", "--before", "Default-Reset"],
+        [str(ESPTOOL), "chip-id", "--before", "no"],
+        [str(ESPTOOL), "chip-id", "--before", "default-reset-x"],
+        [str(ESPTOOL), "chip-id", "--after", "hard-reset2"],
+        [str(ESPEFUSE), "--chip", "burn-efuse"],
+        [str(ESPEFUSE), "-c", "esp32x"],
+        [str(ESPEFUSE), "--chip=esp32s"],
+        [str(ESPEFUSE), "--chip", "ESP32S3"],
+        [str(ESPEFUSE), "--chip", "esp8266"],
+        # espefuse takes --after, but its wrapper does not forward it.
+        [str(ESPEFUSE), "--after", "no-reset"],
         # A prefix or a joined name of an allowed option is not that option.
         [str(ESPTOOL), "chip-id", "--por", PORT],
         [str(ESPTOOL), "chip-id", "--port-", PORT],
@@ -143,6 +202,7 @@ def main() -> None:
         directory = Path(raw)
         fake_python(directory)
         check_pixi_tasks(directory)
+        check_choices(directory)
         check_refusals(directory)
     print("esp read wrapper tests passed")
 
