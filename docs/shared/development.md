@@ -569,6 +569,11 @@ Physical UART owner commands (`owner-pin`, `wifi-profile`, `config-hex`) bypass
 DebugLog for secret-bearing replies. Use `pixi run owner-pin` and
 `pixi run provision-usb` with explicitly checked ports; host tools must keep
 credential profiles in memory and exclude them from captures and artifacts.
+`config-hex`, `erase-archive` and `factory-reset` take the device PIN (#171).
+`provision_usb.py` and `parquet_device.py` read it from `OS_DEVICE_PIN` or a
+hidden prompt, never from argv, and never print it. `provision-usb` needs a
+source image built with `CONFIG_OS_LOGGER_SERIAL_WIFI_PROFILE=y`, which no
+shipped image sets.
 They add no radio opcode or secret CONFIG JSON field. The real SET_CONFIG
 validator/actions remain the single provisioning implementation.
 
@@ -825,11 +830,18 @@ firmware does not check that signature.
 
 ## Owner maintenance
 
-Physical serial `parquet erase-archive CONFIRM` (CoreS3 v6.10 / Waveshare v2.4)
+Physical serial `parquet erase-archive <pin>` (the `CONFIRM` word until #171)
 removes only `/sd/output` and historical `/sd/parquet`, including partials and
 quarantine. It closes archive/partial handles, discards the RAM batch, pauses
 acquisition, rejects further archive requests and remains paused until reboot,
 even after a deletion error. It never formats the card or deletes unrelated
 card content. Use only for an explicitly requested destructive reset. The
 `PARQUET ERASE_ARCHIVE` response reports success and deletion counts; a host
-fixture does not prove physical FAT durability.
+fixture does not prove physical FAT durability. Run it as
+`OS_DEVICE_PIN=<dev pin> pixi run python tools/parquet_device.py command --port <port> 'parquet erase-archive'`,
+or leave the variable unset to type the PIN at a hidden prompt.
+
+Physical serial `parquet factory-reset <pin>` (#170) erases every setting and
+secret, gives a new Thing id and `device_id`, keeps the archive and reboots,
+see [factory reset](security-hardening.md#factory-reset). Send it the same
+way with `'parquet factory-reset'`.

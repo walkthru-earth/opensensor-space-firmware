@@ -135,14 +135,20 @@ initialization and each board's schema/provenance remain in its own trial.
   to the physical UART. `parquet config-hex` must reuse common SET_CONFIG
   validation/actions and emit only secret-free acknowledgements/allowlisted
   error keys; never log raw command bodies or decoded credentials.
-  The poll() line buffer, the worker copy, the decoded `ControlRequest` and
-  the `enqueue_request` copy are wiped with `wipe_bytes` after use. A radio
-  request (SET_CONFIG carries a PSK or PIN) is wiped from the worker
-  `Command` and from `parked.request` once it is served. The FreeRTOS queue
-  slot keeps its copy until `command_queue_depth` more commands pass and one
-  lands in that slot. Keeping the secret in a worker-owned buffer and
-  queueing only a marker is tracked in #171.
-  `logger-provision-test` pins every wipe site.
+  `config-hex`, `erase-archive` and `factory-reset` take the device PIN,
+  checked by `os_logger_pin_gate.h` with its count in RTC_NOINIT memory,
+  never NVS. Never print the PIN in a reply (#171).
+  No secret enters the FreeRTOS command queue, whose slots keep their bytes
+  after `xQueueReset`. A serial line that names a secret verb goes to
+  `serial_secret` and a SET_CONFIG to `control_secret`
+  (`os_logger_secret_slot.h`), and the queue gets a marker only. The worker
+  serves the slot and `release()` wipes it, also after an archive erase drops
+  the marker. The poll() line buffer, the decoded `ControlRequest` and every
+  stack copy are wiped with `wipe_bytes` from `firmware/common/src/os_wipe.h`,
+  the one wipe helper. Never write another volatile wipe loop.
+  `logger-provision-test` pins every wipe and release site, and
+  `privacy-test` checks the helper, the gate, the slot and the salted
+  `device_id`.
   `parquet get` builds its `PARQUET DATA offset=` lines with
   `serial_export::data_line()` (`os_logger_export.h`) and writes them with
   `opensensor::console::write`, never `oslog`, so archive bytes stay out of

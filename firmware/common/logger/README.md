@@ -86,7 +86,7 @@ happen the line ends `moved=none reason=<why> errno=<n>`, where the reason is
 `rename`, and the file stays on flash. It is tried again later after `stat`,
 `directory` and `rename`. A crosslink suspect, on the card or a
 flash file under both names, stays for the owner. ERASE_ARCHIVE erases card roots only. The
-serial `parquet erase-archive CONFIRM` closes an open flash telemetry file
+serial `parquet erase-archive <pin>` closes an open flash telemetry file
 without a finalize, and the next boot quarantines its `.partial` on flash.
 
 Limits. The open card file at the moment a card is pulled does not move to
@@ -275,8 +275,10 @@ CONFIG secret field, or boot PIN print. Host tooling must consume/redact the
 response rather than save it in captures or repository artifacts.
 
 The physical serial `parquet wifi-profile` command exports only SSID/PSK bytes
-as hex plus Wi-Fi/LAN enable flags in one raw `OS WIFI_PROFILE` line. It bypasses
-DebugLog and has no network opcode. `parquet config-hex <hex>` imports up to 511
+as hex plus Wi-Fi/LAN enable flags in one raw `OS WIFI_PROFILE` line, and only in
+an owner build with `CONFIG_OS_LOGGER_SERIAL_WIFI_PROFILE=y` (default n, #171).
+Other images answer `OS WIFI_PROFILE ERROR reason=disabled`. It bypasses
+DebugLog and has no network opcode. `parquet config-hex <pin> <hex>` imports up to 511
 bytes of whole `key=value` lines through the real shared SET_CONFIG handler:
 existing validation, NVS persistence, bond clearing, token-session dropping and
 Wi-Fi reconfiguration all keep their established behavior. Its reply is a
@@ -284,6 +286,24 @@ secret-free `OS CONFIG ok=1 reboot_required=<0/1>` acknowledgement. Errors expos
 only allowlisted key identifiers. Embedded NULs, invalid hex, oversize input and
 invalid settings are rejected. Hosts must handle credential output in memory and
 exclude it from captures and artifacts.
+
+`parquet config-hex <pin> <hex>`, `parquet erase-archive <pin>` and
+`parquet factory-reset <pin>` need the six digit device PIN, compared in
+constant time and never echoed (`os_logger_pin_gate.h`). Three failures in a
+row are free, then a lockout of 30 s doubles per failure up to 15 min. The
+count lives in RTC_NOINIT memory, so a chip reset keeps it and a power cycle
+clears it. A refusal is `OS PIN ok=0 command=<verb> reason=<why>
+failures=<n> retry_after_s=<n>`. The factory reset erases NVS `oscfg` and
+`osup`, the `/flash/osup/` CA files and the BLE bonds, renews the Thing id and
+the `device_id` salt, keeps the archive and restarts, see
+[factory reset](../../../docs/shared/security-hardening.md#factory-reset).
+
+Rows carry the salted `device_id` (#172), the first six bytes of SHA-256 over
+`opensensor-device-id-v1`, a 16 byte salt in NVS `parquet/devsalt` and the
+Wi-Fi MAC (`os_logger_device_id.h`). The first boot makes the salt. A salt that
+cannot be read stops logging with
+`PARQUET ERROR operation=device-identity stage=<stage> error=<n> logging=false`
+and is never rewritten.
 
 ## STAC File Item sidecar
 
