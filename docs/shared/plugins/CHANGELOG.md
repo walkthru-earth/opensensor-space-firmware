@@ -2,6 +2,22 @@
 
 Newest first. Versions follow section 7 of the [README](README.md).
 
+## 0.1.9, 2026-12-17
+
+- Module init (#17). Every board runs its sensor bring-up through
+  `Module::init` and the new `ossensor::init_all`, in table order. The board
+  keeps its buses and hands them to the modules through `Sources`. Pins,
+  order, timings and log lines stay the same. Section 10 lists the entries.
+- `init_errors` in the max17048, battery_health, pmsa003, ltr553 and sen63c
+  manifests, and their generated `InitError` enums.
+- The Waveshare board module manifest names `pm25_batch_candidate_status`
+  as its `status`, so its header carries the batch candidate constants. The
+  Waveshare `kPms*`, `kGauge*` and `kBatch*` values in
+  `telemetry_contract.h` now come from the generated headers.
+- Exact stack rules from `ossensor::init_module` to each init entry and
+  from each entry to its callback, checked by `stack-budget-test`.
+- No schema change. No `dict`, `desc` or row moves.
+
 ## 0.1.8, 2026-12-02
 
 - Step 6 of section 11. The CoreS3 logger collect runs a `static constexpr`
