@@ -1,13 +1,22 @@
-# Optional STAC File Item and Thing Collection builders
+# Optional STAC File Item, Thing Collection and Collection Markdown builders
 
 `src/os_stac_item.*` builds the STAC File Item a board writes as `<file>.json`
 next to each finalized dated Parquet file (#142). It follows the canonical form
-of stac-opensensor commit `204365f929e6f77bcaa6e70a0245c96cadc5c115`
+of stac-opensensor commit `dbcc4a41050c13460b0f7c129f6e66f6e74c52be`
 (`PROFILE.md` "Canonical File Item" and `scripts/canonical.mjs` `buildItem`).
+The extension and profile URLs stay `/v0.1.0/` (stac-opensensor OD-2026-12-17-2).
 That `buildItem` adds two no Item rules. The rotation interval must be 600,
 900, 1800 or 3600 seconds, and the HHMM of the file name must be the start of
 the window that holds the earliest row.
 
+- The `parent` link is `../catalog.json`, the month Catalog a catalog host
+  writes in the bucket. The data asset has a `title` and a `description`.
+  The card and the phone archive hold no month Catalog, so there `parent`
+  dangles. The app must never resolve `parent` locally and reads sidecars by
+  path. Sidecars written before this change keep `parent`
+  `../../../collection.json` and no data `title` or `description`, and the
+  firmware never rewrites them. The `parent` href is how the app tells the
+  two Item shapes apart (PROFILE.md "File Item forms").
 - Board neutral. It touches no storage, NVS, radio or board pins. A board opts
   in through `oslogger::Config::stac_columns`, a table built at compile time by
   `stat_columns()` from its FIELD and SEM tables. No board name appears here.
@@ -38,8 +47,10 @@ the window that holds the earliest row.
 
 `src/os_stac_collection.*` builds the Thing Collection of one Thing, the
 canonical form of `scripts/canonical.mjs` `buildCollection`, `latestFile` and
-`compareFiles` at the same stac-opensensor commit. Nothing calls it yet.
-Wiring it into the storage worker and the upload ledger waits on #144.
+`compareFiles` at the same stac-opensensor commit. The storage worker calls
+it for the uploader (#144) in `logger/src/os_logger_upload_render.cpp`, with
+the NVS extent record `osup/ext` as one `FileSummary`, so the start, the end
+and the box are the union of every uploaded File Item.
 
 - Pure and board neutral, like the Item builder. `write_collection()` takes a
   `CollectionInputs` of views (the board template JSON, the template href and
@@ -53,44 +64,110 @@ Wiring it into the storage worker and the upload ledger waits on #144.
   greater name in unsigned byte order. Instants are int64 microseconds and
   compare as integers. An equal later entry never replaces an earlier one.
 - The extent is the union box of every file and the open interval from the
-  earliest start. Columns keep template order. An owner hint replaces the
+  earliest start. `updated` is the latest file end (portolan.mjs
+  `latestEnd`), and a file that ends before it starts is `BadFile`. One
+  `child` link per UTC year, from the start year through the `updated` year,
+  points at `./year=YYYY/catalog.json`, the year Catalog the host writes.
+  Columns keep template order. An owner hint replaces the
   template member in place, and a hint the template lacks goes after the
   template members in owner order. Scales are those of the template with the
   owner value preferred, then the owner only ones, kept only when a column
   names one.
+- Providers are written with the one host last (`providersOf`). The host
+  needs an http or https `url` or an `email`. The Collection is a mirror
+  when no producer has the host name, compared after a JavaScript `trim()`
+  and an ASCII case fold. A mirror gets a `via` link to `Owner.source_url`,
+  which must be `https://` with a host, or the input is `NoSourceUrl`. A
+  Collection that is no mirror never gets a `via` link. Names past ASCII
+  compare as bytes, where `toLowerCase()` would fold them, so such a pair is
+  a mirror here and asks for a `source_url` the script would not need.
+- A blank owner title or description, empty or only the spaces JavaScript
+  `trim()` drops, falls back to the template title and to the sentence of
+  `descriptionOf`. An owner title or description with a control byte is
+  `BadOwner`, as profile.json refuses one. The template title must be plain
+  text of at most 256 bytes and the sample interval a number JavaScript
+  prints the same way, so the fallback quotes them as the script does.
 - The builder is stricter than `buildCollection` where the profile would fail
   later. It refuses a hint key outside the seven check-profile hints, a hint
   for no column, a column scale nobody defines, a primary that is not a
-  column, a provider list without a producer or a host, an unknown provider
-  role and a prefix that is empty, over 384 bytes, not printable ASCII or has
-  a slash at either end.
-- `Owner.glob_scheme` sets the `partition:glob` scheme from the upload
-  target, s3, gs or az, with empty as s3, the only form `buildCollection`
-  writes. Anything else is `BadPrefix`. The upload component computes the
-  scheme and the prefix with `glob_location` (#261). Every other Collection
-  field stays as the pinned script writes it until stac-opensensor moves.
+  column, a provider list without a producer or with no host or two, an
+  unknown provider role, a storage scheme that breaks the checks.mjs
+  `portolanErrors` rules (`BadStorage`) and a prefix that is empty, over 384
+  bytes, not printable ASCII or has a slash at either end.
+- Prefix change (dbcc4a41). The script reads `owner.target`, builds the glob
+  and the storage scheme with `targetOf`, and ignores the old `owner.prefix`.
+  The builder never reads a target. The upload component gives its results,
+  `Owner.glob_scheme` (s3, gs or az, empty means s3), `Owner.prefix` (the
+  bucket or container and key prefix before `/thing=<id>/`, from
+  `glob_location`, #261) and `Owner.storage` (the `storage:schemes` `upload`
+  entry, empty type for none, as for gs). A source.coop target puts the
+  account as the bucket and the product before the owner prefix. The Storage
+  extension is listed exactly when `Owner.storage` has a type, and the
+  Portolan extension is always listed. `upload::storage_fields()` fills
+  `Owner.storage`, and `tools/test_upload.cpp` checks it and
+  `glob_location` against the `targetOf` values of the dbcc4a41 cases for
+  aws, generic with and without region, sourcecoop, azure_sas and gcs.
 - Input JSON (the template, contacts, hint and scale values) is read by a
   bounded scanner, at most 24 levels deep and with no escaped key, and copied
   token by token, so the output is compact whatever the input spacing. An
   object that names one key twice is refused, so no key is copied twice.
-- Two firmware rules differ from `buildCollection` on purpose. Owner config
+- One firmware rule differs from `buildCollection` on purpose. Owner config
   keeps an unset text as an empty one (an absent NVS key reads back empty),
-  so the builder cannot tell an empty owner title or primary from an absent
-  one. An empty title is left out, where the script writes `""`, so the
-  template title fallback of PROFILE "Thing name" stays visible. An empty
-  primary falls back to the template primary, where the script omits it.
+  so the builder cannot tell an empty owner primary from an absent one. An
+  empty primary falls back to the template primary, where the script omits
+  it.
 - A provider with no roles is written without `roles`, as the script passes
   providers through.
 - The builder does not check that a scale with a registry id equals the
-  registry entry (PROFILE line 257). It has no registry. The wiring PR must
-  ship the registry or refuse registry ids from owner config.
+  registry entry (PROFILE line 257). It has no registry. The device passes
+  no owner scales, so no registry id reaches it.
 - Names compare as UTF-8 bytes (PROFILE line 177), while `compareFiles` uses
   JS `<` on UTF-16 code units. The two orders differ only for names that mix
   characters in U+E000 to U+FFFF with characters past U+FFFF. Item names are
   ASCII, so they never do.
 - `pixi run stac-collection-test` proves the output equal to the pinned
   script on `tools/fixtures/stac/collection_cases.json`, valid against the
-  pinned schemas and clean under the check-profile `hintErrors`,
-  `columnErrors` and public column rules, and checks listed source mutants.
+  pinned schemas and clean under the checks.mjs `hintErrors`, `columnErrors`
+  and `portolanErrors` and the public column rules, and checks listed source
+  mutants. The cases cover every upload target kind (s3 aws, s3 generic with
+  and without a region and with a `{bucket}` endpoint, s3 gcs, sourcecoop and
+  azure_sas), an owner that hosts, mirrors with a `source_url`, the owner
+  configs the script refuses, and files over three UTC years.
   New cases come from `generate_collection_cases.mjs` run with the pinned
   `canonical.mjs`, never by editing the expected output.
+
+## Collection README.md and AGENTS.md (#144)
+
+`src/os_stac_markdown.*` renders the README.md and AGENTS.md a host puts next
+to a Thing Collection, the text of `scripts/portolan.mjs`
+`renderCollectionReadme` and `renderCollectionAgents` at commit `dbcc4a41`,
+byte for byte. The storage worker renders both from the Collection bytes
+for the uploader (#144).
+
+- `render_markdown(kind, collection, line, staging, sink, limit)` reads the
+  Collection JSON text `write_collection()` made, so hints, fallbacks and
+  provider order are already applied. It allocates nothing. A dry pass runs
+  first, so an error sends no byte.
+- `line` holds one paragraph before the 120 column wrap. Pass
+  `kMarkdownLineBytes` (4096), which fits a description of about 2000 bytes
+  that all escape. The fixture cases render up to 10,389 bytes of README and
+  4,719 bytes of AGENTS.
+- The wrap counts UTF-16 code units, as JavaScript `String.length` does, and
+  never breaks inside a code span or a link, as `wrapLine` does.
+- The renderer reads `src/os_stac_json_read.h`, the JSON reader it shares
+  with the Collection builder. It refuses what portolan.mjs would print as
+  `undefined` or another JS form. That covers a missing or mistyped member, a
+  key named twice, an escaped string where it slices or compares text, and a
+  number JavaScript would print another way.
+- `NoAccess` is `accessOf` giving no store. The glob is not of the profile
+  form, or no `storage:schemes` entry fits its bucket.
+- One divergence. `accessOf` walks `storage:schemes` in `Object.values`
+  order, which puts integer like keys first. The renderer walks them in text
+  order. `write_collection()` writes one entry under `upload`, so the two
+  agree for every Collection a board builds.
+- `pixi run stac-markdown-test` proves the bytes equal to the pinned script
+  on `tools/fixtures/stac/markdown_cases.json` for several staging sizes,
+  checks the text against a port of `markdownErrors`, checks the error paths,
+  and checks listed source mutants. New cases come from
+  `generate_markdown_cases.mjs` run with the pinned `portolan.mjs`, never by
+  editing the expected output.

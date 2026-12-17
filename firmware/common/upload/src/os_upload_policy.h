@@ -11,10 +11,13 @@
 //   4. A 401 or 403 stops the uploader until the key changes, so a revoked
 //      key never loops.
 //   5. The `Dev` tree can never write outside the dev prefix.
-//   6. Three object kinds only (#144). A finalized dated Parquet, its STAC
+//   6. Five object kinds only (#144). A finalized dated Parquet, its STAC
 //      File Item sidecar "<stem>.json", and the caller's own Thing
-//      Collection "thing=<id>/collection.json". The sidecar goes only after
-//      its Parquet is in the ledger, and the Collection goes last.
+//      Collection "thing=<id>/collection.json" with its README.md and
+//      AGENTS.md. The sidecar goes only after its Parquet is in the ledger,
+//      and the Collection goes last.
+//   7. Only the caller's own Thing uploads. A card moved in from another
+//      Thing keeps its files on the card and the phone archive.
 
 #include "utc_clock.h"
 
@@ -57,13 +60,22 @@ static_assert(kMaxObjectKey == 706);
 inline constexpr std::string_view kParquetContentType =
     "application/vnd.apache.parquet";
 inline constexpr std::string_view kJsonContentType = "application/json";
-inline constexpr std::string_view kMarkdownContentType = "text/markdown";
-// The Thing Collection file name under "thing=<id>/" (decision 0001, #145).
+// The File Item, a GeoJSON Feature (decision 0006 Object layout).
+inline constexpr std::string_view kItemContentType = "application/geo+json";
+inline constexpr std::string_view kMarkdownContentType =
+    "text/markdown; charset=utf-8";
+// The Thing Collection file name under "thing=<id>/" (decision 0001, #145),
+// and the two Markdown files the device renders from it and uploads with it.
 inline constexpr std::string_view kCollectionFile = "collection.json";
+inline constexpr std::string_view kReadmeFile = "README.md";
+inline constexpr std::string_view kAgentsFile = "AGENTS.md";
 
 // Which key tree an upload writes to. Every key sits below the target
-// prefix (Target::prefix in os_upload_target.h), the root below.
-enum class Tree : std::uint8_t { Dev, Prod };
+// prefix (Target::prefix in os_upload_target.h), the root below. `Root` is
+// the owner prefix layout of decision 0006, "<key root>/<name>", which the
+// upload task uses. `Dev` and `Prod` are the earlier bench and production
+// folders below the root, kept for the bench helpers.
+enum class Tree : std::uint8_t { Dev, Prod, Root };
 
 struct Destination {
   Tree tree = Tree::Dev;
@@ -78,15 +90,19 @@ struct Destination {
   std::string_view thing = {};
 };
 
-// What an object is. admit_object gives the first three. The Collection
-// README.md and AGENTS.md (decision 10 of the upload round) have a content
-// type and a write rule here, and the wiring step adds their archive names.
+// What an object is. The Collection README.md and AGENTS.md (decision 10 of
+// the upload round) are "thing=<id>/README.md" and "thing=<id>/AGENTS.md",
+// rendered by the storage worker and never stored on the card.
 enum class ObjectKind : std::uint8_t {
   Parquet,
   Sidecar,
   Collection,
   Readme,
   Agents,
+  // The test target probes (ble-sync-protocol.md "Test target"), keyed by
+  // probe_key and never admitted as archive names.
+  CreateProbe,
+  OverwriteProbe,
 };
 
 [[nodiscard]] constexpr std::string_view content_type_of(ObjectKind kind) {
@@ -94,7 +110,10 @@ enum class ObjectKind : std::uint8_t {
   case ObjectKind::Parquet:
     return kParquetContentType;
   case ObjectKind::Sidecar:
+    return kItemContentType;
   case ObjectKind::Collection:
+  case ObjectKind::CreateProbe:
+  case ObjectKind::OverwriteProbe:
     return kJsonContentType;
   case ObjectKind::Readme:
   case ObjectKind::Agents:
@@ -105,10 +124,11 @@ enum class ObjectKind : std::uint8_t {
 
 // Parquet and sidecar are created once and never rewritten, so a retry
 // sends the target's create only header and a 412 means already there. The
-// Collection, its README.md and its AGENTS.md are the objects the board
-// rewrites, so they are plain puts that overwrite.
+// create probe is sent exactly like them. The Collection, its README.md, its
+// AGENTS.md and the overwrite probe are plain puts that overwrite.
 [[nodiscard]] constexpr bool create_only(ObjectKind kind) {
-  return kind == ObjectKind::Parquet || kind == ObjectKind::Sidecar;
+  return kind == ObjectKind::Parquet || kind == ObjectKind::Sidecar ||
+         kind == ObjectKind::CreateProbe;
 }
 
 enum class [[nodiscard]] NameError : std::uint8_t {
@@ -126,9 +146,10 @@ enum class [[nodiscard]] NameError : std::uint8_t {
 // logger writes this is also the BLE and LAN sidecar rule,
 // sync::sidecar_parquet_name, which further wants a 32 hex boot id and a NUL
 // terminated name. "thing=<own_thing>/collection.json" passes only for the
-// caller's own Thing. Everything else, including traversal, absolute paths,
-// double slashes and any upper case, is refused. Parquet and sidecar names
-// of any Thing pass here.
+// caller's own Thing, and so do "thing=<own_thing>/README.md" and
+// "thing=<own_thing>/AGENTS.md". Everything else, including traversal,
+// absolute paths, double slashes and any upper case, is refused. Parquet and
+// sidecar names of any Thing pass here, plan_next keeps only the own Thing.
 [[nodiscard]] std::expected<ObjectKind, NameError>
 admit_object(std::string_view name, std::string_view own_thing);
 
@@ -253,10 +274,11 @@ struct NextObject {
 // only once the ledger records the Parquet and not yet the sidecar, so a
 // sidecar never goes before its Parquet, a torn ledger tail included. The
 // Collection is returned only when `collection_due` is set and no Parquet or
-// sidecar in the list is pending. Names admit_object refuses and empty files
-// are skipped. The order of `candidates` does not matter. It does not yet
-// filter Parquet and sidecars to `own_thing`, the wiring step in #144 must,
-// because a key scoped to one Thing would 403 on a card from another.
+// sidecar in the list is pending. Names admit_object refuses, empty files,
+// README.md and AGENTS.md (they go with the Collection) and every file of
+// a Thing other than `own_thing` are skipped, because a key scoped to one
+// Thing would 403 on a card from another. No valid `own_thing` admits
+// nothing. The order of `candidates` does not matter.
 [[nodiscard]] std::optional<NextObject>
 plan_next(const LedgerView &ledger, std::span<const Candidate> candidates,
           const PlanInputs &in);

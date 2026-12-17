@@ -108,9 +108,14 @@ def check_setup_wiring(root: Path) -> None:
         serial), "a serial config-hex republishes the advert at once"
     links = function_body(logger, "bool start_links(bool display_detected) {")
     assert re.search(
-        r"ossync::begin\([^;]*\.ble_started;[^{}]*?if \(started\)\s*publish_advert\(\);"
-        r"\s*return started;", links), \
-        "start_links publishes the flag baseline right after BLE starts"
+        r"ossync::begin\([^;]*\.ble_started;[^{}]*?if \(started\)\s*publish_advert\(\);",
+        links), "start_links publishes the flag baseline right after BLE starts"
+    # The uploader start (#144) follows the publish, and nothing returns
+    # between the publish and the final return.
+    after = links[links.index("if (started)\n    publish_advert();"):]
+    assert re.findall(r"^\s*return\b", after, re.M) == ["  return"] and \
+        after.rstrip().endswith("return started;"), \
+        "start_links returns started only after the advert publish"
 
 
 def main() -> None:

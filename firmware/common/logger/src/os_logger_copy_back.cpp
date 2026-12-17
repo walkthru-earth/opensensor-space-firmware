@@ -6,6 +6,7 @@
 #include "os_logger_directory.h"
 #include "os_logger_flash_copy.h"
 #include "os_logger_paths.h"
+#include "os_logger_upload.h"
 #include "sha256_stream.h"
 
 #include <esp_heap_caps.h>
@@ -480,6 +481,8 @@ bool service(bool storage_ready) {
     // A committed copy took card space, so the governor sees it now and not
     // at the next batch commit (#213).
     worker::measure_after_move(copied, now);
+    // The uploader plans the file from the card now (#144).
+    upload_port::copied_back(relative);
     break;
   }
   case flash_copy::Outcome::Conflict: {

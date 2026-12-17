@@ -236,4 +236,11 @@ int main() {
   // A battery pause is bit 5 (#167).
   assert(with(calm, [](auto &in) { in.battery_paused = true; }).bits ==
          1U << 5);
+  // An uploader in state stopped is bit 6 (#144), next to any other notice.
+  assert(with(calm, [](auto &in) { in.upload_stopped = true; }).bits ==
+         1U << 6);
+  assert(with(calm, [](auto &in) {
+           in.upload_stopped = true;
+           in.anchored = false;
+         }).bits == ((1U << 2) | (1U << 6)));
 }

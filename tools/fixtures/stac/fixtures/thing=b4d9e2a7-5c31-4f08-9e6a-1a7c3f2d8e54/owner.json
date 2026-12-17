@@ -10,14 +10,19 @@
       ]
     },
     {
-      "name": "Walkthru.Earth",
+      "name": "Ridge Valley Air Network",
       "roles": [
         "host"
       ],
-      "url": "https://walkthru.earth"
+      "email": "data@ridge-air.example.org"
     }
   ],
-  "prefix": "walkthru-earth/opensensor-space",
+  "target": {
+    "kind": "azure_sas",
+    "account": "ridgeairdata",
+    "container": "opensensor"
+  },
+  "source_url": "https://ridge-air.example.org",
   "primary": "pm25_mass_ug_m3",
   "columns": {
     "pm25_mass_ug_m3": {

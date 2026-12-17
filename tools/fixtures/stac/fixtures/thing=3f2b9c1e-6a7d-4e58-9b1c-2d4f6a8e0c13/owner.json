@@ -17,7 +17,12 @@
       "url": "https://walkthru.earth"
     }
   ],
-  "prefix": "walkthru-earth/opensensor-space",
+  "target": {
+    "kind": "sourcecoop",
+    "account": "walkthru-earth",
+    "product": "opensensor-space"
+  },
+  "source_url": "https://opensensor.space",
   "columns": {
     "pm25_atmospheric_ug_m3": {
       "title": "PM2.5",

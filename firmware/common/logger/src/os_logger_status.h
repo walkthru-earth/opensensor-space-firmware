@@ -96,6 +96,7 @@ struct NoticeInputs {
   bool hold_dropped = false;    // the hold queue dropped a row
   bool rows_to_flash = false;   // new rows go to the flash fallback (#216)
   bool battery_paused = false;  // a critical battery paused recording (#167)
+  bool upload_stopped = false;  // the uploader is in state stopped (#144)
 };
 [[nodiscard]] constexpr opensensor::notice::Set
 derive_notices(const NoticeInputs &in) {
@@ -120,6 +121,8 @@ derive_notices(const NoticeInputs &in) {
   // Its line says there is still no time, so only while that is true.
   if (!in.anchored && in.hold_dropped)
     set.raise(HoldFull);
+  if (in.upload_stopped)
+    set.raise(UploadStopped);
   return set;
 }
 } // namespace oslogger

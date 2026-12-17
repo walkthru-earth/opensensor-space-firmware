@@ -9,6 +9,86 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Upload engine and the upload_stopped notice (feat/upload-engine-144, #144, #145)
+
+**STATUS notice bit and log lines.** Needs a
+reflash of every board with the matched app build. No column, field id, LIVE
+key, decimals, dictionary, digest, schema string, template, footer or
+firmware identity changes. `proto` stays 3. GET_CONFIG page 8 still answers `ERROR` 1
+`detail="page"` and `up.` keys still answer `ERROR` 12, the config side
+lands in a later #144 PR.
+
+**What changed.**
+
+- STATUS `nt` gains bit 6 `upload_stopped`. It is raised while the uploader
+  is in page 11 state `stopped` and waits for the owner, a new target commit
+  or `up.retry`. It has the lowest priority, the order is now bit 5, 0, 1,
+  3, 2, 4, 6. Its English line is "Upload stopped, fix it in the OpenSensor
+  app". The e-paper boards show "No upload" in the header and the line on
+  the status page, in English or Egyptian Arabic ("الرفع واقف" and
+  "الرفع واقف، صلحه من تطبيق OpenSensor"). The CoreS3 shows the line in its
+  footer. `PARQUET NOTICE bits=<n> top=upload_stopped` logs the change. No
+  board raises it yet, because no board stores a target.
+- New boot line `UPLOAD task=off reason=disabled` in the serial log and
+  `LOG_TAIL`, on every board while `CONFIG_OS_UPLOAD_ENABLE` is off. An
+  image with it on logs `UPLOAD task=started stack=10240`, then
+  `UPLOAD state=<page 11 state> err=<class> http=<n> queued=<n> done=<n>`
+  on each state change. `UPLOAD ERROR operation=...` lines carry no secret,
+  SAS or URL. Treat all of them as text for humans.
+- New NVS key `osup/ext`, a 49 byte record of the time and space extent of
+  the uploaded File Items, so the Thing Collection survives a reboot. It is
+  written only after an Item upload. Nothing on the wire shows it.
+
+**Why.** #144 runs the uploader on its own task with the storage worker as
+the only file owner, and #145 needs the uploaded extent to build the Thing
+Collection. The owner asked that a stopped upload shows on the device and
+the phone without opening page 11.
+
+**What the app must do.**
+
+- Treat `nt` bit 6 as a known notice. Show its line as the lowest priority
+  banner, below every other raised bit, with a link to the Cloud upload
+  screen once that screen exists. It is not a storage fault, every row is
+  still on the card.
+- Do not parse `UPLOAD` lines from `LOG_TAIL`. Page 11 is the status API.
+
+## STAC File Item parent is the month Catalog (feat/stac-7af9be2-builders, #144)
+
+**Sidecar bytes change, needs app update and a matched reflash of every
+board.** No column, field id, LIVE key, STATUS key, config key, footer key,
+template, `dict`, `desc`, schema string or `proto` changes. The extension and
+profile URLs stay `/v0.1.0/` (stac-opensensor OD-2026-12-17-2).
+
+**What changed.**
+
+- The STAC File Item a board writes beside each finalized Parquet file
+  follows stac-opensensor commit
+  `dbcc4a41050c13460b0f7c129f6e66f6e74c52be`, moving from `204365f9`.
+- Its `parent` link is `../catalog.json`, the month Catalog, instead of
+  `../../../collection.json`. The `root` and `collection` links do not change.
+- The data asset gains `"title": "Parquet data file"` and
+  `"description": "One rotation window of the Thing samples, one row per
+  sample, with a native GEOMETRY point column."`, after `roles` and before
+  `file:size`. No other key, value or key order changes.
+- Sidecars written before this change are never rewritten. They keep
+  `../../../collection.json` and no data `title` or `description`. The
+  `parent` href is how the app tells the two Item shapes apart
+  (stac-opensensor PROFILE.md "File Item forms").
+- No firmware identity string moves in this change, the next release image
+  carries it.
+
+**Why.** The bucket is a Portolan catalog. A catalog host writes a month
+Catalog beside the day folders and lists an `item` link to each Item, so the
+Item names that Catalog as its parent.
+
+**What the app must do.** The card and the phone archive hold no month
+Catalog, so the new `parent` dangles there. Never resolve `parent` on a
+local copy, read sidecars by path as today. When the app rebuilds an Item to
+check a sidecar, pick the form by the `parent` href. With `../catalog.json`
+use the dbcc4a41 `buildItem`. With `../../../collection.json` use the same
+Item without the data `title` and `description` and with that parent, which
+equals the earlier `buildItem`. Upload both forms unchanged.
+
 ## Salted device_id, mDNS thash, PIN checked serial commands and factory reset (fix/privacy-170-171-172, #170, #171, #172)
 
 **Identity, discovery and serial changes.** Needs a reflash of every board

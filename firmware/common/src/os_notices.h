@@ -19,8 +19,10 @@ namespace opensensor::notice {
 // first, and the first raised one is what a one-line screen shows. Priority
 // is not bit order. HoldFull outranks TimeNeeded because it only rises while
 // TimeNeeded is raised too. BatteryLow comes first, since the cell can run
-// out while the owner reads any other line. FlashFallback ranks last, rows
-// are still saved.
+// out while the owner reads any other line. FlashFallback ranks after the
+// recording notices, rows are still saved. UploadStopped ranks last, every
+// row is on the card and only the copy in the owner's store waits for the
+// app (#144).
 enum class Notice : std::uint8_t {
   SetupNeeded = 0,    // Not recording until the app finishes setup.
   StorageStopped = 1, // Rows reach no file (card or flash fault).
@@ -28,11 +30,13 @@ enum class Notice : std::uint8_t {
   HoldFull = 3,       // Still no UTC, the oldest waiting rows drop.
   FlashFallback = 4,  // Rows go to the internal flash, not the card (#216).
   BatteryLow = 5,     // Critical battery on no external power, not recording.
+  UploadStopped = 6,  // The uploader stopped until the app fixes its target.
 };
 
 inline constexpr std::array kAll = {
-    Notice::BatteryLow, Notice::SetupNeeded, Notice::StorageStopped,
-    Notice::HoldFull,   Notice::TimeNeeded,  Notice::FlashFallback};
+    Notice::BatteryLow,   Notice::SetupNeeded, Notice::StorageStopped,
+    Notice::HoldFull,     Notice::TimeNeeded,  Notice::FlashFallback,
+    Notice::UploadStopped};
 
 struct Set {
   std::uint16_t bits = 0;
@@ -75,6 +79,8 @@ struct Set {
     return "flash_fallback";
   case Notice::BatteryLow:
     return "battery_low";
+  case Notice::UploadStopped:
+    return "upload_stopped";
   }
   return "unknown";
 }
@@ -96,6 +102,8 @@ struct Set {
     return "Saving to internal memory, check the storage card";
   case Notice::BatteryLow:
     return "Battery low, not recording, connect power";
+  case Notice::UploadStopped:
+    return "Upload stopped, fix it in the OpenSensor app";
   }
   return "";
 }

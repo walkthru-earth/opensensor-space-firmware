@@ -1,0 +1,811 @@
+#include "os_upload_engine.h"
+
+#include "os_upload_text.h"
+
+#include <os_crc32.h>
+
+#include <algorithm>
+#include <utility>
+
+namespace opensensor::upload {
+namespace {
+
+// A planned file, read through the storage port. Keeps a running crc32 of
+// the bytes the transport sent.
+class FileBody final : public BodySource {
+public:
+  FileBody(StoragePort &storage, const PlannedObject &object)
+      : storage_(storage), object_(object) {}
+
+  std::expected<std::size_t, IoError>
+  read(std::uint64_t offset, std::span<std::uint8_t> out) override {
+    // The engine reads a file twice, once to hash it and once for the
+    // transport, so the crc starts again with each pass.
+    if (offset == 0)
+      restart();
+    const auto got = storage_.read(object_, offset, out);
+    if (!got) {
+      error_ = got.error();
+      return std::unexpected(IoError::Failed);
+    }
+    if (offset == sent_) {
+      crc_ = crc::crc32_update(crc_, out.first(*got));
+      sent_ += *got;
+    }
+    return *got;
+  }
+
+  [[nodiscard]] std::uint32_t crc() const { return crc::crc32_finish(crc_); }
+  [[nodiscard]] std::uint64_t sent() const { return sent_; }
+  [[nodiscard]] std::optional<StorageError> error() const { return error_; }
+  void restart() {
+    crc_ = crc::kCrc32Init;
+    sent_ = 0;
+  }
+
+private:
+  StoragePort &storage_;
+  const PlannedObject &object_;
+  std::uint32_t crc_ = crc::kCrc32Init;
+  std::uint64_t sent_ = 0;
+  std::optional<StorageError> error_{};
+};
+
+// Bytes already in memory, the STS form, a rendered Collection or a probe.
+class SpanBody final : public BodySource {
+public:
+  explicit SpanBody(std::span<const char> data) : data_(data) {}
+
+  std::expected<std::size_t, IoError>
+  read(std::uint64_t offset, std::span<std::uint8_t> out) override {
+    if (offset > data_.size())
+      return std::unexpected(IoError::Failed);
+    const std::size_t n =
+        std::min<std::size_t>(out.size(), data_.size() - offset);
+    for (std::size_t i = 0; i < n; ++i)
+      out[i] = static_cast<std::uint8_t>(data_[offset + i]);
+    return n;
+  }
+
+private:
+  std::span<const char> data_;
+};
+
+bool firmware_char(char c) {
+  return text::is_alnum(c) || c == '.' || c == '_' || c == '+' || c == '-';
+}
+
+bool lower_hex32(std::string_view s) {
+  return s.size() == 32 && std::ranges::all_of(s, text::is_lower_hex);
+}
+
+bool thing_uuid_char(char c) {
+  return text::is_lower(c) || text::is_digit(c) || c == '-' || c == '_';
+}
+
+// Trimmed of ASCII space and compared with ASCII letters folded, the
+// contract's mirror rule for provider names.
+bool same_provider(std::string_view a, std::string_view b) {
+  const auto trim = [](std::string_view s) {
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t'))
+      s.remove_prefix(1);
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t'))
+      s.remove_suffix(1);
+    return s;
+  };
+  const auto fold = [](char c) {
+    return text::is_upper(c) ? static_cast<char>(c - 'A' + 'a') : c;
+  };
+  a = trim(a);
+  b = trim(b);
+  return a.size() == b.size() && std::ranges::equal(a, b, {}, fold, fold);
+}
+
+// 400, 501 or NotImplemented, a store that refuses the create only header.
+bool header_refused(int status, std::string_view code) {
+  return status == 400 || status == 501 || code == "NotImplemented";
+}
+
+ErrClass target_err(TargetError error) {
+  return error == TargetError::HttpRefused ? ErrClass::HttpRefused
+                                           : ErrClass::Config;
+}
+
+} // namespace
+
+bool PlannedObject::set(std::string_view object) {
+  if (object.size() > name.size()) {
+    size = 0;
+    return false;
+  }
+  std::ranges::copy(object, name.begin());
+  size = object.size();
+  return true;
+}
+
+Target StoredTarget::target() const {
+  return {.kind = kind,
+          .flavor = flavor,
+          .endpoint = endpoint.view(),
+          .region = region.view(),
+          .bucket = bucket.view(),
+          .product = product.view(),
+          .account = account.view(),
+          .style = style,
+          .prefix = prefix.view(),
+          .create_only = create_only,
+          .public_url_base = {},
+          .allow_http_lan = http_lan};
+}
+
+void StoredTarget::wipe() {
+  endpoint.wipe();
+  region.wipe();
+  bucket.wipe();
+  product.wipe();
+  account.wipe();
+  prefix.wipe();
+  source_url.wipe();
+  host_name.wipe();
+  host_url.wipe();
+  key_id.wipe();
+  secret.wipe();
+  service_account.wipe();
+  sc_key.wipe();
+  sas.wipe();
+  ca_pem.wipe();
+  *this = StoredTarget{};
+}
+
+std::expected<std::size_t, KeyError>
+probe_key(std::string_view root, std::string_view thing, bool create,
+          std::string_view boot, std::uint32_t n, std::span<char> out) {
+  if (!key_root_ok(root))
+    return std::unexpected(KeyError::BadRoot);
+  if (thing.empty() || thing.size() > 64 ||
+      !std::ranges::all_of(thing, thing_uuid_char) || !lower_hex32(boot) ||
+      n == 0)
+    return std::unexpected(KeyError::BadName);
+  text::Writer w(out.size() > kMaxObjectKey ? out.first(kMaxObjectKey) : out);
+  if (!root.empty()) {
+    w.put(root);
+    w.put('/');
+  }
+  w.put("_probe/thing=");
+  w.put(thing);
+  w.put(create ? "/create/" : "/overwrite/");
+  w.put(boot);
+  w.put('-');
+  w.put_uint(n);
+  w.put(".json");
+  if (!w.ok())
+    return std::unexpected(KeyError::Overflow);
+  return w.size();
+}
+
+Engine::~Engine() {
+  stored_.wipe();
+  creds_.wipe();
+  request_.wipe();
+  text::secure_zero(response_);
+}
+
+bool Engine::request_test() {
+  if (test_pending_ || status_.test.state == TestState::Running)
+    return false;
+  test_pending_ = true;
+  status_.test = TestStatus{.state = TestState::Running};
+  return true;
+}
+
+void Engine::reload() {
+  const std::uint32_t generation = source_.generation();
+  if (loaded_ && generation == generation_)
+    return;
+  // A new commit or a forget. The old target, its secrets and the STS
+  // session go, and a stop or backoff of the old target no longer holds.
+  stored_.wipe();
+  creds_.wipe();
+  loaded_ = true;
+  generation_ = generation;
+  policy_ = PolicyState{};
+  stop_err_ = ErrClass::None;
+  collection_due_ = true;
+  status_.err = ErrClass::None;
+  status_.code.clear();
+  const auto loaded = source_.load(stored_);
+  load_error_ = loaded ? std::nullopt : std::optional(loaded.error());
+  if (!loaded)
+    stored_.wipe();
+  target_ = stored_.target();
+}
+
+CollectionState Engine::collection_state(const Environment &env) const {
+  if (load_error_)
+    return CollectionState::NoTarget;
+  if (env.owner_provider.empty())
+    return CollectionState::NoProvider;
+  if (stored_.host_name.size == 0)
+    return env.owner_url.empty() ? CollectionState::NoHostUrl
+                                 : CollectionState::Ok;
+  if (stored_.host_url.size == 0)
+    return CollectionState::NoHostUrl;
+  if (!same_provider(stored_.host_name.view(), env.owner_provider) &&
+      stored_.source_url.size == 0)
+    return CollectionState::NoSourceUrl;
+  return CollectionState::Ok;
+}
+
+State Engine::gate(const Environment &env) {
+  if (!source_.on())
+    return State::Off;
+  if (load_error_ == LoadError::NoTarget)
+    return State::NoTarget;
+  if (load_error_ == LoadError::Damaged) {
+    status_.err = ErrClass::Config;
+    return State::Stopped;
+  }
+  if (policy_.stopped)
+    return State::Stopped;
+  if (!env.network_up)
+    return State::WaitNetwork;
+  if (!utc_trusted(env.clock))
+    return State::WaitClock;
+  if (!env.storage_ready)
+    return State::WaitStorage;
+  if (policy_.failures > 0 && env.mono_ms < policy_.retry_at_ms) {
+    const std::uint64_t left = policy_.retry_at_ms - env.mono_ms;
+    status_.retry_s = static_cast<std::uint32_t>(
+        std::min<std::uint64_t>((left + 999) / 1000, kBackoffMaxMs / 1000));
+    return State::Backoff;
+  }
+  return State::Uploading;
+}
+
+StepResult Engine::step(const Environment &env) {
+  reload();
+  if (retry_pending_) {
+    retry_pending_ = false;
+    policy_ = PolicyState{};
+    stop_err_ = ErrClass::None;
+  }
+  status_.collection = collection_state(env);
+  if (test_pending_) {
+    test_pending_ = false;
+    run_test(env);
+    return {.state = status_.state, .tested = true};
+  }
+  const State state = gate(env);
+  if (state != State::Uploading) {
+    status_.state = state;
+    return {.state = state};
+  }
+  return run(env);
+}
+
+std::optional<ErrClass> Engine::resolve(std::int64_t utc_s) {
+  const auto resolved = validate_target(target_);
+  if (!resolved)
+    return target_err(resolved.error());
+  resolved_ = *resolved;
+  const auto root = key_root(resolved_, root_);
+  if (!root)
+    return ErrClass::Config;
+  root_size_ = *root;
+  if (target_.kind == TargetKind::AzureSas) {
+    // A SAS that passed at commit and fails now has passed its se.
+    if (!validate_sas(stored_.sas.view(), 0))
+      return ErrClass::Config;
+    if (!validate_sas(stored_.sas.view(), utc_s))
+      return ErrClass::Expired;
+  }
+  return std::nullopt;
+}
+
+std::optional<ErrClass> Engine::refresh(std::int64_t utc_s) {
+  creds_.wipe();
+  std::array<char, 2 + 82 + 40> role{};
+  text::Writer arn(role);
+  arn.put("arn:aws:iam::");
+  arn.put(stored_.service_account.view());
+  arn.put(":role/FullAccess");
+  std::array<char, kStsBodyMax> body{};
+  const auto size =
+      arn.ok() ? build_sts_body({.role_arn = arn.view(),
+                                 .session_name = config_.board,
+                                 .web_identity_token = stored_.sc_key.view(),
+                                 .duration_s = kStsDurationSeconds},
+                                body)
+               : std::unexpected(StsBuildError::Overflow);
+  if (!size) {
+    text::secure_zero(body);
+    return ErrClass::Config;
+  }
+  const std::array headers = {
+      Header{.name = "content-type", .value = kStsContentType},
+  };
+  SpanBody source(std::span<const char>(body.data(), *size));
+  // SourceCoop takes no endpoint, so the key only ever goes to
+  // https://data.source.coop.
+  auto response = transport_.send({.method = "POST",
+                                   .scheme = Scheme::Https,
+                                   .host = kSourceCoopHost,
+                                   .port = 0,
+                                   .path = kStsPath,
+                                   .headers = headers,
+                                   .body_bytes = *size,
+                                   .body = &source},
+                                  response_);
+  text::secure_zero(body);
+  if (!response)
+    return transport_err(response.error());
+  status_.http = response->status;
+  const std::string_view xml(response_.data(), response->body_bytes);
+  if (response->status < 200 || response->status >= 300 ||
+      response->truncated) {
+    const std::string_view code = error_code(xml);
+    status_.code.set(code);
+    const ErrClass err = classify_sts(response->status, code);
+    text::secure_zero(response_);
+    return err;
+  }
+  const auto parsed = parse_sts_response(xml, creds_);
+  text::secure_zero(response_);
+  if (!parsed || creds_.expires_utc_s <= utc_s + kRefreshMarginSeconds) {
+    creds_.wipe();
+    return ErrClass::Sts;
+  }
+  return std::nullopt;
+}
+
+std::optional<ErrClass> Engine::signing_keys(std::int64_t utc_s,
+                                             SigningKeys &keys) {
+  switch (target_.kind) {
+  case TargetKind::SourceCoop:
+    if (!creds_.present() ||
+        creds_.expires_utc_s <= utc_s + kRefreshMarginSeconds) {
+      if (const auto failed = refresh(utc_s))
+        return failed;
+    }
+    keys = {.access_key_id = creds_.key_id(),
+            .secret_access_key = creds_.secret(),
+            .session_token = creds_.token()};
+    return std::nullopt;
+  case TargetKind::S3:
+    if (!key_id_ok(stored_.key_id.view()) || stored_.secret.size == 0)
+      return ErrClass::Config;
+    keys = {.access_key_id = stored_.key_id.view(),
+            .secret_access_key = stored_.secret.view()};
+    return std::nullopt;
+  case TargetKind::AzureSas:
+    keys = {};
+    return std::nullopt;
+  }
+  return ErrClass::Config;
+}
+
+Engine::PutResult Engine::put(ObjectKind kind, std::string_view key,
+                              BodySource &body, std::uint64_t bytes,
+                              std::int64_t utc_s) {
+  PutResult result = put_once(kind, key, body, bytes, utc_s);
+  if (result.verdict == Verdict::Refresh) {
+    // source.coop ExpiredToken. New credentials and the same PUT once more.
+    creds_.wipe();
+    result = put_once(kind, key, body, bytes, utc_s);
+    if (result.verdict == Verdict::Refresh)
+      result = {.verdict = Verdict::Failed, .err = ErrClass::Sts};
+  }
+  return result;
+}
+
+Engine::PutResult Engine::put_once(ObjectKind kind, std::string_view key,
+                                   BodySource &body, std::uint64_t bytes,
+                                   std::int64_t utc_s) {
+  const auto failed = [](ErrClass err) {
+    return PutResult{.verdict = Verdict::Failed, .err = err};
+  };
+  SigningKeys keys{};
+  if (const auto err = signing_keys(utc_s, keys))
+    return failed(*err);
+
+  // First pass, the payload hash for the signature, the crc for the ledger
+  // and, for a File Item, its extent. The size must match the plan.
+  PutResult result;
+  hash_.begin();
+  std::uint32_t crc = crc::kCrc32Init;
+  ExtentScan extent;
+  std::uint64_t offset = 0;
+  while (offset < bytes) {
+    const auto want = std::min<std::uint64_t>(chunk_.size(), bytes - offset);
+    const auto got = body.read(
+        offset, std::span(chunk_).first(static_cast<std::size_t>(want)));
+    if (!got || *got == 0)
+      return failed(ErrClass::Io);
+    const auto data = std::span<const std::uint8_t>(chunk_.data(), *got);
+    hash_.update(data);
+    crc = crc::crc32_update(crc, data);
+    if (kind == ObjectKind::Sidecar)
+      extent.feed(data);
+    offset += *got;
+  }
+  result.crc = crc::crc32_finish(crc);
+  Digest payload{};
+  if (offset != bytes || !hash_.finish(payload))
+    return failed(ErrClass::Io);
+  if (kind == ObjectKind::Sidecar) {
+    const auto read = extent.finish();
+    if (read)
+      result.extent = *read;
+  }
+  HexDigest payload_hex{};
+  to_hex(payload, payload_hex);
+
+  const auto date = format_amz_date(utc_s);
+  const auto http_date = format_http_date(utc_s);
+  if (!date || !http_date)
+    return failed(ErrClass::Skew);
+  const auto built = request_.build(
+      hash_, resolved_,
+      {.kind = kind,
+       .key = key,
+       .payload_sha256_hex = {payload_hex.data(), payload_hex.size()},
+       .amz_date = {date->data(), date->size()},
+       .keys = keys,
+       .http_date = {http_date->data(), http_date->size()},
+       .sas = stored_.sas.view()});
+  if (!built)
+    return failed(ErrClass::Config);
+
+  // Second pass, streamed to the socket. A file must send the bytes the
+  // first pass hashed.
+  HttpRequest http = request_.http(bytes, &body);
+  http.ca_pem = stored_.ca_pem.view();
+  auto response = transport_.send(http, response_);
+  request_.wipe();
+  if (!response)
+    return failed(transport_err(response.error()));
+  status_.http = response->status;
+  const std::string_view reply(response_.data(), response->body_bytes);
+  const std::string_view code = error_code(reply);
+  const bool header = precondition_for(resolved_, kind) != Precondition::None;
+  const Reply verdict =
+      classify_reply(target_.kind, response->status, code, header);
+  result.verdict = verdict.verdict;
+  result.err = verdict.err;
+  if (verdict.verdict == Verdict::Failed)
+    status_.code.set(code);
+  if (verdict.verdict == Verdict::Created) {
+    // The response goes out of scope here, so keep the ETag.
+    const std::string_view etag = sanitize_etag(response->etag_view());
+    std::ranges::copy(etag, etag_.begin());
+    result.etag = std::string_view(etag_.data(), etag.size());
+  } else
+    result.etag = "-";
+  return result;
+}
+
+void Engine::succeed(std::uint64_t bytes, std::int64_t utc_s) {
+  policy_.failures = 0;
+  policy_.retry_at_ms = 0;
+  status_.err = ErrClass::None;
+  status_.code.clear();
+  if (status_.done < UINT32_MAX)
+    ++status_.done;
+  bytes_put_ += bytes;
+  status_.kib = static_cast<std::uint32_t>(
+      std::min<std::uint64_t>(bytes_put_ / 1024, UINT32_MAX));
+  status_.last_ok = utc_s;
+}
+
+void Engine::fail(ErrClass err, std::uint64_t mono_ms, std::int64_t utc_s) {
+  status_.err = err;
+  status_.last_err = utc_s;
+  if (stops(err)) {
+    policy_.stopped = true;
+    policy_.stopped_key_generation = generation_;
+    stop_err_ = err;
+    status_.state = State::Stopped;
+    // Wipe the session, so a stop never keeps credentials that failed.
+    creds_.wipe();
+    return;
+  }
+  if (policy_.failures < UINT32_MAX)
+    ++policy_.failures;
+  const std::uint32_t delay = backoff_ms(policy_.failures);
+  policy_.retry_at_ms = mono_ms + delay;
+  status_.retry_s = delay / 1000;
+  status_.state = State::Backoff;
+}
+
+StepResult Engine::run(const Environment &env) {
+  StepResult out{.state = State::Uploading};
+  const auto stop_or_back_off = [&](ErrClass err) {
+    fail(err, env.mono_ms, env.utc_s);
+    out.err = err;
+    out.state = status_.state;
+    return out;
+  };
+  if (const auto err = resolve(env.utc_s))
+    return stop_or_back_off(*err);
+  const Destination dest{.tree = config_.tree,
+                         .board = config_.board,
+                         .prod_prefix = {},
+                         .thing = config_.thing};
+
+  const auto plan = storage_.plan(config_.thing);
+  if (!plan) {
+    if (plan.error() == StorageError::NotReady) {
+      status_.state = State::WaitStorage;
+      return {.state = State::WaitStorage};
+    }
+    return stop_or_back_off(ErrClass::Io);
+  }
+  if (plan->queued != kQueuedUnknown)
+    status_.queued = plan->queued;
+  if (!plan->next) {
+    if (plan->more) {
+      // The walk is still going through days, the census among them.
+      status_.state = State::Uploading;
+      return {.state = State::Uploading};
+    }
+    return run_collection(env);
+  }
+
+  const PlannedObject &object = *plan->next;
+  const std::string_view root(root_.data(), root_size_);
+  const auto key_size = object_key(dest, root, object.view(), key_);
+  if (!key_size ||
+      !key_within_target(dest, root, std::string_view(key_.data(), *key_size)))
+    return stop_or_back_off(ErrClass::Config);
+  const std::string_view key(key_.data(), *key_size);
+
+  FileBody body(storage_, object);
+  out.attempted = true;
+  out.kind = object.kind;
+  out.bytes = object.bytes;
+  PutResult put_result = put(object.kind, key, body, object.bytes, env.utc_s);
+  out.verdict = put_result.verdict;
+  out.http = status_.http;
+  if (put_result.verdict == Verdict::Failed) {
+    // A planned file that moved, such as a flash file copied to the card,
+    // is planned again on the next step without a backoff.
+    if (body.error() == StorageError::Gone) {
+      out.err = ErrClass::None;
+      return out;
+    }
+    if (body.error() == StorageError::NotReady) {
+      status_.state = State::WaitStorage;
+      out.state = State::WaitStorage;
+      return out;
+    }
+    return stop_or_back_off(put_result.err);
+  }
+  // The store checked the signed body hash (S3) or took the declared length
+  // (Azure), so a 2xx means it holds the bytes the first pass read. A
+  // stream that did not match goes again.
+  if (put_result.verdict == Verdict::Created &&
+      (body.sent() != object.bytes || body.crc() != put_result.crc))
+    return stop_or_back_off(ErrClass::Io);
+  const LedgerEntry entry{
+      .name = object.view(),
+      .bytes = object.bytes,
+      .crc32 = put_result.crc,
+      .etag = put_result.etag,
+      .extent = put_result.extent,
+  };
+  if (!storage_.record(entry))
+    // The object is up. The next run gets a 412 and records it then.
+    return stop_or_back_off(ErrClass::Io);
+  succeed(object.bytes, env.utc_s);
+  collection_due_ = true;
+  status_.state = State::Uploading;
+  // The worker's count drops with the same record, the next plan says so.
+  if (status_.queued != kQueuedUnknown && status_.queued > 0)
+    --status_.queued;
+  return out;
+}
+
+StepResult Engine::run_collection(const Environment &env) {
+  status_.queued = 0;
+  if (!collection_due_ || status_.collection != CollectionState::Ok) {
+    status_.state = State::Idle;
+    return {.state = State::Idle};
+  }
+  StepResult out{.state = State::Uploading};
+  const Destination dest{.tree = config_.tree,
+                         .board = config_.board,
+                         .prod_prefix = {},
+                         .thing = config_.thing};
+  const CollectionContext context{.target = &resolved_,
+                                  .destination = dest,
+                                  .host_name = stored_.host_name.view(),
+                                  .host_url = stored_.host_url.view(),
+                                  .source_url = stored_.source_url.view(),
+                                  .region = stored_.region.view()};
+  // README.md and AGENTS.md first, so the Collection that links them goes
+  // last in the batch.
+  constexpr std::array<std::pair<ObjectKind, std::string_view>, 3> kFiles = {
+      {{ObjectKind::Readme, kReadmeFile},
+       {ObjectKind::Agents, kAgentsFile},
+       {ObjectKind::Collection, kCollectionFile}}};
+  const std::string_view root(root_.data(), root_size_);
+  for (const auto &[kind, file] : kFiles) {
+    const auto rendered = storage_.render(kind, context);
+    if (!rendered) {
+      if (rendered.error() == RenderError::NotReady) {
+        status_.state = State::WaitStorage;
+        return {.state = State::WaitStorage};
+      }
+      if (rendered.error() == RenderError::Unavailable) {
+        // Memory or the stored extent may come back, so the batch stays
+        // due and the engine backs off.
+        fail(ErrClass::Io, env.mono_ms, env.utc_s);
+        return {.state = status_.state, .err = ErrClass::Io};
+      }
+      // Nothing to publish yet, or a builder refusal the worker logged.
+      // Either way the next uploaded file tries again.
+      collection_due_ = false;
+      status_.state = State::Idle;
+      return {.state = State::Idle};
+    }
+    std::array<char, 6 + 64 + 1 + kCollectionFile.size()> name_buffer{};
+    text::Writer name(name_buffer);
+    name.put("thing=");
+    name.put(config_.thing);
+    name.put('/');
+    name.put(file);
+    if (!name.ok()) {
+      fail(ErrClass::Config, env.mono_ms, env.utc_s);
+      return {.state = status_.state, .err = ErrClass::Config};
+    }
+    const auto key_size = object_key(dest, root, name.view(), key_);
+    if (!key_size) {
+      fail(ErrClass::Config, env.mono_ms, env.utc_s);
+      return {.state = status_.state, .err = ErrClass::Config};
+    }
+    SpanBody body(*rendered);
+    out.attempted = true;
+    out.kind = kind;
+    out.bytes = rendered->size();
+    const PutResult result = put(kind, std::string_view(key_.data(), *key_size),
+                                 body, rendered->size(), env.utc_s);
+    out.verdict = result.verdict;
+    out.http = status_.http;
+    if (result.verdict != Verdict::Created) {
+      // These are plain overwrites, so only a 2xx counts.
+      const ErrClass err =
+          result.verdict == Verdict::Failed ? result.err : ErrClass::Rejected;
+      fail(err, env.mono_ms, env.utc_s);
+      out.err = err;
+      out.state = status_.state;
+      return out;
+    }
+    succeed(rendered->size(), env.utc_s);
+  }
+  collection_due_ = false;
+  status_.state = State::Idle;
+  out.state = State::Idle;
+  return out;
+}
+
+void Engine::run_test(const Environment &env) {
+  TestStatus &t = status_.test;
+  t = TestStatus{.state = TestState::Running};
+  const auto finish = [&](TestResult result, ErrClass err) {
+    t.state = TestState::Done;
+    t.result = result;
+    t.err = err;
+    t.http = status_.http;
+    t.at = utc_trusted(env.clock) ? env.utc_s : 0;
+  };
+  if (load_error_) {
+    finish(TestResult::Failed, ErrClass::Config);
+    return;
+  }
+  if (!env.network_up) {
+    finish(TestResult::Failed, ErrClass::Offline);
+    return;
+  }
+  if (!utc_trusted(env.clock)) {
+    finish(TestResult::Failed, ErrClass::Clock);
+    return;
+  }
+  if (const auto err = resolve(env.utc_s)) {
+    finish(TestResult::Failed, *err);
+    return;
+  }
+  const std::uint32_t n = ++tests_;
+  const std::string_view root(root_.data(), root_size_);
+
+  std::array<char, kProbeBodyMax> body_text{};
+  text::Writer body(body_text);
+  body.put("{\"probe\":1,\"thing\":\"");
+  body.put(config_.thing);
+  body.put("\",\"fw\":\"");
+  if (config_.firmware.size() <= kMaxFirmwareId &&
+      std::ranges::all_of(config_.firmware, firmware_char))
+    body.put(config_.firmware);
+  body.put("\",\"utc_s\":");
+  body.put_uint(
+      static_cast<std::uint64_t>(std::max<std::int64_t>(env.utc_s, 0)));
+  body.put('}');
+  if (!body.ok()) {
+    finish(TestResult::Failed, ErrClass::Config);
+    return;
+  }
+
+  // Step 2, the create probe, sent exactly like a Parquet.
+  auto key = probe_key(root, config_.thing, true, config_.boot_id, n, key_);
+  if (!key) {
+    finish(TestResult::Failed, ErrClass::Config);
+    return;
+  }
+  const bool header = precondition_for(resolved_, ObjectKind::CreateProbe) !=
+                      Precondition::None;
+  const auto probe = [&](ObjectKind kind) {
+    SpanBody source(body.view());
+    PutResult r = put(kind, std::string_view(key_.data(), *key), source,
+                      body.size(), env.utc_s);
+    return std::pair(r, status_.code.view());
+  };
+  status_.code.clear();
+  auto [create, create_code] = probe(ObjectKind::CreateProbe);
+  t.code.set(create_code);
+  if (create.verdict != Verdict::Created) {
+    if (header && create.verdict == Verdict::Failed &&
+        header_refused(status_.http, create_code)) {
+      t.create_only = CreateOnlyResult::Rejected;
+      finish(TestResult::Failed, ErrClass::Rejected);
+      return;
+    }
+    finish(TestResult::Failed,
+           create.verdict == Verdict::Failed ? create.err : ErrClass::Rejected);
+    return;
+  }
+  // Step 3, the same PUT again when a header is in use.
+  if (header) {
+    status_.code.clear();
+    auto [again, again_code] = probe(ObjectKind::CreateProbe);
+    t.code.set(again_code);
+    if (again.verdict == Verdict::Exists) {
+      t.create_only = CreateOnlyResult::Honoured;
+    } else if (again.verdict == Verdict::Created) {
+      t.create_only = CreateOnlyResult::Ignored;
+    } else if (header_refused(status_.http, again_code)) {
+      t.create_only = CreateOnlyResult::Rejected;
+      finish(TestResult::Failed, ErrClass::Rejected);
+      return;
+    } else {
+      finish(TestResult::Failed, again.err);
+      return;
+    }
+  } else {
+    t.create_only = CreateOnlyResult::Off;
+  }
+  // Step 4, the overwrite probe twice, like the Collection.
+  key = probe_key(root, config_.thing, false, config_.boot_id, n, key_);
+  if (!key) {
+    finish(TestResult::Failed, ErrClass::Config);
+    return;
+  }
+  for (int i = 0; i < 2; ++i) {
+    status_.code.clear();
+    auto [over, over_code] = probe(ObjectKind::OverwriteProbe);
+    t.code.set(over_code);
+    if (over.verdict != Verdict::Created) {
+      if (status_.http == 401 || status_.http == 403) {
+        t.overwrite = OverwriteResult::Denied;
+        finish(TestResult::Failed, ErrClass::Auth);
+        return;
+      }
+      finish(TestResult::Failed,
+             over.verdict == Verdict::Failed ? over.err : ErrClass::Rejected);
+      return;
+    }
+  }
+  t.overwrite = OverwriteResult::Ok;
+  t.code.clear();
+  finish(TestResult::Ok, ErrClass::None);
+}
+
+} // namespace opensensor::upload

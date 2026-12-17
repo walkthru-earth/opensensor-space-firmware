@@ -15,7 +15,7 @@
 
 // The STAC File Item a board writes next to each finalized dated Parquet file
 // (#142). It follows the canonical form of the stac-opensensor profile at
-// commit 204365f9 (PROFILE.md "Canonical File Item" and scripts/canonical.mjs
+// commit dbcc4a41 (PROFILE.md "Canonical File Item" and scripts/canonical.mjs
 // buildItem). The host gate stac-item-test proves the output equal to that
 // script's examples under its `differences` rules.
 //
@@ -58,6 +58,11 @@ inline constexpr std::string_view kFixedWarning =
     "The geometry is the H3 cell chosen by the owner, not the device position.";
 inline constexpr std::string_view kMovingWarning =
     "The geometry is the H3 cells the device visited, not its track.";
+// canonical.mjs DATA_TITLE and DATA_DESCRIPTION, the same for every file.
+inline constexpr std::string_view kDataTitle = "Parquet data file";
+inline constexpr std::string_view kDataDescription =
+    "One rotation window of the Thing samples, one row per sample, with a "
+    "native GEOMETRY point column.";
 
 // How a row slot holds a value. NumericSample::set copies the value bytes
 // to the start of the int64 slot.

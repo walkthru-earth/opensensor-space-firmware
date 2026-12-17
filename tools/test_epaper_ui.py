@@ -104,12 +104,14 @@ GOLDEN = {
     "dashboard-notice-setup_needed": "63ef56c6569a7ba92a3f54753a9c1c8adbd422ee381cb35be3517d1c994b0254",
     "dashboard-notice-storage_stopped": "6f20ed906c838cefa209615c0e95f37ed8fb3884785ab5e66e2f9dfc82ec6782",
     "dashboard-notice-time_needed": "c4c3b907624377141854a0a8cdc56a9e66872695d514cd102ac585540fbd070f",
+    "dashboard-notice-upload_stopped": "47871daccf1e5efbf7ff7e443af409164e030238fc15f93fca34d5018d31247c",
     "status-notice-flash_fallback": "2d4d7da3e278b2cc362c67e2d33e8690997ea83dec44f0798d6caefd737d2e0b",
     "status-notice-battery_low": "5dc811e69e5d4814826b169653e81928d5951ffc57eb56895bfe0ea3e53ddc0f",
     "status-notice-hold_full": "782d01a5e6965a702c635603b4319fad3be8757ffeb0599beb350e5dd8e86fbe",
     "status-notice-setup_needed": "26c41a3f1da3532cc388261ce568035f629d9e8ed95b18636a63848c1c0fc9cd",
     "status-notice-storage_stopped": "4bdc435dff527bc1eb276a4b452288cda39a332efbfc109bc589443eb76b2df5",
     "status-notice-time_needed": "0eeae87be5e99059f9e97f27b3f418708fbc7e8e206f22d4a8557a143dbcd5ab",
+    "status-notice-upload_stopped": "df2eb711f24131b1aebc4f474db97bac397819060fc09c3603b5301cdbe8c2e2",
 }
 # A few Arabic 400x300 r0 frames, one of each kind of page, so a change to
 # the bidi pass, the Arabic fonts or the mirroring shows up here.

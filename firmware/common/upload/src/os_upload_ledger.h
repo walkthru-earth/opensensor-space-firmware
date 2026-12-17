@@ -8,22 +8,31 @@
 // uploads nothing new.
 //
 // Line format, one space between fields
-//   <name> <bytes> <crc32 8 hex> <etag or -> <line crc32 8 hex>\n
-// The line crc covers everything before its own leading space, so a torn or
-// bit flipped line is skipped instead of trusted.
+//   <name> <bytes> <crc32 8 hex> <etag or -> [<extent>] <line crc32 8 hex>\n
+// A sidecar line carries the extent of its File Item (#145) when the Item
+// could be read, "<start_us> <end_us> <west> <south> <east> <north>", times
+// as decimal int64 microseconds and the box as JSON numbers in the shortest
+// form that round trips. A Parquet line never has one. The line crc covers
+// everything before its own leading space, so a torn or bit flipped line is
+// skipped instead of trusted.
+
+#include "os_upload_extent.h"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <string_view>
 
 namespace opensensor::upload {
 
 inline constexpr std::size_t kMaxEtag = 64;
+// Two int64 times and four shortest round trip doubles (json::kRealBytes).
+inline constexpr std::size_t kLedgerExtentMax = 2 * (1 + 20) + 4 * (1 + 24);
 inline constexpr std::size_t kLedgerLineMax =
-    384 + 1 + 20 + 1 + 8 + 1 + kMaxEtag + 1 + 8 + 1;
+    384 + 1 + 20 + 1 + 8 + 1 + kMaxEtag + kLedgerExtentMax + 1 + 8 + 1;
 inline constexpr std::string_view kLedgerRoot = "upload/ledger/";
 
 struct LedgerEntry {
@@ -32,6 +41,8 @@ struct LedgerEntry {
   std::uint32_t crc32 = 0;
   // "-" when the server sent none or one we do not accept.
   std::string_view etag;
+  // Sidecar lines only, the File Item extent when it could be read.
+  std::optional<ItemExtent> extent{};
 };
 
 enum class LedgerError : std::uint8_t {
@@ -40,6 +51,9 @@ enum class LedgerError : std::uint8_t {
   Overflow,
   BadLine,
   BadChecksum,
+  // An extent on a line that is not a sidecar, or one that is not a valid
+  // extent.
+  BadExtent,
 };
 
 // Quotes stripped, [0-9A-Za-z-] only, at most 64 bytes. Anything else is "-".

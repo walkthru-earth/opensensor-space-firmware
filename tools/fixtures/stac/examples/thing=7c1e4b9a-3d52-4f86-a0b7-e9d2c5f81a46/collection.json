@@ -7,6 +7,8 @@
     "https://stac-extensions.github.io/classification/v2.0.0/schema.json",
     "https://stac-extensions.github.io/file/v2.1.0/schema.json",
     "https://schemas.portolan-sdi.org/incubating/partition/v1.0.0/schema.json",
+    "https://stac-extensions.github.io/storage/v2.0.0/schema.json",
+    "https://schemas.portolan-sdi.org/portolan/v0.3.0/schema.json",
     "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/schema.json",
     "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/profile.json"
   ],
@@ -32,17 +34,13 @@
       "name": "Cairo bike sensor owner",
       "roles": [
         "producer",
-        "licensor"
-      ]
-    },
-    {
-      "name": "Walkthru.Earth",
-      "roles": [
+        "licensor",
         "host"
       ],
-      "url": "https://walkthru.earth"
+      "url": "https://example.com/cairo-bike-sensor"
     }
   ],
+  "updated": "2026-10-24T08:29:50.375Z",
   "extent": {
     "spatial": {
       "bbox": [
@@ -65,6 +63,7 @@
   },
   "opensensor:sample_interval_s": 10,
   "opensensor:mobility": "moving",
+  "opensensor:primary": "pm25_atmospheric_ug_m3",
   "partition:scheme": "hive",
   "partition:strategy": "temporal",
   "partition:keys": [
@@ -84,7 +83,16 @@
       "description": "UTC day of the file window, zero padded on disk"
     }
   ],
-  "partition:glob": "s3://walkthru-earth/opensensor-space/thing=7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46/year=*/month=*/day=*/*.parquet",
+  "partition:glob": "s3://cairo-bike-sensor/opensensor/thing=7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46/year=*/month=*/day=*/*.parquet",
+  "storage:schemes": {
+    "upload": {
+      "type": "aws-s3",
+      "platform": "https://{bucket}.s3.{region}.amazonaws.com",
+      "bucket": "cairo-bike-sensor",
+      "region": "eu-central-1",
+      "title": "Amazon S3"
+    }
+  },
   "opensensor:scales": {
     "who-2021-pm25": {
       "source": "https://www.who.int/publications/i/item/9789240034228",
@@ -199,6 +207,17 @@
       ]
     }
   },
+  "assets": {
+    "thumbnail": {
+      "href": "./thumbnail.png",
+      "type": "image/png",
+      "roles": [
+        "thumbnail"
+      ],
+      "title": "Map preview",
+      "description": "The H3 cells of the Thing, drawn by the catalog host."
+    }
+  },
   "item_assets": {
     "data": {
       "type": "application/vnd.apache.parquet",
@@ -210,6 +229,10 @@
       "table:columns": [
         {
           "name": "schema_version",
+          "title": "Row schema version",
+          "opensensor:title_i18n": {
+            "ar": "إصدار مخطط الصف"
+          },
           "type": "int32",
           "unit": "1",
           "roles": [
@@ -218,10 +241,16 @@
           "opensensor:property": "urn:walkthru-earth:property:schema_version",
           "opensensor:procedure": "logger",
           "opensensor:field_id": 1,
-          "opensensor:aggregate": "mode"
+          "opensensor:aggregate": "mode",
+          "opensensor:decimals": 0,
+          "opensensor:group": "device"
         },
         {
           "name": "device_id",
+          "title": "Device identifier",
+          "opensensor:title_i18n": {
+            "ar": "معرّف الجهاز"
+          },
           "type": "int64",
           "unit": "1",
           "roles": [
@@ -230,10 +259,16 @@
           "opensensor:property": "urn:walkthru-earth:property:device_identifier",
           "opensensor:procedure": "identity",
           "opensensor:field_id": 2,
-          "opensensor:aggregate": "mode"
+          "opensensor:aggregate": "mode",
+          "opensensor:decimals": 0,
+          "opensensor:group": "device"
         },
         {
           "name": "boot_id_hi",
+          "title": "Boot identifier, high half",
+          "opensensor:title_i18n": {
+            "ar": "معرّف الإقلاع، النصف الأعلى"
+          },
           "type": "int64",
           "unit": "1",
           "roles": [
@@ -242,10 +277,16 @@
           "opensensor:property": "urn:walkthru-earth:property:boot_identifier_high",
           "opensensor:procedure": "identity",
           "opensensor:field_id": 3,
-          "opensensor:aggregate": "mode"
+          "opensensor:aggregate": "mode",
+          "opensensor:decimals": 0,
+          "opensensor:group": "device"
         },
         {
           "name": "boot_id_lo",
+          "title": "Boot identifier, low half",
+          "opensensor:title_i18n": {
+            "ar": "معرّف الإقلاع، النصف الأدنى"
+          },
           "type": "int64",
           "unit": "1",
           "roles": [
@@ -254,10 +295,16 @@
           "opensensor:property": "urn:walkthru-earth:property:boot_identifier_low",
           "opensensor:procedure": "identity",
           "opensensor:field_id": 4,
-          "opensensor:aggregate": "mode"
+          "opensensor:aggregate": "mode",
+          "opensensor:decimals": 0,
+          "opensensor:group": "device"
         },
         {
           "name": "sequence",
+          "title": "Sample sequence number",
+          "opensensor:title_i18n": {
+            "ar": "رقم تسلسل العينة"
+          },
           "type": "int64",
           "unit": "{count}",
           "roles": [
@@ -266,10 +313,16 @@
           "opensensor:property": "urn:walkthru-earth:property:sample_sequence_number",
           "opensensor:procedure": "logger",
           "opensensor:field_id": 5,
-          "opensensor:aggregate": "point"
+          "opensensor:aggregate": "point",
+          "opensensor:decimals": 0,
+          "opensensor:group": "device"
         },
         {
           "name": "monotonic_us",
+          "title": "Time since boot",
+          "opensensor:title_i18n": {
+            "ar": "الوقت منذ الإقلاع"
+          },
           "type": "int64",
           "unit": "us",
           "roles": [
@@ -278,10 +331,16 @@
           "opensensor:property": "urn:walkthru-earth:property:monotonic_time_since_boot",
           "opensensor:procedure": "clock",
           "opensensor:field_id": 6,
-          "opensensor:aggregate": "point"
+          "opensensor:aggregate": "point",
+          "opensensor:decimals": 0,
+          "opensensor:group": "time"
         },
         {
           "name": "scheduled_us",
+          "title": "Scheduled sample time since boot",
+          "opensensor:title_i18n": {
+            "ar": "وقت العينة المجدول منذ الإقلاع"
+          },
           "type": "int64",
           "unit": "us",
           "roles": [
@@ -290,10 +349,16 @@
           "opensensor:property": "urn:walkthru-earth:property:scheduled_sample_time_since_boot",
           "opensensor:procedure": "clock",
           "opensensor:field_id": 7,
-          "opensensor:aggregate": "point"
+          "opensensor:aggregate": "point",
+          "opensensor:decimals": 0,
+          "opensensor:group": "time"
         },
         {
           "name": "sample_jitter_us",
+          "title": "Sample jitter",
+          "opensensor:title_i18n": {
+            "ar": "تذبذب توقيت العينة"
+          },
           "type": "int64",
           "unit": "us",
           "roles": [
@@ -302,10 +367,16 @@
           "opensensor:property": "urn:walkthru-earth:property:sample_jitter",
           "opensensor:procedure": "clock",
           "opensensor:field_id": 8,
-          "opensensor:aggregate": "mean"
+          "opensensor:aggregate": "mean",
+          "opensensor:decimals": 0,
+          "opensensor:group": "time"
         },
         {
           "name": "event_time_utc_us",
+          "title": "Time",
+          "opensensor:title_i18n": {
+            "ar": "الوقت"
+          },
           "type": "int64",
           "unit": "us",
           "roles": [
@@ -315,10 +386,16 @@
           "opensensor:property": "http://vocab.nerc.ac.uk/collection/P07/current/CFSN0115/",
           "opensensor:procedure": "clock",
           "opensensor:field_id": 9,
-          "opensensor:aggregate": "point"
+          "opensensor:aggregate": "point",
+          "opensensor:decimals": 0,
+          "opensensor:group": "time"
         },
         {
           "name": "clock_status",
+          "title": "Clock status",
+          "opensensor:title_i18n": {
+            "ar": "حالة الساعة"
+          },
           "type": "int32",
           "unit": "{code}",
           "roles": [
@@ -341,10 +418,16 @@
           "opensensor:property": "urn:walkthru-earth:property:clock_status",
           "opensensor:procedure": "clock",
           "opensensor:field_id": 10,
-          "opensensor:aggregate": "mode"
+          "opensensor:aggregate": "mode",
+          "opensensor:decimals": 0,
+          "opensensor:group": "time"
         },
         {
           "name": "pms_status",
+          "title": "Particle sensor status",
+          "opensensor:title_i18n": {
+            "ar": "حالة مستشعر الجسيمات"
+          },
           "type": "int32",
           "unit": "{code}",
           "roles": [
@@ -354,40 +437,53 @@
             {
               "value": 0,
               "name": "missing",
-              "nodata": true
+              "nodata": true,
+              "title": "Sensor missing"
             },
             {
               "value": 1,
-              "name": "warming"
+              "name": "warming",
+              "title": "Warming up"
             },
             {
               "value": 2,
-              "name": "stale"
+              "name": "stale",
+              "title": "No fresh reading"
             },
             {
               "value": 3,
-              "name": "sensor-error"
+              "name": "sensor-error",
+              "title": "Sensor error"
             },
             {
               "value": 4,
-              "name": "valid"
+              "name": "valid",
+              "title": "Valid"
             },
             {
               "value": 5,
-              "name": "model-mismatch"
+              "name": "model-mismatch",
+              "title": "Wrong sensor model"
             },
             {
               "value": 6,
-              "name": "sleeping"
+              "name": "sleeping",
+              "title": "Sleeping"
             }
           ],
           "opensensor:property": "urn:walkthru-earth:property:particle_sensor_status",
           "opensensor:procedure": "pms5003t",
           "opensensor:field_id": 11,
-          "opensensor:aggregate": "mode"
+          "opensensor:aggregate": "mode",
+          "opensensor:decimals": 0,
+          "opensensor:group": "particulate"
         },
         {
           "name": "pms_age_ms",
+          "title": "Particle sensor frame age",
+          "opensensor:title_i18n": {
+            "ar": "عمر إطار مستشعر الجسيمات"
+          },
           "type": "int64",
           "unit": "ms",
           "roles": [
@@ -400,10 +496,16 @@
             "column": "pms_age_ms",
             "finite": true
           },
-          "opensensor:aggregate": "point"
+          "opensensor:aggregate": "point",
+          "opensensor:decimals": 0,
+          "opensensor:group": "particulate"
         },
         {
           "name": "pm1_cf1_ug_m3",
+          "title": "PM1 mass concentration, CF=1",
+          "opensensor:title_i18n": {
+            "ar": "تركيز كتلة الجسيمات PM1، CF=1"
+          },
           "type": "int32",
           "unit": "ug/m3",
           "roles": [
@@ -421,10 +523,16 @@
           "opensensor:plausible_range": [
             0,
             1000
-          ]
+          ],
+          "opensensor:decimals": 0,
+          "opensensor:group": "particulate"
         },
         {
           "name": "pm25_cf1_ug_m3",
+          "title": "PM2.5 mass concentration, CF=1",
+          "opensensor:title_i18n": {
+            "ar": "تركيز كتلة الجسيمات PM2.5، CF=1"
+          },
           "type": "int32",
           "unit": "ug/m3",
           "roles": [
@@ -442,10 +550,16 @@
           "opensensor:plausible_range": [
             0,
             1000
-          ]
+          ],
+          "opensensor:decimals": 0,
+          "opensensor:group": "particulate"
         },
         {
           "name": "pm10_cf1_ug_m3",
+          "title": "PM10 mass concentration, CF=1",
+          "opensensor:title_i18n": {
+            "ar": "تركيز كتلة الجسيمات PM10، CF=1"
+          },
           "type": "int32",
           "unit": "ug/m3",
           "roles": [
@@ -463,10 +577,16 @@
           "opensensor:plausible_range": [
             0,
             1000
-          ]
+          ],
+          "opensensor:decimals": 0,
+          "opensensor:group": "particulate"
         },
         {
           "name": "pm1_atmospheric_ug_m3",
+          "title": "PM1 mass concentration",
+          "opensensor:title_i18n": {
+            "ar": "تركيز كتلة الجسيمات PM1"
+          },
           "type": "int32",
           "unit": "ug/m3",
           "roles": [
@@ -485,10 +605,16 @@
           "opensensor:plausible_range": [
             0,
             1000
-          ]
+          ],
+          "opensensor:decimals": 0,
+          "opensensor:group": "particulate"
         },
         {
           "name": "pm25_atmospheric_ug_m3",
+          "title": "PM2.5",
+          "opensensor:title_i18n": {
+            "ar": "تركيز كتلة الجسيمات PM2.5"
+          },
           "type": "int32",
           "unit": "ug/m3",
           "roles": [
@@ -508,11 +634,16 @@
             0,
             1000
           ],
-          "title": "PM2.5",
+          "opensensor:decimals": 0,
+          "opensensor:group": "particulate",
           "opensensor:scale": "who-2021-pm25"
         },
         {
           "name": "pm10_atmospheric_ug_m3",
+          "title": "PM10",
+          "opensensor:title_i18n": {
+            "ar": "تركيز كتلة الجسيمات PM10"
+          },
           "type": "int32",
           "unit": "ug/m3",
           "roles": [
@@ -532,11 +663,16 @@
             0,
             1000
           ],
-          "title": "PM10",
+          "opensensor:decimals": 0,
+          "opensensor:group": "particulate",
           "opensensor:scale": "who-2021-pm10"
         },
         {
           "name": "particles_gt03_per_01l",
+          "title": "Particles larger than 0.3 µm",
+          "opensensor:title_i18n": {
+            "ar": "الجسيمات الأكبر من 0.3 ميكرومتر"
+          },
           "type": "int32",
           "unit": "{particles}/dL",
           "roles": [
@@ -554,10 +690,16 @@
           "opensensor:plausible_range": [
             0,
             65535
-          ]
+          ],
+          "opensensor:decimals": 0,
+          "opensensor:group": "particulate"
         },
         {
           "name": "particles_gt05_per_01l",
+          "title": "Particles larger than 0.5 µm",
+          "opensensor:title_i18n": {
+            "ar": "الجسيمات الأكبر من 0.5 ميكرومتر"
+          },
           "type": "int32",
           "unit": "{particles}/dL",
           "roles": [
@@ -575,10 +717,16 @@
           "opensensor:plausible_range": [
             0,
             65535
-          ]
+          ],
+          "opensensor:decimals": 0,
+          "opensensor:group": "particulate"
         },
         {
           "name": "particles_gt10_per_01l",
+          "title": "Particles larger than 1 µm",
+          "opensensor:title_i18n": {
+            "ar": "الجسيمات الأكبر من 1 ميكرومتر"
+          },
           "type": "int32",
           "unit": "{particles}/dL",
           "roles": [
@@ -596,10 +744,16 @@
           "opensensor:plausible_range": [
             0,
             65535
-          ]
+          ],
+          "opensensor:decimals": 0,
+          "opensensor:group": "particulate"
         },
         {
           "name": "particles_gt25_per_01l",
+          "title": "Particles larger than 2.5 µm",
+          "opensensor:title_i18n": {
+            "ar": "الجسيمات الأكبر من 2.5 ميكرومتر"
+          },
           "type": "int32",
           "unit": "{particles}/dL",
           "roles": [
@@ -617,10 +771,16 @@
           "opensensor:plausible_range": [
             0,
             65535
-          ]
+          ],
+          "opensensor:decimals": 0,
+          "opensensor:group": "particulate"
         },
         {
           "name": "sensor_serial_code",
+          "title": "Particle sensor serial code",
+          "opensensor:title_i18n": {
+            "ar": "الرمز التسلسلي لمستشعر الجسيمات"
+          },
           "type": "int64",
           "unit": "1",
           "roles": [
@@ -633,10 +793,16 @@
             "column": "sensor_serial_code",
             "finite": true
           },
-          "opensensor:aggregate": "mode"
+          "opensensor:aggregate": "mode",
+          "opensensor:decimals": 0,
+          "opensensor:group": "particulate"
         },
         {
           "name": "pm25_batch_candidate_ug_m3",
+          "title": "PM2.5 batch candidate",
+          "opensensor:title_i18n": {
+            "ar": "PM2.5، القيمة المرشحة للدفعة"
+          },
           "type": "float",
           "unit": "ug/m3",
           "roles": [
@@ -660,10 +826,16 @@
           "opensensor:plausible_range": [
             0,
             1000
-          ]
+          ],
+          "opensensor:decimals": 1,
+          "opensensor:group": "particulate"
         },
         {
           "name": "pm25_batch_candidate_status",
+          "title": "PM2.5 batch candidate status",
+          "opensensor:title_i18n": {
+            "ar": "حالة قيمة PM2.5 المرشحة للدفعة"
+          },
           "type": "int32",
           "unit": "{code}",
           "roles": [
@@ -690,10 +862,16 @@
           "opensensor:property": "urn:walkthru-earth:property:pm25_batch_candidate_status",
           "opensensor:procedure": "batch_candidate_gate",
           "opensensor:field_id": 25,
-          "opensensor:aggregate": "mode"
+          "opensensor:aggregate": "mode",
+          "opensensor:decimals": 0,
+          "opensensor:group": "particulate"
         },
         {
           "name": "ambient_temperature_c",
+          "title": "Air temperature",
+          "opensensor:title_i18n": {
+            "ar": "درجة حرارة الهواء"
+          },
           "type": "float",
           "unit": "Cel",
           "roles": [
@@ -711,10 +889,16 @@
           "opensensor:plausible_range": [
             -10,
             60
-          ]
+          ],
+          "opensensor:decimals": 1,
+          "opensensor:group": "climate"
         },
         {
           "name": "relative_humidity_percent",
+          "title": "Relative humidity",
+          "opensensor:title_i18n": {
+            "ar": "الرطوبة النسبية"
+          },
           "type": "float",
           "unit": "%",
           "roles": [
@@ -732,10 +916,16 @@
           "opensensor:plausible_range": [
             0,
             100
-          ]
+          ],
+          "opensensor:decimals": 1,
+          "opensensor:group": "climate"
         },
         {
           "name": "pms_firmware",
+          "title": "Particle sensor firmware version",
+          "opensensor:title_i18n": {
+            "ar": "إصدار برنامج مستشعر الجسيمات"
+          },
           "type": "int32",
           "unit": "{code}",
           "roles": [
@@ -748,10 +938,16 @@
             "column": "pms_firmware",
             "finite": true
           },
-          "opensensor:aggregate": "mode"
+          "opensensor:aggregate": "mode",
+          "opensensor:decimals": 0,
+          "opensensor:group": "particulate"
         },
         {
           "name": "pms_error",
+          "title": "Particle sensor error code",
+          "opensensor:title_i18n": {
+            "ar": "رمز خطأ مستشعر الجسيمات"
+          },
           "type": "int32",
           "unit": "{code}",
           "roles": [
@@ -764,10 +960,16 @@
             "column": "pms_error",
             "finite": true
           },
-          "opensensor:aggregate": "mode"
+          "opensensor:aggregate": "mode",
+          "opensensor:decimals": 0,
+          "opensensor:group": "particulate"
         },
         {
           "name": "pms_frames",
+          "title": "Particle sensor frames",
+          "opensensor:title_i18n": {
+            "ar": "إطارات مستشعر الجسيمات"
+          },
           "type": "int64",
           "unit": "{count}",
           "roles": [
@@ -776,10 +978,16 @@
           "opensensor:property": "urn:walkthru-earth:property:particle_sensor_frame_count",
           "opensensor:procedure": "pms5003t",
           "opensensor:field_id": 30,
-          "opensensor:aggregate": "point"
+          "opensensor:aggregate": "point",
+          "opensensor:decimals": 0,
+          "opensensor:group": "particulate"
         },
         {
           "name": "pms_checksum_errors",
+          "title": "Particle sensor checksum errors",
+          "opensensor:title_i18n": {
+            "ar": "أخطاء المجموع الاختباري لمستشعر الجسيمات"
+          },
           "type": "int64",
           "unit": "{count}",
           "roles": [
@@ -788,10 +996,16 @@
           "opensensor:property": "urn:walkthru-earth:property:particle_sensor_checksum_error_count",
           "opensensor:procedure": "pms5003t",
           "opensensor:field_id": 31,
-          "opensensor:aggregate": "point"
+          "opensensor:aggregate": "point",
+          "opensensor:decimals": 0,
+          "opensensor:group": "particulate"
         },
         {
           "name": "pms_length_errors",
+          "title": "Particle sensor length errors",
+          "opensensor:title_i18n": {
+            "ar": "أخطاء طول إطار مستشعر الجسيمات"
+          },
           "type": "int64",
           "unit": "{count}",
           "roles": [
@@ -800,10 +1014,16 @@
           "opensensor:property": "urn:walkthru-earth:property:particle_sensor_length_error_count",
           "opensensor:procedure": "pms5003t",
           "opensensor:field_id": 32,
-          "opensensor:aggregate": "point"
+          "opensensor:aggregate": "point",
+          "opensensor:decimals": 0,
+          "opensensor:group": "particulate"
         },
         {
           "name": "gauge_status",
+          "title": "Battery gauge status",
+          "opensensor:title_i18n": {
+            "ar": "حالة مقياس البطارية"
+          },
           "type": "int32",
           "unit": "{code}",
           "roles": [
@@ -827,10 +1047,16 @@
           "opensensor:property": "urn:walkthru-earth:property:battery_gauge_status",
           "opensensor:procedure": "max17048",
           "opensensor:field_id": 33,
-          "opensensor:aggregate": "mode"
+          "opensensor:aggregate": "mode",
+          "opensensor:decimals": 0,
+          "opensensor:group": "power"
         },
         {
           "name": "battery_mv",
+          "title": "Battery voltage",
+          "opensensor:title_i18n": {
+            "ar": "جهد البطارية"
+          },
           "type": "int32",
           "unit": "mV",
           "roles": [
@@ -847,10 +1073,16 @@
           "opensensor:plausible_range": [
             2500,
             4500
-          ]
+          ],
+          "opensensor:decimals": 0,
+          "opensensor:group": "power"
         },
         {
           "name": "battery_percent",
+          "title": "Battery charge",
+          "opensensor:title_i18n": {
+            "ar": "نسبة شحن البطارية"
+          },
           "type": "int32",
           "unit": "%",
           "roles": [
@@ -863,10 +1095,16 @@
           "opensensor:plausible_range": [
             0,
             100
-          ]
+          ],
+          "opensensor:decimals": 0,
+          "opensensor:group": "power"
         },
         {
           "name": "heap_free_bytes",
+          "title": "Free heap memory",
+          "opensensor:title_i18n": {
+            "ar": "الذاكرة الحرة"
+          },
           "type": "int64",
           "unit": "By",
           "roles": [
@@ -875,10 +1113,16 @@
           "opensensor:property": "urn:walkthru-earth:property:free_heap_memory",
           "opensensor:procedure": "esp_runtime",
           "opensensor:field_id": 36,
-          "opensensor:aggregate": "minimum"
+          "opensensor:aggregate": "minimum",
+          "opensensor:decimals": 0,
+          "opensensor:group": "device"
         },
         {
           "name": "heap_min_free_bytes",
+          "title": "Lowest free heap memory",
+          "opensensor:title_i18n": {
+            "ar": "أدنى ذاكرة حرة"
+          },
           "type": "int64",
           "unit": "By",
           "roles": [
@@ -887,10 +1131,16 @@
           "opensensor:property": "urn:walkthru-earth:property:minimum_free_heap_memory",
           "opensensor:procedure": "esp_runtime",
           "opensensor:field_id": 37,
-          "opensensor:aggregate": "minimum"
+          "opensensor:aggregate": "minimum",
+          "opensensor:decimals": 0,
+          "opensensor:group": "device"
         },
         {
           "name": "psram_free_bytes",
+          "title": "Free PSRAM",
+          "opensensor:title_i18n": {
+            "ar": "ذاكرة PSRAM الحرة"
+          },
           "type": "int64",
           "unit": "By",
           "roles": [
@@ -899,10 +1149,16 @@
           "opensensor:property": "urn:walkthru-earth:property:free_psram_memory",
           "opensensor:procedure": "esp_runtime",
           "opensensor:field_id": 38,
-          "opensensor:aggregate": "minimum"
+          "opensensor:aggregate": "minimum",
+          "opensensor:decimals": 0,
+          "opensensor:group": "device"
         },
         {
           "name": "sd_total_bytes",
+          "title": "Storage capacity",
+          "opensensor:title_i18n": {
+            "ar": "سعة التخزين"
+          },
           "type": "int64",
           "unit": "By",
           "roles": [
@@ -915,10 +1171,16 @@
             "column": "sd_total_bytes",
             "finite": true
           },
-          "opensensor:aggregate": "point"
+          "opensensor:aggregate": "point",
+          "opensensor:decimals": 0,
+          "opensensor:group": "device"
         },
         {
           "name": "sd_used_bytes",
+          "title": "Storage used",
+          "opensensor:title_i18n": {
+            "ar": "التخزين المستخدم"
+          },
           "type": "int64",
           "unit": "By",
           "roles": [
@@ -931,10 +1193,16 @@
             "column": "sd_used_bytes",
             "finite": true
           },
-          "opensensor:aggregate": "point"
+          "opensensor:aggregate": "point",
+          "opensensor:decimals": 0,
+          "opensensor:group": "device"
         },
         {
           "name": "rows_dropped",
+          "title": "Dropped rows",
+          "opensensor:title_i18n": {
+            "ar": "الصفوف المفقودة"
+          },
           "type": "int64",
           "unit": "{count}",
           "roles": [
@@ -943,10 +1211,16 @@
           "opensensor:property": "urn:walkthru-earth:property:dropped_row_count",
           "opensensor:procedure": "logger",
           "opensensor:field_id": 41,
-          "opensensor:aggregate": "point"
+          "opensensor:aggregate": "point",
+          "opensensor:decimals": 0,
+          "opensensor:group": "device"
         },
         {
           "name": "sample_deadlines_missed",
+          "title": "Missed sample deadlines",
+          "opensensor:title_i18n": {
+            "ar": "مواعيد العينات الفائتة"
+          },
           "type": "int64",
           "unit": "{count}",
           "roles": [
@@ -955,10 +1229,16 @@
           "opensensor:property": "urn:walkthru-earth:property:missed_sample_deadline_count",
           "opensensor:procedure": "logger",
           "opensensor:field_id": 42,
-          "opensensor:aggregate": "point"
+          "opensensor:aggregate": "point",
+          "opensensor:decimals": 0,
+          "opensensor:group": "device"
         },
         {
           "name": "storage_errors",
+          "title": "Storage errors",
+          "opensensor:title_i18n": {
+            "ar": "أخطاء التخزين"
+          },
           "type": "int64",
           "unit": "{count}",
           "roles": [
@@ -967,10 +1247,16 @@
           "opensensor:property": "urn:walkthru-earth:property:storage_error_count",
           "opensensor:procedure": "storage",
           "opensensor:field_id": 43,
-          "opensensor:aggregate": "point"
+          "opensensor:aggregate": "point",
+          "opensensor:decimals": 0,
+          "opensensor:group": "device"
         },
         {
           "name": "files_finalized",
+          "title": "Finalized files",
+          "opensensor:title_i18n": {
+            "ar": "الملفات المكتملة"
+          },
           "type": "int64",
           "unit": "{count}",
           "roles": [
@@ -979,10 +1265,16 @@
           "opensensor:property": "urn:walkthru-earth:property:finalized_file_count",
           "opensensor:procedure": "storage",
           "opensensor:field_id": 44,
-          "opensensor:aggregate": "point"
+          "opensensor:aggregate": "point",
+          "opensensor:decimals": 0,
+          "opensensor:group": "device"
         },
         {
           "name": "last_write_us",
+          "title": "Last storage write",
+          "opensensor:title_i18n": {
+            "ar": "آخر كتابة إلى التخزين"
+          },
           "type": "int64",
           "unit": "us",
           "roles": [
@@ -991,10 +1283,16 @@
           "opensensor:property": "urn:walkthru-earth:property:last_storage_write_time",
           "opensensor:procedure": "storage",
           "opensensor:field_id": 45,
-          "opensensor:aggregate": "point"
+          "opensensor:aggregate": "point",
+          "opensensor:decimals": 0,
+          "opensensor:group": "device"
         },
         {
           "name": "last_sync_us",
+          "title": "Last storage sync",
+          "opensensor:title_i18n": {
+            "ar": "آخر مزامنة للتخزين"
+          },
           "type": "int64",
           "unit": "us",
           "roles": [
@@ -1003,10 +1301,16 @@
           "opensensor:property": "urn:walkthru-earth:property:last_storage_sync_time",
           "opensensor:procedure": "storage",
           "opensensor:field_id": 46,
-          "opensensor:aggregate": "point"
+          "opensensor:aggregate": "point",
+          "opensensor:decimals": 0,
+          "opensensor:group": "device"
         },
         {
           "name": "queue_high_water",
+          "title": "Queue high water mark",
+          "opensensor:title_i18n": {
+            "ar": "أعلى امتلاء لقائمة الانتظار"
+          },
           "type": "int32",
           "unit": "{count}",
           "roles": [
@@ -1015,10 +1319,16 @@
           "opensensor:property": "urn:walkthru-earth:property:queue_high_water_mark",
           "opensensor:procedure": "logger",
           "opensensor:field_id": 47,
-          "opensensor:aggregate": "maximum"
+          "opensensor:aggregate": "maximum",
+          "opensensor:decimals": 0,
+          "opensensor:group": "device"
         },
         {
           "name": "clock_epoch",
+          "title": "Clock epoch",
+          "opensensor:title_i18n": {
+            "ar": "حقبة الساعة"
+          },
           "type": "int32",
           "unit": "{count}",
           "roles": [
@@ -1027,10 +1337,16 @@
           "opensensor:property": "urn:walkthru-earth:property:clock_epoch",
           "opensensor:procedure": "clock",
           "opensensor:field_id": 48,
-          "opensensor:aggregate": "point"
+          "opensensor:aggregate": "point",
+          "opensensor:decimals": 0,
+          "opensensor:group": "time"
         },
         {
           "name": "collection_completed_mono_us",
+          "title": "Collection end since boot",
+          "opensensor:title_i18n": {
+            "ar": "نهاية الجمع منذ الإقلاع"
+          },
           "type": "int64",
           "unit": "us",
           "roles": [
@@ -1039,10 +1355,16 @@
           "opensensor:property": "urn:walkthru-earth:property:collection_completed_time_since_boot",
           "opensensor:procedure": "clock",
           "opensensor:field_id": 49,
-          "opensensor:aggregate": "point"
+          "opensensor:aggregate": "point",
+          "opensensor:decimals": 0,
+          "opensensor:group": "time"
         },
         {
           "name": "pms_received_mono_us",
+          "title": "Particle sensor frame time since boot",
+          "opensensor:title_i18n": {
+            "ar": "وقت إطار مستشعر الجسيمات منذ الإقلاع"
+          },
           "type": "int64",
           "unit": "us",
           "roles": [
@@ -1055,10 +1377,16 @@
             "column": "pms_received_mono_us",
             "finite": true
           },
-          "opensensor:aggregate": "point"
+          "opensensor:aggregate": "point",
+          "opensensor:decimals": 0,
+          "opensensor:group": "particulate"
         },
         {
           "name": "clock_anchor_mono_us",
+          "title": "Clock anchor since boot",
+          "opensensor:title_i18n": {
+            "ar": "مرساة الساعة منذ الإقلاع"
+          },
           "type": "int64",
           "unit": "us",
           "roles": [
@@ -1071,10 +1399,16 @@
             "column": "clock_anchor_mono_us",
             "finite": true
           },
-          "opensensor:aggregate": "point"
+          "opensensor:aggregate": "point",
+          "opensensor:decimals": 0,
+          "opensensor:group": "time"
         },
         {
           "name": "clock_anchor_utc_us",
+          "title": "Clock anchor UTC time",
+          "opensensor:title_i18n": {
+            "ar": "وقت مرساة الساعة بالتوقيت العالمي"
+          },
           "type": "int64",
           "unit": "us",
           "roles": [
@@ -1087,10 +1421,16 @@
             "column": "clock_anchor_utc_us",
             "finite": true
           },
-          "opensensor:aggregate": "point"
+          "opensensor:aggregate": "point",
+          "opensensor:decimals": 0,
+          "opensensor:group": "time"
         },
         {
           "name": "h3_cell_id",
+          "title": "H3 cell",
+          "opensensor:title_i18n": {
+            "ar": "خلية H3"
+          },
           "type": "int64",
           "unit": "{h3_index}",
           "roles": [
@@ -1103,10 +1443,16 @@
             "column": "h3_cell_id",
             "finite": true
           },
-          "opensensor:aggregate": "mode"
+          "opensensor:aggregate": "mode",
+          "opensensor:decimals": 0,
+          "opensensor:group": "location"
         },
         {
           "name": "h3_resolution",
+          "title": "H3 resolution",
+          "opensensor:title_i18n": {
+            "ar": "دقة H3"
+          },
           "type": "int32",
           "unit": "1",
           "roles": [
@@ -1123,10 +1469,16 @@
           "opensensor:plausible_range": [
             0,
             15
-          ]
+          ],
+          "opensensor:decimals": 0,
+          "opensensor:group": "location"
         },
         {
           "name": "location_source",
+          "title": "Location source",
+          "opensensor:title_i18n": {
+            "ar": "مصدر الموقع"
+          },
           "type": "uint8",
           "unit": "{code}",
           "roles": [
@@ -1158,10 +1510,16 @@
             "column": "location_source",
             "finite": true
           },
-          "opensensor:aggregate": "mode"
+          "opensensor:aggregate": "mode",
+          "opensensor:decimals": 0,
+          "opensensor:group": "location"
         },
         {
           "name": "geometry",
+          "title": "Cell centre point",
+          "opensensor:title_i18n": {
+            "ar": "نقطة مركز الخلية"
+          },
           "type": "geometry",
           "roles": [
             "coordinate"
@@ -1169,10 +1527,16 @@
           "opensensor:property": "urn:walkthru-earth:property:h3_cell_center_point",
           "opensensor:procedure": "h3_grid_center",
           "opensensor:field_id": 56,
-          "opensensor:aggregate": "mode"
+          "opensensor:aggregate": "mode",
+          "opensensor:decimals": 0,
+          "opensensor:group": "location"
         },
         {
           "name": "battery_soc_raw_percent",
+          "title": "Battery charge, raw",
+          "opensensor:title_i18n": {
+            "ar": "شحن البطارية، خام"
+          },
           "type": "float",
           "unit": "%",
           "roles": [
@@ -1189,10 +1553,16 @@
           "opensensor:plausible_range": [
             0,
             120
-          ]
+          ],
+          "opensensor:decimals": 2,
+          "opensensor:group": "power"
         },
         {
           "name": "battery_charge_rate_percent_per_h",
+          "title": "Battery charge rate",
+          "opensensor:title_i18n": {
+            "ar": "معدل شحن البطارية"
+          },
           "type": "float",
           "unit": "%/h",
           "roles": [
@@ -1205,10 +1575,16 @@
             "column": "battery_charge_rate_percent_per_h",
             "finite": true
           },
-          "opensensor:aggregate": "mean"
+          "opensensor:aggregate": "mean",
+          "opensensor:decimals": 1,
+          "opensensor:group": "power"
         },
         {
           "name": "gauge_status_flags",
+          "title": "Battery gauge alert flags",
+          "opensensor:title_i18n": {
+            "ar": "أعلام تنبيه مقياس البطارية"
+          },
           "type": "int32",
           "unit": "{bitmask}",
           "roles": [
@@ -1221,10 +1597,130 @@
             "column": "gauge_status_flags",
             "finite": true
           },
-          "opensensor:aggregate": "mode"
+          "opensensor:aggregate": "mode",
+          "opensensor:decimals": 0,
+          "opensensor:group": "power",
+          "classification:bitfields": [
+            {
+              "offset": 0,
+              "length": 1,
+              "name": "ri",
+              "description": "Reset indicator",
+              "classes": [
+                {
+                  "value": 0,
+                  "name": "ok"
+                },
+                {
+                  "value": 1,
+                  "name": "set"
+                }
+              ]
+            },
+            {
+              "offset": 1,
+              "length": 1,
+              "name": "vh",
+              "description": "Voltage high alert",
+              "classes": [
+                {
+                  "value": 0,
+                  "name": "ok"
+                },
+                {
+                  "value": 1,
+                  "name": "set"
+                }
+              ]
+            },
+            {
+              "offset": 2,
+              "length": 1,
+              "name": "vl",
+              "description": "Voltage low alert",
+              "classes": [
+                {
+                  "value": 0,
+                  "name": "ok"
+                },
+                {
+                  "value": 1,
+                  "name": "set"
+                }
+              ]
+            },
+            {
+              "offset": 3,
+              "length": 1,
+              "name": "vr",
+              "description": "Voltage reset alert",
+              "classes": [
+                {
+                  "value": 0,
+                  "name": "ok"
+                },
+                {
+                  "value": 1,
+                  "name": "set"
+                }
+              ]
+            },
+            {
+              "offset": 4,
+              "length": 1,
+              "name": "hd",
+              "description": "State of charge low alert",
+              "classes": [
+                {
+                  "value": 0,
+                  "name": "ok"
+                },
+                {
+                  "value": 1,
+                  "name": "set"
+                }
+              ]
+            },
+            {
+              "offset": 5,
+              "length": 1,
+              "name": "sc",
+              "description": "State of charge changed 1 percent",
+              "classes": [
+                {
+                  "value": 0,
+                  "name": "ok"
+                },
+                {
+                  "value": 1,
+                  "name": "set"
+                }
+              ]
+            },
+            {
+              "offset": 6,
+              "length": 1,
+              "name": "envr",
+              "description": "Voltage reset alert enabled",
+              "classes": [
+                {
+                  "value": 0,
+                  "name": "ok"
+                },
+                {
+                  "value": 1,
+                  "name": "set"
+                }
+              ]
+            }
+          ]
         },
         {
           "name": "gauge_hibernating",
+          "title": "Battery gauge hibernating",
+          "opensensor:title_i18n": {
+            "ar": "مقياس البطارية في السبات"
+          },
           "type": "int32",
           "unit": "{boolean}",
           "roles": [
@@ -1247,10 +1743,16 @@
             "column": "gauge_hibernating",
             "finite": true
           },
-          "opensensor:aggregate": "mode"
+          "opensensor:aggregate": "mode",
+          "opensensor:decimals": 0,
+          "opensensor:group": "power"
         },
         {
           "name": "battery_health_state",
+          "title": "Battery health",
+          "opensensor:title_i18n": {
+            "ar": "صحة البطارية"
+          },
           "type": "int32",
           "unit": "{code}",
           "roles": [
@@ -1290,10 +1792,16 @@
             "column": "battery_health_state",
             "finite": true
           },
-          "opensensor:aggregate": "mode"
+          "opensensor:aggregate": "mode",
+          "opensensor:decimals": 0,
+          "opensensor:group": "power"
         },
         {
           "name": "battery_minutes_to_empty",
+          "title": "Battery time to empty",
+          "opensensor:title_i18n": {
+            "ar": "الوقت المتبقي للبطارية"
+          },
           "type": "int32",
           "unit": "min",
           "roles": [
@@ -1310,7 +1818,9 @@
           "opensensor:plausible_range": [
             0,
             10080
-          ]
+          ],
+          "opensensor:decimals": 0,
+          "opensensor:group": "power"
         }
       ]
     }
@@ -1328,6 +1838,18 @@
     },
     {
       "rel": "describedby",
+      "href": "./README.md",
+      "type": "text/markdown",
+      "title": "README"
+    },
+    {
+      "rel": "agents",
+      "href": "./AGENTS.md",
+      "type": "text/markdown",
+      "title": "Guide for AI agents"
+    },
+    {
+      "rel": "describedby",
       "href": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/91c776a17ecadc91f0bd51523c30f691cb9ff5ba/firmware/esp-idf-waveshare-sim7670g/logger/telemetry_fields.inc",
       "type": "text/plain",
       "title": "Firmware column dictionary",
@@ -1335,16 +1857,22 @@
     },
     {
       "rel": "describedby",
-      "href": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/bb618f32a8a9bfe6a633a22ad5e99d319d55d46b/docs/shared/templates/waveshare-esp32-s3-sim7670g/a8605aafb6f76b794e9e7fb32927be6d203afeeb14527206c0e49c1eb0436809.json",
+      "href": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/f64f5ed2e98470433ddf74bc982e276018c5f581/docs/shared/templates/waveshare-esp32-s3-sim7670g/a8605aafb6f76b794e9e7fb32927be6d203afeeb14527206c0e49c1eb0436809.json",
       "type": "application/json",
       "title": "Board template",
-      "file:checksum": "1220d4e4fa499e20c414b3b1fd61343982e5735687d67cfb8b4591efaa5ed5f96bd4"
+      "file:checksum": "12208a01863d48a935e15f3cff3623df00b6aea1ffbeded036a65de80b3affce6634"
     },
     {
       "rel": "license",
       "href": "https://creativecommons.org/licenses/by/4.0/",
       "type": "text/html",
       "title": "CC BY 4.0"
+    },
+    {
+      "rel": "child",
+      "href": "./year=2026/catalog.json",
+      "type": "application/json",
+      "title": "Files of 2026"
     }
   ]
 }

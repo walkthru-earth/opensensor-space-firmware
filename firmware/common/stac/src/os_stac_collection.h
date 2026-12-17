@@ -12,10 +12,10 @@
 #include <string_view>
 
 // The STAC Thing Collection of one Thing (#145). It follows the canonical form
-// of the stac-opensensor profile at commit 204365f9 (PROFILE.md "Canonical
-// Thing Collection" and scripts/canonical.mjs buildCollection, latestFile and
-// compareFiles). The host gate stac-collection-test proves the output equal to
-// that script under its `differences` rules.
+// of the stac-opensensor profile at commit dbcc4a41 (PROFILE.md "Canonical
+// Thing Collection" and "Portolan", scripts/canonical.mjs buildCollection,
+// latestFile and compareFiles). The host gate stac-collection-test proves the
+// output equal to that script under its `differences` rules.
 //
 // Board neutral and pure. The caller passes the board template JSON, the
 // footer values of the latest uploaded file, a summary of every uploaded file
@@ -32,22 +32,36 @@ inline constexpr std::string_view kPartitionExtension =
     "https://schemas.portolan-sdi.org/incubating/partition/v1.0.0/schema.json";
 inline constexpr std::string_view kContactsExtension =
     "https://stac-extensions.github.io/contacts/v0.1.1/schema.json";
+inline constexpr std::string_view kStorageExtension =
+    "https://stac-extensions.github.io/storage/v2.0.0/schema.json";
+inline constexpr std::string_view kPortolanExtension =
+    "https://schemas.portolan-sdi.org/portolan/v0.3.0/schema.json";
 // Longest owner prefix, the bucket and key prefix before /thing=<id>/. At
 // least upload::kMaxGlobLocation (362), the longest location an upload
 // target of the contract makes. tools/test_upload.py checks it.
 inline constexpr std::size_t kMaxPrefixBytes = 384;
+// Longest template title. The description a Collection falls back to quotes
+// it (canonical.mjs descriptionOf).
+inline constexpr std::size_t kMaxTemplateTitleBytes = 256;
 
 // Why no Collection is written. Error only, no success value.
 enum class [[nodiscard]] CollectionError : std::uint8_t {
   NoFile,          // no uploaded file, so no extent and no latest footer
-  BadFile,         // an empty name, or a box not finite or off the globe
-  TimeRange,       // a start outside 1970 to 2099, see rfc3339()
+  BadFile,         // an empty name, a box not finite or off the globe, or
+                   // an end before its start
+  TimeRange,       // a start or end outside 1970 to 2099, see rfc3339()
   BadThing,        // the Thing id is not a lowercase 8-4-4-4-12 UUID
-  BadTemplate,     // the template is not JSON, lacks a member it must have
-                   // or names one key twice in one object
+  BadTemplate,     // the template is not JSON, lacks a member it must have,
+                   // names one key twice in one object, has a title that is
+                   // empty, escaped, over kMaxTemplateTitleBytes or holds a
+                   // control byte, or a sample interval with an exponent or
+                   // a trailing zero, which JavaScript would print otherwise
   BadTemplateLink, // the footer template href has no scheme or sha256 is bad
-  BadOwner,        // no description
-  BadProvider,     // a provider with no name or a role STAC does not define
+  BadOwner,        // a title or description holds a control byte, U+0000
+                   // to U+001F or U+007F (profile.json)
+  BadProvider,     // a provider with no name or a role STAC does not define,
+                   // two host providers, or a host with neither an http or
+                   // https url nor an email
   NoProducer,      // no provider has the producer role
   NoHost,          // no provider has the host role
   BadContacts,     // contacts is given but is not a JSON array, or an
@@ -61,6 +75,11 @@ enum class [[nodiscard]] CollectionError : std::uint8_t {
   BadScale,        // an empty or repeated id, a value not a JSON object, or
                    // one that names a key twice in one object
   UnknownScale,    // a column names a scale no one defines
+  NoSourceUrl,     // a mirror, no producer has the host name, without an
+                   // https source_url with a host for its via link
+  BadStorage,      // the storage scheme does not describe the glob bucket or
+                   // container as the profile Portolan rules ask, or a gs
+                   // glob has one
   JsonOverflow,    // the document passed the byte limit
   JsonNotFinite,   // a number is NaN or infinite
   JsonStructure,   // a builder bug, unbalanced JSON
@@ -96,9 +115,11 @@ compare_files(const FileSummary &a, const FileSummary &b) {
 [[nodiscard]] std::expected<std::size_t, CollectionError>
 latest_file(std::span<const FileSummary> files);
 
-// Collection extent, the earliest start and the union of the boxes.
+// Collection extent, the earliest start, the latest end and the union of the
+// boxes. The latest end is the Collection `updated` (portolan.mjs latestEnd).
 struct Extent {
   std::int64_t start_us = 0;
+  std::int64_t end_us = 0;
   std::array<double, 4> bbox{};
 };
 // The extent of uploaded files. The Collection extent never shrinks, so the
@@ -107,14 +128,31 @@ struct Extent {
 [[nodiscard]] std::expected<Extent, CollectionError>
 extent_of(std::span<const FileSummary> files);
 
-// An owner provider. Empty description and url are left out, and so are
-// empty roles, as canonical.mjs leaves out a roles member it was not given.
+// An owner provider. Empty description, url and email are left out, and so
+// are empty roles, as canonical.mjs leaves out a member it was not given.
+// The members are written in this order.
 struct Provider {
   std::string_view name;
   std::string_view description;
   std::span<const std::string_view>
       roles; // licensor, producer, processor, host
   std::string_view url;
+  std::string_view email;
+};
+// The `storage:schemes` `upload` entry, as canonical.mjs targetOf names it.
+// The upload component gives the values (storage_scheme_type,
+// storage_platform and the target fields). An empty type means none, as for
+// a gs glob, and then the Storage extension is left out. Empty bucket,
+// region, account and container are left out. The members are written in
+// this order.
+struct StorageScheme {
+  std::string_view type; // aws-s3, custom-s3 or ms-azure
+  std::string_view platform;
+  std::string_view bucket;
+  std::string_view region;
+  std::string_view account;
+  std::string_view container;
+  std::string_view title;
 };
 // One owner display hint for one template column. The value is JSON text.
 // The keys are those the profile lets a Collection change, title,
@@ -133,20 +171,32 @@ struct Scale {
 
 // The owner config, canonical.mjs `owner`. Only title, description and the
 // producer name and url have config keys today (ble-sync-protocol.md), the
-// rest are plain inputs until owner decisions add keys.
+// rest are plain inputs until owner decisions add keys. canonical.mjs reads
+// the upload `target` and builds the glob and the storage scheme from it
+// (targetOf). Here the upload component does that, so the builder takes its
+// results, `prefix`, `glob_scheme` and `storage`, and never the target.
 struct Owner {
-  // Left out when empty. canonical.mjs would write "", but owner config
-  // stores an unset title as empty, and an empty title would hide the
-  // template title a reader falls back to (firmware rule).
+  // A blank title or description, empty or only the spaces JavaScript trim()
+  // drops, falls back to the template title and to a sentence with the
+  // mobility, the template title and the sample interval (canonical.mjs
+  // titleOf and descriptionOf). A title that is not blank is written as it
+  // is, spaces included.
   std::string_view title;
-  std::string_view description; // required
+  std::string_view description;
+  // Written with the one host last, the others in this order (providersOf).
   std::span<const Provider> providers;
   std::string_view contacts; // JSON array, empty for none
-  std::string_view prefix;   // the partition:glob bucket and key prefix
+  // The partition:glob location, the bucket or container and key prefix
+  // between "<scheme>://" and "/thing=<id>/", from upload::glob_location.
+  std::string_view prefix;
   // The partition:glob scheme of the upload target, s3, gs (GCS) or az
   // (Azure Blob), the listable forms Portolan reads. Empty means s3. The
   // upload component writes it and the prefix (glob_location).
   std::string_view glob_scheme;
+  StorageScheme storage;
+  // The via link of a mirror, a Collection whose host is no producer
+  // (canonical.mjs isMirror). Ignored when the Collection is no mirror.
+  std::string_view source_url;
   // Empty means the template's, if any. canonical.mjs would publish no
   // primary for "", but owner config stores an unset value as empty, so ""
   // never means "hide the template primary" (firmware rule).
