@@ -240,8 +240,8 @@ public:
   }
   std::int64_t utc_s() override {
     const ClockView view = clock_view();
-    const auto source = static_cast<up::ClockSource>(view.source);
-    if (source != up::ClockSource::Host && source != up::ClockSource::Network)
+    const auto from = static_cast<up::ClockSource>(view.source);
+    if (from != up::ClockSource::Host && from != up::ClockSource::Network)
       return 0;
     return view.utc_ns / 1000000000;
   }
@@ -325,15 +325,15 @@ public:
 };
 Source source;
 
-std::size_t page(std::uint8_t number, std::span<char> out) {
-  if (number == 11) {
+std::size_t page(std::uint8_t page_number, std::span<char> out) {
+  if (page_number == 11) {
     const auto status = up::task_status();
     const auto n = up::format_status_json(status, out);
     return n ? *n : 0;
   }
   Locked locked;
   boot_once();
-  return memory->config.page(number, out, mono_us());
+  return memory->config.page(page_number, out, mono_us());
 }
 
 ossync::UploadReply set(const ble::ControlRequest &request,

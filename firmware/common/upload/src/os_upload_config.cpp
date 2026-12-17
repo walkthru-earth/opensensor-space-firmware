@@ -53,11 +53,11 @@ enum class Use : std::uint8_t { All, S3, S3AwsGeneric, S3Generic, Sc, Az };
 enum class Role : std::uint8_t { Draft, Commit, On, Action };
 
 struct Row {
-  std::string_view name;
-  K key;
-  Use use;
-  Role role;
-  bool secret;
+  std::string_view name{};
+  K key{};
+  Use use{};
+  Role role{};
+  bool secret{};
 };
 
 constexpr std::array<Row, 30> kRows = {{
@@ -94,17 +94,13 @@ constexpr std::array<Row, 30> kRows = {{
 }};
 
 const Row *find_row(std::string_view name) {
-  for (const Row &row : kRows)
-    if (row.name == name)
-      return &row;
-  return nullptr;
+  const auto *row = std::ranges::find(kRows, name, &Row::name);
+  return row == kRows.end() ? nullptr : row;
 }
 
 constexpr std::string_view name_of(K key) {
-  for (const Row &row : kRows)
-    if (row.key == key)
-      return row.name;
-  return "up";
+  const auto *row = std::ranges::find(kRows, key, &Row::key);
+  return row == kRows.end() ? std::string_view{"up"} : row->name;
 }
 
 constexpr Reply invalid(std::string_view detail) {
@@ -529,9 +525,10 @@ bool decode_record(std::span<const std::uint8_t> in, Record &out) {
   if (crc_of(body) != tail.u32())
     return false;
   In i(body);
-  for (const std::uint8_t m : kMagic)
-    if (i.u8() != m)
-      return false;
+  std::array<std::uint8_t, kMagic.size()> magic{};
+  std::ranges::generate(magic, [&] { return i.u8(); });
+  if (magic != kMagic)
+    return false;
   if (i.u8() != kCfgVersion)
     return false;
   const std::uint8_t on = i.u8();
@@ -564,8 +561,7 @@ bool decode_record(std::span<const std::uint8_t> in, Record &out) {
     SecretMeta ca{};
     i.secret(ca);
     out.ca = {.slot = ca.slot, .size = ca.size, .crc = ca.crc, .sha256 = {}};
-    for (auto &b : out.ca.sha256)
-      b = i.u8();
+    std::ranges::generate(out.ca.sha256, [&] { return i.u8(); });
     i.text(p.endpoint);
     i.text(p.region);
     i.text(p.bucket);
@@ -739,7 +735,7 @@ void Config::verify() {
     return;
   open_draft(work_);
   bool loaded = true;
-  const auto load = [&](SecretId id, auto &text) {
+  const auto keep = [&](SecretId id, auto &text) {
     std::size_t size = 0;
     if (!uses_secret(committed_.plain.kind, id))
       return;
@@ -748,10 +744,10 @@ void Config::verify() {
       loaded = false;
     text.size = static_cast<std::uint16_t>(size);
   };
-  load(SecretId::KeyId, work_.key_id);
-  load(SecretId::Secret, work_.secret);
-  load(SecretId::ScKey, work_.sc_key);
-  load(SecretId::Sas, work_.sas);
+  keep(SecretId::KeyId, work_.key_id);
+  keep(SecretId::Secret, work_.secret);
+  keep(SecretId::ScKey, work_.sc_key);
+  keep(SecretId::Sas, work_.sas);
   complete_ = loaded && !check(work_, false);
   work_.wipe();
 }
@@ -860,14 +856,14 @@ Reply Config::apply_line(Draft &w, std::string_view key,
   }
   if (!belongs(row->use, p))
     return invalid(row->name);
-  const auto set = [&](auto &text, bool good) {
+  const auto store = [&](auto &text, bool good) {
     if (!good || !text.set(value))
       return invalid(row->name);
     return Reply{};
   };
   const auto set_secret = [&](SecretId id, auto &text, bool good) {
     w.secret_set[static_cast<std::size_t>(id)] = true;
-    return set(text, good);
+    return store(text, good);
   };
   switch (row->key) {
   case K::Flavor: {
@@ -879,7 +875,7 @@ Reply Config::apply_line(Draft &w, std::string_view key,
     return {};
   }
   case K::Prefix:
-    return set(p.prefix, target_prefix_ok(value));
+    return store(p.prefix, target_prefix_ok(value));
   case K::CreateOnly: {
     const auto mode = parse_create_only(value);
     if (!mode)
@@ -888,22 +884,24 @@ Reply Config::apply_line(Draft &w, std::string_view key,
     return {};
   }
   case K::Endpoint:
-    return set(p.endpoint, value.empty() || parse_endpoint(value).has_value());
+    return store(p.endpoint,
+                 value.empty() || parse_endpoint(value).has_value());
   case K::SourceUrl:
-    return set(p.source_url, value.empty() || (value.size() <= kMaxSourceUrl &&
-                                               host_.url_ok(value)));
+    return store(p.source_url,
+                 value.empty() ||
+                     (value.size() <= kMaxSourceUrl && host_.url_ok(value)));
   case K::HostName:
-    return set(p.host_name, value.empty() || (value.size() <= kMaxHostName &&
-                                              host_.provider_ok(value)));
+    return store(p.host_name, value.empty() || (value.size() <= kMaxHostName &&
+                                                host_.provider_ok(value)));
   case K::HostUrl:
-    return set(p.host_url, value.empty() || (value.size() <= kMaxHostUrl &&
-                                             host_.url_ok(value)));
+    return store(p.host_url, value.empty() || (value.size() <= kMaxHostUrl &&
+                                               host_.url_ok(value)));
   case K::Ca:
     w.ca_set = true;
     // No flash volume, nowhere to keep a CA.
-    return set(w.ca, value.size() <= kMaxPart &&
-                         std::ranges::all_of(value, base64_char) &&
-                         (value.empty() || store_.ca_available()));
+    return store(w.ca, value.size() <= kMaxPart &&
+                           std::ranges::all_of(value, base64_char) &&
+                           (value.empty() || store_.ca_available()));
   case K::CaAdd:
     // An .add continues a value this draft set, never the stored one.
     if (!w.ca_set || value.empty() || value.size() > kMaxPart ||
@@ -911,9 +909,9 @@ Reply Config::apply_line(Draft &w, std::string_view key,
       return invalid(K::Ca);
     return {};
   case K::Region:
-    return set(p.region, region_ok(value));
+    return store(p.region, region_ok(value));
   case K::Bucket:
-    return set(p.bucket, s3_bucket_ok(value, p.flavor));
+    return store(p.bucket, s3_bucket_ok(value, p.flavor));
   case K::Style:
     if (value == "path")
       p.style = AddressStyle::Path;
@@ -923,10 +921,10 @@ Reply Config::apply_line(Draft &w, std::string_view key,
       return invalid(K::Style);
     return {};
   case K::HttpLan: {
-    const auto on = parse_bool(value);
-    if (!on)
+    const auto flag = parse_bool(value);
+    if (!flag)
       return invalid(K::HttpLan);
-    p.http_lan = *on;
+    p.http_lan = *flag;
     return {};
   }
   case K::KeyId:
@@ -934,17 +932,17 @@ Reply Config::apply_line(Draft &w, std::string_view key,
   case K::Secret:
     return set_secret(SecretId::Secret, w.secret, secret_ok(value));
   case K::ScAccount:
-    return set(p.bucket, sc_account_ok(value));
+    return store(p.bucket, sc_account_ok(value));
   case K::ScProduct:
-    return set(p.product, product_ok(value));
+    return store(p.product, product_ok(value));
   case K::ScServiceAccount:
-    return set(p.service_account, service_account_ok(value));
+    return store(p.service_account, service_account_ok(value));
   case K::ScKey:
     return set_secret(SecretId::ScKey, w.sc_key, sc_key_ok(value));
   case K::AzAccount:
-    return set(p.account, azure_account_ok(value));
+    return store(p.account, azure_account_ok(value));
   case K::AzContainer:
-    return set(p.bucket, container_ok(value));
+    return store(p.bucket, container_ok(value));
   case K::AzSas:
     return set_secret(SecretId::Sas, w.sas,
                       value.size() <= kMaxPart &&
@@ -1151,7 +1149,7 @@ bool Config::write_cfg(const Record &next, bool &landed) {
   return landed;
 }
 
-Reply Config::commit(Draft &w, std::optional<bool> on) {
+Reply Config::commit(Draft &w, std::optional<bool> turn_on) {
   const Kind kind = w.plain.kind;
   const bool same_kind = !damaged_ && kind == committed_.plain.kind &&
                          w.plain.flavor == committed_.plain.flavor;
@@ -1179,7 +1177,7 @@ Reply Config::commit(Draft &w, std::optional<bool> on) {
   }
 
   Record next{};
-  next.on = on.value_or(committed_.on);
+  next.on = turn_on.value_or(committed_.on);
   next.gen = committed_.gen;
   next.plain = w.plain;
   next.se = kind == Kind::AzureSas ? se_ : 0;
@@ -1312,13 +1310,13 @@ Reply Config::commit(Draft &w, std::optional<bool> on) {
   return {};
 }
 
-Reply Config::set_on(bool on) {
-  if (on && !complete_)
+Reply Config::set_on(bool turn_on) {
+  if (turn_on && !complete_)
     return invalid(K::On);
-  if (on == committed_.on || damaged_)
+  if (turn_on == committed_.on || damaged_)
     return {};
   Record next = committed_;
-  next.on = on;
+  next.on = turn_on;
   bool landed = false;
   (void)write_cfg(next, landed);
   if (!landed) {
@@ -1405,9 +1403,10 @@ Reply Config::set(const Caller &caller, std::string_view body,
   bool secret = false;
   for (std::size_t i = 0; i < count; ++i) {
     const Row &row = *lines[i].row;
-    for (std::size_t j = 0; j < i; ++j)
-      if (lines[j].row == &row)
-        return invalid("up-shape");
+    if (std::ranges::any_of(
+            std::span(lines).first(i),
+            [&](const auto &earlier) { return earlier.row == &row; }))
+      return invalid("up-shape");
     secret = secret || row.secret;
     switch (row.role) {
     case Role::Draft:
@@ -1469,10 +1468,10 @@ Reply Config::set(const Caller &caller, std::string_view body,
     }
   }
   if (on_at && count == 1) {
-    const auto on = parse_bool(lines[0].value);
-    if (!on)
+    const auto flag = parse_bool(lines[0].value);
+    if (!flag)
       return invalid(K::On);
-    return set_on(*on);
+    return set_on(*flag);
   }
 
   // Draft or Commit.
@@ -1489,15 +1488,15 @@ Reply Config::set(const Caller &caller, std::string_view body,
       return r;
     }
   }
-  std::optional<bool> on;
+  std::optional<bool> turn_on;
   if (commit_at) {
     if (!parse_bool(lines[*commit_at].value).value_or(false)) {
       work_.wipe();
       return invalid(K::Commit);
     }
     if (on_at) {
-      on = parse_bool(lines[*on_at].value);
-      if (!on) {
+      turn_on = parse_bool(lines[*on_at].value);
+      if (!turn_on) {
         work_.wipe();
         return invalid(K::On);
       }
@@ -1515,7 +1514,7 @@ Reply Config::set(const Caller &caller, std::string_view body,
     last_us_ = mono_us;
     return {};
   }
-  const Reply r = commit(work_, on);
+  const Reply r = commit(work_, turn_on);
   work_.wipe();
   if (r.code == Code::Ok)
     drop_draft();
@@ -1553,7 +1552,7 @@ std::size_t Config::page(std::uint8_t number, std::span<char> out,
     }
     w.text("ca_sha256",
            ca ? std::string_view(sha.data(), sha.size()) : std::string_view{});
-    const auto set = [&](SecretId id) {
+    const auto held = [&](SecretId id) {
       return committed_.secrets[static_cast<std::size_t>(id)].size > 0 ? 1 : 0;
     };
     if (target && p.kind == Kind::S3) {
@@ -1564,21 +1563,21 @@ std::size_t Config::page(std::uint8_t number, std::span<char> out,
       w.text("style",
              p.style == AddressStyle::VirtualHost ? "virtual" : "path");
       w.number("http_lan", p.http_lan ? 1 : 0);
-      w.number("key_id_set", set(SecretId::KeyId));
-      w.number("secret_set", set(SecretId::Secret));
+      w.number("key_id_set", held(SecretId::KeyId));
+      w.number("secret_set", held(SecretId::Secret));
       w.close();
     } else if (target && p.kind == Kind::SourceCoop) {
       w.open("sc");
       w.text("account", p.bucket.view());
       w.text("product", p.product.view());
       w.text("service_account", p.service_account.view());
-      w.number("key_set", set(SecretId::ScKey));
+      w.number("key_set", held(SecretId::ScKey));
       w.close();
     } else if (target && p.kind == Kind::AzureSas) {
       w.open("az");
       w.text("account", p.account.view());
       w.text("container", p.bucket.view());
-      w.number("sas_set", set(SecretId::Sas));
+      w.number("sas_set", held(SecretId::Sas));
       if (committed_.se != 0)
         w.integer("se", committed_.se);
       else

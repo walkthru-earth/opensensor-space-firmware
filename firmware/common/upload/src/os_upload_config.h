@@ -294,8 +294,8 @@ private:
   void open_draft(Draft &out) const;
   [[nodiscard]] Reply apply_line(Draft &work, std::string_view key,
                                  std::string_view value);
-  [[nodiscard]] Reply commit(Draft &work, std::optional<bool> on);
-  [[nodiscard]] Reply set_on(bool on);
+  [[nodiscard]] Reply commit(Draft &work, std::optional<bool> turn_on);
+  [[nodiscard]] Reply set_on(bool turn_on);
   [[nodiscard]] Reply forget();
   [[nodiscard]] std::optional<std::string_view> check(Draft &work,
                                                       bool at_commit);

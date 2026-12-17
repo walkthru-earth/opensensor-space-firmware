@@ -102,6 +102,7 @@ common_sources=(
   firmware/common/upload/src/os_upload_status.cpp
   firmware/common/upload/src/os_upload_engine.cpp
   firmware/common/upload/src/os_upload_planner.cpp
+  firmware/common/upload/src/os_upload_config.cpp
   firmware/common/upload/src/os_upload_task.cpp
   firmware/common/logger/src/os_logger.cpp
   firmware/common/logger/src/os_logger_status.cpp
@@ -110,6 +111,7 @@ common_sources=(
   firmware/common/logger/src/os_logger_copy_back.cpp
   firmware/common/logger/src/os_logger_upload.cpp
   firmware/common/logger/src/os_logger_upload_render.cpp
+  firmware/common/logger/src/os_logger_upload_config.cpp
   firmware/common/connectivity/src/disconnect.cpp
   firmware/common/location/src/os_h3_alloc.cpp
   firmware/common/runtime/src/log_persist.cpp
