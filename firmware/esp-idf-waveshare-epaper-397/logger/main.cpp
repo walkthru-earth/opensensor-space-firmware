@@ -1298,9 +1298,35 @@ void log_power() {
   log_power_status(board::read_power());
 }
 
+// The battery stop (#167). Fed once per PMIC poll, about every 30 s, on the
+// board task that also runs oslogger::poll. A failed read or a VBAT word out
+// of range is an invalid sample, so the state falls to unknown after the
+// debounce and never pauses. VBUS good is external power.
+opensensor::battery::Monitor battery_monitor{kBatteryThresholds};
+
+void report_battery(std::int64_t now, const PowerRead &power) {
+  std::optional<std::int32_t> mv;
+  if (power && power->battery_mv && *power->battery_mv >= kBatteryMinMv &&
+      *power->battery_mv <= kBatteryMaxMv)
+    mv = *power->battery_mv;
+  const auto assessment =
+      battery_monitor.update({.now_ms = now / 1000,
+                              .vcell_ok = mv.has_value(),
+                              .millivolts = mv.value_or(0)});
+  const std::optional<bool> external =
+      power ? std::optional<bool>{power->vbus_good} : std::nullopt;
+  oslogger::report_battery(
+      opensensor::battery::with_external_power(assessment.state, external),
+      mv.value_or(-1));
+}
+
 void poll_power(std::int64_t now) {
   const auto read = board::poll_power(now);
-  if (!read || (power_log && *power_log == power_key(*read)))
+  if (!read)
+    return;
+  if (logging)
+    report_battery(now, *read);
+  if (power_log && *power_log == power_key(*read))
     return;
   log_power_status(*read);
 }

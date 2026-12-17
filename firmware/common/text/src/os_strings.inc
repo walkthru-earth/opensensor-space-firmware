@@ -197,3 +197,7 @@ OS_TEXT(NoticeStorageLine, "Not saving, check the storage card", "مش بيحف�
 OS_TEXT(NoticeTimeLine, "Waiting for time, connect Wi-Fi or open the app", "مستني الوقت، وصل WiFi أو افتح التطبيق")
 OS_TEXT(NoticeHoldLine, "Still no time, oldest waiting readings dropped", "لسه مفيش وقت، أقدم القراءات المستنية اتشالت")
 OS_TEXT(NoticeFlashLine, "Saving to internal memory, check the storage card", "بيحفظ في الذاكرة الداخلية، شوف كارت التخزين")
+// Battery stop (#167), the top notice while a critical battery on no
+// external power pauses recording.
+OS_TEXT(NoticeBatteryWord, "Battery low", "البطارية فاضية")
+OS_TEXT(NoticeBatteryLine, "Battery low, not recording, connect power", "البطارية فاضية، مش بيسجل، وصل الشاحن")

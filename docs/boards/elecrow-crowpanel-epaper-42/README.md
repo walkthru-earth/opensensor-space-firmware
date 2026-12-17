@@ -16,6 +16,10 @@ qualified yet, see the [bench record](bench-verified.md).
 - The panel, microSD card, keys and LED pins are fixed by the board. They are
   listed once in `firmware/esp-idf-crowpanel-epaper/board_io.h` and
   `display/epd_uc8276c.h`.
+- No battery gauge. The firmware reads no cell voltage or charger, the boot
+  line says `battery=absent` and the header draws no battery icon. So the
+  board never calls `oslogger::report_battery`, prints no `POWER STATE` line
+  and has no battery stop (#167). Run it from USB power.
 
 ## Internal flash archive
 

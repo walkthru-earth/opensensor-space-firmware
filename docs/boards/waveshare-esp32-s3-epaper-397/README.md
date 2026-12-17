@@ -181,6 +181,17 @@ bit 0, as the Waveshare demo does, and logs the register as found in
 `OS POWER` again when VBUS, the battery flag, the percent or the read result
 changes. Built only, see the bench record.
 
+While logging, each poll also feeds the VBAT ADC to the shared battery
+classifier, with VBUS good as external power (#167). A critical cell on no
+USB power finalizes the open file, prints `POWER STATE state=critical mv=<n>
+action=finalize`, stops recording and shows `Battery low` in the header and
+the full line on the status page. Rows still go to LIVE and STATUS. USB power
+or a cell back at ok prints `action=resume` and recording goes on. The
+thresholds are the shared defaults, listed with their AXP2101 datasheet
+sources at `kBatteryThresholds` in `logger/telemetry_contract.h`, and are
+uncalibrated until a discharge run. A failed read or a VBAT word outside
+2500 to 4500 mV is an invalid sample. Built only.
+
 ## First flash
 
 The factory image had a 0x6000 byte NVS partition. The OpenSensor layout uses

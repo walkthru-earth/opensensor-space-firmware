@@ -113,6 +113,8 @@ public:
   }
 
   bool active() const { return active_; }
+  // Any task. A request the worker has not folded in yet.
+  bool pending() const { return requested_.load(std::memory_order_acquire); }
   std::uint8_t attempts() const { return attempts_; }
   std::int64_t retry_at_ms() const { return retry_at_ms_; }
 
