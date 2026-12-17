@@ -102,9 +102,9 @@ def check_setup_wiring(root: Path) -> None:
         control), "a BLE or LAN SET_CONFIG republishes the advert at once"
     # The PIN checked serial config-hex runs in serve_secret_line() (#171).
     secret = function_body(logger, "std::optional<secret_command::Verb> serve_secret_line() {")
-    serial = secret[secret.index("apply_config_hex(parsed->hex.data())"):]
+    serial = secret[secret.index("apply_config_hex(decision.hex.data())"):]
     assert re.match(
-        r"apply_config_hex\(parsed->hex\.data\(\)\);\s*if \(result\.ok\) \{\s*publish_advert\(\);",
+        r"apply_config_hex\(decision\.hex\.data\(\)\);\s*if \(result\.ok\) \{\s*publish_advert\(\);",
         serial), "a serial config-hex republishes the advert at once"
     links = function_body(logger, "bool start_links(bool display_detected) {")
     assert re.search(
