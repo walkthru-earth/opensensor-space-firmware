@@ -18,6 +18,9 @@ mac = "tools/esptool-read.sh read-mac"
 # Read-only eFuse dump. Confirms flash type, wafer revision and that no
 # secure-boot or flash-encryption fuse has been burned.
 efuse = "tools/espefuse-summary.sh"
+# The chip, flash-id, mac and efuse wrappers run only their read command and
+# refuse any other command or option, with a fake python (#258).
+esp-read-test = "python tools/test_esp_read_wrappers.py"
 # Full 16 MB flash image before the first write. This is the anti-brick step.
 # Do NOT add a high --baud here. Measured on CoreS3 over USB-Serial/JTAG, the
 # esptool default read the whole 16 MB in 97 s, while --baud 921600 aborted
