@@ -1,8 +1,14 @@
 # SPDX-License-Identifier: CC-BY-4.0. Copyright Walkthru.Earth.
-"""Build every part, check, export, render. Run: uvx --quiet --with cadquery python -I build.py [norender]"""
-import os, sys, subprocess, math, itertools
+"""Build every part, check and export. Run: uvx --quiet --python 3.13 --with cadquery==2.8.0 python -I build.py [--render]
+--render also makes the PNGs with text-to-cad in the pixi cad env. It starts the cad server when it is down and stops it after."""
+import os, sys, subprocess, math, itertools, shutil
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cadquery as cq
+
+CQ_PIN = "2.8.0"     # keep equal to the version in every copy of the run command
+if cq.__version__ != CQ_PIN:
+    sys.exit(f"cadquery {cq.__version__} found, this build is pinned to {CQ_PIN}. "
+             f"Run uvx --quiet --python 3.13 --with cadquery=={CQ_PIN} python -I build.py")
 from params import *
 import parts as P
 
@@ -90,15 +96,15 @@ def fit(vend):
         for pn, (dev, _) in PARTS.items():
             ps = dev.val()
             try:
-                dist = vs.distance(ps) if hasattr(vs, "distance") else vs.distance(ps)
-            except Exception as e:
+                dist = vs.distance(ps)
+            except Exception:
                 dist = float("nan")
             vol = 0.0
             pb = ps.BoundingBox()
             if not (pb.xmax < vb.xmin or pb.xmin > vb.xmax or pb.ymax < vb.ymin or pb.ymin > vb.ymax or pb.zmax < vb.zmin or pb.zmin > vb.zmax):
                 try:
                     vol = vs.intersect(ps).Volume()
-                except Exception as e:
+                except Exception:
                     vol = float("nan")
             rows.append((vn, pn, round(vol, 2), round(dist, 3)))
     return rows
@@ -112,7 +118,11 @@ def pairs():
             v = a.val().intersect(c.val()).Volume()
         except Exception:
             v = float("nan")
-        rows.append((an, bn, round(v, 2), round(a.val().distance(c.val()), 3)))
+        try:
+            d = a.val().distance(c.val())
+        except Exception:
+            d = float("nan")
+        rows.append((an, bn, round(v, 2), round(d, 3)))
     return rows
 
 
@@ -130,12 +140,12 @@ def net_areas():
 def export_all():
     for n, (dev, prn) in PARTS.items():
         cq.exporters.export(prn, f"{OUT}/{n}.step")
-        cq.exporters.export(prn, f"{OUT}/{n}.stl", tolerance=0.02, angularTolerance=0.1)
+        cq.exporters.export(prn, f"{OUT}/{n}.stl", tolerance=0.01, angularTolerance=0.05)   # SKILL.md curved part rule
     assy = cq.Assembly(name="wall_device")
     col = {"shell": (0.85, 0.85, 0.82), "chin": (0.7, 0.8, 0.9), "back_plate": (0.9, 0.7, 0.5), "rocker_boot": (0.2, 0.2, 0.2), "usb_plug": (0.2, 0.2, 0.2)}
     for n, (dev, _) in PARTS.items():
         assy.add(dev, name=n, color=cq.Color(*col.get(n, (0.7, 0.7, 0.75))))
-    assy.save(f"{OUT}/assembly.step")
+    assy.export(f"{OUT}/assembly.step")
     comp = cq.Workplane("XY").add(cq.Compound.makeCompound([d.val() for d, _ in PARTS.values()]))
     cq.exporters.export(comp, f"{OUT}/assembly.stl", tolerance=0.01, angularTolerance=0.08)
     off = {"shell": (0, 30, 0), "back_plate": (0, -25, 0), "chin": (0, 0, -22), "push_rod_a": (0, 0, -40), "push_rod_b": (0, 0, -40),
@@ -151,7 +161,28 @@ def export_all():
     cq.exporters.export(cq.Workplane("XY").add(cq.Compound.makeCompound(solids)), f"{OUT}/section_side.stl", tolerance=0.03, angularTolerance=0.15)
 
 
+def cad(*args):
+    return subprocess.run(["pixi", "run", "-e", "cad", "cad", *args], cwd=REPO, capture_output=True, text=True)
+
+
 def render():
+    if shutil.which("pixi") is None:
+        sys.exit("--render needs pixi and its cad env. Run pixi install -e cad, or build without --render.")
+    st = cad("server", "status", "--json")
+    started = st.returncode == 0 and st.stdout.strip() == "null"     # null means the server is down
+    if started:
+        print("starting the cad server for the renders, it is stopped again after")
+        r = cad("server", "start")
+        if r.returncode != 0:
+            sys.exit(f"cad server start failed: {(r.stderr or r.stdout).strip()[-200:]}")
+    try:
+        render_views()
+    finally:
+        if started:
+            cad("server", "stop")
+
+
+def render_views():
     views = [("assembly", "front_iso", "150:25"), ("assembly", "side", "left"), ("section_side", "section_side", "left"), ("assembly", "back", "front"),
              ("assembly", "underside", "bottom"), ("section_chin", "section_chin", "top"), ("exploded", "exploded", "145:25")]
     failed = []
@@ -159,8 +190,7 @@ def render():
         png = f"{OUT}/{name}.png"
         if os.path.exists(png):
             os.remove(png)      # never report a stale render as this run's
-        cmd = ["pixi", "run", "-e", "cad", "cad", "stl", "snapshot", f"{OUT}/{src}.stl", png, "--camera", cam, "--width", "1400", "--height", "1000"]
-        r = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True)
+        r = cad("stl", "snapshot", f"{OUT}/{src}.stl", png, "--camera", cam, "--width", "1400", "--height", "1000")
         print("render", name, r.returncode, (r.stderr or r.stdout).strip()[-120:])
         if r.returncode != 0 or not os.path.isfile(png):
             failed.append(name)
@@ -182,12 +212,22 @@ if __name__ == "__main__":
         big = [o for o in oh if o[4] >= 5]
         print(n, "clusters", len(oh), "flagged", len(big), big[:5])
     export_all()
+    failed = []     # a boolean the kernel could not compute gives NaN, which is a failure, never a pass
     print("== vendor fit (vendor, part, intersect mm3, min gap mm)")
     for r in fit(vendor()):
         print(r)
+        if math.isnan(r[2]) or math.isnan(r[3]):
+            failed.append(r)
     print("== printed part pairs (a, b, intersect mm3, min gap mm)")
     for r in pairs():
-        if r[2] > 0 or r[3] < 0.2:
-            print(r)
-    if "norender" not in sys.argv:
+        nan = math.isnan(r[2]) or math.isnan(r[3])
+        if nan or r[2] > 0 or r[3] < 0.2:
+            print(r, "CHECK FAILED" if nan else "")
+        if nan:
+            failed.append(r)
+    if failed:
+        sys.exit(f"{len(failed)} fit or pair checks could not be computed (NaN): {failed}")
+    if "--render" in sys.argv:
         render()
+    else:
+        print("renders skipped, pass --render to make the PNGs (needs the pixi cad env)")

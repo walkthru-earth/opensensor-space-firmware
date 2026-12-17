@@ -11,9 +11,13 @@ then [DESIGN.md](DESIGN.md) and [report.md](report.md) in this folder.
 
 Run from this folder. This set is CadQuery, not build123d.
 
-- `uvx --quiet --with cadquery python -I build.py` builds every part, runs the
-  checks, exports and renders. It takes about 95 s. Add `norender` to skip
-  the PNGs. A failed render stops the build.
+- `uvx --quiet --python 3.13 --with cadquery==2.8.0 python -I build.py` builds
+  every part, runs the checks and exports. It takes about 95 s on an idle
+  machine. cadquery and Python are pinned, and the build stops when the
+  cadquery version differs. A check that comes out NaN fails the build.
+- Add `--render` for the PNGs. That needs the pixi `cad` environment
+  (`pixi install -e cad`). The build starts the cad server when it is down
+  and stops it after. A failed render stops the build.
 - The fit check reads the vendor STEP files from the desk stand's ignored
   vendor folder, or from `OPENSENSOR_VENDOR_DIR`. Never copy them into git.
 - Output goes to `artifacts/enclosures/waveshare-epaper-397-sen63c-wall/`,

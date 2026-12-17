@@ -147,8 +147,10 @@ uses build123d.
 
 ### Build
 
-Run `uvx --quiet --with cadquery python -I build.py` in this folder. It takes
-about 95 s, add `norender` to skip the PNGs. A failed render stops the build.
+Run `uvx --quiet --python 3.13 --with cadquery==2.8.0 python -I build.py` in this
+folder. It takes about 95 s. Add `--render` for the PNGs, which need the pixi
+`cad` environment, and the build starts and stops the cad server itself. A
+failed render or a NaN check stops the build.
 Exports and renders go to `artifacts/enclosures/waveshare-epaper-397-sen63c-wall/`,
 which git ignores.
 
@@ -170,7 +172,7 @@ exports, renders).
 | Sensor cover | PETG | flat, inside face up | closes the back loading hole of the chin, two snap fingers |
 | Back plate | PETG | flat, inside face up | clips into the shell from behind, battery fence, stud cups |
 | Speaker plug | PETG | outer face down | closes the speaker loading tunnel, lead groove on top |
-| Push rods x2 | PETG | upright | BOOT and PWR, pressed from below |
+| Push rods x2 | PETG | upright, tip up | BOOT and PWR, pressed from below |
 | Rocker boot | TPU 95A | cap down | covers the rocker slot |
 | USB plug | TPU 95A | flange and strap down | tethered to the shell |
 | Window | 1 mm clear acrylic | bought or laser cut | outdoor units, optional indoors |

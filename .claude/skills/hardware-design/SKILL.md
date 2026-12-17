@@ -80,8 +80,12 @@ allows it, and then go in `THIRD_PARTY_NOTICES.md`.
 ## CadQuery projects
 
 Run from the design folder with
-`uvx --quiet --with cadquery python -I build.py`. No pixi environment is
-needed. The first example is `hardware/enclosures/waveshare-epaper-397-sen63c-wall/`.
+`uvx --quiet --python 3.13 --with cadquery==2.8.0 python -I build.py`. Pin the
+exact cadquery and Python versions in every copy of the command, and have
+`build.py` stop when the installed cadquery differs. The plain build needs no
+pixi environment. `--render` adds the PNGs, which need the pixi `cad`
+environment and a running cad server, so `build.py` starts the server when it
+is down and stops it after. The first example is `hardware/enclosures/waveshare-epaper-397-sen63c-wall/`.
 Each file stays under 300 lines and carries the CC-BY-4.0 Walkthru.Earth
 header.
 
@@ -90,7 +94,7 @@ header.
 | `params.py` | Every number with a source tag. Use the vendor STEP source, `SPEC`, `call` for a designer decision, or `ASSUMED` |
 | `parts.py` | One function per part returning a solid in the device frame, plus a `*_print()` function returning it in its print pose |
 | extra modules | Split out a hard part, for example `chin.py` |
-| `build.py` | Builds, checks, exports per part STEP and STL in print pose, the assembly STEP and PNG renders |
+| `build.py` | Builds, checks, exports per part STEP and STL in print pose and the assembly STEP. PNG renders only with `--render`. A check the kernel cannot compute (NaN) fails the build |
 | `report.md` | Results, every deviation from the spec and why, what is left |
 
 PNG renders come from text-to-cad in the pixi `cad` environment. Run

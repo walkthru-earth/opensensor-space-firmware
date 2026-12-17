@@ -24,8 +24,11 @@ none.
 ## Tools
 
 - New designs use CadQuery. Run the build from the design folder with
-  `uvx --quiet --with cadquery python -I build.py`. No pixi environment is
-  needed. The best example is
+  `uvx --quiet --python 3.13 --with cadquery==2.8.0 python -I build.py`. Keep cadquery and
+  Python pinned like this, and `build.py` stops when the cadquery version
+  differs. The plain build needs no pixi environment. Add `--render` for PNG
+  renders, which need the pixi `cad` environment, and `build.py` then starts
+  the cad server when it is down and stops it after. The best example is
   `hardware/enclosures/waveshare-epaper-397-sen63c-wall/`.
 - Existing build123d projects (`waveshare-epaper-397-sen63c`,
   `crowpanel-epaper-42-sen63c`) stay build123d. Maintain them with

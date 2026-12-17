@@ -5,7 +5,7 @@
 # Wall device v1, CadQuery build spec
 
 Waveshare ESP32-S3-ePaper-3.97 + Sensirion SEN63C + kit speaker, hung on a wall by
-two keyholes. Units mm. Tool: CadQuery (`uvx --quiet --with cadquery python -I x.py`).
+two keyholes. Units mm. Tool: CadQuery (`uvx --quiet --python 3.13 --with cadquery==2.8.0 python -I x.py`).
 
 ## Frame
 
