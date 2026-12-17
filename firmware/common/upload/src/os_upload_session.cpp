@@ -163,8 +163,7 @@ Outcome Session::put(std::string_view name, std::uint64_t bytes,
         config_.secrets.secret_access_key.empty())
       return Outcome::RequestRejected;
     keys = {.access_key_id = config_.secrets.access_key_id,
-            .secret_access_key = config_.secrets.secret_access_key,
-            .session_token = config_.secrets.session_token};
+            .secret_access_key = config_.secrets.secret_access_key};
     break;
   case TargetKind::AzureSas:
     break;

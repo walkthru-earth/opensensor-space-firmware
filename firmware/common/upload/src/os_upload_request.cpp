@@ -106,7 +106,10 @@ PutRequest::build_s3(Sha256 &hash, const ResolvedTarget &target,
   const std::string_view path(path_.data(), path_size_);
 
   const Precondition precondition = precondition_for(target, params.kind);
-  const bool token = !params.keys.session_token.empty();
+  // Only the SourceCoop STS session has a token, and it always has one.
+  const bool token = target.kind == TargetKind::SourceCoop;
+  if (token == params.keys.session_token.empty())
+    return std::unexpected(RequestError::BadToken);
   // Signed headers in name order. The Host header goes only into the
   // signature, the transport writes it.
   std::array<Header, kMaxHeaders> signed_headers{};

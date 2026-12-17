@@ -58,11 +58,10 @@ struct Secrets {
   // SourceCoop. The board API key, a `<sck key>`. Only ever sent in the STS
   // body.
   std::string_view api_key{};
-  // S3. A static access key, and a session token only when the store issued
-  // temporary credentials.
+  // S3. A static access key. No session token is stored, the only token is
+  // the SourceCoop STS one held in RAM.
   std::string_view access_key_id{};
   std::string_view secret_access_key{};
-  std::string_view session_token{};
   // AzureSas. The container SAS query string, sent only as the PUT query.
   std::string_view sas{};
 };

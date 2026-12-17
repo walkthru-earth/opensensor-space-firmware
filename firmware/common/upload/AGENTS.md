@@ -16,7 +16,7 @@
   esp_http_client transport with the cert bundle.
 - `os_upload_target.*` holds the one target of a device (upload round
   decisions 1, 4 to 6 and 11, #261). Kinds `S3` (flavours Aws, Gcs, Generic)
-  with a static key and an optional session token, `SourceCoop` (an `sck_`
+  with a static key and no stored session token, `SourceCoop` (an `sck_`
   key traded at its STS) and `AzureSas` (a container SAS, never Shared Key).
   `validate_target` runs before every PUT and checks the endpoint, bucket or
   container names per kind, region, prefix, style and public URL base.
@@ -32,8 +32,10 @@
   canonical SEGMENT rule.
 - `os_upload_request.*` builds one PUT per kind. S3 kinds sign SigV4 over
   the full body SHA-256, with the Host value esp_http_client sends (with
-  `:port` for any port but 80 and 443), and send `x-amz-security-token` only
-  when a token exists. Never add x-amz-checksum headers. Create only is
+  `:port` for any port but 80 and 443). Only SourceCoop sends and signs
+  `x-amz-security-token`, from the STS credentials in RAM. A token on an s3
+  target, or SourceCoop without one, is `BadToken` (upload decision of
+  2026-12-17). Never add x-amz-checksum headers. Create only is
   `If-None-Match: *`, or `x-goog-if-generation-match: 0` on GCS, for Parquet
   and Items only. The Collection, README.md and AGENTS.md overwrite. Auto
   sends nothing to Backblaze B2, which refused the header. Azure is Put Blob
@@ -49,7 +51,7 @@
   alone. Back off on transient errors, throttling codes and a skewed clock.
   Stop on 401, 403, an STS `InvalidIdentityToken` and rejected requests
   until the key generation changes. Only source.coop credentials renew on
-  ExpiredToken, an expired static token or SAS stops. A dev target never
+  ExpiredToken, an s3 ExpiredToken or an expired SAS stops. A dev target never
   writes outside `<target prefix>/dev/opensensor-space-firmware/<board>/`.
 - STS `Expiration` takes RFC 3339 with `Z` or a `+HH:MM` or `-HH:MM`
   offset and 0 to 9 fraction digits, the chrono `to_rfc3339` form the
@@ -67,7 +69,7 @@
   source.coop PUT signature and the static key tests pin AWS virtual host,
   MinIO on a LAN port and GCS, all computed by a separate Python SigV4 that
   reproduces the first ones. `tools/test_upload.py` also breaks each guard
-  in `MUTATIONS` (http refusal, token omission, create only per kind, the
+  in `MUTATIONS` (http refusal, a token on s3, create only per kind, the
   fixed source.coop host and others) and requires the tests to fail.
 - The transport scratch is static. `ScratchLease` allows one request at a
   time and wipes every buffer on every exit. The STS body holds the key, so

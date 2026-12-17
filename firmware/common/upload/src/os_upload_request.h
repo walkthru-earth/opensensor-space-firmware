@@ -40,7 +40,9 @@ inline constexpr std::size_t kHttpDateBytes = 29;
 struct SigningKeys {
   std::string_view access_key_id{};
   std::string_view secret_access_key{};
-  // Empty for a static key. Then no x-amz-security-token is sent or signed.
+  // The STS session token, set for SourceCoop only. An s3 target has a
+  // static key and no stored token (upload decision of 2026-12-17), so it
+  // never sends or signs x-amz-security-token.
   std::string_view session_token{};
 };
 
@@ -69,6 +71,9 @@ enum class [[nodiscard]] RequestError : std::uint8_t {
   SasPermission,
   // The signer refused the request (os_upload_sigv4.h).
   Sign,
+  // A session token for an s3 target, or a SourceCoop request without its
+  // STS session token.
+  BadToken,
   Overflow,
 };
 

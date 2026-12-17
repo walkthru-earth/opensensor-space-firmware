@@ -1583,18 +1583,23 @@ void test_requests() {
     req.wipe();
     CHECK(req.headers().empty() && req.host_header().empty());
   }
-  // A session token is sent and signed only when there is one.
+  // Only the SourceCoop STS session has a token. An s3 target stores none,
+  // so a token there is refused, and SourceCoop without one is refused too.
   {
     PutParams p = base;
     p.keys.session_token = "EXAMPLEsessionTOKEN";
     RefSha256 hash;
     PutRequest req;
-    CHECK(req.build(hash, resolved(kAwsTarget), p).has_value());
+    for (const Target &t : {kAwsTarget, kMinioTarget, kGcsTarget})
+      CHECK(req.build(hash, resolved(t), p).error() == RequestError::BadToken);
+    CHECK(req.build(hash, resolved(kCoopTarget), p).has_value());
     CHECK(header_of(req.headers(), "x-amz-security-token") ==
           "EXAMPLEsessionTOKEN");
     CHECK(header_of(req.headers(), "authorization")
               ->find("x-amz-date;x-amz-security-token, ") !=
           std::string_view::npos);
+    CHECK(req.build(hash, resolved(kCoopTarget), base).error() ==
+          RequestError::BadToken);
   }
   // Content type and create only per object kind. The Collection, README
   // and AGENTS.md overwrite, Parquet and Items never do.
@@ -1616,7 +1621,10 @@ void test_requests() {
     RefSha256 hash;
     PutRequest req;
     for (const Target &t : {kAwsTarget, kMinioTarget, kCoopTarget}) {
-      CHECK(req.build(hash, resolved(t), p).has_value());
+      PutParams q = p;
+      if (t.kind == TargetKind::SourceCoop)
+        q.keys.session_token = "EXAMPLEsessionTOKEN";
+      CHECK(req.build(hash, resolved(t), q).has_value());
       CHECK(header_of(req.headers(), "content-type") == c.type);
       CHECK(header_of(req.headers(), "if-none-match").has_value() ==
             c.create_only);
@@ -2447,21 +2455,16 @@ void test_session_static_keys() {
     CHECK(cloud.sent.size() == 2);
   }
   {
-    // A store that issued temporary keys gets the token, signed.
+    // A static key never sends a token. An ExpiredToken reply to an s3
+    // target waits for the phone, the device cannot renew it.
     RefSha256 hash;
     FakeArchive archive = sample_archive();
     FakeLedger ledger;
     RecordingCloud cloud;
     SessionConfig config = static_config(kAwsTarget);
-    config.secrets.session_token = "EXAMPLEsessionTOKEN";
     Session s(config, hash, cloud, archive, ledger);
     CHECK(s.step(running(), kNow).outcome == Outcome::Uploaded);
-    CHECK(cloud.sent.front().header("x-amz-security-token") ==
-          "EXAMPLEsessionTOKEN");
-    CHECK(cloud.sent.front()
-              .header("authorization")
-              ->find(";x-amz-security-token, ") != std::string::npos);
-    // An expired static token waits for the phone, it cannot be renewed.
+    CHECK(!cloud.sent.front().header("x-amz-security-token"));
     cloud.put_status = 400;
     cloud.put_body = "<Error><Code>ExpiredToken</Code></Error>";
     CHECK(s.step(running(2000), kNow).outcome == Outcome::AuthRejected);
