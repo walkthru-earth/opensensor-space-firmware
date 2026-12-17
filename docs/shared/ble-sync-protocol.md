@@ -267,7 +267,7 @@ by direction.
 | `0x05` | `SET_TIME` | `epoch_s` i64, optionally `subsecond_us` u32 | `TIME_SET` or `ERROR` 9; `status` notify |
 | `0x06` | `FLUSH` | none | `FLUSHED` or `ERROR` 10; `status` notify |
 | `0x07` | `STATUS` | none | `status` cache/notify only; **no `response` frame**, so the phone must not wait on `response` for it. If the value exceeds MTU − 3 the notification is omitted and the phone reads the cached characteristic. Over LAN this produces a `STATUS` push frame, so it doubles as a keep-alive ping. |
-| `0x08` | `GET_CONFIG` | empty or one page byte `0..7` | `CONFIG` or BLE `CONFIG_CHUNK` sequence |
+| `0x08` | `GET_CONFIG` | empty or one page byte `0..7`, `8..12` planned for the [upload target](#upload-target) | `CONFIG` or BLE `CONFIG_CHUNK` sequence |
 | `0x09` | `SET_CONFIG` | `key=value` lines, utf8, `\n`-separated (see [configuration](#device-configuration-v2)) | `CONFIG` or BLE `CONFIG_CHUNK` sequence; `ERROR` 12 with a `detail` that is a key the firmware knows or a fixed word, never request text, see [ERROR details](#error-details) |
 | `0x0A` | `WIFI_SCAN` | none | `WIFI_AP` × n (at most 48), then `WIFI_SCAN_END`, whose `status` is 15 if the radio cannot scan. `ERROR` 7 `detail="scan-pending"` while another scan is queued |
 | `0x0B` | `REBOOT` | none | `REBOOTING`, then the device finalizes any RAM batch and restarts |
@@ -394,6 +394,7 @@ the requested object means unsupported, not an unset location.
 | 5 | `{"owner":{"title":"","provider":"","url":""},"thing":{"deployment_id":""}}`, 74 bytes empty and 458 at the worst case |
 | 6 | `{"owner":{"description":""}}`, 348 bytes at the worst case |
 | 7 | The board keys, JSON nested by key prefix, such as `{"panel":{"theme":"light"},"sen6x":{"co2_asc":true}}`. `{}` on a board without keys |
+| 8 to 12 | Planned, the [upload target](#upload-target) and its status. Current firmware answers `ERROR` 1 `detail="page"` |
 
 #### Setup record
 
@@ -578,6 +579,636 @@ validation, NVS and action behavior (Wi-Fi apply, bond clearing, token/session
 rotation); malformed hex, bounds violations, embedded NULs and invalid settings
 are rejected. Unknown error text is reduced to an allowlisted identifier so a
 malformed credential cannot be echoed into the diagnostic ring.
+
+## Upload target
+
+**Contract only, not built yet.** [Decision record 0006](decisions/0006-upload-to-any-object-storage.md)
+fixed it on 2026-12-17. The target model follows the stac-opensensor profile
+[Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/7af9be2e69a3a546d3012a272567a488331c6ceb/PROFILE.md#upload-targets)
+at commit `7af9be2e`. The firmware implementation PRs under #144 build it,
+and each one adds its own [mobile migration](mobile-migration.md) entry and
+firmware identity. Current firmware answers `GET_CONFIG` page 8 with `ERROR`
+1 `detail="page"` and refuses every `up.` key with `ERROR` 12
+`detail="unknown-key"`. The app shows its Cloud upload screen only for a
+device whose page 8 answers `CONFIG`. `proto` stays 3, because a bump moves
+every template description digest (the #143 precedent).
+
+A Thing uploads its own finalized files straight from the device over Wi-Fi
+to one object store the owner picks, as soon as each file is ready. Only
+dated `year=/month=/day=` files and their File Items upload. Files under
+`unsynced/`, `flash-conflict/` or `legacy-parquet/` never do
+(`os_upload_policy`). The phone only configures it. Upload never replaces
+local sync, and it never deletes, renames or rewrites a file on the card, the
+flash volume or the phone.
+
+### Rules
+
+- **Secrets travel only over authenticated BLE.** The keys marked secret
+  below are accepted only over a bonded BLE link in pairing mode `random` or
+  `fixed`. Over LAN the request answers `ERROR` 13 `detail="ble-only"`, in
+  pairing mode `none` `ERROR` 13 `detail="ble-auth"`, and the serial
+  `parquet config-hex` command refuses them with its allowlisted error
+  `ble-only`. Nothing in that request changes. Secrets never come back in any
+  page, frame, log line or `LOG_TAIL`. Pages report `*_set` flags instead.
+- **Everything else** (non secret keys and every action) is accepted over
+  BLE, the authenticated LAN session and serial `config-hex`.
+- **One target per device.** A new `up.kind` or `up.s3.flavor` starts a
+  fresh target in the draft, see [kind and flavour](#kind-and-flavour), and
+  replaces the old target at commit.
+- **Off by default.** Nothing uploads until the owner commits a complete
+  target and sets `up.on=1`.
+
+### Request shapes
+
+`up.` keys never share a `SET_CONFIG` with keys of another prefix. Every
+request that holds an `up.` key has exactly one of these shapes, with its
+lines in the order shown. Anything else answers `ERROR` 12
+`detail="up-shape"` and changes nothing.
+
+| Shape | Lines, in order |
+| --- | --- |
+| Draft | one or more draft keys |
+| Commit | zero or more draft keys, then `up.commit=1`, then optionally one `up.on` line |
+| On | one `up.on` line alone |
+| Action | one of `up.discard=1`, `up.forget=1`, `up.test=1` or `up.retry=1`, alone |
+
+A key appears at most once in a request, and at most one `.add` line appears
+in a request. Action keys take `1` or `true` only. In a Draft or Commit
+request, `up.kind` comes first when present, then `up.s3.flavor` when
+present, then the other draft keys in any order.
+
+**All or nothing.** A request changes nothing unless all of it succeeds. The
+device checks every line against its row in [Keys](#keys), then applies the
+draft keys to a copy of the draft, then runs the commit check when the
+request has `up.commit=1`, then saves, then applies `up.on`. The first
+failure answers `ERROR` and leaves the draft, the stored target and `up.on`
+exactly as they were before the request. So when a Commit request fails its
+commit check, its own draft keys are not kept either. The app fixes the
+field the `detail` names and sends the whole request again. Draft keys of
+earlier Draft requests stay in the draft.
+
+### Keys
+
+Values follow the `SET_CONFIG` line rules. A line is at most 284 bytes and a
+request body at most 511 bytes (a BLE write is at most 512 bytes with the
+opcode). Booleans take `0`, `1`, `false` or `true`, lower case. *Draft* keys
+change only the open [draft](#drafts-and-commit) until `up.commit`. Kinds are
+`s3`, `sourcecoop` (`sc` in key names) and `azure_sas` (`az`).
+
+| Key | Kinds | Value | Default | Secret | Draft |
+| --- | --- | --- | --- | --- | --- |
+| `up.on` | all | boolean. `1` needs a complete committed target, else `ERROR` 12 `detail="up.on"`. Saved at once | `0` | no | no |
+| `up.kind` | all | `s3`, `sourcecoop` or `azure_sas` | none | no | yes |
+| `up.prefix` | all | 0 to 128 bytes. Empty, or segments joined by single `/`, each segment a letter or digit followed by letters, digits, `.`, `_` or `-`. So no `=`, no leading, trailing or double `/`, and no segment that starts with `.` or `_`. Empty puts `thing=<uuid>/` at the bucket root | empty | no | yes |
+| `up.create_only` | all | `auto`, `header` or `off`, see [create only](#create-only) | `auto` | no | yes |
+| `up.endpoint` | `s3` `generic` | `https://` or `http://`, then a host, then an optional `:port` of 1 to 5 digits, 1 to 65535, nothing after. The host is lower case `[a-z0-9.-]`, labels of 1 to 63 bytes with a letter or digit at each end, or an IPv4 literal. At most 128 bytes, empty clears. Never `{bucket}.`, which `up.s3.style` gives, see [platform](#endpoint-style-and-platform) | empty | no | yes |
+| `up.source_url` | all | an `https://` page about the Thing, the Collection `via` link of a mirror. At most 96 bytes, the same character and authority rules as `owner.url`. Empty clears | empty | no | yes |
+| `up.host_name` | all | the data host provider name, such as the network that runs the bucket. UTF-8, at most 64 bytes, the same rules as `owner.provider`. Empty means the owner hosts the bucket. See [providers](#providers-and-mirrors) | empty | no | yes |
+| `up.host_url` | all | the data host link, the same rules as `owner.url`, so `https://` only. Required at commit when `up.host_name` is set, because the profile gives the `host` provider a link. Empty clears | empty | no | yes |
+| `up.ca` | `s3` | base64 (RFC 4648, standard alphabet, `=` padding) of a PEM file, at most 256 bytes per line, continued with `up.ca.add`. At most 5464 bytes of base64 in total, at most 4096 bytes decoded, one or two `CERTIFICATE` blocks and nothing else but whitespace, each a parseable X.509 certificate. When set, the device trusts only this CA for the target. Empty clears | empty | no | yes |
+| `up.ca.add` | `s3` | 1 to 256 bytes appended to `up.ca`, see [long values](#long-values) | | no | yes |
+| `up.s3.flavor` | `s3` | `generic`, `aws` or `gcs` | `generic` | no | yes |
+| `up.s3.region` | `s3` | 1 to 32 bytes of `[a-z0-9-]`, such as `eu-central-1`, `auto` or `garage` | `us-east-1` | no | yes |
+| `up.s3.bucket` | `s3` | 3 to 63 bytes of `[a-z0-9.-]`, a letter or digit at each end, no `..`, not shaped like an IPv4 address. No `_`, which the profile does not allow | empty | no | yes |
+| `up.s3.style` | `s3` `aws`, `generic` | `path` or `virtual`. `virtual` is refused at commit for a bucket with `.` and for an IPv4 endpoint. `gcs` is always `path` | `path` | no | yes |
+| `up.s3.http_lan` | `s3` `generic` | boolean. Must be 1 for an `http://` endpoint, which must then be an IPv4 literal in 10/8, 172.16/12 or 192.168/16. Checked at commit and again before each connect | `0` | no | yes |
+| `up.s3.key_id` | `s3` | 3 to 128 bytes, printable ASCII without space (`0x21` to `0x7E`) | empty | yes | yes |
+| `up.s3.secret` | `s3` | 8 to 128 bytes, printable ASCII without space | empty | yes | yes |
+| `up.sc.account` | `sourcecoop` | the account that owns the product, which the profile treats as the bucket. 3 to 40 bytes of `[a-z0-9-]`, a letter or digit at each end, no `--` | empty | no | yes |
+| `up.sc.product` | `sourcecoop` | the product id, 1 to 64 bytes of `[a-z0-9-]`, a letter or digit at each end | empty | no | yes |
+| `up.sc.service_account` | `sourcecoop` | the service account id `<owner>--<name>`, at most 82 bytes, each half at least 2 bytes of `[a-z0-9-]` with a letter or digit at each end and no `--`. The device signs in as `arn:aws:iam::<service_account>:role/FullAccess` | empty | no | yes |
+| `up.sc.key` | `sourcecoop` | the API key, exactly 40 bytes, `sck_`, 30 base62 characters, then a 6 character checksum, the CRC-32 (IEEE, as zlib) of those 30 characters in base62 `0-9A-Za-z`, most significant digit first, zero padded. The device checks it | empty | yes | yes |
+| `up.az.account` | `azure_sas` | storage account name, 3 to 24 bytes of `[a-z0-9]` | empty | no | yes |
+| `up.az.container` | `azure_sas` | container name, 3 to 63 bytes of `[a-z0-9-]`, a letter or digit at each end, no `--` | empty | no | yes |
+| `up.az.sas` | `azure_sas` | the SAS query string without a leading `?`, 1 to 512 bytes in total of `[A-Za-z0-9%&=._~+/:-]`, at most 256 bytes per line, continued with `up.az.sas.add`. See [SAS rules](#sas-rules). Empty clears | empty | yes | yes |
+| `up.az.sas.add` | `azure_sas` | 1 to 256 bytes appended to `up.az.sas` | | yes | yes |
+| `up.commit` | all | *action*, checks the draft as a whole and saves it | | no | |
+| `up.discard` | all | *action*, drops the caller's draft and wipes its secrets. No draft is no error | | no | |
+| `up.forget` | all | *action*. Turns upload off, drops any draft and erases the stored target, its secrets and its CA. The ledger and the archive stay | | no | |
+| `up.test` | all | *action*, starts the [test target](#test-target) probe on the committed target | | no | |
+| `up.retry` | all | *action*, clears a stop and the backoff so the next step runs now, see [status](#upload-status-page-11) | | no | |
+
+`up.` joins the runtime prefixes a [board key](#board-keys-page-7) may not
+start with.
+
+#### Kind and flavour
+
+The Kinds column says which target uses a key. `all` keys belong to every
+target. A key with a kind, or a kind and flavours, belongs only to a draft of
+that kind and flavour.
+
+- A draft key that does not belong to the draft's kind and flavour, after the
+  `up.kind` and `up.s3.flavor` lines of the same request, answers `ERROR` 12
+  with that key as `detail`. A draft with no kind takes only `all` keys and
+  `up.kind`.
+- An `up.kind` line whose value differs from the draft's kind, or an
+  `up.s3.flavor` line whose value differs from the draft's flavour, sets
+  that value and resets every other key that is not `all` to its default, so
+  a new kind also starts at flavour `generic`. It marks every stored secret
+  and the CA for erase. The `all` keys stay. A line with the same value as
+  the draft changes nothing.
+- So a key that the draft's kind and flavour do not use always holds its
+  default. A commit stores only the fields of its kind and flavour and the
+  `all` keys, and erases every secret and the CA that the new target does not
+  hold.
+
+The app sends a new key id and secret after a kind or flavour change, because
+a credential belongs to one provider.
+
+#### Endpoint, style and platform
+
+The device builds each request URL and the Collection `storage:schemes`
+entry from the same fields, as the profile's
+[Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/7af9be2e69a3a546d3012a272567a488331c6ceb/PROFILE.md#upload-targets)
+table asks. `<e>` is `up.endpoint`, `<scheme>` and `<host>` its parts.
+
+| Target | Request URL | `partition:glob` starts | `storage:schemes.upload` |
+| --- | --- | --- | --- |
+| `s3` `aws`, `path` | `https://s3.<region>.amazonaws.com/<bucket>/<key>` | `s3://<bucket>/<prefix>/` | `aws-s3`, platform `https://{bucket}.s3.{region}.amazonaws.com`, `bucket`, `region`, title `Amazon S3` |
+| `s3` `aws`, `virtual` | `https://<bucket>.s3.<region>.amazonaws.com/<key>` | the same | the same |
+| `s3` `generic`, `path` | `<e>/<bucket>/<key>` | `s3://<bucket>/<prefix>/` | `custom-s3`, platform `<e>`, `bucket`, `region`, title `S3 compatible object storage` |
+| `s3` `generic`, `virtual` | `<scheme>://<bucket>.<host>[:port]/<key>` | the same | the same but platform `<scheme>://{bucket}.<host>[:port]` |
+| `s3` `gcs` | `https://storage.googleapis.com/<bucket>/<key>` | `gs://<bucket>/<prefix>/` | none, and no Storage extension |
+| `sourcecoop` | `https://data.source.coop/<account>/<product>/<key>` | `s3://<account>/<product>/<prefix>/` | `custom-s3`, platform `https://data.source.coop`, `bucket` the account, `region` `us-west-2`, title `Source Cooperative` |
+| `azure_sas` | `https://<account>.blob.core.windows.net/<container>/<key>?<sas>` | `az://<container>/<prefix>/` | `ms-azure`, platform `https://{account}.blob.core.windows.net`, `account`, `container`, title `Azure Blob Storage` |
+
+`<key>` is the prefix, a `/` when the prefix is not empty, then the archive
+name. With an empty prefix the glob is `s3://<bucket>/thing=<uuid>/...`, with
+no empty segment. The glob always continues with
+`thing=<uuid>/year=*/month=*/day=*/*.parquet`. `up.endpoint` must be empty
+for `aws`, `gcs`, `sourcecoop` and `azure_sas`, because their hosts are
+fixed. A board never follows a redirect.
+
+#### Providers and mirrors
+
+The Collection lists the owner (`owner.provider`, `owner.url`) as `producer`
+and `licensor`. When `up.host_name` is empty the owner is also the `host` and
+the Collection is official, and `owner.url` is the host link the profile
+requires. Otherwise a second provider `up.host_name` with `up.host_url` is the
+`host`, listed last. When its name differs from
+`owner.provider`, compared trimmed and case folded, the Collection is a
+Portolan mirror and needs `up.source_url` for its `via` link. The device
+writes no Collection when `owner.provider` is empty, when the owner is the
+host and `owner.url` is empty, or for a mirror with no `up.source_url`, and
+page 11 says why in `collection`. Parquet and Items still upload. `up.commit`
+refuses a host name without `up.host_url` with `detail="up.host_url"` and a
+mirror with an empty `up.source_url` with `detail="up.source_url"`. A later
+change of `owner.provider` or `owner.url` can still make a target that
+publishes no Collection, which page 11 then reports.
+
+#### SAS rules
+
+The device splits `up.az.sas` on `&` into `name=value` pairs with unique
+names and checks at commit that
+
+- `sv` and `sig` are present, and `sr=c` (container scope),
+- `sp`, when present, holds only the letters `a`, `c` and `w` in that order,
+  with `w` among them (the Collection is an overwrite). Read, list and every
+  delete letter are refused,
+- `se`, when present, decodes (`%3A` is `:`) to `YYYY-MM-DD`,
+  `YYYY-MM-DDThh:mmZ` or `YYYY-MM-DDThh:mm:ssZ` and is later than the device
+  UTC when the device has one,
+- `si` (a stored access policy) is present when `sp` or `se` is absent,
+- `spr`, when present, is exactly `https`,
+- there is no `ss` or `srt` (an account SAS) and no `skoid` (a user
+  delegation SAS).
+
+`sip` and `st` are accepted as given. A refusal answers `ERROR` 12
+`detail="up.az.sas"`.
+
+### Drafts and commit
+
+A target needs more keys than one 511 byte request holds, so target keys go
+into a draft that `up.commit` saves at once.
+
+1. The first draft key from a link opens the draft, a copy of the committed
+   target in RAM (PSRAM) with every stored secret marked unchanged.
+2. Requests then change the draft under the [all or nothing](#request-shapes)
+   rule.
+3. `up.commit` checks the draft's kind and flavour, its keys and the `all`
+   keys, and nothing else, because every other key holds its default (see
+   [kind and flavour](#kind-and-flavour)). The first failure, in the order
+   `up.kind`, `up.s3.flavor`, `up.endpoint`, `up.s3.http_lan`,
+   `up.s3.region`, `up.s3.bucket`, `up.s3.style`, `up.s3.key_id`,
+   `up.s3.secret`, `up.sc.account`, `up.sc.product`,
+   `up.sc.service_account`, `up.sc.key`, `up.az.account`, `up.az.container`,
+   `up.az.sas`, `up.ca`, `up.prefix`, `up.host_name`, `up.host_url`,
+   `up.source_url`, answers `ERROR` 12 with that key as `detail`, skipping
+   keys the draft's kind and flavour do not use. A kind requires
+   `up.s3.bucket`, `up.s3.key_id` and `up.s3.secret` for `s3`, plus
+   `up.endpoint` for `generic`, the four `up.sc.` keys for `sourcecoop`, and
+   `up.az.account`, `up.az.container` and `up.az.sas` for `azure_sas`.
+   `up.host_url` is required when `up.host_name` is set, and `up.source_url`
+   for a [mirror](#providers-and-mirrors).
+4. A good commit saves the target as in [Persistence](#persistence), adds one
+   to `gen`, drops the draft and wipes its buffers. A commit that changes
+   nothing writes nothing and keeps `gen`. A changed `gen` also clears a stop.
+
+The draft belongs to the link that opened it (BLE, one LAN session or the
+serial console). While it is open, a Draft or Commit request from any other
+link answers `ERROR` 7 `detail="up-draft"`. On, Action requests and reads
+work from every link. The draft is dropped and its secrets wiped on a good
+`up.commit`, `up.discard`, `up.forget`, after 300 s with no `up.` request
+from its link, and when its link closes or starts a new connection
+generation. `up.commit` with no draft from the caller answers `ERROR` 12
+`detail="up-no-draft"`.
+
+#### Long values
+
+`up.ca` and `up.az.sas` can be longer than one line. Send the
+first part as `key=<up to 256 bytes>` in one request, then each further part
+as `key.add=<up to 256 bytes>` in its own request, in order. An `.add` whose
+base value is still the stored one, or that would pass the total limit,
+answers `ERROR` 12 with the base key as `detail`. A refused request changes
+nothing, so the app can resend that part, or restart the value with a new
+`key=` line. `key=` with an empty value clears it.
+
+### Persistence
+
+The target is split by size. Small fields and secrets go in NVS, and the CA,
+which is public data, goes in a file on the internal flash volume, so the
+20 KiB `nvs` partition that every board shares keeps headroom. See
+[NVS budget](#nvs-budget).
+
+**NVS namespace `osup`.**
+
+- `cfg` is one blob of at most 689 bytes. It holds magic `OSUP`, version 1
+  and a CRC-32, `on` and `gen`, then the `all` fields and the non secret
+  fields of its kind and flavour only, each with its length. For each secret and the CA it also holds the live slot (`a`,
+  `b` or none), the length and the CRC-32. For the CA it adds the SHA-256.
+- Each secret has two slot keys, one blob each. They are `s3kid_a` and
+  `s3kid_b`, `s3sec_a` and `s3sec_b`, `sckey_a` and `sckey_b`, and
+  `azsas_a` and `azsas_b`. `cfg` names the live slot of each.
+
+**CA files.** They live in `/flash/osup/`, outside the archive root
+`/flash/output`, so `LIST`, copy back, quarantine and the flash spool never
+see them. There are two slot files, `ca_a.pem` and `ca_b.pem`, and `cfg`
+names the live one. The storage worker alone reads and writes them, like
+every file after startup. The upload task gets the CA through a worker job
+into PSRAM at boot and after each commit. Each CA write goes to the unnamed
+slot through a temporary file.
+
+1. Remove a stale unnamed slot file, which no `cfg` names.
+2. Write `ca_<slot>.tmp`, fsync it and close it.
+3. Read it back and compare the CRC-32.
+4. Rename it to `ca_<slot>.pem`.
+
+**Commit order.**
+
+1. Write each changed secret into the slot `cfg` does not name, and the CA
+   file as above. Each NVS write is one set, one `nvs_commit` and a
+   readback.
+2. Write `cfg` naming the new slots, with one set and one `nvs_commit`, then
+   read it back. This write is the commit point.
+3. Erase every slot key and CA file that the new `cfg` does not name. That
+   includes the secrets and CA of another kind after a
+   [kind or flavour change](#kind-and-flavour).
+
+**Failure before the commit point.** A failure in step 1 erases the new slots
+best effort and answers `ERROR` 12 `detail="nvs"`, or `detail="up.ca"` for a
+CA file that could not be written. The old `cfg` still names the old slots,
+which nothing touched, so the old target stays complete and in use.
+
+**Failed or uncertain `cfg` write.** The set or `nvs_commit` may answer an
+error, or the readback may differ, while the new value is in flash anyway.
+After any of these the device reads `cfg` back from NVS again.
+
+- When the read succeeds, the record it finds is the stored target, old or
+  new. The device erases only the slot keys and CA files that this record
+  does not name.
+- When that record is the new one, the commit took effect, and the request
+  answers `CONFIG` like a good commit.
+- When it is the old one, the request answers `ERROR` 12 `detail="nvs"`.
+- When `cfg` cannot be read at all, the device erases nothing and answers
+  `ERROR` 12 `detail="nvs"`, and the next boot runs the same check.
+
+**`up.forget` order.**
+
+1. Drop any draft.
+2. Write an empty `cfg` (no kind, `on` 0, `gen` plus one, no slots). This is
+   the commit point.
+3. Erase every slot key and CA file.
+
+A failed or uncertain write in step 2 follows the rule above. When the read
+back still holds the old target, nothing is erased and the request answers
+`ERROR` 12 `detail="nvs"`.
+
+**Power loss and boot.** ESP-IDF NVS keeps a key's old value when power fails
+while its new value is written (NVS library docs, error recovery). So a power
+cut before the `cfg` write keeps the old target, and a power cut after it
+boots the new one. Boot reads `cfg`. It erases every slot key and CA file
+that `cfg` does not name, and every `.tmp` in `/flash/osup/`.
+
+- A slot or CA file whose length or CRC does not match `cfg` makes the
+  target incomplete (`complete` 0, status `err` `config`). Then nothing
+  uploads and nothing is erased.
+- NVS is not encrypted, and an erased value stays readable in flash until
+  NVS reclaims its page (#170), see the
+  [0006 threat model](decisions/0006-upload-to-any-object-storage.md#threat-model).
+
+None of this is measured on hardware yet.
+
+**No flash volume.** Every board today builds with
+`CONFIG_OS_LOGGER_FLASH_FALLBACK=y` and has the FAT volume at `/flash`. A
+board built without it, or whose volume is off because its mount failed
+after the one format ([decision 0004](decisions/0004-flash-fallback-archive.md)),
+has no CA store.
+
+- There a commit with a non empty `up.ca` answers `ERROR` 12
+  `detail="up.ca"`, and the target uses the built in CA bundle only.
+- A committed target with `ca_set` 1 whose CA file the device cannot read,
+  for example because the volume stopped mounting, is incomplete (`complete`
+  0, `err` `config`). Uploads stay stopped until the owner commits again
+  without `up.ca` or the volume mounts.
+- A full volume refuses the CA write with `detail="up.ca"` too. The CA file
+  is at most 4096 bytes, and the device never deletes archive files to make
+  room.
+
+#### NVS budget
+
+Every board has `nvs` at `0x9000`, size `0x5000`, five pages of 4096 bytes.
+`otadata` follows at `0xE000`, so the partition cannot grow. A page holds
+126 entries of 32 bytes. NVS keeps one page free for garbage collection
+(`available_entries` in `nvs_pagemanager.cpp`), so 4 × 126 = 504 entries
+hold live data.
+
+The cost model follows the ESP-IDF 6.1.1 NVS docs (pages and entries, entry
+structure) and source.
+
+- an integer is 1 entry,
+- a string of n bytes with its NUL is 1 + ⌈n/32⌉ entries in one page,
+- a blob of n bytes is 1 index entry plus, per chunk, 1 header entry and
+  ⌈chunk/32⌉ data entries,
+- each namespace is 1 more entry,
+- a rewrite writes the new value before it erases the old one.
+
+Today's worst case comes from the keys the firmware writes and the pinned
+sdkconfig.
+
+| Namespace | Keys at their largest | Entries |
+| --- | --- | --- |
+| `oscfg` | `cfg` 829 B, `owner` 433 B, `setup` 20 B | 48 |
+| `parquet` | `thing` 37 B string, `codec` u8, `boots` 260 B | 16 |
+| `osflash` | `formatted` u8, `copies` u32 | 3 |
+| `osdump` | `reported` 37 B | 5 |
+| `ospanel` | `ui` 13 B, e-paper boards only | 4 |
+| `nimble_bond` | `CONFIG_BT_NIMBLE_MAX_BONDS=3`, so `our_sec` and `peer_sec` 88 B each per bond, 12 `cccd_sec` of 16 B, 3 `csfc_sec`, `local_irk`, 3 `rpa_rec` | 88 |
+| `phy` | `cal_version`, `cal_mac` 6 B, `cal_data` 1904 B | 67 |
+| **Firmware model** | | **231** |
+
+Each board also holds entries that this firmware does not write and that
+nothing may erase, because NVS is never erased during a migration. The
+review of PR #263 counted them from the entry state bitmaps of the latest
+owner backups, without reading any value.
+
+| Board, backup | Entries outside the model |
+| --- | --- |
+| CoreS3, 2026-11-21 | about 57. The config and dump namespaces retired by the rename, 46 and 4, `M5GFX` 1, `nvs.net80211` 1, the old `parquet/station`, and 4 namespace entries |
+| Waveshare ePaper-3.97, 2026-11-21 | about 48. Factory `nvs.net80211` 30, an unnamed namespace 10, `alarm` 3, `wifi_state` 1, and 4 namespace entries |
+| Waveshare V2, 2026-10-14 | about 34, `nvs.net80211` from before this firmware |
+| CrowPanel, 2026-11-21 | about 1, `nvs.net80211` |
+
+The upload target adds these entries. Each blob over a quarter page counts
+one more chunk header, in case NVS splits it across two pages.
+
+| Upload item | Entries |
+| --- | --- |
+| `osup` namespace | 1 |
+| `cfg` at 689 B (`s3` `generic` with every field at its widest) | 25 |
+| An `azure_sas` slot, the 512 B SAS, the largest slot set | 19 |
+| An `s3` slot set, key id and secret of 128 B each | 12 |
+| A `sourcecoop` slot set, the 40 B key | 4 |
+| A committed target, 1 + 25 + 19 | 45 |
+| During a commit, both `cfg` copies and two slot sets, 1 + 2 × 25 + 2 × 19 | 89 |
+
+The worst moment is a commit in flight while an `oscfg` rewrite (28 entries)
+and a PHY recalibration (62 entries) land at the same time. That is 90 more.
+
+| Board | Model plus legacy | With a target | During a commit | Commit, `oscfg` rewrite and PHY recalibration | Free of 504 |
+| --- | --- | --- | --- | --- | --- |
+| CoreS3 | 231 + 57 = 288 | 333 | 377 | 467 | 37 |
+| Waveshare ePaper-3.97 | 231 + 48 = 279 | 324 | 368 | 458 | 46 |
+| Waveshare V2 | 231 + 34 = 265 | 310 | 354 | 444 | 60 |
+| CrowPanel | 231 + 1 = 232 | 277 | 321 | 411 | 93 |
+
+So the fullest board, the CoreS3, keeps at least 37 entries free in the
+worst case, and 171 with a committed target in normal use. That fit is why
+`up.endpoint` and `up.prefix` stop at 128 bytes, `up.source_url` at 96
+bytes (the `owner.url` limit) and `up.az.sas` at 512 bytes. A container SAS
+with a stored access policy is about 120 bytes, and one with `sp`, `st` and
+`se` about 200.
+
+**A full NVS keeps the old target.** If NVS has no room, a slot write in
+commit step 1 answers `ESP_ERR_NVS_NOT_ENOUGH_SPACE`. That is a failure
+before the commit point, so the new slots are erased, the request answers
+`ERROR` 12 `detail="nvs"`, and the old `cfg` and slots stay. A `cfg` write
+that finds no room never lands, and the re-read rule above finds the old
+record.
+
+The Wi-Fi driver's own namespace `nvs.net80211` is not counted. The firmware
+calls `esp_wifi_set_storage(WIFI_STORAGE_RAM)`, but the closed driver may
+still write defaults, beyond the legacy entries above. So the implementation
+PR sets `CONFIG_ESP_WIFI_NVS_ENABLED=n` or measures that namespace. Its
+bench step under #61 logs `nvs_get_stats` (used, free and available entries,
+namespace count) on each of the four boards as they are, never freshly
+erased, before a commit, during it with every field at its widest, and
+after it.
+
+The CA stays out of NVS because a 4096 byte CA in two slots would add about
+262 entries, more than the 171 the CoreS3 has free with a target. A session token for `s3` is
+not offered for the same reason and because it cannot last (see
+[0006](decisions/0006-upload-to-any-object-storage.md#options-not-taken)).
+
+### Reading back
+
+Pages show the committed target, never the draft. Over BLE they use the
+usual `CONFIG` or `CONFIG_CHUNK` envelope, over LAN a `CONFIG` frame. Worst
+cases are compact JSON with every field at its widest, checked by the
+implementation's host test.
+
+| Page | JSON |
+| --- | --- |
+| 8 | Target. Always `on`, `kind` (null without a committed target), `complete`, `draft`, `gen`, `create_only`, `ca_set`, `ca_sha256`, then one object for the committed kind, `s3`, `sc` or `az`. 392 bytes at the worst case (`sourcecoop`) |
+| 9 | `{"up":{"endpoint":""}}`, 150 bytes at the worst case |
+| 10 | `{"up":{"prefix":"","source_url":""}}`, 260 bytes at the worst case |
+| 11 | Upload status, see [below](#upload-status-page-11), 448 bytes at the worst case |
+| 12 | `{"up":{"host_name":"","host_url":""}}`, 261 bytes at the worst case, with every `host_name` byte escaped |
+
+Page 8 for each kind, with example values.
+
+```json
+{"up":{"on":1,"kind":"s3","complete":1,"draft":0,"gen":3,"create_only":"auto","ca_set":0,"ca_sha256":"",
+ "s3":{"flavor":"aws","region":"eu-central-1","bucket":"<bucket>","style":"virtual","http_lan":0,
+ "key_id_set":1,"secret_set":1}}}
+{"up":{"on":0,"kind":"sourcecoop","complete":1,"draft":0,"gen":1,"create_only":"auto","ca_set":0,"ca_sha256":"",
+ "sc":{"account":"<account>","product":"<product>","service_account":"<owner>--<name>","key_set":1}}}
+{"up":{"on":1,"kind":"azure_sas","complete":1,"draft":0,"gen":2,"create_only":"auto","ca_set":0,"ca_sha256":"",
+ "az":{"account":"<account>","container":"<container>","sas_set":1,"se":1829174400}}}
+{"up":{"on":0,"kind":null,"complete":0,"draft":0,"gen":0,"create_only":"auto","ca_set":0,"ca_sha256":""}}
+```
+
+- `complete` is 1 when the stored target passes every commit check and every
+  secret loads with its CRC. It is 0 without a target or with a damaged slot.
+- `draft` is 1 while any link holds a draft.
+- `gen` counts commits that changed something and `up.forget` calls, a u32
+  that wraps.
+- `ca_sha256` is the first 16 hex digits of the SHA-256 of the decoded PEM,
+  empty when `ca_set` is 0.
+- `az.se` is the SAS expiry as Unix seconds, or null when the SAS has no
+  `se` because its stored access policy holds the expiry.
+
+### Upload status (page 11)
+
+```json
+{"up":{"state":"uploading","collection":"ok","err":null,"code":"","http":201,"retry_s":null,
+ "queued":12,"done":40,"kib":610,"last_ok":1797465600,"last_err":null,
+ "test":{"state":"done","result":"ok","create_only":"honoured","overwrite":"ok",
+ "err":null,"code":"","http":200,"at":1797465000}}}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `state` | `off` (`up.on` is 0), `no_target` (on, but `complete` is 0), `wait_network` (no Wi-Fi IP), `wait_clock` (no UTC from the phone or network time this boot, the RTC alone never counts), `wait_storage` (the card is not usable, so the ledger is not), `backoff` (a transient error, see `retry_s`), `stopped` (needs the owner, see `err`), `uploading` (objects pending) or `idle` (caught up) |
+| `collection` | whether the device can publish the Thing Collection. `ok`, `no_target` (no complete target), `no_provider` (`owner.provider` is empty), `no_host_url` (the owner hosts the bucket and `owner.url` is empty, so the `host` provider has no `url` as the profile requires) or `no_source_url` (a [mirror](#providers-and-mirrors) with no `up.source_url`) |
+| `err` | the last error class, null after the next success. Classes are listed below |
+| `code` | the provider error code of that error, at most 40 bytes of `[A-Za-z0-9.]`, such as `AccessDenied` or `InvalidIdentityToken`, empty when none |
+| `http` | the HTTP status of the last response, null before any |
+| `retry_s` | whole seconds to the next attempt while `state` is `backoff`, at most 3600, else null |
+| `queued` | Parquet files and File Items still to upload, counted by the last complete archive walk, null before the first walk of the boot. A u32 that saturates |
+| `done` | objects put or found already there since boot, a u32 that saturates |
+| `kib` | KiB put since boot, a u32 that saturates |
+| `last_ok` / `last_err` | Unix seconds of the last success and the last error since boot, null when none |
+| `test` | the last [test target](#test-target) result since boot |
+
+Error classes. *Stop* means the uploader waits for a new commit (a changed
+`gen`) or `up.retry`. *Backoff* retries from 30 s, doubling up to 1 h.
+
+| `err` | When | Then |
+| --- | --- | --- |
+| `config` | the stored target is incomplete or damaged | stop |
+| `auth` | HTTP 401 or 403, such as `AccessDenied`, `InvalidAccessKeyId`, `SignatureDoesNotMatch`, Azure `AuthenticationFailed` or `AuthorizationPermissionMismatch`, an STS `InvalidIdentityToken` or any STS 4xx but 408 and 429 | stop |
+| `expired` | the SAS `se` has passed (no request is sent) | stop |
+| `not_found` | `NoSuchBucket`, Azure `ContainerNotFound`, or a 404 on PUT | stop |
+| `region` | a 301 or `PermanentRedirect`, or `AuthorizationHeaderMalformed` naming the region | stop |
+| `rejected` | any other 4xx, and 501 `NotImplemented` | stop |
+| `http_refused` | an `http://` endpoint that is no longer a private IPv4 literal, or `up.s3.http_lan` is 0 | stop |
+| `skew` | `RequestTimeTooSkewed` | backoff |
+| `conflict` | 409 `ConditionalRequestConflict` | backoff |
+| `throttled` | 429, `SlowDown`, `Throttling` or Azure `ServerBusy` | backoff |
+| `server` | any other 5xx | backoff |
+| `sts` | the source.coop STS exchange failed without an auth answer | backoff |
+| `dns`, `connect`, `tls`, `timeout` | name lookup, TCP, TLS handshake or verification, or a 30 s request timeout failed | backoff |
+| `io` | the storage worker could not read a file or append the ledger | backoff |
+| `offline`, `clock` | only in `test.err`, the test found no network or no trusted UTC | |
+
+A 412, or an Azure 409 `BlobAlreadyExists`, on a create only PUT means the
+object is already there. The device records it as uploaded, never as an
+error. Source.coop `ExpiredToken` refreshes the credentials and is not an
+error either.
+
+The notice bits of STATUS `nt` stay as they are for now. The implementation
+PR adds a notice `upload_stopped` on bit 6 that rises while `state` is
+`stopped`, with its own migration entry. Until then the app reads
+page 11.
+
+### Create only
+
+| `up.create_only` | `s3` flavour `aws` or `generic` | `s3` flavour `gcs` | `sourcecoop`, `azure_sas` |
+| --- | --- | --- | --- |
+| `header` | `If-None-Match: *` | `x-goog-if-generation-match: 0` | `If-None-Match: *` |
+| `off` | none | none | none |
+| `auto` | as `header`, but none when the endpoint host ends in `.backblazeb2.com` | as `header` | as `header` |
+
+The header goes on each Parquet, File Item and create probe PUT. The
+Collection, its README.md and AGENTS.md are always plain overwrites, uploaded
+together each time the device writes the Collection. With `off`, or a store
+that ignores the header, a retry rewrites the same bytes under the same key,
+which is harmless because archive names are unique.
+
+### Test target
+
+`up.test=1` asks the upload task to prove the committed target with two small
+probe objects. It answers `ERROR` 12 `detail="up.test"` without a complete
+committed target and `ERROR` 7 `detail="up-test"` while a test runs.
+Otherwise the `CONFIG` reply comes at once, page 11 shows `test.state`
+`running` within a second, and the app polls page 11 every 2 s for up to
+150 s. The test runs whether `up.on` is 0 or 1, waits for an object PUT in
+flight to finish first, and never clears a stop.
+
+The probes go under `<prefix>/_probe/thing=<uuid>/`, or `_probe/thing=<uuid>/`
+with an empty prefix. The create probe is `create/<32 hex boot id>-<n>.json`
+and the overwrite probe `overwrite/<32 hex boot id>-<n>.json`, where `n`
+counts tests since boot from 1. A body is at most 256 bytes of JSON,
+`{"probe":1,"thing":"<uuid>","fw":"<firmware id>","utc_s":<now>}`. A prefix
+segment must start with a letter or digit, so no Thing's prefix holds
+`_probe`, and no Thing's glob or catalog walk ever reaches a probe. The
+device never deletes probes. The owner may delete `_probe/` at any time.
+
+1. Without network or trusted UTC the test ends with `result` `failed` and
+   `err` `offline` or `clock`. For `sourcecoop` it first trades the key for
+   credentials, or reuses fresh ones.
+2. The create probe, sent exactly like a Parquet, with the
+   [create only](#create-only) header when the target uses one. When a header
+   is in use and the store answers 400, 501 or `NotImplemented`, the store
+   refuses the header, so `create_only` is `rejected` and the test ends with
+   `failed` and `err` `rejected`. Any other answer but 2xx ends the test with
+   `failed` and the error class. A bucket policy that only admits data PUTs
+   with the header is tested here too, because the how-to gives the create
+   probe the same rule as the data.
+3. When a header is in use, the same PUT again. 412 (or Azure 409
+   `BlobAlreadyExists`) is `create_only` `honoured`, 2xx is `ignored`, 400,
+   501 or `NotImplemented` is `rejected`, anything else ends the test with
+   `failed`. With no header it is `off`.
+4. The overwrite probe, sent twice without a header, like the Collection.
+   2xx both times is `overwrite` `ok`, 401 or 403 is `denied`.
+
+`test.result` is `ok` when step 2 passed, `create_only` is `honoured`,
+`ignored` or `off`, and `overwrite` is `ok`. Otherwise it is `failed`, with
+`err` `rejected` for a rejected header and `auth` for a denied overwrite.
+Fields a test did not reach read `untested`. `test.state` is `idle` before
+the first test of a boot, then `running` or `done`. `test.at` is the Unix
+second the test ended, null without UTC.
+
+### Example
+
+Setting an AWS target over BLE, one request per block.
+
+```
+SET_CONFIG  up.kind=s3
+            up.s3.flavor=aws
+            up.s3.region=eu-central-1
+            up.s3.bucket=<bucket>
+            up.s3.style=virtual
+            up.prefix=opensensor
+SET_CONFIG  up.s3.key_id=<key id>
+            up.s3.secret=<secret>
+            up.commit=1
+GET_CONFIG  8, 9, 10, 12
+SET_CONFIG  up.test=1
+GET_CONFIG  11, every 2 s until test.state is done
+SET_CONFIG  up.on=1          after the owner confirms
+```
+
+An Azure SAS of 300 bytes goes as `up.az.sas=<first 256 bytes>` in one
+request and `up.az.sas.add=<last 44 bytes>` in the next, then `up.commit=1`.
+
+### Upload target ERROR details
+
+| Code | `detail` | When |
+| --- | --- | --- |
+| 12 | `up-mixed` | `up.` keys share a request with keys of another prefix |
+| 12 | `up-shape` | the request is none of the [request shapes](#request-shapes), its lines are out of order, a key repeats, or it has two `.add` lines |
+| 13 | `ble-only` | a secret key over LAN or serial |
+| 13 | `ble-auth` | a secret key over a BLE link that is not authenticated, pairing mode `none` |
+| 7 | `up-draft` | another link holds the draft |
+| 12 | the key | a value its row refuses, a key the draft's kind or flavour does not use, an `.add` that cannot continue its base key, the first key the commit check refuses, or `up.ca` when the CA file cannot be stored |
+| 12 | `up-no-draft` | `up.commit` with no draft from this link |
+| 12 | `up.on`, `up.test` | `up.on=1` or `up.test=1` with no complete committed target |
+| 7 | `up-test` | `up.test` while a test runs |
+| 12 | `nvs` | a commit, `up.on` or `up.forget` failed to save |
+
+The checks run in the order of the table, so a LAN request that mixes
+prefixes answers `up-mixed` before `ble-only`.
 
 ## Protocol 3 contract
 
@@ -1083,6 +1714,11 @@ frames. Only the NimBLE host sends BLE notifications. Samples also cross a
 bounded queue, with visible drops when full. Queue depth is a buffer bound,
 not a measured storage-stall budget. The storage worker alone accesses files,
 and board bus locking preserves display/SD ownership and monotonic sampling.
+
+Only the LAN task writes LAN sync sockets. The planned upload task (#144)
+alone owns the upload TLS socket and never touches a file. It asks the
+storage worker for bounded plan, read and ledger steps through the command
+queue, see [decision 0006](decisions/0006-upload-to-any-object-storage.md#storage-worker-handoff).
 
 `LIST` runs as a job of bounded steps, at most 32 directory entries each,
 so a large card never holds the worker for a whole walk. Between steps the

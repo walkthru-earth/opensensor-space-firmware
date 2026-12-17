@@ -46,6 +46,7 @@ To add a board or a new sensor set, start with
 | Published board templates, pinned dictionary and template URIs | [Board templates](shared/templates/README.md) |
 | Router/local NTP, configurable H3 privacy and mobile deployment provisioning | [Time and location](shared/time-and-location.md) |
 | Phone background sync triggers | [Background sync triggers](shared/background-sync-triggers.md) |
+| Upload to any object storage, provider setup and least privilege keys | [Decision 0006](shared/decisions/0006-upload-to-any-object-storage.md), [Upload providers](shared/upload-providers.md), [Upload target keys](shared/ble-sync-protocol.md#upload-target) |
 | Security and production-hardening boundary | [Security hardening](shared/security-hardening.md) |
 | Mobile app workflows, architecture, board options and other proposals (not implemented) | [Product notes](../product/) |
 
@@ -62,7 +63,7 @@ The eleven shared ESP-IDF components are OSCommon (encoding and the Parquet writ
 OSRuntime (settings/logs), OSConnectivity (local transports), OSLogger (sampling/archive worker),
 OSLocation (official H3 geometry), `stac` (STAC File Item builder), `gnss` (GNSS fix type, receiver dialects
 and row source rule), `gnss_reader` (UART reader task), `power` (battery health classifier) and `upload`
-(off by default source.coop uploader). A shared
+(off by default object storage uploader). A shared
 source or host gate is not a hardware endurance result.
 
 For any physical write, follow the board-specific safety sequence in [AGENTS.md](../AGENTS.md). Keep captures and firmware binaries in the relevant trial's ignored `artifacts/`, and record real-board measurements only in that board's bench record.

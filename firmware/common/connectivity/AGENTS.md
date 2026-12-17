@@ -3,7 +3,14 @@
 These opt-in native ESP-IDF components implement the shared BLE/LAN transport
 contract. ESP-IDF 6.1.1 supplies NimBLE, Wi-Fi, events, netif and SNTP; managed
 `espressif/mdns` is pinned to 1.16.0. Its console CLI is off
-(`CONFIG_MDNS_ENABLE_CONSOLE_CLI=n` in `tools/idf-sdkconfig.defaults`). No Arduino APIs or NimBLE-Arduino wrapper.
+(`CONFIG_MDNS_ENABLE_CONSOLE_CLI=n` in `tools/idf-sdkconfig.defaults`). Browse is
+off too (`CONFIG_MDNS_ENABLE_BROWSE=n`), because the boards only advertise and
+answer. Calling `mdns_browse_*` needs that switch back on. Deferred replies are
+capped at 32 (`CONFIG_MDNS_TX_QUEUE_MAX`, reasoning beside it, from
+esp-protocols issue 1141), so a reflector loop on the LAN cannot fill internal
+RAM. `pixi run component-pins-test` ties the mDNS and M5 versions across the
+manifests, every board lock, `dependencies.env` and `THIRD_PARTY_NOTICES.md`.
+No Arduino APIs or NimBLE-Arduino wrapper.
 Wire behavior belongs to `docs/shared/ble-sync-protocol.md`; hardware evidence
 remains tied to each board image and is historical until native readback.
 
@@ -32,7 +39,7 @@ remains tied to each board image and is historical until native readback.
 - Power: while at least one LAN peer is authenticated, Wi-Fi uses `WIFI_PS_NONE` and the task holds an `ESP_PM_CPU_FREQ_MAX` lock (an APB lock does not raise the S3 CPU above 80 MHz). Otherwise the station uses `WIFI_PS_MIN_MODEM` and the lock is released, so BLE-only sessions and scans run under DFS. Boards opt into DFS through `CONFIG_PM_ENABLE` and OSRuntime `opensensor::power::configure_dfs()`.
 - Radio ownership belongs to this module once started. No second Wi-Fi/NimBLE initializer in a consuming trial. Configuration/logging live in the opt-in OSRuntime component; pure encoding/helpers live in OSCommon.
 - Every session close carries a typed `ble::DisconnectReason` (`disconnect.h`). Record it once through `record_disconnect`. LAN sends best-effort `BYE` before closing a usable socket, except on peer close, receive/send failure or failed keepalive. BLE has no BYE. New reasons append codes and update the protocol doc, `tools/ble_sync.py` and the DIAG counter count together.
-- LAN transmit goes through each peer's `ossync::FrameRing`. Only the LAN task writes sockets, non-blocking. Never add a blocking send or a socket write from the worker. The worker uses `lan::deliver` with a wait-step hook that services samples and stops data frames on ABORT. The wait gives up after `2 * slow_peer_ms` without a space wake, as BLE does with `progress_timeout_ms`, because the wait step stamps the worker heartbeat and only the LAN task runs the slow-peer rule. Ring size, slow-peer timeout and queue depths come from `ossync::ServiceConfig`, never a board `#if`.
+- LAN transmit goes through each peer's `ossync::FrameRing`. Only the LAN task writes LAN sync sockets, non-blocking. The planned upload task (#144, decision record 0006) alone writes the upload socket. Never add a blocking send or a socket write from the worker. The worker uses `lan::deliver` with a wait-step hook that services samples and stops data frames on ABORT. The wait gives up after `2 * slow_peer_ms` without a space wake, as BLE does with `progress_timeout_ms`, because the wait step stamps the worker heartbeat and only the LAN task runs the slow-peer rule. Ring size, slow-peer timeout and queue depths come from `ossync::ServiceConfig`, never a board `#if`.
 - BLE `response` frames go through notify credits (`ble_policy.h`). Only the NimBLE host task notifies. The worker uses `ble::deliver` with the same wait-step hooks as LAN. A credit returns when the host accepts the frame (NOTIFY_TX fires inside `ble_gatts_notify_custom`), and a refused frame is retried by a host callout, never by a worker sleep. Every queue clear starts a new epoch so a late publish is rejected, a Response unsubscribe closes the stream and a resubscribe bumps the generation. A slow-peer terminate that gets `BLE_HS_EALREADY` keeps the pending reason and stops retrying. Advertising, link parameter requests and credit limits come from `ble::Options` in `ossync::ServiceConfig`, never a board `#if`.
 - Transports stamp every request with `ossync::abort::stamp` before queueing. Long worker loops check `abort::pending`, end with ERROR 16 and call `note_stopped`.
 - Shared source compilation and host codec tests are distinct from on-board radio/coexistence measurements. Do not relabel CoreS3 bench results as another board's results.
