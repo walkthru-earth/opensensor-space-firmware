@@ -651,7 +651,22 @@ flash volume or the phone.
   `ble-only`. Nothing in that request changes. Secrets never come back in any
   page, frame, log line or `LOG_TAIL`. Pages report `*_set` flags instead.
 - **Everything else** (non secret keys and every action) is accepted over
-  BLE, the authenticated LAN session and serial `config-hex`.
+  BLE, the authenticated LAN session and serial `config-hex`. A BLE request
+  is judged by the link it arrived on. When that link closed or a new one
+  connected before the device read its state, the request counts as not
+  authenticated.
+- **A generic endpoint change from a link without secrets drops the keys.**
+  A commit over LAN, serial or a BLE link that may not carry secrets that
+  changes `up.endpoint` of an `s3` `generic` target erases the stored
+  `up.s3.key_id` and `up.s3.secret` in the same commit (lead decision
+  2026-12-17, #284 review). The stored keys never sign for a host that was
+  not named on a link that may carry them. The commit adds one to `gen` and
+  leaves the target incomplete (`complete` 0, `key_id_set` 0, `secret_set`
+  0, status `err` `config`), and `up.on` stays as it was. `up.on=1` in the
+  same request answers `ERROR` 12 `detail="up.on"` and nothing changes.
+  Until the phone sends both keys over authenticated BLE, a commit from such
+  a link that keeps the endpoint answers `ERROR` 12 `detail="up.s3.key_id"`.
+  Over authenticated BLE an endpoint change keeps the stored keys.
 - **One target per device.** A new `up.kind` or `up.s3.flavor` starts a
   fresh target in the draft, see [kind and flavour](#kind-and-flavour), and
   replaces the old target at commit.
@@ -932,7 +947,8 @@ After any of these the device reads `cfg` back from NVS again.
 1. Drop any draft.
 2. Write an empty `cfg` (no kind, `on` 0, `gen` plus one, no slots). This is
    the commit point.
-3. Erase every slot key and CA file.
+3. Erase every slot key and CA file. A CA file counts as not erased while
+   the flash volume is not mounted, as it may still be there.
 
 A failed or uncertain write in step 2 follows the rule above. When the read
 back still holds the old target, nothing is erased and the request answers
@@ -953,7 +969,9 @@ file that `cfg` does not name.
   target incomplete (`complete` 0, status `err` `config`). Then nothing
   uploads and nothing is erased, not even the slots `cfg` does not name.
   Sending the same commit again reads the slots once more, so a slot that
-  failed one read is back without a reboot.
+  failed one read is back without a reboot. The uploader loads the target
+  again on its next step even though `gen` stays, and `up.retry` makes that
+  step run now.
 - NVS is not encrypted, and an erased value stays readable in flash until
   NVS reclaims its page (#170), see the
   [0006 threat model](decisions/0006-upload-to-any-object-storage.md#threat-model).

@@ -44,6 +44,18 @@ frame layout changes, and no firmware identity string moves. `proto` stays 3.
   Nothing on the wire shows the id.
 - NVS `osup/ext` moves to version 2, 57 bytes with the ledger id. An older
   record reads as absent and is rebuilt from the ledger.
+- A commit over LAN, serial or an unauthenticated BLE link that changes
+  `up.endpoint` of an `s3` `generic` target erases the stored key id and
+  secret (lead decision 2026-12-17). Page 8 then shows `complete` 0,
+  `key_id_set` 0 and `secret_set` 0 with a new `gen`, `on` keeps its value
+  and page 11 shows `stopped` with `err` `config`. `up.on=1` in that request
+  answers `ERROR` 12 `up.on`. Over authenticated BLE the keys stay.
+- Sending the same commit again after a slot failed one read now also
+  reaches the uploader with no reboot. `gen` stays, and page 11 leaves
+  `stopped` `err` `config` on the next step, at once after `up.retry`.
+- `up.forget` answers `ERROR` 12 `nvs` while the flash volume is not
+  mounted, as the CA file may still be there. The target is gone anyway
+  (page 8 `kind` null), send `up.forget` again later.
 - New boot line `UPLOAD config gen=<n> on=<0|1> complete=<0|1>`. The boot
   line `UPLOAD task=started stack=12288` now shows on every board. Treat
   both as text for humans.
@@ -59,6 +71,8 @@ record 0006), and the owner made upload mandatory on every board on
 - Send secrets only over an authenticated BLE link, and treat `ERROR` 13 as
   "connect over BLE and pair". Expect a full backfill after the owner moves
   the target, and show page 11 `queued` for it.
+- After a generic endpoint change over LAN, read page 8 and ask the owner
+  for the key id and secret over BLE when `complete` is 0.
 
 ## Upload engine and the upload_stopped notice (feat/upload-engine-144, #144, #145)
 
