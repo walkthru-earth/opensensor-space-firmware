@@ -730,7 +730,9 @@ int access(std::uint16_t handle, std::uint16_t, ble_gatt_access_ctxt *ctxt,
     ble_npl_callout_reset(&relax_callout,
                           ble_npl_time_ms_to_ticks32(options.relax_after_ms));
   }
-  ossync::abort::stamp(request);
+  // The BLE link always has slot 0, so the stamp cannot fail here.
+  if (!ossync::abort::stamp(request))
+    return BLE_ATT_ERR_UNLIKELY;
   if (request_handler(request)) {
     ossync::abort::commit(request);
     return 0;

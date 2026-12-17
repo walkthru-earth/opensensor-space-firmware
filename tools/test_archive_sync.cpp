@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <fcntl.h>
@@ -42,7 +43,8 @@ ble::ControlRequest stamp_abort(ble::Link link, std::uint8_t peer,
   marker.link_generation = generation;
   marker.bytes[0] = ble::kOpAbort;
   marker.length = 1;
-  ossync::abort::stamp(marker);
+  if (!ossync::abort::stamp(marker))
+    std::abort();
   ossync::abort::commit(marker);
   return marker;
 }
@@ -392,12 +394,58 @@ void verify_read(Fixture &f, std::uint16_t handle, std::uint32_t offset,
   assert(get_u32(end.bytes.data() + 3) == offset + count);
 }
 
+// A LAN peer outside the pool has no ABORT slot (#258). It never aliases the
+// BLE slot: its stamp is refused, its ABORT advances nothing, it reads as
+// aborted, and it neither records nor takes the BLE link's stopped op.
+void no_slot_cases() {
+  namespace abort = ossync::abort;
+  reset_abort();
+  static_assert(abort::slot(ble::Link::Ble, 0) == 0);
+  static_assert(abort::slot(ble::Link::Lan, 0) == 1);
+  static_assert(abort::slot(ble::Link::Lan, ble::kMaxLanClients - 1) ==
+                ble::kMaxLanClients);
+  static_assert(abort::slot(ble::Link::Lan, ble::kMaxLanClients) ==
+                abort::kNoSlot);
+  static_assert(abort::slot(ble::Link::Lan, 255) == abort::kNoSlot);
+  static_assert(abort::kNoSlot >= abort::kSlots);
+  ble::ControlRequest outside;
+  outside.link = ble::Link::Lan;
+  outside.peer = ble::kMaxLanClients;
+  outside.bytes[0] = ble::kOpAbort;
+  outside.length = 1;
+  outside.abort_seq = 77;
+  const auto refused = abort::stamp(outside);
+  assert(!refused && refused.error() == abort::StampError::NoSlot);
+  assert(outside.abort_seq == 77);
+  abort::commit(outside);
+  for (const auto &sequence : abort::sequences)
+    assert(sequence.load() == 0);
+  assert(abort::pending(outside));
+  // A BLE request is untouched by anything the outside peer does.
+  ble::ControlRequest ble_request;
+  ble_request.bytes[0] = ble::kOpList;
+  ble_request.length = 1;
+  ble_request.link_generation = 3;
+  if (!abort::stamp(ble_request))
+    std::abort();
+  assert(!abort::pending(ble_request));
+  abort::note_stopped(ble_request, ble::kOpList);
+  abort::note_stopped(outside, ble::kOpRead);
+  outside.link_generation = 3;
+  assert(abort::take_stopped(outside) == 0);
+  ble::ControlRequest ble_marker = ble_request;
+  ble_marker.bytes[0] = ble::kOpAbort;
+  assert(abort::take_stopped(ble_marker) == ble::kOpList);
+  reset_abort();
+}
+
 // ABORT (abort_signal.h): transports stamp each request, an ABORT advances the
 // link's sequence, and the worker stops what the ABORT overtook.
 void abort_cases(Fixture &f, ossync::ArchiveSession &session) {
   namespace abort = ossync::abort;
   const auto stamped = [&](ble::ControlRequest r) {
-    abort::stamp(r);
+    if (!abort::stamp(r))
+      std::abort();
     abort::commit(r);
     return r;
   };
@@ -924,7 +972,8 @@ void list_job_cases(Fixture &f, ossync::ArchiveSession &session) {
   namespace abort = ossync::abort;
   constexpr auto kStep = ossync::ArchiveSession::kListStepEntries;
   const auto stamped = [](ble::ControlRequest r) {
-    abort::stamp(r);
+    if (!abort::stamp(r))
+      std::abort();
     abort::commit(r);
     return r;
   };
@@ -1597,7 +1646,8 @@ void list_since_cases(Fixture &f, ossync::ArchiveSession &session) {
   f.clear();
   f.list_repeats = 1000;
   auto stamped = since_request(f, cursor);
-  abort::stamp(stamped);
+  if (!abort::stamp(stamped))
+    std::abort();
   abort::commit(stamped);
   session.handle(stamped, true);
   session.step(true);
@@ -2082,6 +2132,7 @@ int main(int argc, char **argv) {
 
   persistent_cases(f, session, idle_descriptors);
   remount_cases(f, session, idle_descriptors);
+  no_slot_cases();
   abort_cases(f, session);
   session.close();
   assert(descriptor_count() == idle_descriptors);

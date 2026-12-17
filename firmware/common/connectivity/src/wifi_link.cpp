@@ -1232,7 +1232,14 @@ void handle_client_bytes(std::uint8_t peer) {
     oslog.record_only().printf("LAN CMD slot=%u op=0x%02x bytes=%u\n",
                                unsigned(peer), unsigned(request.bytes[0]),
                                unsigned(request.length));
-    ossync::abort::stamp(request);
+    // Every pool slot has an ABORT slot. A peer without one is a bug, and
+    // its request is never queued, so it cannot touch another link's ABORT.
+    if (!ossync::abort::stamp(request)) {
+      oslog.record_only().printf("LAN ERROR operation=abort-slot slot=%u\n",
+                                 unsigned(peer));
+      begin_close(peer, DisconnectReason::Malformed);
+      return;
+    }
     if (request_handler(request)) {
       ossync::abort::commit(request);
       continue;

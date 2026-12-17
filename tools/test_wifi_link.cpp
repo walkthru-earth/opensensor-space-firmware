@@ -10,6 +10,7 @@
 #include <cassert>
 #include <chrono>
 #include <csignal>
+#include <cstdlib>
 #include <thread>
 #include <vector>
 
@@ -98,7 +99,8 @@ void list_job_abort_on_full_ring() {
             marker.peer = 0;
             marker.bytes[0] = ble::kOpAbort;
             marker.length = 1;
-            ossync::abort::stamp(marker);
+            if (!ossync::abort::stamp(marker))
+              std::abort();
             ossync::abort::commit(marker);
           }
           const auto *tag = list_probe.session->list_tag();
@@ -120,7 +122,8 @@ void list_job_abort_on_full_ring() {
   list.link_generation = lan::connection_generation(0);
   list.bytes[0] = ble::kOpList;
   list.length = 1;
-  ossync::abort::stamp(list);
+  if (!ossync::abort::stamp(list))
+    std::abort();
   assert(session.handle(list, true) && session.listing());
   const auto started = std::chrono::steady_clock::now();
   session.step(true);
