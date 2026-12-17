@@ -12,6 +12,7 @@
 #include <psa/crypto.h>
 #include <sdkconfig.h>
 
+#include <cstddef>
 #include <cstring>
 #include <optional>
 
@@ -31,6 +32,13 @@ static_assert(ble::kErrMalformed == 1 && ble::kErrBadHandle == 5 &&
               ble::kErrRange == 6 && ble::kErrBusy == 7 &&
               ble::kErrStorage == 8 && ble::kErrUnknownOp == 11 &&
               ble::kErrImageRejected == 18);
+// The header offsets the pure rules read from the first chunk.
+static_assert(rules::kAppDescOffset + offsetof(esp_app_desc_t, version) ==
+                  rules::kVersionOffset &&
+              sizeof(esp_app_desc_t::version) == rules::kVersionBytes);
+static_assert(rules::kAppDescOffset + offsetof(esp_app_desc_t, project_name) ==
+                  rules::kProjectNameOffset &&
+              sizeof(esp_app_desc_t::project_name) == rules::kProjectNameBytes);
 
 // Command worker only. One upload at a time.
 struct Device {
@@ -43,6 +51,8 @@ struct Device {
 Device device;
 // Read back buffer for the SHA-256, off the worker stack.
 std::uint8_t readback[1024];
+// The staged app description read back from the slot, off the worker stack.
+esp_app_desc_t staged_desc{};
 
 Device &of(void *context) { return *static_cast<Device *>(context); }
 
@@ -110,6 +120,16 @@ const rules::Sink kSink{
       }
       return digest;
     },
+    .staged_version = [](void *context)
+        -> std::expected<rules::VersionField, rules::SinkError> {
+      auto &d = of(context);
+      if (!d.slot ||
+          esp_ota_get_partition_description(d.slot, &staged_desc) != ESP_OK)
+        return std::unexpected(rules::SinkError::Failed);
+      rules::VersionField version{};
+      std::memcpy(version.data(), staged_desc.version, version.size());
+      return version;
+    },
     .finish =
         [](void *context) {
           auto &d = of(context);
@@ -144,19 +164,25 @@ const rules::Sink kSink{
 rules::Transfer &transfer() {
   static std::optional<rules::Transfer> instance;
   if (!instance) {
-    // Static, since the Transfer keeps a view of the name for its lifetime.
+    // Static, since the Transfer keeps a view of the name and version for
+    // its lifetime.
     static char project[sizeof(esp_app_desc_t::project_name)]{};
+    static char version[sizeof(esp_app_desc_t::version)]{};
     const esp_app_desc_t *app = esp_app_get_description();
     std::size_t length = 0;
+    std::size_t version_length = 0;
     if (app) {
       length = strnlen(app->project_name, sizeof(app->project_name));
       std::memcpy(project, app->project_name, length);
+      version_length = strnlen(app->version, sizeof(app->version));
+      std::memcpy(version, app->version, version_length);
     }
     const esp_partition_t *slot = esp_ota_get_next_update_partition(nullptr);
     instance.emplace(
         rules::Target{.slot_bytes = slot ? std::uint32_t(slot->size) : 0U,
                       .chip_id = std::uint16_t(CONFIG_IDF_FIRMWARE_CHIP_ID),
-                      .project_name = {project, length}},
+                      .project_name = {project, length},
+                      .version = {version, version_length}},
         kSink);
   }
   return *instance;
@@ -234,13 +260,19 @@ bool handle(const ble::ControlRequest &request, const ControlReplies &replies) {
   replies.respond(replies.context, request.link, frame,
                   rules::encode_state(*result, frame));
   // One line per phase change. Chunks are not logged.
-  if (op == ble::kOpOtaBegin)
+  const bool rule_on = upload.version_rule() == rules::VersionRule::On;
+  if (op == ble::kOpOtaBegin) {
     oslog.printf("OTA BEGIN size=%lu slot=%s slot_bytes=%lu\n",
                  static_cast<unsigned long>(result->size), slot_name(),
                  static_cast<unsigned long>(result->slot_bytes));
-  else if (op == ble::kOpOtaEnd && before.phase != rules::Phase::Ready)
-    oslog.printf("OTA READY size=%lu slot=%s sha256=match reboot=required\n",
-                 static_cast<unsigned long>(result->size), slot_name());
+    // An untagged running build cannot order an image, so any one is taken.
+    if (!rule_on)
+      oslog.printf("OTA VERSION rule=off reason=running-untagged\n");
+  } else if (op == ble::kOpOtaEnd && before.phase != rules::Phase::Ready)
+    oslog.printf("OTA READY size=%lu slot=%s sha256=match reboot=required "
+                 "version_rule=%s\n",
+                 static_cast<unsigned long>(result->size), slot_name(),
+                 rule_on ? "on" : "off");
   else if (op == ble::kOpOtaCancel && before.phase != rules::Phase::Idle)
     oslog.printf("OTA CANCEL from=%s\n",
                  before.phase == rules::Phase::Ready ? "ready" : "receiving");

@@ -89,6 +89,8 @@ OTA_PHASES = {0: "idle", 1: "receiving", 2: "ready"}
 # firmware/common/src/ota_transfer.h.
 OTA_IMAGE_MAGIC, OTA_DESC_MAGIC = 0xE9, 0xABCD5432
 OTA_HEADER_BYTES = 112
+# esp_app_desc_t::version, which the device orders against its own (#40).
+OTA_VERSION_OFFSET, OTA_VERSION_BYTES = 48, 32
 ERRORS = {1: "malformed", 2: "invalid-name", 3: "not-finalized", 4: "open-failed",
           5: "bad-handle", 6: "range", 7: "busy", 8: "storage-unavailable",
           9: "invalid-epoch", 10: "nothing-to-flush", 11: "unknown-op",
@@ -718,6 +720,7 @@ class Session:
         if state["phase"] != "ready":
             raise ProtocolError(f"unexpected OTA_END state {state}")
         state["project"] = project
+        state["version"] = ota_image_version(image)
         state["sha256"] = digest.hex()
         return state
 
@@ -1034,6 +1037,12 @@ def check_ota_image(image: bytes) -> str:
     if struct.unpack_from("<I", image, 32)[0] != OTA_DESC_MAGIC:
         raise ProtocolError("app description missing, use the app .bin, not the merged flash image")
     return image[80:112].split(b"\0", 1)[0].decode("ascii", "replace")
+
+
+def ota_image_version(image: bytes) -> str:
+    """The app version in the image header, as the device reads it."""
+    field = image[OTA_VERSION_OFFSET:OTA_VERSION_OFFSET + OTA_VERSION_BYTES]
+    return field.split(b"\0", 1)[0].decode("ascii", "replace")
 
 
 def decode_aborted(frame: bytes) -> dict:

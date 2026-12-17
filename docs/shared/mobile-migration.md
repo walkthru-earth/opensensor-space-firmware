@@ -99,6 +99,52 @@ secrets stayed in the FreeRTOS queue storage after use.
   Thing id and are never moved or relabelled. Only files written after the
   reset go under `thing=<new>/`.
 
+## LAN OTA refuses an older image (fix/40-ota-downgrade, #40)
+
+**Behaviour and error details, no frame change.** Needs a reflash of every
+board with the matched app build. No column, field id, LIVE key, STATUS key,
+config key, frame layout, opcode, error code, disconnect code, dictionary or
+digest changes. Proto stays 3.
+
+**What changed.**
+
+- LAN OTA now has a version rule. The device reads the image's app version
+  (`esp_app_desc_t::version`) and the running app's. Both are
+  `git describe --always --tags --dirty` output. A build of a tag holds the
+  tag, such as `v1.2.0`, ordered as Semantic Versioning 2.0.0 with an
+  optional leading `v`. A build N commits after a tag holds
+  `v1.2.0-N-g<hash>`, ranked above the tag and by N, so `v1.2.0` <
+  `v1.2.0-1-gabc1234` < `v1.2.0-3-gdef5678` < `v1.2.1-rc.1` < `v1.2.1`. The
+  hash and a trailing `-dirty` do not count, so the same N ranks equal.
+- An older image answers `ERROR` 18 `detail="downgrade"`. It comes on the
+  first `OTA_WRITE`, before any byte reaches flash, or at `OTA_END` when the
+  copy read from the slot says so. The upload is aborted and the phase is
+  `idle`, as for any other `ERROR` 18. An equal version is still accepted.
+- An image version that does not parse answers `ERROR` 18
+  `detail="version"`, also on the first `OTA_WRITE` or at `OTA_END`.
+- A board whose running version does not parse (a build of an untagged
+  commit, which holds a bare commit hash, as every board runs today) has the
+  rule off and takes any image that passes the other checks. It logs
+  `OTA VERSION rule=off reason=running-untagged` after `OTA BEGIN`. The
+  `OTA READY` line gains `version_rule=on` or `version_rule=off`.
+- The serial and LOG_TAIL line `OTA ERROR op= reason=` can now carry
+  `reason=downgrade` or `reason=version`.
+- `ERROR` 8 `detail="flash"` can now also come at `OTA_END` when the app
+  description in the slot cannot be read back.
+
+**Why.** #40. A token holder, or a phone holding an old file, could push an
+older image and silently undo fixes. Images are not signed, so this stops a
+mistaken downgrade, not a deliberate one with a forged version string.
+
+**What the app must do.** Keep `IMAGE_REJECTED(18)` as a rejected image and
+add the two details. `downgrade` reads as "this firmware is older than the
+one on the device". `version` reads as "this file has no release version".
+Neither is worth a retry with the same file. When the app reads the device
+log it may show `version_rule=off` as "the device runs an untagged build, so
+any version is accepted".
+Before a push the app may read the image version from bytes 48 to 79 of the
+`.bin` (NUL padded ASCII) to show it, but the device decides.
+
 ## Insecure BLE link deadline, bounded bond clear, one LAN handshake per address (fix/258-connectivity, #258)
 
 **Behaviour and log lines, no app code change.** Needs a reflash of every
