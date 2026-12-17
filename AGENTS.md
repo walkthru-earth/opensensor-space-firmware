@@ -73,6 +73,7 @@ in `firmware/common/`. Device protocol and telemetry contracts live in
 | Router/local NTP, H3 and country/privacy configuration | `docs/shared/time-and-location.md`, `firmware/common/location/AGENTS.md` |
 | Moving Thing, GNSS receiver and the `gnss_fix` hook | `firmware/common/gnss/AGENTS.md`, `docs/shared/time-and-location.md` |
 | Board STAC File Item sidecar (built, #142) and Thing Collection builder (built and not wired, #145), decided in DR 0001 | `firmware/common/stac/AGENTS.md`, `docs/shared/stac-contract/README.md`, `docs/shared/decisions/0001-standalone-thing-stac.md` |
+| Upload to object storage, `up.` keys, providers and the upload task (#81, #144) | `firmware/common/upload/AGENTS.md`, `docs/shared/decisions/0006-upload-to-any-object-storage.md`, `docs/shared/ble-sync-protocol.md#upload-target`, `docs/shared/upload-providers.md` |
 | LAN OTA, boot self test and core dumps (#40) | `firmware/common/connectivity/AGENTS.md`, `firmware/common/runtime/AGENTS.md`, `docs/shared/security-hardening.md` |
 | Host scripts and gates | `tools/AGENTS.md`, `docs/shared/development.md` |
 | 3D printed enclosures, bases, stands and mounts for any set of boards and sensors | `.claude/skills/hardware-design/SKILL.md` (generic rules and steps, new designs in CadQuery, older build123d projects kept on text-to-cad), `.claude/agents/cad-designer.md` (subagent that runs them), `hardware/parts/`, the design folder's `AGENTS.md` when it has one, `pixi run -e cad cad-doctor` (snapshots and slicer presets) |
@@ -104,15 +105,20 @@ in `firmware/common/`. Device protocol and telemetry contracts live in
   [0004](docs/shared/decisions/0004-flash-fallback-archive.md)).
 - The card is the origin, or the internal flash volume while no card is usable.
   The local phone or laptop archive is the first copy.
-  BLE/LAN sync works without internet. Cloud upload is optional. The uploader
-  software landed in #129, off by default and not wired into any board yet.
-  Wiring it into the storage worker is #144.
-- Keep device PIN, Wi-Fi PSK and LAN bearer token out of logs, radio responses,
-  captured artifacts and docs. Contract changes require firmware and mobile
+  BLE/LAN sync works without internet. Each Thing uploads to one object store
+  the owner picks in the app (decision record
+  [0006](docs/shared/decisions/0006-upload-to-any-object-storage.md)), off by
+  default. The uploader core landed in #129 and is not wired into any board
+  yet. The upload task and the `up.` keys are #144.
+- Keep device PIN, Wi-Fi PSK, LAN bearer token and upload secrets (access
+  keys, session tokens, `sck_` keys, SAS strings) out of logs, radio responses,
+  captured artifacts and docs. Upload secrets reach the device only over
+  authenticated BLE. Contract changes require firmware and mobile
   consumers to agree. `docs/shared/ble-sync-protocol.md` owns wire behavior.
   Firmware reports proto 3 and mobile rejects earlier protocols. Preserve
   per-peer generations, ABORT, u32 LIST_END counts and typed disconnect evidence.
-  Only the LAN task writes sockets and only the NimBLE host sends BLE responses.
+  Only the LAN task writes LAN sync sockets, only the upload task writes the
+  upload socket, and only the NimBLE host sends BLE responses.
 - ESP-IDF source/toolchain is pinned by `tools/idf-dependencies.lock`. Managed
   components use exact manifest pins. Use `pixi run idf-setup`, `cores3-build`
   and `waveshare-build [logger|diagnostic]`. Never erase NVS during migration.
