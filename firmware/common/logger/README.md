@@ -120,9 +120,13 @@ are listed in [`firmware/common/README.md`](../README.md#shared-caps-a-new-board
 
 Battery health is optional. A board that runs `opensensor::battery::Monitor` from
 `firmware/common/power` calls `report_battery(state, mv)` from its collect
-hook. The runtime prints `POWER STATE state=<name> mv=<n>` once per change and,
-on a critical entry while armed, appends ` action=finalize` and raises the
-emergency close described in Battery emergency close below.
+hook or its PMIC poll on the main loop. A board on a PMIC that reports its
+input passes `opensensor::battery::with_external_power(state, vbus_good)`, so
+a charging cell never pauses. The runtime prints `POWER STATE state=<name>
+mv=<n>` once per change and, on a critical entry while armed, appends
+` action=finalize`, raises the emergency close described in Battery
+emergency close below and pauses recording. The change that ends the pause
+appends ` action=resume`, see Battery pause below.
 `Hooks::power_shed` is an optional no-op by default, called on the main loop
 after each change. Nothing here resets, sleeps or turns off radios.
 
@@ -399,6 +403,26 @@ stateDiagram-v2
 
 The retry bound is not yet tied to measured energy. It moves with the
 discharge calibration in issue #28.
+
+## Battery pause
+
+A critical entry also stops recording until the battery recovers (#167).
+The same `power::Tracker` arm flag drives both, so the pause starts with the
+`action=finalize` line and ends with the next `action=resume` line, on Ok or
+external power. A rebound to low, an unknown read or a settling gauge keeps
+the pause, the same rule as the close. A fresh boot starts unpaused.
+
+- Each row is still collected, sent on LIVE and counted on STATUS, and its
+  `PARQUET ROW` line says `state=battery`. It is neither stored nor held and
+  does not count in `rows_dropped`.
+- The hold drain and the flash copy back wait, so no card write starts on a
+  dying cell.
+- STATUS `nt` raises `battery_low` (bit 4), which outranks every other
+  notice, and `logging_view()` reads `battery low`. The screens show it.
+- Rows already queued when the close ran can open a new file. The worker
+  then asks for one more close once the queue is empty
+  (`power::PauseSweep`), once per pause, so a pause never leaves a file open.
+- BLE, LAN and serial transfers keep working. There is no deep sleep.
 
 ## Radio LIST job
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 // Pure battery health classification for one fuel-gauged Li-ion cell.
 // No IO, no heap, no clocks. The board feeds one Sample per acquisition
@@ -20,6 +21,16 @@ enum class State : std::uint8_t {
 };
 
 const char *state_name(State state);
+
+// A PMIC that reports its own input, such as the AXP2101 VBUS good bit
+// (STATUS1 0x00 bit 5), knows external power, where a voltage gauge can only
+// guess it. True gives ExternalPowerLikely whatever the cell reads, so a
+// charging cell that still reads critical never pauses recording. False or
+// unknown (a failed status read) keeps the classifier's state.
+[[nodiscard]] constexpr State
+with_external_power(State gauge, std::optional<bool> external_power) {
+  return external_power.value_or(false) ? State::ExternalPowerLikely : gauge;
+}
 
 // Calibration entry point. Voltages are the gauge VCELL reading in mV.
 // A sample enters a lower level at or below its enter threshold and

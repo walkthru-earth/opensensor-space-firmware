@@ -152,7 +152,8 @@ struct Hooks {
   // Optional, main loop only. Called once per battery state change reported
   // through report_battery(), after the POWER STATE line. The default is no
   // action. A board may switch off loads here. It must not block, reset or
-  // sleep; the runtime already finalizes the open file on a critical entry.
+  // sleep. The runtime already finalizes the open file and pauses recording
+  // on a critical entry (#167).
   void (*power_shed)(opensensor::battery::State, void *) = nullptr;
   // Optional. Copy the newest GNSS fix into `fix` and return true, or
   // return false when there is none. The fix holds an H3 cell and its
@@ -177,9 +178,14 @@ struct Hooks {
 // One singleton per firmware image; call once after hardware/storage setup.
 bool begin(const Config &, const Hooks &, bool sd_mounted);
 void poll();
-// Main loop only, normally from the collect hook. Prints one POWER STATE
-// line per change and, once per critical entry, raises the emergency close
-// intent and wakes the storage worker, which closes the open file. Never
+// Main loop only, normally from the collect hook or the board's PMIC poll.
+// Prints one POWER STATE line per change and, once per critical entry,
+// raises the emergency close intent and wakes the storage worker, which
+// closes the open file. A critical entry also pauses recording (#167). No
+// row is stored or held until Ok or external power is reported, while LIVE,
+// STATUS and the screen keep updating and the notice battery_low is raised.
+// A board on a PMIC that reports its input passes ExternalPowerLikely while
+// that input is present (opensensor::battery::with_external_power). Never
 // touches the card, resets or sleeps.
 void report_battery(opensensor::battery::State state, std::int32_t millivolts);
 bool start_links(bool display_detected);

@@ -14,6 +14,8 @@ void bits_are_fixed() {
   static_assert(Set{}.with(Notice::StorageStopped).bits == 1U << 1);
   static_assert(Set{}.with(Notice::TimeNeeded).bits == 1U << 2);
   static_assert(Set{}.with(Notice::HoldFull).bits == 1U << 3);
+  static_assert(Set{}.with(Notice::BatteryLow).bits == 1U << 4);
+  static_assert(opensensor::notice::kAll.size() == 5);
 }
 
 void top_follows_priority() {
@@ -29,6 +31,15 @@ void top_follows_priority() {
   constexpr auto storage =
       Set{}.with(Notice::TimeNeeded).with(Notice::StorageStopped);
   static_assert(*opensensor::notice::top(storage) == Notice::StorageStopped);
+  // A battery stop outranks every other notice, setup included (#167).
+  constexpr auto battery = Set{}
+                               .with(Notice::SetupNeeded)
+                               .with(Notice::StorageStopped)
+                               .with(Notice::HoldFull)
+                               .with(Notice::TimeNeeded)
+                               .with(Notice::BatteryLow);
+  static_assert(*opensensor::notice::top(battery) == Notice::BatteryLow);
+  static_assert(opensensor::notice::key(Notice::BatteryLow) == "battery_low");
 }
 
 void raise_is_idempotent() {

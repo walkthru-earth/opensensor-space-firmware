@@ -151,6 +151,18 @@ int main() {
                                         .failed = true,
                                         .sd_state = State::Ready}) ==
                 "writer stopped");
+  // A battery pause (#167) names the battery, ahead of any card state, since
+  // a card coming back does not resume it.
+  static_assert(logging_stopped_reason({.started = true,
+                                        .storage_ok = true,
+                                        .sd_state = State::Ready,
+                                        .battery_paused = true}) ==
+                "battery low");
+  static_assert(logging_stopped_reason({.started = true,
+                                        .storage_ok = false,
+                                        .sd_state = State::Retry,
+                                        .battery_paused = true}) ==
+                "battery low");
   // Degraded still writes rows.
   static_assert(
       logging_stopped_reason(
@@ -199,4 +211,7 @@ int main() {
            in.hold_dropped = true;
          }).bits == ((1U << 2) | (1U << 3)));
   assert(with(calm, [](auto &in) { in.hold_dropped = true; }).empty());
+  // A battery pause is bit 4 (#167).
+  assert(with(calm, [](auto &in) { in.battery_paused = true; }).bits ==
+         1U << 4);
 }

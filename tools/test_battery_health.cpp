@@ -338,7 +338,23 @@ void soc_trust_and_minutes() {
 }
 } // namespace
 
+// A PMIC input reading overrides the gauge only when it says present (#167).
+void external_power_override() {
+  using opensensor::battery::with_external_power;
+  static_assert(with_external_power(State::Critical, true) ==
+                State::ExternalPowerLikely);
+  static_assert(with_external_power(State::Unknown, true) ==
+                State::ExternalPowerLikely);
+  static_assert(with_external_power(State::Critical, false) == State::Critical);
+  // A failed status read keeps the gauge state, so a bus fault cannot
+  // resume a pause.
+  static_assert(with_external_power(State::Critical, std::nullopt) ==
+                State::Critical);
+  static_assert(with_external_power(State::Ok, std::nullopt) == State::Ok);
+}
+
 int main() {
+  external_power_override();
   names_and_codes();
   threshold_validation();
   initial_classification_needs_agreement();

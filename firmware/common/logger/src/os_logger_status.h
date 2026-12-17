@@ -68,6 +68,8 @@ struct LoggingState {
   bool storage_ok = false;
   bool failed = false;
   storage::State sd_state = storage::State::Retry;
+  // A critical battery on no external power paused recording (#167).
+  bool battery_paused = false;
 };
 [[nodiscard]] constexpr std::string_view
 logging_stopped_reason(const LoggingState &state) {
@@ -75,6 +77,7 @@ logging_stopped_reason(const LoggingState &state) {
          : state.archive_erase == ArchiveErase::Running ? "erasing"
          : state.archive_erase == ArchiveErase::Erased  ? "erased, reboot"
          : state.archive_erase == ArchiveErase::Failed  ? "erase failed, reboot"
+         : state.battery_paused                         ? "battery low"
          : !state.storage_ok                            ? "no card"
          : state.sd_state == storage::State::Full       ? "card full"
          : state.sd_state == storage::State::Retry      ? "card retry"
@@ -91,11 +94,14 @@ struct NoticeInputs {
   bool writer_parked = false;   // a UART archive erase parked the writer
   bool anchored = false;        // a UTC anchor on this boot
   bool hold_dropped = false;    // the hold queue dropped a row
+  bool battery_paused = false;  // a critical battery paused recording (#167)
 };
 [[nodiscard]] constexpr opensensor::notice::Set
 derive_notices(const NoticeInputs &in) {
   using enum opensensor::notice::Notice;
   opensensor::notice::Set set;
+  if (in.battery_paused)
+    set.raise(BatteryLow);
   if (in.setup_pending)
     set.raise(SetupNeeded);
   // Nothing about storage before the worker's first decision, so a boot does

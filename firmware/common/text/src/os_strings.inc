@@ -195,3 +195,7 @@ OS_TEXT(NoticeSetupLine, "Not recording, finish setup in the OpenSensor app", "�
 OS_TEXT(NoticeStorageLine, "Not saving, check the storage card", "مش بيحفظ، شوف كارت التخزين")
 OS_TEXT(NoticeTimeLine, "Waiting for time, connect Wi-Fi or open the app", "مستني الوقت، وصل WiFi أو افتح التطبيق")
 OS_TEXT(NoticeHoldLine, "Still no time, oldest waiting readings dropped", "لسه مفيش وقت، أقدم القراءات المستنية اتشالت")
+// Battery stop (#167), the top notice while a critical battery on no
+// external power pauses recording.
+OS_TEXT(NoticeBatteryWord, "Battery low", "البطارية فاضية")
+OS_TEXT(NoticeBatteryLine, "Battery low, not recording, connect power", "البطارية فاضية، مش بيسجل، وصل الشاحن")
