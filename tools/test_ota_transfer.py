@@ -25,6 +25,8 @@ GLUE_CALLS = (
     re.compile(r"\.project_name = \{project, length\},\s*\.version = \{version, version_length\}\}"),
     re.compile(r"esp_ota_get_partition_description\(d\.slot, &staged_desc\) != ESP_OK\)\s*return std::unexpected\(rules::SinkError::Failed\);"),
     re.compile(r"std::memcpy\(version\.data\(\), staged_desc\.version, version\.size\(\)\);\s*return version;"),
+    re.compile(r"const bool rule_on = upload\.version_rule\(\) == rules::VersionRule::On;"),
+    re.compile(r"if \(!rule_on\)\s*oslog\.printf\(\"OTA VERSION rule=off reason=running-untagged\\n\"\);"),
 )
 
 # Version rule mutants of ota_transfer.cpp. Each must make the C++ test fail,
@@ -39,9 +41,23 @@ VERSION_MUTANTS = {
     "slot version unchecked": (
         "  if (const auto version = check_version(*staged); !version)\n"
         "    return std::unexpected(fail(version.error()));\n", ""),
-    "running version unchecked at begin": (
-        "  if (!parse_version({target_.version.data(), target_.version.size()}))\n"
-        "    return std::unexpected(Error::RunningVersion);\n", ""),
+    "untagged running build refuses": (
+        "  if (!running)\n    return {};\n", "  if (!running)\n    return std::unexpected(Error::Version);\n"),
+    "rule reported on for an untagged build": (
+        "             ? VersionRule::On\n             : VersionRule::OffRunningUntagged;",
+        "             ? VersionRule::On\n             : VersionRule::On;"),
+    "commit count ignored": ("  return a.commits <=> b.commits;", "  return std::strong_ordering::equal;"),
+    "commit count dropped": ("    commits = *count;\n", ""),
+    "dirty mark kept": ('  if (text.ends_with("-dirty"))\n    text.remove_suffix(6);\n', ""),
+    "any letter in the hash": (
+        "return is_digit(c) || (c >= 'a' && c <= 'f');", "return is_digit(c) || (c >= 'a' && c <= 'z');"),
+    "three digit hash": ("constexpr std::size_t kMinHash = 4;", "constexpr std::size_t kMinHash = 3;"),
+    "count with a leading zero": (
+        "  if (!all_digits(count) || (count.size() > 1 && count[0] == '0'))\n    return std::nullopt;",
+        "  if (!all_digits(count))\n    return std::nullopt;"),
+    "count overflow wraps": (
+        "    if (!count)\n      return std::unexpected(count.error());\n    commits = *count;",
+        "    commits = count.value_or(0);"),
     "unparsable image accepted": (
         "  if (!image)\n    return std::unexpected(Error::Version);\n", "  if (!image)\n    return {};\n"),
     "pre-release above release": (

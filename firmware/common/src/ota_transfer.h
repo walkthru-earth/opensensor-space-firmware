@@ -30,12 +30,15 @@
 //     progress callback runs on both sides of each long step and once per
 //     kProgressBytes of read back, so the worker heartbeat keeps moving.
 //   - The version rule. esp_app_desc_t::version of the image and of the
-//     running app are Semantic Versioning 2.0.0 strings with an optional
-//     leading 'v', as release tags and their git describe output are. An
-//     image older than the running app is refused, an equal one is allowed.
-//     A version that does not parse is refused, the running one at OTA_BEGIN.
-//     Images are not signed, so this stops a mistaken downgrade, not a token
-//     holder who writes any version into an image.
+//     running app are `git describe --always --tags --dirty` output. A tag is
+//     Semantic Versioning 2.0.0 with an optional leading 'v', and a build N
+//     commits after it ranks above it, by N. An image older than the running
+//     app is refused, an equal one is allowed, and an image version that
+//     does not parse is refused. A running version that does not parse (an
+//     untagged build holds a bare commit hash) turns the rule off, so such a
+//     board still takes a LAN image. Images are not signed, so this stops a
+//     mistaken downgrade, not a token holder who writes any version into an
+//     image.
 //   - Any rule broken by the owner aborts the upload and returns to Idle.
 //   - Nothing here touches NVS or the SD archive. Reboot is a separate REBOOT
 //     request.
@@ -91,20 +94,30 @@ inline constexpr std::size_t kHeaderBytes =
     kProjectNameOffset + kProjectNameBytes;
 static_assert(kHeaderBytes <= kMaxChunk, "first chunk must hold the header");
 
-// An app version, Semantic Versioning 2.0.0 (https://semver.org) with an
-// optional leading 'v'. MAJOR, MINOR and PATCH each fit a u32.
+// An app version as `git describe --always --tags --dirty` writes it for a
+// tag that is Semantic Versioning 2.0.0 (https://semver.org) with an
+// optional leading 'v'.
+//   v1.2.0                     the tag itself
+//   v1.2.0-3-gabc1234          3 commits after the tag, abbreviated hash
+//   v1.2.0-3-gabc1234-dirty    the same with uncommitted changes
+// The "-N-g<hash>" suffix needs N without leading zeros and 4 to 64
+// lowercase hex digits, as git writes them. Anything else after '-' is a
+// Semantic Versioning pre-release, so "v1.2.0-3-gxyz" is a pre-release.
+// "-dirty" at the end is dropped. MAJOR, MINOR, PATCH and N each fit a u32.
 struct Version {
   std::array<std::uint32_t, 3> core{}; // MAJOR, MINOR, PATCH
   // The dot separated identifiers after '-', empty for a release. A view
   // into the parsed text, valid only while that text is.
   std::string_view pre_release{};
+  // Commits after the tag, N of a git describe suffix, 0 for the tag.
+  std::uint32_t commits = 0;
 };
 using VersionField = std::array<char, kVersionBytes>;
 
 enum class [[nodiscard]] VersionError : std::uint8_t {
   Unterminated, // a version field with no NUL in its 32 bytes
   Syntax,       // not [v]MAJOR.MINOR.PATCH[-pre-release][+build]
-  Overflow,     // MAJOR, MINOR or PATCH above UINT32_MAX
+  Overflow,     // MAJOR, MINOR, PATCH or the commit count above UINT32_MAX
 };
 
 // Build metadata after '+' must be well formed and is then dropped, as
@@ -114,9 +127,16 @@ parse_version(std::string_view text);
 // A NUL padded esp_app_desc_t::version field. The text ends at the first NUL.
 [[nodiscard]] std::expected<Version, VersionError>
 parse_version_field(std::span<const char, kVersionBytes> field);
-// Precedence per Semantic Versioning 2.0.0 section 11.
+// Precedence per Semantic Versioning 2.0.0 section 11, then by commits after
+// the tag. The hash and the dirty mark never count, so two builds the same
+// number of commits after one tag rank equal.
 [[nodiscard]] std::strong_ordering compare_versions(const Version &a,
                                                     const Version &b);
+
+// Whether the version rule applies. Off when the running app's version does
+// not parse, so no image can be ordered against it.
+enum class VersionRule : std::uint8_t { On, OffRunningUntagged };
+[[nodiscard]] VersionRule version_rule(std::span<const char> running);
 
 // Where a control request goes. OTA ops run only on an authenticated LAN
 // session. BLE gets ERROR not-on-this-link, since 1.6 MB over BLE would hold
@@ -183,27 +203,25 @@ struct Progress {
 };
 
 enum class Error : std::uint8_t {
-  Malformed,      // request body has the wrong length
-  UnknownOp,      // not an OTA opcode
-  NoTarget,       // no inactive slot or no project name
-  Busy,           // another session owns the upload
-  RebootPending,  // an image is already staged, REBOOT or OTA_CANCEL first
-  NotActive,      // OTA_WRITE or OTA_END without OTA_BEGIN
-  Size,           // declared size is below kHeaderBytes or above the slot
-  Offset,         // chunk is not contiguous with the bytes already written
-  Overrun,        // chunk runs past the declared size
-  Header,         // image or app description magic is wrong
-  Chip,           // image is built for another chip
-  Project,        // image is built for another project
-  Incomplete,     // OTA_END before every declared byte arrived
-  Digest,         // SHA-256 read back from flash differs from the declared one
-  Flash,          // the sink could not begin, write or read back
-  Verify,         // esp_ota_end rejected the image
-  Activate,       // the boot partition could not be set or restored
-  Version,        // the image's version does not parse
-  Downgrade,      // the image's version is older than the running app's
-  RunningVersion, // the running app's version does not parse, so no image
-                  // can be ordered against it
+  Malformed,     // request body has the wrong length
+  UnknownOp,     // not an OTA opcode
+  NoTarget,      // no inactive slot or no project name
+  Busy,          // another session owns the upload
+  RebootPending, // an image is already staged, REBOOT or OTA_CANCEL first
+  NotActive,     // OTA_WRITE or OTA_END without OTA_BEGIN
+  Size,          // declared size is below kHeaderBytes or above the slot
+  Offset,        // chunk is not contiguous with the bytes already written
+  Overrun,       // chunk runs past the declared size
+  Header,        // image or app description magic is wrong
+  Chip,          // image is built for another chip
+  Project,       // image is built for another project
+  Incomplete,    // OTA_END before every declared byte arrived
+  Digest,        // SHA-256 read back from flash differs from the declared one
+  Flash,         // the sink could not begin, write or read back
+  Verify,        // esp_ota_end rejected the image
+  Activate,      // the boot partition could not be set or restored
+  Version,       // the image's version does not parse
+  Downgrade,     // the image's version is older than the running app's
 };
 
 // Error to the wire ERROR frame. Codes match ble::Error, checked in ota_lan.
@@ -337,6 +355,9 @@ public:
   [[nodiscard]] Progress progress() const;
   [[nodiscard]] bool active() const { return phase_ != Phase::Idle; }
   [[nodiscard]] Owner owner() const { return owner_; }
+  [[nodiscard]] VersionRule version_rule() const {
+    return ota::version_rule(target_.version);
+  }
 
 private:
   std::expected<Progress, Error> begin(std::span<const std::uint8_t> body,

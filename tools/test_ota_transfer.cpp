@@ -924,14 +924,80 @@ void test_version_order() {
   CHECK(same("v1.2.0", "1.2.0"));
   CHECK(same("1.2.0+a", "1.2.0+b"));
   CHECK(same("1.2.0-rc.1+a", "v1.2.0-rc.1"));
-  // git describe. A commit after a pre-release tag ranks above it. A commit
-  // after a release tag is a pre-release of it, so it ranks below the tag,
-  // and two such commits order as text, not by commit count.
-  CHECK(older("v0.0.1-rc.1", "v0.0.1-rc.1-5-gabc1234"));
-  CHECK(older("v0.0.1-rc.1-5-gabc1234", "v0.0.1"));
-  CHECK(older("v1.2.0-3-gabc1234", "v1.2.0"));
-  CHECK(older("v1.2.0-12-gdef5678", "v1.2.0-5-gabc1234"));
-  CHECK(older("v1.2.0-dirty", "v1.2.0"));
+}
+
+// git describe --always --tags --dirty, as ESP-IDF builds PROJECT_VER.
+void test_describe_order() {
+  // A build N commits after a tag ranks above the tag, by N, and below the
+  // next tag, release or pre-release.
+  constexpr std::array<std::string_view, 9> ordered{
+      "v1.2.0",
+      "v1.2.0-1-gabc1234",
+      "v1.2.0-3-gdef5678",
+      "v1.2.0-12-g0a1b2c3",
+      "v1.2.1-rc.1",
+      "v1.2.1-rc.1-1-gabcd",
+      "v1.2.1-rc.1-40-gabcdef0123456789abcdef0123456789abcdef01",
+      "v1.2.1-rc.2",
+      "v1.2.1"};
+  for (std::size_t i = 0; i < ordered.size(); ++i)
+    for (std::size_t j = i + 1; j < ordered.size(); ++j)
+      if (!older(ordered[i], ordered[j])) {
+        std::fprintf(stderr, "expected %.*s < %.*s\n",
+                     static_cast<int>(ordered[i].size()), ordered[i].data(),
+                     static_cast<int>(ordered[j].size()), ordered[j].data());
+        ++failures;
+      }
+  // The hash and the dirty mark never count.
+  CHECK(same("v1.2.0-3-gabc1234", "v1.2.0-3-gdef5678"));
+  CHECK(same("v1.2.0-3-gabc1234", "v1.2.0-3-gabc1234-dirty"));
+  CHECK(same("v1.2.0-dirty", "v1.2.0"));
+  {
+    const auto v = parse("v1.2.0-3-gabc1234-dirty");
+    CHECK(v && v->core == (std::array<std::uint32_t, 3>{1, 2, 0}) &&
+          v->pre_release.empty() && v->commits == 3);
+    const auto rc = parse("v1.2.1-rc.1-40-gabc1234");
+    CHECK(rc && rc->pre_release == "rc.1" && rc->commits == 40);
+    // A tag "v1.2.0-rc" with 3 commits after it.
+    const auto dashed = parse("v1.2.0-rc-3-gabc1234");
+    CHECK(dashed && dashed->pre_release == "rc" && dashed->commits == 3);
+  }
+  // Text that only looks like a git describe suffix is a Semantic Versioning
+  // pre-release, so it ranks below the tag and counts no commits. git never
+  // writes a hash shorter than 4 or with capitals, a count with a leading
+  // zero, or a count after a '.'.
+  for (const std::string_view look_alike :
+       {"v1.2.0-3-gxyz1234", "v1.2.0-3-gABC1234", "v1.2.0-1-gabc",
+        "v1.2.0-03-gabc1234", "v1.2.0-3-g", "v1.2.0-gabc1234"}) {
+    const auto v = parse(look_alike);
+    CHECK(v && v->commits == 0 && !v->pre_release.empty());
+    CHECK(older(look_alike, "v1.2.0"));
+  }
+  {
+    const auto dotted = parse("v1.2.0-rc.3-gabc1234");
+    CHECK(dotted && dotted->commits == 0 &&
+          dotted->pre_release == "rc.3-gabc1234");
+    // 65 hex digits is longer than any git hash.
+    const auto long_hash =
+        parse("1.0.0-3-g0123456789abcdef0123456789abcdef0123456789abcdef"
+              "0123456789abcdef0");
+    CHECK(long_hash && long_hash->commits == 0);
+  }
+  // The count fits a u32. One more is refused, never wrapped.
+  {
+    const auto max = parse("v1.2.0-4294967295-gabc1234");
+    CHECK(max && max->commits == 4294967295U);
+  }
+  CHECK(refused("v1.2.0-4294967296-gabc1234", ota::VersionError::Overflow));
+  CHECK(refused("v1.2.0-99999999999999999999-gabc1234-dirty",
+                ota::VersionError::Overflow));
+  // The tag before the suffix must still parse. An untagged build's bare
+  // hash, with or without the dirty mark, never does.
+  for (const std::string_view bad :
+       {"0f9e027-3-gabc1234", "-3-gabc1234", "3-gabc1234", "v1.2-3-gabc1234",
+        "v1.2.0--3-gabc1234", "-dirty", "dirty", "0f9e027-dirty",
+        "HEAD-HASH-NOTFOUND", "GIT-NOTFOUND"})
+    CHECK(refused(bad, ota::VersionError::Syntax));
 }
 
 // Runs one upload of an image with `version` to a board on `running`.
@@ -989,7 +1055,16 @@ void test_version_rules() {
   CHECK(refused_at_header(push("v1.1.9"), ota::Error::Downgrade));
   CHECK(refused_at_header(push("v0.9.0"), ota::Error::Downgrade));
   CHECK(refused_at_header(push("v1.2.0-rc.9"), ota::Error::Downgrade));
-  CHECK(refused_at_header(push("v1.2.0-3-gabc1234"), ota::Error::Downgrade));
+  CHECK(refused_at_header(push("v1.2.0", "v1.2.0-3-gabc1234"),
+                          ota::Error::Downgrade));
+  CHECK(refused_at_header(push("v1.2.0-2-gdef5678", "v1.2.0-3-gabc1234"),
+                          ota::Error::Downgrade));
+  CHECK(refused_at_header(push("v1.2.0-3-gxyz1234"), ota::Error::Downgrade));
+  // git describe builds after the running one, or the same commit count.
+  CHECK(staged(push("v1.2.0-3-gabc1234")));
+  CHECK(staged(push("v1.2.0-4-gdef5678-dirty", "v1.2.0-3-gabc1234")));
+  CHECK(staged(push("v1.2.0-3-gdef5678", "v1.2.0-3-gabc1234-dirty")));
+  CHECK(staged(push("v1.2.1-rc.1", "v1.2.0-12-gabc1234")));
   CHECK(refused_at_header(push("v1.9.0", "v1.10.0"), ota::Error::Downgrade));
   CHECK(refused_at_header(push("v1.2.0-beta.11", "v1.2.0-rc.1"),
                           ota::Error::Downgrade));
@@ -1000,12 +1075,26 @@ void test_version_rules() {
   CHECK(refused_at_header(push("v4294967296.0.0"), ota::Error::Version));
   CHECK(refused_at_header(push(std::string(ota::kVersionBytes, '1')),
                           ota::Error::Version));
-  // A running app with no ordered version takes no image, and nothing is
-  // written.
-  for (const std::string_view running : {"0f9e027", "0f9e027-dirty", "1", ""}) {
-    const auto run = push("v9.0.0", running);
-    CHECK(is_error(run.begun, ota::Error::RunningVersion));
-    CHECK(run.flash.begins == 0 && run.flash.writes == 0 && !run.active);
+  // An untagged running build cannot order an image, so the rule is off
+  // and any image is staged, even one whose version does not parse, in the
+  // first chunk or in the slot.
+  for (const std::string_view running :
+       {"0f9e027", "0f9e027-dirty", "1", "", "HEAD-HASH-NOTFOUND"}) {
+    CHECK(ota::version_rule({running.data(), running.size()}) ==
+          ota::VersionRule::OffRunningUntagged);
+    CHECK(staged(push("v0.0.1", running)));
+    CHECK(staged(push("0f9e027", running)));
+    CHECK(staged(push("v0.0.1", running, "garbage")));
+    FakeFlash flash;
+    const ota::Transfer transfer(target(running), sink_for(flash));
+    CHECK(transfer.version_rule() == ota::VersionRule::OffRunningUntagged);
+  }
+  {
+    FakeFlash flash;
+    const ota::Transfer transfer(target(), sink_for(flash));
+    CHECK(transfer.version_rule() == ota::VersionRule::On);
+    CHECK(ota::version_rule({kRunning.data(), kRunning.size()}) ==
+          ota::VersionRule::On);
   }
   // OTA_END checks the app description read from the slot again, before the
   // boot partition moves. Refused there, it aborts like any OTA_END failure.
@@ -1073,12 +1162,12 @@ void test_version_rules() {
   };
   CHECK(detail(ota::Error::Downgrade) == "downgrade");
   CHECK(detail(ota::Error::Version) == "version");
-  CHECK(detail(ota::Error::RunningVersion) == "running-version");
 }
 
 int main() {
   test_version_parse();
   test_version_order();
+  test_describe_order();
   test_version_rules();
   test_happy_path();
   test_begin_rules();

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <compare>
 #include <cstdint>
+#include <optional>
 
 namespace opensensor::ota {
 namespace {
@@ -65,6 +66,35 @@ std::expected<std::uint32_t, VersionError> parse_number(std::string_view text) {
   return value;
 }
 
+constexpr bool is_hex_lower(char c) {
+  return is_digit(c) || (c >= 'a' && c <= 'f');
+}
+
+// git describe's "-N-g<hash>" at the end of `text`, abbreviated to 4 to 64
+// lowercase hex digits (SHA-1 or SHA-256), N without leading zeros.
+struct Describe {
+  std::string_view tag;   // text before the suffix
+  std::string_view count; // N
+};
+std::optional<Describe> split_describe(std::string_view text) {
+  constexpr std::size_t kMinHash = 4;
+  constexpr std::size_t kMaxHash = 64;
+  const auto g = text.rfind("-g");
+  if (g == std::string_view::npos || g == 0)
+    return std::nullopt;
+  const auto hash = text.substr(g + 2);
+  if (hash.size() < kMinHash || hash.size() > kMaxHash ||
+      !std::all_of(hash.begin(), hash.end(), is_hex_lower))
+    return std::nullopt;
+  const auto dash = text.rfind('-', g - 1);
+  if (dash == std::string_view::npos)
+    return std::nullopt;
+  const auto count = text.substr(dash + 1, g - dash - 1);
+  if (!all_digits(count) || (count.size() > 1 && count[0] == '0'))
+    return std::nullopt;
+  return Describe{.tag = text.substr(0, dash), .count = count};
+}
+
 // One pre-release identifier against another, Semantic Versioning 2.0.0
 // section 11.4.1 to 11.4.3.
 std::strong_ordering compare_identifier(std::string_view a,
@@ -88,12 +118,24 @@ std::strong_ordering compare_identifier(std::string_view a,
 std::expected<Version, VersionError> parse_version(std::string_view text) {
   if (text.starts_with('v'))
     text.remove_prefix(1);
+  // git describe --dirty marks a tree with uncommitted changes. It is not
+  // part of the order.
+  if (text.ends_with("-dirty"))
+    text.remove_suffix(6);
+  std::uint32_t commits = 0;
+  if (const auto describe = split_describe(text)) {
+    const auto count = parse_number(describe->count);
+    if (!count)
+      return std::unexpected(count.error());
+    commits = *count;
+    text = describe->tag;
+  }
   if (const auto plus = text.find('+'); plus != std::string_view::npos) {
     if (!valid_identifiers(text.substr(plus + 1), true))
       return std::unexpected(VersionError::Syntax);
     text = text.substr(0, plus);
   }
-  Version version;
+  Version version{.commits = commits};
   if (const auto dash = text.find('-'); dash != std::string_view::npos) {
     version.pre_release = text.substr(dash + 1);
     if (!valid_identifiers(version.pre_release, false))
@@ -124,7 +166,9 @@ parse_version_field(std::span<const char, kVersionBytes> field) {
       {field.data(), static_cast<std::size_t>(end - field.begin())});
 }
 
-std::strong_ordering compare_versions(const Version &a, const Version &b) {
+namespace {
+// Semantic Versioning precedence of the tags alone.
+std::strong_ordering compare_tags(const Version &a, const Version &b) {
   if (const auto core = a.core <=> b.core; core != 0)
     return core;
   // A release ranks above every pre-release of the same core.
@@ -155,6 +199,19 @@ std::strong_ordering compare_versions(const Version &a, const Version &b) {
     left.remove_prefix(left_dot + 1);
     right.remove_prefix(right_dot + 1);
   }
+}
+} // namespace
+
+std::strong_ordering compare_versions(const Version &a, const Version &b) {
+  if (const auto tag = compare_tags(a, b); tag != 0)
+    return tag;
+  return a.commits <=> b.commits;
+}
+
+VersionRule version_rule(std::span<const char> running) {
+  return parse_version({running.data(), running.size()})
+             ? VersionRule::On
+             : VersionRule::OffRunningUntagged;
 }
 
 WireError wire_error(Error error) {
@@ -197,8 +254,6 @@ WireError wire_error(Error error) {
     return {.code = kCodeImageRejected, .detail = "version"};
   case Error::Downgrade:
     return {.code = kCodeImageRejected, .detail = "downgrade"};
-  case Error::RunningVersion:
-    return {.code = kCodeImageRejected, .detail = "running-version"};
   }
   return {.code = kCodeMalformed, .detail = "ota"};
 }
@@ -273,8 +328,10 @@ std::expected<void, Error>
 Transfer::check_version(std::span<const char, kVersionBytes> staged) const {
   const auto running =
       parse_version({target_.version.data(), target_.version.size()});
+  // An untagged running build has no order to keep, so the rule is off and
+  // any image is taken (VersionRule::OffRunningUntagged).
   if (!running)
-    return std::unexpected(Error::RunningVersion);
+    return {};
   const auto image = parse_version_field(staged);
   if (!image)
     return std::unexpected(Error::Version);
@@ -297,10 +354,6 @@ Transfer::begin(std::span<const std::uint8_t> body, Owner requester) {
   if (!target_.slot_bytes || target_.project_name.empty() ||
       !sink_complete(sink_))
     return std::unexpected(Error::NoTarget);
-  // With no ordered running version any image could be older, so nothing is
-  // written.
-  if (!parse_version({target_.version.data(), target_.version.size()}))
-    return std::unexpected(Error::RunningVersion);
   const std::uint32_t size = get_u32(body.data());
   if (size < kHeaderBytes || size > target_.slot_bytes)
     return std::unexpected(Error::Size);

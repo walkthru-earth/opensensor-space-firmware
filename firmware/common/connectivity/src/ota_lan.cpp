@@ -260,13 +260,19 @@ bool handle(const ble::ControlRequest &request, const ControlReplies &replies) {
   replies.respond(replies.context, request.link, frame,
                   rules::encode_state(*result, frame));
   // One line per phase change. Chunks are not logged.
-  if (op == ble::kOpOtaBegin)
+  const bool rule_on = upload.version_rule() == rules::VersionRule::On;
+  if (op == ble::kOpOtaBegin) {
     oslog.printf("OTA BEGIN size=%lu slot=%s slot_bytes=%lu\n",
                  static_cast<unsigned long>(result->size), slot_name(),
                  static_cast<unsigned long>(result->slot_bytes));
-  else if (op == ble::kOpOtaEnd && before.phase != rules::Phase::Ready)
-    oslog.printf("OTA READY size=%lu slot=%s sha256=match reboot=required\n",
-                 static_cast<unsigned long>(result->size), slot_name());
+    // An untagged running build cannot order an image, so any one is taken.
+    if (!rule_on)
+      oslog.printf("OTA VERSION rule=off reason=running-untagged\n");
+  } else if (op == ble::kOpOtaEnd && before.phase != rules::Phase::Ready)
+    oslog.printf("OTA READY size=%lu slot=%s sha256=match reboot=required "
+                 "version_rule=%s\n",
+                 static_cast<unsigned long>(result->size), slot_name(),
+                 rule_on ? "on" : "off");
   else if (op == ble::kOpOtaCancel && before.phase != rules::Phase::Idle)
     oslog.printf("OTA CANCEL from=%s\n",
                  before.phase == rules::Phase::Ready ? "ready" : "receiving");
