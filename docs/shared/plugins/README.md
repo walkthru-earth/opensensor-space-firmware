@@ -796,6 +796,17 @@ segment order. The M5Unified reads sit apart in `m5_sources.h`, each making
 the calls of the old collect in the same order, so the buses see no new
 traffic. sht20 has no entry, so its two columns stay null as before.
 
+The table call `module.collect` and each `Sources` callback are pointer calls
+that `pixi run stack-budget` cannot follow alone. Each board image names them
+as `exact` indirect rules of its board task in `tools/stack_budget.json`, the
+table entry from `board_modules::collect` and each `Sources` read from the
+module entry that calls it (#254). A new module entry, or a new `Sources`
+callback in any entry, needs its rule, and `stack-budget-test` fails until it
+has one. Every `.collect` and `.init` value must name a function defined in
+`sensor_modules.h`, not a lambda. `Module::init` is a pointer call too. The
+first board that sets one needs an exact rule from `ossensor::init_module` to
+it on the task that runs the init, and the test fails until that rule exists.
+
 ## 11. Migration plan
 
 One PR per step, after the Phase 2 renames. No step through 7 changes a wire
