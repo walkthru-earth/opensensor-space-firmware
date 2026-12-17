@@ -282,13 +282,18 @@ void run(Job &j, bool storage_ready) {
     j.read = read_object(*j.object, j.offset, j.out);
     return;
   case Kind::Record:
-    j.record = append(*j.entry);
-    if (j.record) {
-      if (planner_memory)
-        planner_memory->planner.recorded();
-      if (j.entry->extent)
-        render::add_extent(*j.entry->extent);
+    // The extent goes to NVS before the ledger line. A failed save or a
+    // reset between the two leaves the Item unrecorded, so the next walk
+    // puts it again (a 412) and folds it again, which changes nothing.
+    if (j.entry->extent) {
+      if (const auto folded = render::add_extent(*j.entry->extent); !folded) {
+        j.record = std::unexpected(folded.error());
+        return;
+      }
     }
+    j.record = append(*j.entry);
+    if (j.record && planner_memory)
+      planner_memory->planner.recorded();
     return;
   case Kind::Render:
     j.render = render::render(j.render_kind, *j.context);

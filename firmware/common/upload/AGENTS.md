@@ -160,7 +160,9 @@ rules, the contract limits and others) and requires the tests to fail.
   `generation()` or `up.retry`.
 - Per file, the Parquet is put and recorded before its sidecar is planned.
   A sidecar record carries the File Item extent, and the worker folds it into
-  the NVS extent summary `osup/ext`. README.md, AGENTS.md and then the Thing
+  the NVS extent summary `osup/ext` before it appends the ledger line. A failed
+  fold, or a record that cannot be read, leaves the line unwritten, so the
+  file is put again (a 412) and folded again. README.md, AGENTS.md and then the Thing
   Collection that links them go last in a batch, once something new was
   recorded, and are never recorded. A 412 or Azure 409 `BlobAlreadyExists` is recorded as
   uploaded, so a power cut between a put and its record never puts twice.
@@ -182,7 +184,9 @@ rules, the contract limits and others) and requires the tests to fail.
   page 11 `queued`, then the upload walk starts at the oldest pending day.
   `changed()` lowers the cursor when a file is finalized or copied back.
 - A day holds at most `kMaxDayFiles` files and `kDayNameBytes` of names, and
-  its ledger file at most `kDayLedgerBytes`. A larger day is `io`, never a
+  its ledger file at most `kDayLedgerBytes`, one `kLedgerLineMax` line per
+  admitted file (about 316 KiB of the planner's PSRAM block), so a 600 s
+  rotation day with every extent always reads. A larger day is `io`, never a
   partial plan.
 
 ## Upload task (`os_upload_task.*`)
@@ -206,7 +210,9 @@ rules, the contract limits and others) and requires the tests to fail.
   `osup/ext` stands in as one `FileSummary`, and the providers are the owner
   settings plus the data host. README.md and AGENTS.md are rendered from the
   Collection bytes with `stac::render_markdown`. The buffers are one PSRAM
-  block of about 89 KiB, allocated at the first render and kept.
+  block of about 89 KiB, allocated at the first render and kept. A render
+  without that block or without a readable `osup/ext` is `Unavailable`, the
+  engine backs off and the batch stays due.
 - Log lines start `UPLOAD`, are written only when the state, class or HTTP
   status changes, and hold only states, classes and counts.
 

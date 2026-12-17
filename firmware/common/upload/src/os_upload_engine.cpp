@@ -636,6 +636,12 @@ StepResult Engine::run_collection(const Environment &env) {
         status_.state = State::WaitStorage;
         return {.state = State::WaitStorage};
       }
+      if (rendered.error() == RenderError::Unavailable) {
+        // Memory or the stored extent may come back, so the batch stays
+        // due and the engine backs off.
+        fail(ErrClass::Io, env.mono_ms, env.utc_s);
+        return {.state = status_.state, .err = ErrClass::Io};
+      }
       // Nothing to publish yet, or a builder refusal the worker logged.
       // Either way the next uploaded file tries again.
       collection_due_ = false;

@@ -24,8 +24,10 @@ struct Inputs {
 // From upload_port::start. Loads the stored extent.
 void begin(const Inputs &inputs);
 // Storage worker only. Widens the stored extent with one uploaded Item. NVS
-// is written only when the union changed.
-void add_extent(const opensensor::upload::ItemExtent &extent);
+// is written only when the union changed. Io when the stored record could not
+// be read or the union not saved, so the caller leaves the Item unrecorded.
+[[nodiscard]] std::expected<void, opensensor::upload::StorageError>
+add_extent(const opensensor::upload::ItemExtent &extent);
 // Storage worker only. The bytes stay valid until the next render.
 [[nodiscard]] std::expected<std::span<const char>,
                             opensensor::upload::RenderError>

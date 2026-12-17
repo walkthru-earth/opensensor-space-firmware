@@ -278,8 +278,13 @@ HttpsTransport::send(const HttpRequest &request, std::span<char> body_out) {
         client, body_out.data() + response.body_bytes,
         static_cast<int>(std::min<std::size_t>(
             body_out.size() - response.body_bytes, INT_MAX)));
-    if (n < 0)
-      return fail(io_error(client));
+    if (n < 0) {
+      // The status is in. A body that cannot be read counts as cut short,
+      // so the caller still classifies the reply by its status (a 403
+      // stops whether or not its body reads).
+      response.truncated = true;
+      break;
+    }
     if (n == 0)
       break;
     response.body_bytes += static_cast<std::size_t>(n);

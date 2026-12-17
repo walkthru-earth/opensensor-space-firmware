@@ -29,7 +29,11 @@ constexpr std::uint8_t kExtentVersion = 1;
 constexpr std::size_t kExtentBytes = 1 + 8 + 8 + 4 * 8 + 4;
 
 Inputs inputs{};
-bool have_extent = false;
+// Unread until a read worked. None is a fresh store, no record yet. An
+// unreadable record is read again before anything replaces it, so a failed
+// read never shrinks the union to the next Item alone.
+enum class Stored : std::uint8_t { Unread, None, Loaded };
+Stored state = Stored::Unread;
 up::ItemExtent stored{};
 
 namespace stac = opensensor::stac;
@@ -103,23 +107,44 @@ bool decode(std::span<const std::uint8_t, kExtentBytes> in, up::ItemExtent &e) {
   return true;
 }
 
+// Reads osup/ext once it is known. A missing namespace or key is a fresh
+// store. A read error leaves it Unread for the next call. A record that
+// reads but fails its CRC cannot be recovered, so it is logged and the next
+// Item starts a fresh union.
 void load() {
-  nvs_handle_t handle;
-  if (nvs_open(kNamespace, NVS_READONLY, &handle) != ESP_OK)
+  if (state != Stored::Unread)
     return;
+  nvs_handle_t handle;
+  const esp_err_t opened = nvs_open(kNamespace, NVS_READONLY, &handle);
+  if (opened == ESP_ERR_NVS_NOT_FOUND) {
+    state = Stored::None;
+    return;
+  }
+  if (opened != ESP_OK) {
+    oslog.printf("UPLOAD ERROR operation=extent-load err=%d size=0\n",
+                 static_cast<int>(opened));
+    return;
+  }
   std::array<std::uint8_t, kExtentBytes> blob{};
   std::size_t size = blob.size();
   const esp_err_t got = nvs_get_blob(handle, kExtentKey, blob.data(), &size);
   nvs_close(handle);
-  if (got == ESP_ERR_NVS_NOT_FOUND)
+  if (got == ESP_ERR_NVS_NOT_FOUND) {
+    state = Stored::None;
     return;
-  if (got != ESP_OK || size != kExtentBytes || !decode(blob, stored)) {
-    // Left as it is, the next uploaded Item writes a fresh record.
+  }
+  if (got != ESP_OK) {
     oslog.printf("UPLOAD ERROR operation=extent-load err=%d size=%u\n",
                  static_cast<int>(got), unsigned(size));
     return;
   }
-  have_extent = true;
+  if (size != kExtentBytes || !decode(blob, stored)) {
+    oslog.printf("UPLOAD ERROR operation=extent-load reason=corrupt size=%u\n",
+                 unsigned(size));
+    state = Stored::None;
+    return;
+  }
+  state = Stored::Loaded;
 }
 
 bool save(const up::ItemExtent &e) {
@@ -141,9 +166,12 @@ void begin(const Inputs &in) {
   load();
 }
 
-void add_extent(const up::ItemExtent &extent) {
+std::expected<void, up::StorageError> add_extent(const up::ItemExtent &extent) {
+  load();
+  if (state == Stored::Unread)
+    return std::unexpected(up::StorageError::Io);
   up::ItemExtent next = extent;
-  if (have_extent) {
+  if (state == Stored::Loaded) {
     // canonical.mjs extent rules through the STAC builder, so the stored
     // union is the one the Collection writes.
     const std::array files{
@@ -156,26 +184,32 @@ void add_extent(const up::ItemExtent &extent) {
                                       .end_us = extent.end_us,
                                       .bbox = extent.bbox}};
     const auto merged = opensensor::stac::extent_of(files);
+    // The ledger parser checked the extent, so this is not expected. The
+    // union keeps what it had and the Item still records.
     if (!merged)
-      return;
+      return {};
     next.start_us = merged->start_us;
     next.end_us = std::max(stored.end_us, extent.end_us);
     next.bbox = merged->bbox;
     if (next.start_us == stored.start_us && next.end_us == stored.end_us &&
         next.bbox == stored.bbox)
-      return;
+      return {};
   }
   if (!save(next)) {
     oslog.printf("UPLOAD ERROR operation=extent-save\n");
-    return;
+    return std::unexpected(up::StorageError::Io);
   }
   stored = next;
-  have_extent = true;
+  state = Stored::Loaded;
+  return {};
 }
 
 std::expected<std::span<const char>, up::RenderError>
 render(up::ObjectKind kind, const up::CollectionContext &context) {
-  if (!have_extent)
+  load();
+  if (state == Stored::Unread)
+    return std::unexpected(up::RenderError::Unavailable);
+  if (state == Stored::None)
     return std::unexpected(up::RenderError::NoFile);
   if (!context.target)
     return std::unexpected(up::RenderError::Refused);
@@ -186,7 +220,7 @@ render(up::ObjectKind kind, const up::CollectionContext &context) {
       oslog.printf("UPLOAD ERROR operation=allocate mem=psram bytes=%u "
                    "purpose=render\n",
                    unsigned(sizeof(RenderMemory)));
-      return std::unexpected(up::RenderError::Refused);
+      return std::unexpected(up::RenderError::Unavailable);
     }
     memory = new (block) RenderMemory;
   }

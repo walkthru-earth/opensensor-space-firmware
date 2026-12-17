@@ -1535,6 +1535,13 @@ void test_globs_and_hrefs() {
       glob(kMinioTarget,
            {.tree = Tree::Prod, .board = "cores3", .prod_prefix = "intake/"}) ==
       "s3://opensensor/intake");
+  // A Root tree with no prefix is the bucket alone, no trailing '/'.
+  Target bare = kAwsTarget;
+  bare.prefix = {};
+  CHECK(glob(bare, {.tree = Tree::Root, .board = "cores3"}) ==
+        "s3://opensensor-test");
+  CHECK(glob(kAwsTarget, {.tree = Tree::Root, .board = "cores3"}) ==
+        "s3://opensensor-test/air");
   // Every location the contract allows fits. The longest is a 40 byte
   // source.coop account, a 64 byte product, a 128 byte prefix and a 128 byte
   // Prod prefix, exactly kMaxGlobLocation.
@@ -3076,6 +3083,37 @@ void test_engine_items_and_collection() {
   CHECK(storage.host_name.empty() && storage.source_url.empty());
 }
 
+// A render that cannot get PSRAM or the stored extent backs off and keeps
+// the Collection due, so it goes out once the render works (#281).
+void test_engine_render_unavailable() {
+  RefSha256 hash;
+  MemFs fs;
+  const std::string p1 = dated(26, 2300);
+  fs.card[p1] = std::string(100, 'a');
+  fs.card[sidecar_of(p1)] =
+      item_json("2026-10-26T23:00:00Z", "2026-10-26T23:59:50Z");
+  RecordingCloud cloud;
+  FakeTarget target = static_target(kAwsTarget);
+  FakeStorage storage(fs);
+  storage.render_error = RenderError::Unavailable;
+  Engine e(kRootConfig, target, hash, cloud, storage);
+  StepResult r{};
+  for (int i = 0; i < 50 && e.status().state != State::Backoff; ++i)
+    r = e.step(running(1000 + i));
+  CHECK(e.status().state == State::Backoff && r.err == ErrClass::Io);
+  CHECK(cloud.sent.size() == 2 && storage.rendered.empty());
+  storage.render_error.reset();
+  // Still in backoff, nothing goes.
+  CHECK(e.step(running(2000)).state == State::Backoff);
+  CHECK(cloud.sent.size() == 2);
+  for (int i = 0; i < 20 && e.status().state != State::Idle; ++i)
+    (void)e.step(running(5 * 60 * 1000 + i));
+  CHECK(cloud.sent.size() == 5);
+  CHECK(cloud.sent.back().path ==
+        "/air/thing%3D" + std::string(kThingId) + "/collection.json");
+  CHECK(e.status().err == ErrClass::None);
+}
+
 void test_engine_collection_state() {
   RefSha256 hash;
   MemFs fs;
@@ -3718,6 +3756,60 @@ void test_planner() {
   CHECK(!p.plan(fs, kThingId));
 }
 
+// A 600 s rotation day, every Parquet and File Item recorded with a 32 byte
+// ETag and an extent, reads whole and the walk moves to the next day (#281).
+void test_planner_full_day() {
+  MemFs fs;
+  std::vector<Candidate> c(kMaxDayFiles);
+  std::vector<Source> s(kMaxDayFiles);
+  std::vector<char> names(kDayNameBytes);
+  std::vector<char> ledger(kDayLedgerBytes);
+  std::vector<std::string_view> rec(kMaxDayFiles);
+  Planner p({.candidates = c,
+             .sources = s,
+             .names = names,
+             .ledger = ledger,
+             .recorded = rec});
+  FakeLedger day;
+  std::string first;
+  for (int hour = 0; hour < 24; ++hour) {
+    for (int minute = 0; minute < 60; minute += 10) {
+      const std::string parquet = dated(26, hour * 100 + minute);
+      if (first.empty())
+        first = parquet;
+      fs.card[parquet] = "z";
+      fs.card[sidecar_of(parquet)] = "{}";
+      const std::int64_t start =
+          1793059200LL * 1000000 + (hour * 3600 + minute * 60) * 1000000LL;
+      const ItemExtent extent{.start_us = start,
+                              .end_us = start + 599990000LL,
+                              .bbox = {31.233452377733891, 30.044420149943215,
+                                       31.260706443227021, 30.066131788316102}};
+      CHECK(day.append({.name = parquet,
+                        .bytes = 123456,
+                        .crc32 = 0x01234567,
+                        .etag = "0123456789abcdef0123456789abcdef"}));
+      CHECK(day.append({.name = sidecar_of(parquet),
+                        .bytes = 4567,
+                        .crc32 = 0x89abcdef,
+                        .etag = "fedcba9876543210fedcba9876543210",
+                        .extent = extent}));
+    }
+  }
+  CHECK(day.text.size() > 64 * 1024 && day.text.size() <= kDayLedgerBytes);
+  std::array<char, 512> path{};
+  const auto n = ledger_day_path(first, path);
+  CHECK(n.has_value());
+  fs.ledgers[std::string(path.data(), *n)] = day.text;
+  const std::string next = dated(27, 0);
+  fs.card[next] = "n";
+  p.reset();
+  auto r = p.plan(fs, kThingId);
+  while (r && !r->next && r->more)
+    r = p.plan(fs, kThingId);
+  CHECK(r && r->next && r->next->view() == next && r->queued == 1);
+}
+
 // #144 upload order, through the real ledger text and LedgerScan.
 struct PlanCase {
   std::vector<Candidate> files;
@@ -4014,6 +4106,7 @@ int main(int argc, char **argv) {
   test_status();
   test_extent();
   test_planner();
+  test_planner_full_day();
   test_engine_happy_and_rerun();
   test_engine_lost_ledger_records_412();
   test_engine_gates();
@@ -4023,6 +4116,7 @@ int main(int argc, char **argv) {
   test_engine_static_keys();
   test_engine_azure();
   test_engine_items_and_collection();
+  test_engine_render_unavailable();
   test_engine_collection_state();
   test_engine_power_loss();
   test_engine_flash_source();

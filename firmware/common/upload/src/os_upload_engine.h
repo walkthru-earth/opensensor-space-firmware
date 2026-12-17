@@ -110,6 +110,9 @@ enum class [[nodiscard]] RenderError : std::uint8_t {
   // The builder refused its inputs. The worker logs why.
   Refused,
   NotReady,
+  // PSRAM or the stored extent could not be had this time. The batch stays
+  // due and the engine backs off, then renders again.
+  Unavailable,
 };
 
 class StoragePort {
@@ -122,8 +125,9 @@ public:
   [[nodiscard]] virtual std::expected<std::size_t, StorageError>
   read(const PlannedObject &object, std::uint64_t offset,
        std::span<std::uint8_t> out) = 0;
-  // Appends and syncs one ledger line, and folds a sidecar extent into the
-  // NVS extent summary.
+  // Folds a sidecar extent into the NVS extent summary, then appends and
+  // syncs one ledger line. A failed fold leaves the line unwritten, so the
+  // file is planned again and its extent is never lost.
   [[nodiscard]] virtual std::expected<void, StorageError>
   record(const LedgerEntry &entry) = 0;
   // Renders the Thing Collection, its README.md or its AGENTS.md. The bytes

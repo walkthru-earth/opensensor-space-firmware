@@ -79,7 +79,9 @@ initialization and each board's schema/provenance remain in its own trial.
   `upload_port::finalized`, `copied_back` and `mounted`. With
   `CONFIG_OS_UPLOAD_ENABLE` off every entry point is a no op.
   `src/os_logger_upload_render.cpp` keeps the uploaded extent in NVS
-  `osup/ext` and renders the Thing Collection, README.md and AGENTS.md.
+  `osup/ext` and renders the Thing Collection, README.md and AGENTS.md. A
+  record saves its extent there before its ledger line, so a reset between
+  the two leaves the file to upload again and loses no extent.
 - The Thing id loads through `thing_id::load_or_create()` in
   `os_logger_thing_id.h` (#225). It writes only when the key is not found and
   never rewrites a value that failed to read or to match the format. A fault

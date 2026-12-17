@@ -483,6 +483,10 @@ glob_location(const ResolvedTarget &target, const Destination &dest,
     return std::unexpected(folder.error() == KeyError::Overflow
                                ? TargetError::Overflow
                                : TargetError::BadPrefix);
+  // A Root tree with no prefix is the bucket alone, as canonical.mjs
+  // targetOf drops an empty path segment. A trailing '/' is a BadPrefix.
+  if (*folder == 0)
+    return GlobLocation{.scheme = scheme, .size = head - 1};
   return GlobLocation{.scheme = scheme, .size = head + *folder};
 }
 

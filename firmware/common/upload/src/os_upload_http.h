@@ -56,6 +56,8 @@ struct HttpRequest {
 struct HttpResponse {
   int status = 0;
   std::size_t body_bytes = 0;
+  // The body filled body_out before it ended, or could not be read to its
+  // end. The status still holds.
   bool truncated = false;
   std::array<char, kMaxEtag + 4> etag{};
   std::size_t etag_bytes = 0;

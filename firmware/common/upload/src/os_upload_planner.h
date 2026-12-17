@@ -36,8 +36,10 @@ namespace opensensor::upload {
 inline constexpr std::size_t kMaxDayFiles = 512;
 // Full archive names of one day, one after another.
 inline constexpr std::size_t kDayNameBytes = 64 * 1024;
-// One day's ledger file, about 230 bytes a line at worst.
-inline constexpr std::size_t kDayLedgerBytes = 64 * 1024;
+// One day's ledger file. A line per recorded file of the day, each at most
+// kLedgerLineMax, so the largest day the planner admits always reads. A 600 s
+// rotation day alone is 288 lines of about 230 bytes, past 64 KiB (#281).
+inline constexpr std::size_t kDayLedgerBytes = kMaxDayFiles * kLedgerLineMax;
 // The years a walk can see, 2000 to 2127.
 inline constexpr int kFirstYear = 2000;
 inline constexpr int kYears = 128;
