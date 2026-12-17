@@ -1,6 +1,9 @@
 #include "parquet_reader.h"
 
+#include <algorithm>
+#include <bit>
 #include <cstring>
+#include <span>
 
 namespace telemetry {
 namespace {
@@ -14,7 +17,7 @@ constexpr size_t kMaxDepth = 16;
 constexpr int32_t kTimestampMicros = 10; // legacy ConvertedType
 constexpr int32_t kUint8 = 11;           // legacy ConvertedType UINT_8
 
-Result fail(const char *error) { return {false, 0, error}; }
+[[nodiscard]] Result fail(const char *error) { return {false, 0, error}; }
 
 bool valid_type(uint8_t type) { return type != kStop && type <= kStruct; }
 
@@ -22,41 +25,29 @@ size_t type_width(PhysicalType type) {
   return type == PhysicalType::Int64 ? 8 : 4;
 }
 
-uint64_t load_le(const uint8_t *bytes, size_t width) {
+// Little endian, at most 8 bytes, with explicit shifts.
+uint64_t load_le(std::span<const uint8_t> bytes) {
   uint64_t value = 0;
-  for (size_t i = 0; i < width; ++i)
+  for (size_t i = 0; i < bytes.size(); ++i)
     value |= static_cast<uint64_t>(bytes[i]) << (8 * i);
   return value;
 }
 
-void store_le(uint8_t *dest, uint64_t value, size_t width) {
-  for (size_t i = 0; i < width; ++i)
+void store_le(std::span<uint8_t> dest, uint64_t value) {
+  for (size_t i = 0; i < dest.size(); ++i)
     dest[i] = static_cast<uint8_t>(value >> (8 * i));
 }
 
 float as_float(uint64_t bits) {
-  const auto narrow = static_cast<uint32_t>(bits);
-  float value = 0.0F;
-  memcpy(&value, &narrow, sizeof(value));
-  return value;
+  return std::bit_cast<float>(static_cast<uint32_t>(bits));
 }
 
-uint64_t float_bits(float value) {
-  uint32_t bits = 0;
-  memcpy(&bits, &value, sizeof(bits));
-  return bits;
-}
+uint64_t float_bits(float value) { return std::bit_cast<uint32_t>(value); }
 
 int64_t as_signed(PhysicalType type, uint64_t bits) {
-  if (type == PhysicalType::Int64) {
-    int64_t value = 0;
-    memcpy(&value, &bits, sizeof(value));
-    return value;
-  }
-  const auto narrow = static_cast<uint32_t>(bits);
-  int32_t value = 0;
-  memcpy(&value, &narrow, sizeof(value));
-  return value;
+  if (type == PhysicalType::Int64)
+    return std::bit_cast<int64_t>(bits);
+  return std::bit_cast<int32_t>(static_cast<uint32_t>(bits));
 }
 
 // True when a < b in the column's sort order. NaN never reaches here.
@@ -68,7 +59,7 @@ bool less(PhysicalType type, uint64_t a, uint64_t b) {
 
 // Each handled field may appear once per struct; a repeat could replace data
 // already cross-checked against it (for example the schema after row groups).
-bool once(uint32_t &seen, int16_t id) {
+[[nodiscard]] bool once(uint32_t &seen, int16_t id) {
   if (id >= 32)
     return true;
   const uint32_t bit = 1U << id;
@@ -80,19 +71,19 @@ bool once(uint32_t &seen, int16_t id) {
 
 class Decoder {
 public:
-  Decoder(const uint8_t *data, size_t size) : data_(data), size_(size) {}
+  explicit Decoder(std::span<const uint8_t> data) : data_(data) {}
 
-  size_t pos() const { return pos_; }
-  size_t remaining() const { return size_ - pos_; }
+  [[nodiscard]] size_t pos() const { return pos_; }
+  [[nodiscard]] size_t remaining() const { return data_.size() - pos_; }
 
-  bool byte(uint8_t &out) {
-    if (pos_ >= size_)
+  [[nodiscard]] bool byte(uint8_t &out) {
+    if (pos_ >= data_.size())
       return false;
     out = data_[pos_++];
     return true;
   }
 
-  bool varint(uint64_t &out) {
+  [[nodiscard]] bool varint(uint64_t &out) {
     out = 0;
     for (unsigned shift = 0; shift < 64; shift += 7) {
       uint8_t b = 0;
@@ -105,7 +96,7 @@ public:
     return false;
   }
 
-  bool zigzag(int64_t &out) {
+  [[nodiscard]] bool zigzag(int64_t &out) {
     uint64_t raw = 0;
     if (!varint(raw))
       return false;
@@ -113,7 +104,7 @@ public:
     return true;
   }
 
-  bool i32(int32_t &out) {
+  [[nodiscard]] bool i32(int32_t &out) {
     int64_t value = 0;
     if (!zigzag(value) || value < INT32_MIN || value > INT32_MAX)
       return false;
@@ -122,7 +113,7 @@ public:
   }
 
   // Non-negative INT64 (sizes, counts, offsets).
-  bool count(uint64_t &out) {
+  [[nodiscard]] bool count(uint64_t &out) {
     int64_t value = 0;
     if (!zigzag(value) || value < 0)
       return false;
@@ -132,7 +123,7 @@ public:
 
   // Struct field header. Ids stay within 1..INT16_MAX; the short form adds a
   // 4-bit delta to the previous id, computed wide so it cannot wrap.
-  bool field(int16_t &last, int16_t &id, uint8_t &type) {
+  [[nodiscard]] bool field(int16_t &last, int16_t &id, uint8_t &type) {
     uint8_t head = 0;
     if (!byte(head))
       return false;
@@ -157,7 +148,7 @@ public:
 
   // Every list element takes at least one byte, so a count larger than the
   // bytes left is corrupt; this bounds all container loops by the input.
-  bool list(uint8_t &element, size_t &length) {
+  [[nodiscard]] bool list(uint8_t &element, size_t &length) {
     uint8_t head = 0;
     if (!byte(head))
       return false;
@@ -171,19 +162,19 @@ public:
     return true;
   }
 
-  bool binary(const uint8_t *&ptr, size_t &length) {
+  // `out` views the value's bytes inside the footer, which outlives it.
+  [[nodiscard]] bool binary(std::span<const uint8_t> &out) {
     uint64_t n = 0;
     if (!varint(n) || n > remaining())
       return false;
-    ptr = data_ + pos_;
-    length = static_cast<size_t>(n);
-    pos_ += length;
+    out = data_.subspan(pos_, static_cast<size_t>(n));
+    pos_ += out.size();
     return true;
   }
 
   // Skip one value. Booleans are carried in a struct field header but take
   // one byte each inside a list, set or map.
-  bool skip(uint8_t type, size_t depth, bool element = false) {
+  [[nodiscard]] bool skip(uint8_t type, size_t depth, bool element = false) {
     if (depth > kMaxDepth)
       return false;
     switch (type) {
@@ -208,9 +199,8 @@ public:
       pos_ += 8;
       return true;
     case kBinary: {
-      const uint8_t *ptr = nullptr;
-      size_t length = 0;
-      return binary(ptr, length);
+      std::span<const uint8_t> unused;
+      return binary(unused);
     }
     case kList:
     case kSet: {
@@ -257,13 +247,12 @@ public:
   }
 
 private:
-  const uint8_t *data_;
-  size_t size_;
+  std::span<const uint8_t> data_;
   size_t pos_ = 0;
 };
 
 // TIMESTAMP struct. True only for MICROS with isAdjustedToUTC=true.
-bool decode_timestamp(Decoder &in) {
+[[nodiscard]] bool decode_timestamp(Decoder &in) {
   bool utc = false, micros = false, has_utc = false, has_unit = false;
   int16_t ts_last = 0, ts_id = 0;
   for (uint8_t ts_type = 0;;) {
@@ -294,7 +283,7 @@ bool decode_timestamp(Decoder &in) {
 }
 
 // INTEGER struct. True only for bitWidth 8 with isSigned=false.
-bool decode_integer(Decoder &in) {
+[[nodiscard]] bool decode_integer(Decoder &in) {
   bool has_width = false, has_signed = false, is_signed = true;
   uint8_t width = 0;
   int16_t last = 0, id = 0;
@@ -319,7 +308,7 @@ bool decode_integer(Decoder &in) {
 
 // GEOMETRY struct. True only without a crs, which means OGC:CRS84, the one
 // CRS the writer emits. A named crs is refused rather than assumed.
-bool decode_geometry(Decoder &in) {
+[[nodiscard]] bool decode_geometry(Decoder &in) {
   int16_t last = 0, id = 0;
   uint8_t type = 0;
   return in.field(last, id, type) && type == kStop;
@@ -329,7 +318,7 @@ bool decode_geometry(Decoder &in) {
 // unsigned) and GEOMETRY without a crs, the annotations parquet_writer.h
 // emits, are reported. Any other annotation is refused rather than silently
 // read as a plain number.
-bool decode_logical(Decoder &in, LogicalType &logical) {
+[[nodiscard]] bool decode_logical(Decoder &in, LogicalType &logical) {
   int16_t last = 0, id = 0;
   uint8_t type = 0;
   bool decoded = false;
@@ -352,7 +341,7 @@ bool decode_logical(Decoder &in, LogicalType &logical) {
   }
 }
 
-bool decode_root(Decoder &in, size_t &children) {
+[[nodiscard]] bool decode_root(Decoder &in, size_t &children) {
   int16_t last = 0, id = 0;
   uint8_t type = 0;
   uint32_t seen = 0;
@@ -380,7 +369,7 @@ bool decode_root(Decoder &in, size_t &children) {
   }
 }
 
-bool decode_leaf(Decoder &in, SchemaColumn &column) {
+[[nodiscard]] bool decode_leaf(Decoder &in, SchemaColumn &column) {
   column = SchemaColumn{};
   int16_t last = 0, id = 0;
   uint8_t type = 0;
@@ -407,12 +396,11 @@ bool decode_leaf(Decoder &in, SchemaColumn &column) {
       column.nullable = value == 1;
       has_repetition = true;
     } else if (id == 4 && type == kBinary) {
-      const uint8_t *name = nullptr;
-      size_t length = 0;
-      if (!in.binary(name, length) || !length || length >= kMaxNameLength)
+      std::span<const uint8_t> name;
+      if (!in.binary(name) || name.empty() || name.size() >= kMaxNameLength)
         return false;
-      memcpy(column.name, name, length);
-      column.name[length] = '\0';
+      std::copy(name.begin(), name.end(), column.name);
+      column.name[name.size()] = '\0';
       has_name = true;
     } else if (id == 5) { // num_children: nested groups are not flat
       return false;
@@ -446,8 +434,8 @@ bool decode_leaf(Decoder &in, SchemaColumn &column) {
          (converted == kUint8 && uint8);
 }
 
-bool decode_statistics(Decoder &in, PhysicalType physical,
-                       ColumnChunkSummary &chunk) {
+[[nodiscard]] bool decode_statistics(Decoder &in, PhysicalType physical,
+                                     ColumnChunkSummary &chunk) {
   const size_t width = type_width(physical);
   int16_t last = 0, id = 0;
   uint8_t type = 0;
@@ -470,12 +458,11 @@ bool decode_statistics(Decoder &in, PhysicalType physical,
       // order on some writers and are skipped. GEOMETRY has no sort order,
       // its bounds live in GeospatialStatistics, so a BYTE_ARRAY bound is
       // refused.
-      const uint8_t *bytes = nullptr;
-      size_t length = 0;
-      if (physical == PhysicalType::ByteArray || !in.binary(bytes, length) ||
-          length != width)
+      std::span<const uint8_t> bytes;
+      if (physical == PhysicalType::ByteArray || !in.binary(bytes) ||
+          bytes.size() != width)
         return false;
-      (id == 5 ? chunk.max : chunk.min) = load_le(bytes, width);
+      (id == 5 ? chunk.max : chunk.min) = load_le(bytes);
       (id == 5 ? has_max : has_min) = true;
     } else if (id == 9 && type == kI64) {
       if (!in.count(nan_count))
@@ -503,8 +490,8 @@ bool decode_statistics(Decoder &in, PhysicalType physical,
   return true;
 }
 
-bool decode_column_meta(Decoder &in, const SchemaColumn &column,
-                        ColumnChunkSummary &chunk) {
+[[nodiscard]] bool decode_column_meta(Decoder &in, const SchemaColumn &column,
+                                      ColumnChunkSummary &chunk) {
   int16_t last = 0, id = 0;
   uint8_t type = 0;
   uint32_t seen = 0;
@@ -522,11 +509,10 @@ bool decode_column_meta(Decoder &in, const SchemaColumn &column,
     } else if (id == 3 && type == kList) {
       uint8_t element = 0;
       size_t length = 0;
-      const uint8_t *name = nullptr;
-      size_t name_length = 0;
+      std::span<const uint8_t> name;
       if (!in.list(element, length) || element != kBinary || length != 1 ||
-          !in.binary(name, name_length) || name_length != strlen(column.name) ||
-          memcmp(name, column.name, name_length) != 0)
+          !in.binary(name) || name.size() != strlen(column.name) ||
+          memcmp(name.data(), column.name, name.size()) != 0)
         return false;
     } else if (id == 4 && type == kI32) {
       if (!in.i32(value) || value < 0 || value > 7)
@@ -564,8 +550,8 @@ bool decode_column_meta(Decoder &in, const SchemaColumn &column,
   return true;
 }
 
-bool decode_column_chunk(Decoder &in, const SchemaColumn &column,
-                         ColumnChunkSummary &chunk) {
+[[nodiscard]] bool decode_column_chunk(Decoder &in, const SchemaColumn &column,
+                                       ColumnChunkSummary &chunk) {
   chunk = ColumnChunkSummary{};
   int16_t last = 0, id = 0;
   uint8_t type = 0;
@@ -589,8 +575,8 @@ bool decode_column_chunk(Decoder &in, const SchemaColumn &column,
 }
 
 // The chunk must lie inside the data region and agree with its row group.
-bool check_chunk(const ColumnChunkSummary &chunk, uint64_t rows,
-                 uint64_t data_end) {
+[[nodiscard]] bool check_chunk(const ColumnChunkSummary &chunk, uint64_t rows,
+                               uint64_t data_end) {
   if (chunk.num_values != rows || chunk.start_offset < 4 ||
       chunk.total_compressed_size == 0 || chunk.start_offset > data_end ||
       chunk.total_compressed_size > data_end - chunk.start_offset ||
@@ -604,8 +590,8 @@ bool check_chunk(const ColumnChunkSummary &chunk, uint64_t rows,
   return !chunk.has_nan_count || chunk.nan_count <= present;
 }
 
-bool decode_row_group(Decoder &in, const FileSummary &file,
-                      RowGroupSummary &group, uint64_t data_end) {
+[[nodiscard]] bool decode_row_group(Decoder &in, const FileSummary &file,
+                                    RowGroupSummary &group, uint64_t data_end) {
   group.num_rows = group.file_offset = group.total_byte_size = 0;
   int16_t last = 0, id = 0;
   uint8_t type = 0;
@@ -648,8 +634,9 @@ bool decode_row_group(Decoder &in, const FileSummary &file,
   return true;
 }
 
-Result decode_footer(const uint8_t *footer, size_t length, uint64_t file_size,
-                     FileSummary &summary) {
+[[nodiscard]] Result decode_footer(std::span<const uint8_t> footer,
+                                   uint64_t file_size, FileSummary &summary) {
+  const size_t length = footer.size();
   // Reset in place: FileSummary is far too large for a stack temporary.
   summary.version = 0;
   summary.num_rows = 0;
@@ -658,7 +645,7 @@ Result decode_footer(const uint8_t *footer, size_t length, uint64_t file_size,
   summary.file_size = file_size;
   summary.footer_size = static_cast<uint32_t>(length);
   const uint64_t data_end = file_size - 8 - length;
-  Decoder in(footer, length);
+  Decoder in(footer);
   int16_t last = 0, id = 0;
   uint8_t type = 0;
   uint32_t seen = 0;
@@ -720,8 +707,8 @@ Result decode_footer(const uint8_t *footer, size_t length, uint64_t file_size,
   return {true, length, nullptr};
 }
 
-uint32_t load_u32(const uint8_t *bytes) {
-  return static_cast<uint32_t>(load_le(bytes, 4));
+uint32_t load_u32(std::span<const uint8_t, 4> bytes) {
+  return static_cast<uint32_t>(load_le(bytes));
 }
 
 } // namespace
@@ -734,10 +721,11 @@ Result read_parquet_footer(const uint8_t *file_bytes, size_t file_size,
   if (memcmp(file_bytes, "PAR1", 4) != 0 ||
       memcmp(file_bytes + file_size - 4, "PAR1", 4) != 0)
     return fail("missing PAR1 magic");
-  const uint32_t length = load_u32(file_bytes + file_size - 8);
+  const std::span<const uint8_t> file(file_bytes, file_size);
+  const uint32_t length = load_u32(file.subspan(file_size - 8).first<4>());
   if (length == 0 || length > file_size - 12)
     return fail("invalid footer length");
-  return decode_footer(file_bytes + file_size - 8 - length, length, file_size,
+  return decode_footer(file.subspan(file_size - 8 - length, length), file_size,
                        summary);
 }
 
@@ -754,14 +742,14 @@ Result read_parquet_footer(ReadAt read_at, void *context, uint64_t file_size,
     return fail("read failed");
   if (memcmp(head, "PAR1", 4) != 0 || memcmp(tail + 4, "PAR1", 4) != 0)
     return fail("missing PAR1 magic");
-  const uint32_t length = load_u32(tail);
+  const uint32_t length = load_u32(std::span(tail).first<4>());
   if (length == 0 || length > file_size - 12)
     return fail("invalid footer length");
   if (length > scratch_capacity)
     return fail("footer larger than scratch");
   if (!read_at(context, file_size - 8 - length, footer_scratch, length))
     return fail("read failed");
-  return decode_footer(footer_scratch, length, file_size, summary);
+  return decode_footer(std::span(footer_scratch, length), file_size, summary);
 }
 
 Result iceberg_data_file_metrics(const FileSummary &file,
@@ -839,8 +827,8 @@ Result iceberg_data_file_metrics(const FileSummary &file,
       }
       out.has_bounds = true;
       out.bound_size = static_cast<uint8_t>(type_width(schema.type));
-      store_le(out.lower_bound, low, out.bound_size);
-      store_le(out.upper_bound, high, out.bound_size);
+      store_le(std::span(out.lower_bound).first(out.bound_size), low);
+      store_le(std::span(out.upper_bound).first(out.bound_size), high);
     }
   }
   metrics.column_count = file.column_count;

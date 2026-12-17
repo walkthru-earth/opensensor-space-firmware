@@ -103,18 +103,21 @@ struct IcebergDataFileMetrics {
 };
 
 // Check both PAR1 magics and decode the footer of an in-memory file.
-Result read_parquet_footer(const uint8_t *file_bytes, size_t file_size,
-                           FileSummary &summary);
+[[nodiscard]] Result read_parquet_footer(const uint8_t *file_bytes,
+                                         size_t file_size,
+                                         FileSummary &summary);
 
 // Same, through ReadAt. The footer is copied into caller scratch first, so
 // scratch_capacity bounds the largest accepted footer.
-Result read_parquet_footer(ReadAt read_at, void *context, uint64_t file_size,
-                           uint8_t *footer_scratch, size_t scratch_capacity,
-                           FileSummary &summary);
+[[nodiscard]] Result read_parquet_footer(ReadAt read_at, void *context,
+                                         uint64_t file_size,
+                                         uint8_t *footer_scratch,
+                                         size_t scratch_capacity,
+                                         FileSummary &summary);
 
 // Derive Iceberg DataFile metrics. Every column needs a positive, unique
 // field_id; files without ids must be mapped by name on the host instead.
-Result iceberg_data_file_metrics(const FileSummary &file,
-                                 IcebergDataFileMetrics &metrics);
+[[nodiscard]] Result iceberg_data_file_metrics(const FileSummary &file,
+                                               IcebergDataFileMetrics &metrics);
 
 } // namespace telemetry
