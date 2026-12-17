@@ -144,7 +144,7 @@ enum class [[nodiscard]] ParseError : std::uint8_t {
 
 // One parsed line. `pin` and `hex` are views into the slot, wiped with it.
 struct Parsed {
-  Verb verb;
+  Verb verb = Verb::ConfigHex;
   std::string_view pin;
   std::string_view hex; // config-hex only
 };

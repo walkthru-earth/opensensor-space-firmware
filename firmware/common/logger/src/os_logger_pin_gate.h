@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -83,10 +84,8 @@ enum class [[nodiscard]] Refusal : std::uint8_t {
 [[nodiscard]] constexpr bool well_formed(std::string_view given) {
   if (given.size() != kPinDigits)
     return false;
-  for (const char c : given)
-    if (c < '0' || c > '9')
-      return false;
-  return true;
+  return std::ranges::all_of(given,
+                             [](char c) { return c >= '0' && c <= '9'; });
 }
 
 // The retained state, in RTC_NOINIT memory on the device. `check` guards
@@ -138,10 +137,10 @@ public:
       locked_until_us_ = 0;
       return {};
     }
-    const std::uint32_t failures =
+    const std::uint32_t count =
         state_.failures == UINT32_MAX ? UINT32_MAX : state_.failures + 1;
-    store(failures);
-    const auto lockout = lockout_us(failures);
+    store(count);
+    const auto lockout = lockout_us(count);
     locked_until_us_ = lockout ? now_us + lockout : 0;
     return std::unexpected(formed ? Refusal::Wrong : Refusal::Malformed);
   }
@@ -153,10 +152,10 @@ public:
   }
 
 private:
-  void store(std::uint32_t failures) {
+  void store(std::uint32_t count) {
     state_.magic = kMagic;
-    state_.failures = failures;
-    state_.check = check_word(failures);
+    state_.failures = count;
+    state_.check = check_word(count);
   }
 
   Retained &state_;
