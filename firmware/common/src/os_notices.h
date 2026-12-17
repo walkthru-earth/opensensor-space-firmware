@@ -18,16 +18,18 @@ namespace opensensor::notice {
 // The enum value is the bit position. kAll lists them by priority, highest
 // first, and the first raised one is what a one-line screen shows. Priority
 // is not bit order. HoldFull outranks TimeNeeded because it only rises while
-// TimeNeeded is raised too.
+// TimeNeeded is raised too. FlashFallback ranks last, rows are still saved.
 enum class Notice : std::uint8_t {
   SetupNeeded = 0,    // Not recording until the app finishes setup.
   StorageStopped = 1, // Rows reach no file (card or flash fault).
   TimeNeeded = 2,     // No UTC yet, rows wait in memory.
   HoldFull = 3,       // Still no UTC, the oldest waiting rows drop.
+  FlashFallback = 4,  // Rows go to the internal flash, not the card (#216).
 };
 
 inline constexpr std::array kAll = {Notice::SetupNeeded, Notice::StorageStopped,
-                                    Notice::HoldFull, Notice::TimeNeeded};
+                                    Notice::HoldFull, Notice::TimeNeeded,
+                                    Notice::FlashFallback};
 
 struct Set {
   std::uint16_t bits = 0;
@@ -66,6 +68,8 @@ struct Set {
     return "time_needed";
   case Notice::HoldFull:
     return "hold_full";
+  case Notice::FlashFallback:
+    return "flash_fallback";
   }
   return "unknown";
 }
@@ -83,6 +87,8 @@ struct Set {
     return "Waiting for time, connect Wi-Fi or open the app";
   case Notice::HoldFull:
     return "Still no time, oldest waiting readings dropped";
+  case Notice::FlashFallback:
+    return "Saving to internal memory, check the storage card";
   }
   return "";
 }

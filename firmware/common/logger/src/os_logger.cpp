@@ -231,6 +231,9 @@ std::atomic<bool> hold_dropping{false};
 // it and notices() reads it from any task.
 std::atomic<bool> rows_writable{false};
 std::atomic<bool> storage_decided{false};
+// Mirrored with rows_writable: the next commit goes to the flash fallback,
+// the open flash file or a new one. notices() raises flash_fallback (#216).
+std::atomic<bool> rows_to_flash{false};
 std::atomic<std::uint32_t> write_us{0}, sync_us{0}, queue_peak{0};
 std::atomic<std::uint32_t> total_kib{0}, used_kib{0}, rotation_seconds{900};
 // Worker state mirrored for the BLE `status` document, which any task may
@@ -3252,6 +3255,7 @@ void storage_worker(void *) {
     if (flash_root)
       (void)choose_target();
     rows_writable = can_commit(storage_ready);
+    rows_to_flash = commit_to_flash();
     storage_decided = true;
     // One bounded LIST step per pass, after samples and commits, so a large
     // card never holds the worker for a whole walk. The walk's reads stamp
@@ -4547,7 +4551,8 @@ opensensor::notice::Set notices() {
        // flash also raises, so only an archive erase parks the writer.
        .writer_parked = archive_erase.load() != ArchiveErase::None,
        .anchored = anchored,
-       .hold_dropped = hold_dropping.load()});
+       .hold_dropped = hold_dropping.load(),
+       .rows_to_flash = rows_to_flash.load()});
 }
 
 LoggingView logging_view() {
