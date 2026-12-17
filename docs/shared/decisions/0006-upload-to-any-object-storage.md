@@ -288,9 +288,10 @@ audit, 2026-11-11).
 - **A stored `s3` session token.** Every session token expires, AWS
   GetSessionToken after at most 36 hours, and a board cannot refresh one, so
   it would stop with `expired` within 36 hours. Two slots of a 2048 byte token
-  would also cost about 134 of the 196 NVS entries free in normal use. source.coop
+  would also cost about 134 NVS entries, close to all 171 the CoreS3 has
+  free with a target. source.coop
   keeps its STS exchange, whose token lives in RAM only.
-- **The CA in NVS.** Two slots of a 4096 byte CA cost about 264 NVS entries,
+- **The CA in NVS.** Two slots of a 4096 byte CA cost about 262 NVS entries,
   more than the partition has free.
 - **An Azure endpoint override.** The profile publishes a fixed
   `https://{account}.blob.core.windows.net` platform, so an override could

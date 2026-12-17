@@ -659,10 +659,10 @@ change only the open [draft](#drafts-and-commit) until `up.commit`. Kinds are
 | --- | --- | --- | --- | --- | --- |
 | `up.on` | all | boolean. `1` needs a complete committed target, else `ERROR` 12 `detail="up.on"`. Saved at once | `0` | no | no |
 | `up.kind` | all | `s3`, `sourcecoop` or `azure_sas` | none | no | yes |
-| `up.prefix` | all | 0 to 192 bytes. Empty, or segments joined by single `/`, each segment a letter or digit followed by letters, digits, `.`, `_` or `-`. So no `=`, no leading, trailing or double `/`, and no segment that starts with `.` or `_`. Empty puts `thing=<uuid>/` at the bucket root | empty | no | yes |
+| `up.prefix` | all | 0 to 128 bytes. Empty, or segments joined by single `/`, each segment a letter or digit followed by letters, digits, `.`, `_` or `-`. So no `=`, no leading, trailing or double `/`, and no segment that starts with `.` or `_`. Empty puts `thing=<uuid>/` at the bucket root | empty | no | yes |
 | `up.create_only` | all | `auto`, `header` or `off`, see [create only](#create-only) | `auto` | no | yes |
-| `up.endpoint` | `s3` `generic` | `https://` or `http://`, then a host, then an optional `:port` of 1 to 5 digits, 1 to 65535, nothing after. The host is lower case `[a-z0-9.-]`, labels of 1 to 63 bytes with a letter or digit at each end, or an IPv4 literal. At most 255 bytes, empty clears. Never `{bucket}.`, which `up.s3.style` gives, see [platform](#endpoint-style-and-platform) | empty | no | yes |
-| `up.source_url` | all | an `https://` page about the Thing, the Collection `via` link of a mirror. At most 160 bytes, the same character and authority rules as `owner.url`. Empty clears | empty | no | yes |
+| `up.endpoint` | `s3` `generic` | `https://` or `http://`, then a host, then an optional `:port` of 1 to 5 digits, 1 to 65535, nothing after. The host is lower case `[a-z0-9.-]`, labels of 1 to 63 bytes with a letter or digit at each end, or an IPv4 literal. At most 128 bytes, empty clears. Never `{bucket}.`, which `up.s3.style` gives, see [platform](#endpoint-style-and-platform) | empty | no | yes |
+| `up.source_url` | all | an `https://` page about the Thing, the Collection `via` link of a mirror. At most 96 bytes, the same character and authority rules as `owner.url`. Empty clears | empty | no | yes |
 | `up.host_name` | all | the data host provider name, such as the network that runs the bucket. UTF-8, at most 64 bytes, the same rules as `owner.provider`. Empty means the owner hosts the bucket. See [providers](#providers-and-mirrors) | empty | no | yes |
 | `up.host_url` | all | the data host link, the same rules as `owner.url`, so `https://` only. Required at commit when `up.host_name` is set, because the profile gives the `host` provider a link. Empty clears | empty | no | yes |
 | `up.ca` | `s3` | base64 (RFC 4648, standard alphabet, `=` padding) of a PEM file, at most 256 bytes per line, continued with `up.ca.add`. At most 5464 bytes of base64 in total, at most 4096 bytes decoded, one or two `CERTIFICATE` blocks and nothing else but whitespace, each a parseable X.509 certificate. When set, the device trusts only this CA for the target. Empty clears | empty | no | yes |
@@ -680,7 +680,7 @@ change only the open [draft](#drafts-and-commit) until `up.commit`. Kinds are
 | `up.sc.key` | `sourcecoop` | the API key, exactly 40 bytes, `sck_`, 30 base62 characters, then a 6 character checksum, the CRC-32 (IEEE, as zlib) of those 30 characters in base62 `0-9A-Za-z`, most significant digit first, zero padded. The device checks it | empty | yes | yes |
 | `up.az.account` | `azure_sas` | storage account name, 3 to 24 bytes of `[a-z0-9]` | empty | no | yes |
 | `up.az.container` | `azure_sas` | container name, 3 to 63 bytes of `[a-z0-9-]`, a letter or digit at each end, no `--` | empty | no | yes |
-| `up.az.sas` | `azure_sas` | the SAS query string without a leading `?`, 1 to 1024 bytes in total of `[A-Za-z0-9%&=._~+/:-]`, at most 256 bytes per line, continued with `up.az.sas.add`. See [SAS rules](#sas-rules). Empty clears | empty | yes | yes |
+| `up.az.sas` | `azure_sas` | the SAS query string without a leading `?`, 1 to 512 bytes in total of `[A-Za-z0-9%&=._~+/:-]`, at most 256 bytes per line, continued with `up.az.sas.add`. See [SAS rules](#sas-rules). Empty clears | empty | yes | yes |
 | `up.az.sas.add` | `azure_sas` | 1 to 256 bytes appended to `up.az.sas` | | yes | yes |
 | `up.commit` | all | *action*, checks the draft as a whole and saves it | | no | |
 | `up.discard` | all | *action*, drops the caller's draft and wipes its secrets. No draft is no error | | no | |
@@ -832,9 +832,9 @@ which is public data, goes in a file on the internal flash volume, so the
 
 **NVS namespace `osup`.**
 
-- `cfg` is one blob of at most 1244 bytes. It holds magic `OSUP`, version 1
-  and a CRC-32, then every non secret field at its fixed maximum width, `on`
-  and `gen`. For each secret and the CA it also holds the live slot (`a`,
+- `cfg` is one blob of at most 689 bytes. It holds magic `OSUP`, version 1
+  and a CRC-32, `on` and `gen`, then the `all` fields and the non secret
+  fields of its kind and flavour only, each with its length. For each secret and the CA it also holds the live slot (`a`,
   `b` or none), the length and the CRC-32. For the CA it adds the SHA-256.
 - Each secret has two slot keys, one blob each. They are `s3kid_a` and
   `s3kid_b`, `s3sec_a` and `s3sec_b`, `sckey_a` and `sckey_b`, and
@@ -954,30 +954,68 @@ sdkconfig.
 | `ospanel` | `ui` 13 B, e-paper boards only | 4 |
 | `nimble_bond` | `CONFIG_BT_NIMBLE_MAX_BONDS=3`, so `our_sec` and `peer_sec` 88 B each per bond, 12 `cccd_sec` of 16 B, 3 `csfc_sec`, `local_irk`, 3 `rpa_rec` | 88 |
 | `phy` | `cal_version`, `cal_mac` 6 B, `cal_data` 1904 B | 67 |
-| **Today** | | **231** |
+| **Firmware model** | | **231** |
 
-The upload target adds these entries.
+Each board also holds entries that this firmware does not write and that
+nothing may erase, because NVS is never erased during a migration. The
+review of PR #263 counted them from the entry state bitmaps of the latest
+owner backups, without reading any value.
 
-| Upload state | Entries |
+| Board, backup | Entries outside the model |
 | --- | --- |
-| Namespace, `cfg` 1244 B (41 entries) and one slot set at its largest (`azure_sas`, SAS 1024 B in up to two chunks, 35 entries) | 77 |
-| During a commit, both `cfg` copies and both slot sets of `azure_sas` | 153 |
+| CoreS3, 2026-11-21 | about 57. The config and dump namespaces retired by the rename, 46 and 4, `M5GFX` 1, `nvs.net80211` 1, the old `parquet/station`, and 4 namespace entries |
+| Waveshare ePaper-3.97, 2026-11-21 | about 48. Factory `nvs.net80211` 30, an unnamed namespace 10, `alarm` 3, `wifi_state` 1, and 4 namespace entries |
+| Waveshare V2, 2026-10-14 | about 34, `nvs.net80211` from before this firmware |
+| CrowPanel, 2026-11-21 | about 1, `nvs.net80211` |
+
+The upload target adds these entries. Each blob over a quarter page counts
+one more chunk header, in case NVS splits it across two pages.
+
+| Upload item | Entries |
+| --- | --- |
+| `osup` namespace | 1 |
+| `cfg` at 689 B (`s3` `generic` with every field at its widest) | 25 |
+| An `azure_sas` slot, the 512 B SAS, the largest slot set | 19 |
 | An `s3` slot set, key id and secret of 128 B each | 12 |
 | A `sourcecoop` slot set, the 40 B key | 4 |
+| A committed target, 1 + 25 + 19 | 45 |
+| During a commit, both `cfg` copies and two slot sets, 1 + 2 × 25 + 2 × 19 | 89 |
 
-**Fit.** Today plus a committed target is 308 of 504 entries. Today plus a
-commit in flight is 384. If an `oscfg` rewrite (28 more) and a PHY
-recalibration (62 more) landed in the same moment, it would be 474. So at
-least 30 entries stay free in the worst case, and 196 in normal use.
+The worst moment is a commit in flight while an `oscfg` rewrite (28 entries)
+and a PHY recalibration (62 entries) land at the same time. That is 90 more.
+
+| Board | Model plus legacy | With a target | During a commit | Commit, `oscfg` rewrite and PHY recalibration | Free of 504 |
+| --- | --- | --- | --- | --- | --- |
+| CoreS3 | 231 + 57 = 288 | 333 | 377 | 467 | 37 |
+| Waveshare ePaper-3.97 | 231 + 48 = 279 | 324 | 368 | 458 | 46 |
+| Waveshare V2 | 231 + 34 = 265 | 310 | 354 | 444 | 60 |
+| CrowPanel | 231 + 1 = 232 | 277 | 321 | 411 | 93 |
+
+So the fullest board, the CoreS3, keeps at least 37 entries free in the
+worst case, and 171 with a committed target in normal use. That fit is why
+`up.endpoint` and `up.prefix` stop at 128 bytes, `up.source_url` at 96
+bytes (the `owner.url` limit) and `up.az.sas` at 512 bytes. A container SAS
+with a stored access policy is about 120 bytes, and one with `sp`, `st` and
+`se` about 200.
+
+**A full NVS keeps the old target.** If NVS has no room, a slot write in
+commit step 1 answers `ESP_ERR_NVS_NOT_ENOUGH_SPACE`. That is a failure
+before the commit point, so the new slots are erased, the request answers
+`ERROR` 12 `detail="nvs"`, and the old `cfg` and slots stay. A `cfg` write
+that finds no room never lands, and the re-read rule above finds the old
+record.
 
 The Wi-Fi driver's own namespace `nvs.net80211` is not counted. The firmware
 calls `esp_wifi_set_storage(WIFI_STORAGE_RAM)`, but the closed driver may
-still write defaults. So the implementation PR sets
-`CONFIG_ESP_WIFI_NVS_ENABLED=n` or measures that namespace. Its bench record
-reads `nvs_get_stats` before and after a commit on every board.
+still write defaults, beyond the legacy entries above. So the implementation
+PR sets `CONFIG_ESP_WIFI_NVS_ENABLED=n` or measures that namespace. Its
+bench step under #61 logs `nvs_get_stats` (used, free and available entries,
+namespace count) on each of the four boards as they are, never freshly
+erased, before a commit, during it with every field at its widest, and
+after it.
 
 The CA stays out of NVS because a 4096 byte CA in two slots would add about
-264 entries, more than the 196 that are free. A session token for `s3` is
+262 entries, more than the 171 the CoreS3 has free with a target. A session token for `s3` is
 not offered for the same reason and because it cannot last (see
 [0006](decisions/0006-upload-to-any-object-storage.md#options-not-taken)).
 
@@ -991,8 +1029,8 @@ implementation's host test.
 | Page | JSON |
 | --- | --- |
 | 8 | Target. Always `on`, `kind` (null without a committed target), `complete`, `draft`, `gen`, `create_only`, `ca_set`, `ca_sha256`, then one object for the committed kind, `s3`, `sc` or `az`. 392 bytes at the worst case (`sourcecoop`) |
-| 9 | `{"up":{"endpoint":""}}`, 277 bytes at the worst case |
-| 10 | `{"up":{"prefix":"","source_url":""}}`, 388 bytes at the worst case |
+| 9 | `{"up":{"endpoint":""}}`, 150 bytes at the worst case |
+| 10 | `{"up":{"prefix":"","source_url":""}}`, 260 bytes at the worst case |
 | 11 | Upload status, see [below](#upload-status-page-11), 448 bytes at the worst case |
 | 12 | `{"up":{"host_name":"","host_url":""}}`, 261 bytes at the worst case, with every `host_name` byte escaped |
 
