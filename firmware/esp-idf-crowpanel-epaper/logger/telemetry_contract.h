@@ -38,7 +38,7 @@ constexpr const char *kBoard = "elecrow-crowpanel-epaper-42";
 constexpr const char *kDictionaryUri =
     "https://raw.githubusercontent.com/walkthru-earth/"
     "opensensor-space-firmware/"
-    "9b1baebb62509349596f3d02f4cbd864133310d8/"
+    "b2a0f91d110de89c232c42f19e19905762a74b07/"
     "firmware/esp-idf-crowpanel-epaper/logger/telemetry_fields.inc";
 static_assert(opensensor::pinned::names(
                   kDictionaryUri, "firmware/esp-idf-crowpanel-epaper/logger/"
@@ -233,7 +233,7 @@ constexpr const char *kTemplateHref =
     "opensensor-space-firmware/"
     "f64f5ed2e98470433ddf74bc982e276018c5f581/"
     "docs/shared/templates/elecrow-crowpanel-epaper-42/"
-    "e7279c4edbe87071e4a51889124a43d7ffcd1977c79c8575887ae35bdee10903.json";
+    "c0d0e077186369e6bb68ec598748a538f3d781012cb101ff1d73423ebdd19243.json";
 static_assert(opensensor::pinned::names_template(kTemplateHref,
                                                  "elecrow-crowpanel-epaper-42",
                                                  kDictionarySha256),

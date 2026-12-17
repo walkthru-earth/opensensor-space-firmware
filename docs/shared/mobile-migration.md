@@ -15,16 +15,16 @@ owner wipes them and starts again.
 with the matched app build. No column, field id, LIVE key, STATUS key, config
 key, frame layout, opcode, error code or `proto` changes. Proto stays 3.
 
-| Board | Firmware | Dictionary | `dict` |
-| --- | --- | --- | --- |
-| M5Stack CoreS3 | `idf-cores3-parquet-v6.38` | `cores3-telemetry-v9` | `336d7e6c887e32ec5f6c8daf707883a3da584868dae01a9ce310f8745fe50309` |
-| Waveshare SIM7670G | `idf-waveshare-parquet-v2.31` | `waveshare-sim7670g-telemetry-v9` | `c99e8c9551568c4e98dd47663b98cec4f3b25c856aa94b5d8dd878bd6a655d40` |
-| CrowPanel e-paper | `idf-crowpanel-parquet-v0.6` | `crowpanel-epaper-telemetry-v2` | `c0d0e077186369e6bb68ec598748a538f3d781012cb101ff1d73423ebdd19243` |
-| Waveshare ePaper-3.97 | `idf-epaper397-parquet-v0.6` | `waveshare-epaper-397-telemetry-v2` | `ebe7a1c200fb2e94d94df6dd6bb1bde8a6633fa6efe34b48e2d833de8bb727db` |
+| Board | Firmware | Dictionary | `dict` | `desc` |
+| --- | --- | --- | --- | --- |
+| M5Stack CoreS3 | `idf-cores3-parquet-v6.38` | `cores3-telemetry-v9` | `336d7e6c887e32ec5f6c8daf707883a3da584868dae01a9ce310f8745fe50309` | `621353313c10c6aaa7242bb9b67cc10b578a7635956a012a4f8fcdb46cf8d319` |
+| Waveshare SIM7670G | `idf-waveshare-parquet-v2.31` | `waveshare-sim7670g-telemetry-v9` | `c99e8c9551568c4e98dd47663b98cec4f3b25c856aa94b5d8dd878bd6a655d40` | `4a5c4c3c0d337a3ab2797cb4d86cc2f54244b9c83a3a676df5fc1dcbe9363a3b` |
+| CrowPanel e-paper | `idf-crowpanel-parquet-v0.6` | `crowpanel-epaper-telemetry-v2` | `c0d0e077186369e6bb68ec598748a538f3d781012cb101ff1d73423ebdd19243` | `838a4e0627abc976a774a7d06a390b42e3d08ab008a2804f09a7959c2c71ecca` |
+| Waveshare ePaper-3.97 | `idf-epaper397-parquet-v0.6` | `waveshare-epaper-397-telemetry-v2` | `ebe7a1c200fb2e94d94df6dd6bb1bde8a6633fa6efe34b48e2d833de8bb727db` | `8957ac81d169e66bed8e7e4b82b09374aa1d9ca447165d87d9cdacadaaf0f0dd` |
 
 The schema strings stay. Only the field table comments move `dict`, so the
 LIVE keys, decimals and columns are those of the previous dictionary. Each
-`desc` moves with its template, see [templates](templates/index.json).
+`desc` moves with its template, see [templates](templates/README.md).
 
 **What changed.**
 

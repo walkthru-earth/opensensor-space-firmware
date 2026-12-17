@@ -50,7 +50,7 @@ constexpr const char *kCreatedBy = "opensensor-space-firmware version 0.3";
 constexpr const char *kDictionaryUri =
     "https://raw.githubusercontent.com/walkthru-earth/"
     "opensensor-space-firmware/"
-    "73a7147ea4ee10ba4678b7f45fbd2bbcec2ade00/"
+    "b2a0f91d110de89c232c42f19e19905762a74b07/"
     "firmware/esp-idf-cores3/bringup/telemetry_fields.inc";
 static_assert(opensensor::pinned::names(kDictionaryUri,
                                         "firmware/esp-idf-cores3/bringup/"
@@ -373,7 +373,7 @@ constexpr const char *kTemplateHref =
     "opensensor-space-firmware/"
     "f64f5ed2e98470433ddf74bc982e276018c5f581/"
     "docs/shared/templates/m5stack-cores3/"
-    "f4f81218dc80d1a8e6db043197a2f7180c4f075f9e8348df30eaceef44d68370.json";
+    "336d7e6c887e32ec5f6c8daf707883a3da584868dae01a9ce310f8745fe50309.json";
 static_assert(opensensor::pinned::names_template(kTemplateHref,
                                                  "m5stack-cores3",
                                                  kDictionarySha256),
