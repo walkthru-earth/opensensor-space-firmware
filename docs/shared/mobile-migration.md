@@ -9,6 +9,32 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Managed component refresh (chore/component-pins, #261)
+
+**Needs a matched reflash of every board. The app needs no code change unless
+it pins `configuration_id`.** Firmware identities move to
+`idf-cores3-parquet-v6.36`, `idf-waveshare-parquet-v2.29`,
+`idf-crowpanel-parquet-v0.4` and `idf-epaper397-parquet-v0.4`. Columns, field
+ids, LIVE keys, decimals, the schema and dictionary strings, the `dict` and
+`desc` digests, the wire protocol and the Parquet layout do not change.
+
+**What changed.**
+
+- Every image builds with mDNS 1.16.0. The CoreS3 builds with M5Unified 0.3.1
+  and M5GFX 0.3.1. led_strip 3.1.1, embedded-h3-location v2.1.0, LZ4 1.11.0
+  and ESP-IDF 6.1.1 stay.
+- The CoreS3 footer `acquisition.config_id` moves from `cores3-acquisition-v6`
+  to `cores3-acquisition-v7`, and the `acquisition.config` JSON now records
+  `"m5unified":"0.3.1"`.
+- The mDNS `_ossync._tcp` service name, port, host name and TXT keys are
+  unchanged. The new mDNS cap on queued replies is left off, as before.
+
+**Why.** Each dependency moves to its latest stable release.
+
+**What the app must do.** Accept the new firmware strings. If the app pins
+`configuration_id`, accept `cores3-acquisition-v7`. Check that LAN discovery
+still finds each board over mDNS after the reflash.
+
 ## Record only with a real time and after setup (feat/time-and-setup-gate, decision 0005)
 
 **STATUS key, advert meaning and recording rule.** Needs a reflash of every

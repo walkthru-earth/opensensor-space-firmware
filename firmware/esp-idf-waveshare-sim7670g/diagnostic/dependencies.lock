@@ -10,7 +10,7 @@ dependencies:
       type: service
     version: 3.1.1
   espressif/mdns:
-    component_hash: 2fa43caa78cc170842255bc7bf71f306bc815cae12e9496bfb12372423019ac7
+    component_hash: b45092fd24df8389889e42e2c23aa9490bd4edf763cf912f3db8a4047733da4d
     dependencies:
     - name: idf
       require: private
@@ -18,7 +18,7 @@ dependencies:
     source:
       registry_url: https://components.espressif.com/
       type: service
-    version: 1.15.1
+    version: 1.16.0
   idf:
     source:
       type: idf
@@ -38,6 +38,6 @@ direct_dependencies:
 - espressif/mdns
 - idf
 - walkthru-earth/embedded-h3-location
-manifest_hash: 2283de22c6e8d4532618ca186c651faa77e4656dd841b89755771bda9ea927fb
+manifest_hash: 45fab0b041f0a8070a24e52bfa3c090476b21dad1515a3ec0a6a91fd0a9f529a
 target: esp32s3
 version: 3.0.0
