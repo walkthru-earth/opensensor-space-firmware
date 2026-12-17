@@ -13,11 +13,13 @@
 
 #include "../firmware/common/upload/src/os_upload_ledger.h"
 #include "../firmware/common/upload/src/os_upload_policy.h"
+#include "../firmware/common/upload/src/os_upload_request.h"
 #include "../firmware/common/upload/src/os_upload_scratch.h"
 #include "../firmware/common/upload/src/os_upload_session.h"
 #include "../firmware/common/upload/src/os_upload_sigv4.h"
 #include "../firmware/common/upload/src/os_upload_sts.h"
 #include "../firmware/common/upload/src/os_upload_text.h"
+#include "../firmware/common/upload/src/os_upload_target.h"
 
 #include <algorithm>
 #include <array>
@@ -536,9 +538,40 @@ void test_sts() {
   CHECK(!parse_iso8601("2026-10-27T24:00:00Z"));
   CHECK(!parse_iso8601("2019-12-31T23:59:59Z"));
   CHECK(!parse_iso8601("2026-10-27 10:00:00Z"));
-  CHECK(!parse_iso8601("2026-10-27T10:00:00+00:00"));
+  // The source.coop proxy writes chrono to_rfc3339 output, "+00:00" with 0,
+  // 3, 6 or 9 fraction digits (source-cooperative/data.source.coop).
+  for (const std::string_view form :
+       {"2026-10-27T10:00:00+00:00", "2026-10-27T10:00:00.123+00:00",
+        "2026-10-27T10:00:00.123456+00:00",
+        "2026-10-27T10:00:00.123456789+00:00", "2026-10-27T10:00:00.123Z",
+        "2026-10-27T10:00:00.123456789Z", "2026-10-27T12:30:00+02:30",
+        "2026-10-27T04:30:00-05:30", "2026-10-28T09:59:00+23:59",
+        "2026-10-26T10:59:00-23:01"})
+    CHECK(parse_iso8601(form).value_or(0) == 1793095200);
+  CHECK(parse_iso8601("2026-12-31T23:30:00-01:00").value_or(0) ==
+        parse_iso8601("2027-01-01T00:30:00Z").value_or(1));
+  for (const std::string_view bad :
+       {"2026-10-27T10:00:00.1234567890Z", "2026-10-27T10:00:00.+00:00",
+        "2026-10-27T10:00:00z", "2026-10-27t10:00:00Z",
+        "2026-10-27T10:00:00+0000", "2026-10-27T10:00:00+00",
+        "2026-10-27T10:00:00+24:00", "2026-10-27T10:00:00+00:60",
+        "2026-10-27T10:00:00", "2026-10-27T10:00:00+00:00Z",
+        "2026-10-27T10:00:00Z ", "2026-10-27T10:00:00.12a+00:00",
+        "2026-10-27T10:00:00 +00:00", "2026-10-27T10:00:00*00:00",
+        "2026-02-30T10:00:00+00:00", "2026-10-27T10:00:60Z"})
+    CHECK(!parse_iso8601(bad));
+  // The STS reply carries the proxy form, so the credentials parse.
+  std::string proxy(kStsOk);
+  const std::string zulu = "2026-10-27T10:00:00.000Z";
+  proxy.replace(proxy.find(zulu), zulu.size(),
+                "2026-10-27T10:00:00.123456789+00:00");
+  Credentials from_proxy;
+  CHECK(parse_sts_response(proxy, from_proxy).has_value());
+  CHECK(from_proxy.expires_utc_s == 1793095200);
 }
 
+// The key root of the source.coop target, its product.
+constexpr std::string_view kRoot = "opensensor-space";
 constexpr std::string_view kThing =
     "thing=8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10";
 std::string dated(int day, int hhmm, int attempt = 0) {
@@ -564,57 +597,67 @@ struct SetLedger : LedgerView {
 };
 
 void test_policy() {
-  const Destination dev{.target = Target::Dev,
-                        .product = "opensensor-space",
-                        .board = "m5stack-cores3",
-                        .prod_prefix = ""};
+  const Destination dev{
+      .tree = Tree::Dev, .board = "m5stack-cores3", .prod_prefix = ""};
   std::array<char, kMaxObjectKey> key{};
   const std::string name = dated(27, 905);
-  auto n = object_key(dev, name, key);
+  auto n = object_key(dev, kRoot, name, key);
   CHECK(n.has_value());
   const std::string_view k(key.data(), *n);
   CHECK(k == "opensensor-space/dev/opensensor-space-firmware/m5stack-cores3/" +
                  name);
-  CHECK(key_within_target(dev, k));
+  CHECK(key_within_target(dev, kRoot, k));
 
   // Dev never writes outside the dev prefix.
   Destination bad = dev;
   bad.prod_prefix = "m5stack-cores3/";
-  CHECK(object_key(bad, name, key).error() == KeyError::BadPrefix);
-  CHECK(!key_within_target(dev, "opensensor-space/" + name));
-  CHECK(
-      !key_within_target(dev, "opensensor-space/dev/opensensor-space-firmware/"
-                              "waveshare-esp32-s3-sim7670g/" +
-                                  name));
+  CHECK(object_key(bad, kRoot, name, key).error() == KeyError::BadPrefix);
+  CHECK(!key_within_target(dev, kRoot, "opensensor-space/" + name));
+  CHECK(!key_within_target(dev, kRoot,
+                           "opensensor-space/dev/opensensor-space-firmware/"
+                           "waveshare-esp32-s3-sim7670g/" +
+                               name));
   CHECK(!key_within_target(
-      dev, "opensensor-space/dev/opensensor-space-firmware/m5stack-cores3/../" +
-               name));
+      dev, kRoot,
+      "opensensor-space/dev/opensensor-space-firmware/m5stack-cores3/../" +
+          name));
   CHECK(!key_within_target(
-      dev, "other/dev/opensensor-space-firmware/m5stack-cores3/" + name));
+      dev, kRoot,
+      "other/dev/opensensor-space-firmware/m5stack-cores3/" + name));
   bad = dev;
   bad.board = "Cores3";
-  CHECK(object_key(bad, name, key).error() == KeyError::BadBoard);
+  CHECK(object_key(bad, kRoot, name, key).error() == KeyError::BadBoard);
   bad = dev;
   bad.board = "a/b";
-  CHECK(object_key(bad, name, key).error() == KeyError::BadBoard);
-  bad = dev;
-  bad.product = "";
-  CHECK(object_key(bad, name, key).error() == KeyError::BadProduct);
+  CHECK(object_key(bad, kRoot, name, key).error() == KeyError::BadBoard);
+  CHECK(object_key(dev, "a/../b", name, key).error() == KeyError::BadRoot);
+  CHECK(object_key(dev, "/a", name, key).error() == KeyError::BadRoot);
+  CHECK(object_key(dev, "a/", name, key).error() == KeyError::BadRoot);
+  // An S3 target may have no prefix, the tree then starts at the bucket.
+  n = object_key(dev, "", name, key);
+  CHECK(n && std::string_view(key.data(), *n) ==
+                 "dev/opensensor-space-firmware/m5stack-cores3/" + name);
+  CHECK(key_within_target(dev, "", std::string_view(key.data(), *n)));
+  CHECK(!key_within_target(dev, "opensensor-space",
+                           std::string_view(key.data(), *n)));
+  n = object_key(dev, "team/air", name, key);
+  CHECK(n &&
+        std::string_view(key.data(), *n) ==
+            "team/air/dev/opensensor-space-firmware/m5stack-cores3/" + name);
 
-  Destination prod{.target = Target::Prod,
-                   .product = "opensensor-space",
+  Destination prod{.tree = Tree::Prod,
                    .board = "waveshare-esp32-s3-sim7670g",
                    .prod_prefix = "dev/x/"};
-  CHECK(object_key(prod, name, key).error() == KeyError::BadPrefix);
+  CHECK(object_key(prod, kRoot, name, key).error() == KeyError::BadPrefix);
   prod.prod_prefix = "";
-  CHECK(object_key(prod, name, key).error() == KeyError::BadPrefix);
+  CHECK(object_key(prod, kRoot, name, key).error() == KeyError::BadPrefix);
   prod.prod_prefix = "intake/";
-  n = object_key(prod, name, key);
+  n = object_key(prod, kRoot, name, key);
   CHECK(n &&
         std::string_view(key.data(), *n) == "opensensor-space/intake/" + name);
-  CHECK(!key_within_target(dev, std::string_view(key.data(), *n)));
+  CHECK(!key_within_target(dev, kRoot, std::string_view(key.data(), *n)));
   std::array<char, 40> tiny{};
-  CHECK(object_key(dev, name, tiny).error() == KeyError::Overflow);
+  CHECK(object_key(dev, kRoot, name, tiny).error() == KeyError::Overflow);
 
   // Only finalized dated files are eligible.
   CHECK(finalized_dated(name).has_value());
@@ -638,7 +681,7 @@ void test_policy() {
            "/" + name,
        })
     CHECK(!finalized_dated(reject));
-  CHECK(object_key(dev, std::string(kThing) + "/unsynced/x.parquet", key)
+  CHECK(object_key(dev, kRoot, std::string(kThing) + "/unsynced/x.parquet", key)
             .error() == KeyError::BadName);
 
   // Oldest first, ties by name, ledger asked only for a better candidate.
@@ -744,11 +787,27 @@ void test_policy() {
   CHECK(classify_put(400, "BadDigest") == PutClass::Rejected);
   CHECK(classify_put(404, "NoSuchBucket") == PutClass::Rejected);
   CHECK(classify_put(301, "") == PutClass::Rejected);
-  CHECK(classify_sts_failure(403) == Outcome::AuthRejected);
-  CHECK(classify_sts_failure(400) == Outcome::AuthRejected);
-  CHECK(classify_sts_failure(429) == Outcome::Transient);
-  CHECK(classify_sts_failure(502) == Outcome::Transient);
-  CHECK(classify_sts_failure(200) == Outcome::Transient);
+  CHECK(classify_put(400, "RequestTimeTooSkewed") == PutClass::Transient);
+  CHECK(classify_put(403, "RequestTimeTooSkewed") == PutClass::Transient);
+  CHECK(classify_put(400, "SlowDown") == PutClass::Transient);
+  CHECK(classify_put(400, "Throttling") == PutClass::Transient);
+  CHECK(classify_sts_failure(403, "AccessDenied") == Outcome::AuthRejected);
+  CHECK(classify_sts_failure(400, "") == Outcome::AuthRejected);
+  CHECK(classify_sts_failure(429, "") == Outcome::Transient);
+  CHECK(classify_sts_failure(502, "") == Outcome::Transient);
+  CHECK(classify_sts_failure(200, "") == Outcome::Transient);
+  // A refused key stops, throttling and an IdP fault wait (STS error codes,
+  // AssumeRoleWithWebIdentity reference).
+  CHECK(classify_sts_failure(400, "InvalidIdentityToken") ==
+        Outcome::AuthRejected);
+  CHECK(classify_sts_failure(500, "InvalidIdentityToken") ==
+        Outcome::AuthRejected);
+  CHECK(classify_sts_failure(400, "Throttling") == Outcome::Transient);
+  CHECK(classify_sts_failure(400, "ThrottlingException") == Outcome::Transient);
+  CHECK(classify_sts_failure(400, "IDPCommunicationError") ==
+        Outcome::Transient);
+  CHECK(classify_sts_failure(403, "ExpiredTokenException") ==
+        Outcome::AuthRejected);
 }
 
 void test_ledger() {
@@ -955,8 +1014,7 @@ void test_admission() {
 
   // object_key admits the same three kinds, the Collection only with the
   // Destination's own Thing, and key_within_target checks it again.
-  const Destination dev{.target = Target::Dev,
-                        .product = "opensensor-space",
+  const Destination dev{.tree = Tree::Dev,
                         .board = "m5stack-cores3",
                         .prod_prefix = "",
                         .thing = kThingId};
@@ -964,24 +1022,24 @@ void test_admission() {
       "opensensor-space/dev/opensensor-space-firmware/m5stack-cores3/";
   std::array<char, kMaxObjectKey> key{};
   for (const std::string &name : {parquet, sidecar, own}) {
-    const auto k = object_key(dev, name, key);
+    const auto k = object_key(dev, kRoot, name, key);
     CHECK(k && std::string_view(key.data(), *k) == base + name);
-    CHECK(key_within_target(dev, base + name));
+    CHECK(key_within_target(dev, kRoot, base + name));
   }
-  CHECK(object_key(dev, collection_of(kOtherThingId), key).error() ==
+  CHECK(object_key(dev, kRoot, collection_of(kOtherThingId), key).error() ==
         KeyError::BadName);
-  CHECK(!key_within_target(dev, base + collection_of(kOtherThingId)));
-  CHECK(!key_within_target(dev, base + sidecar + ".partial"));
+  CHECK(!key_within_target(dev, kRoot, base + collection_of(kOtherThingId)));
+  CHECK(!key_within_target(dev, kRoot, base + sidecar + ".partial"));
   Destination no_thing = dev;
   no_thing.thing = {};
-  CHECK(object_key(no_thing, own, key).error() == KeyError::BadName);
-  CHECK(object_key(no_thing, sidecar, key).has_value());
+  CHECK(object_key(no_thing, kRoot, own, key).error() == KeyError::BadName);
+  CHECK(object_key(no_thing, kRoot, sidecar, key).has_value());
   // A prod key still needs a prefix. Where prod goes waits on the owner.
   Destination prod = dev;
-  prod.target = Target::Prod;
-  CHECK(object_key(prod, own, key).error() == KeyError::BadPrefix);
+  prod.tree = Tree::Prod;
+  CHECK(object_key(prod, kRoot, own, key).error() == KeyError::BadPrefix);
   prod.prod_prefix = "intake/";
-  const auto pk = object_key(prod, own, key);
+  const auto pk = object_key(prod, kRoot, own, key);
   CHECK(pk &&
         std::string_view(key.data(), *pk) == "opensensor-space/intake/" + own);
 
@@ -1019,18 +1077,15 @@ void test_board_slugs(int argc, char **argv) {
     const std::string slug = argv[i];
     cores3 |= slug == "m5stack-cores3";
     waveshare |= slug == "waveshare-esp32-s3-sim7670g";
-    const Destination dev{.target = Target::Dev,
-                          .product = "opensensor-space",
-                          .board = slug,
-                          .prod_prefix = "",
-                          .thing = kThingId};
+    const Destination dev{
+        .tree = Tree::Dev, .board = slug, .prod_prefix = "", .thing = kThingId};
     const std::string prefix =
         "opensensor-space/dev/opensensor-space-firmware/" + slug +
         "/thing=" + std::string(kThingId) + "/";
     std::array<char, kMaxObjectKey> key{};
     for (const std::string &name :
          {dated(27, 905), sidecar, collection_of(kThingId)}) {
-      const auto n = object_key(dev, name, key);
+      const auto n = object_key(dev, kRoot, name, key);
       CHECK(n.has_value());
       const std::string_view k(key.data(), *n);
       CHECK(k == "opensensor-space/dev/opensensor-space-firmware/" + slug +
@@ -1039,6 +1094,616 @@ void test_board_slugs(int argc, char **argv) {
     }
   }
   CHECK(cores3 && waveshare);
+}
+
+// ---- Targets, requests and hrefs (upload round decisions 1, 4 to 6, 11) --
+
+// The AWS documentation example key pair, which signs nothing real.
+constexpr std::string_view kStaticKeyId = "AKIAIOSFODNN7EXAMPLE";
+constexpr std::string_view kStaticSecret =
+    "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
+// A container SAS shaped like the portal output. The signature is a
+// placeholder that signs nothing.
+constexpr std::string_view kSas = "sv=2026-04-06&sr=c&sp=cw&se=2026-12-31T23%"
+                                  "3A59%3A59Z&spr=https&sig=EXAMPLEsig%3D";
+
+constexpr Target kAwsTarget{.kind = TargetKind::S3,
+                            .flavor = S3Flavor::Aws,
+                            .endpoint = "https://s3.eu-central-1.amazonaws.com",
+                            .region = "eu-central-1",
+                            .bucket = "opensensor-test",
+                            .style = AddressStyle::VirtualHost,
+                            .prefix = "air"};
+constexpr Target kGcsTarget{.kind = TargetKind::S3,
+                            .flavor = S3Flavor::Gcs,
+                            .bucket = "opensensor-gcs",
+                            .prefix = "air"};
+constexpr Target kMinioTarget{.kind = TargetKind::S3,
+                              .endpoint = "http://192.168.1.20:9000",
+                              .bucket = "opensensor",
+                              .allow_http_lan = true};
+constexpr Target kCoopTarget{.kind = TargetKind::SourceCoop,
+                             .bucket = "walkthru-earth",
+                             .prefix = "opensensor-space"};
+constexpr Target kAzureTarget{.kind = TargetKind::AzureSas,
+                              .endpoint = "https://acct.blob.core.windows.net",
+                              .bucket = "opensensor"};
+
+std::optional<TargetError> target_error(const Target &t) {
+  const auto r = validate_target(t);
+  if (r)
+    return std::nullopt;
+  return r.error();
+}
+
+ResolvedTarget resolved(const Target &t) {
+  const auto r = validate_target(t);
+  CHECK(r.has_value());
+  return r ? *r : ResolvedTarget{};
+}
+
+void test_target() {
+  // Endpoint syntax.
+  const auto e = parse_endpoint("https://s3.example.org:8443");
+  CHECK(e && e->scheme == Scheme::Https && e->host == "s3.example.org" &&
+        e->port == 8443);
+  CHECK(parse_endpoint("https://s3.example.org:443")->port == 0);
+  CHECK(parse_endpoint("http://10.0.0.1:80")->port == 0);
+  CHECK(parse_endpoint("http://10.0.0.1:443")->port == 443);
+  for (const std::string_view bad :
+       {"s3.example.org",     "ftp://h.example",     "https://",
+        "https://h/x",        "https://h/",          "https://h?x=1",
+        "https://h#x",        "https://u@h",         "https://[::1]",
+        "https://h:0",        "https://h:65536",     "https://h:",
+        "https://h:08",       "https://H.example",   "https://h..example",
+        "https://-h.example", "https://h-.example",  "https://h.example.",
+        "https://10.1",       "https://256.1.1.1",   "https://01.1.1.1",
+        "https://1.2.3.4.5",  "https://h_x.example", "https://h\\x"})
+    CHECK(!parse_endpoint(bad));
+
+  // RFC 1918 literals only, never a name, loopback or link local.
+  for (const std::string_view lan :
+       {"10.0.0.1", "10.255.255.255", "172.16.0.1", "172.31.255.255",
+        "192.168.0.1", "192.168.255.254"})
+    CHECK(rfc1918_ipv4(lan) && http_allowed(Scheme::Http, lan));
+  for (const std::string_view wan :
+       {"172.15.0.1", "172.32.0.1", "192.169.0.1", "127.0.0.1", "169.254.1.1",
+        "8.8.8.8", "100.64.0.1", "11.0.0.1", "minio.lan", "10.0.0", "010.0.0.1",
+        "10.0.0.1.example"})
+    CHECK(!rfc1918_ipv4(wan) && !http_allowed(Scheme::Http, wan));
+  CHECK(http_allowed(Scheme::Https, "s3.example.org"));
+
+  // AWS resolves as given.
+  const ResolvedTarget aws = resolved(kAwsTarget);
+  CHECK(aws.endpoint.host == "s3.eu-central-1.amazonaws.com" &&
+        aws.endpoint.port == 0 && aws.region == "eu-central-1" &&
+        aws.precondition == Precondition::IfNoneMatch);
+  Target t = kAwsTarget;
+  t.region = "";
+  CHECK(target_error(t) == TargetError::BadRegion);
+  for (const std::string_view region :
+       {"EU-central-1", "eu_central", "eu central",
+        "a23456789012345678901234567890123"}) {
+    t.region = region;
+    CHECK(target_error(t) == TargetError::BadRegion);
+  }
+  t = kAwsTarget;
+  for (const std::string_view bucket :
+       {"ab",
+        "a234567890123456789012345678901234567890123456789012345678901234",
+        "Opensensor", "a..b", "-ab", "ab-", ".ab", "192.168.1.1", "a_b",
+        "xn--abc", "sthree-abc", "amzn-s3-demo-abc", "abc-s3alias",
+        "abc--ol-s3", "abc.mrap", "abc--x-s3", "abc--table-s3"}) {
+    t.bucket = bucket;
+    CHECK(target_error(t) == TargetError::BadBucket);
+  }
+  // A dotted bucket breaks the TLS wildcard, so path style only.
+  t.bucket = "open.sensor";
+  CHECK(target_error(t) == TargetError::BadStyle);
+  t.style = AddressStyle::Path;
+  CHECK(!target_error(t));
+  t = kMinioTarget;
+  t.style = AddressStyle::VirtualHost;
+  CHECK(target_error(t) == TargetError::BadStyle);
+
+  // Plain http only for an RFC 1918 literal the owner allowed.
+  const ResolvedTarget minio = resolved(kMinioTarget);
+  CHECK(minio.endpoint.scheme == Scheme::Http &&
+        minio.endpoint.host == "192.168.1.20" && minio.endpoint.port == 9000 &&
+        minio.region == "us-east-1" &&
+        minio.precondition == Precondition::IfNoneMatch);
+  t = kMinioTarget;
+  t.allow_http_lan = false;
+  CHECK(target_error(t) == TargetError::HttpRefused);
+  for (const std::string_view wan :
+       {"http://8.8.8.8", "http://minio.lan:9000", "http://127.0.0.1:9000",
+        "http://172.32.0.1", "http://169.254.0.1"}) {
+    t = kMinioTarget;
+    t.endpoint = wan;
+    CHECK(target_error(t) == TargetError::HttpRefused);
+  }
+  t = kMinioTarget;
+  t.endpoint = "https://192.168.1.20:9000";
+  CHECK(!target_error(t));
+
+  // GCS defaults and its create only header.
+  const ResolvedTarget gcs = resolved(kGcsTarget);
+  CHECK(gcs.endpoint.host == kGcsHost && gcs.region == "auto" &&
+        gcs.precondition == Precondition::GenerationMatchZero);
+  t = kGcsTarget;
+  t.create_only = CreateOnlyMode::Header;
+  CHECK(resolved(t).precondition == Precondition::GenerationMatchZero);
+  t.create_only = CreateOnlyMode::Off;
+  CHECK(resolved(t).precondition == Precondition::None);
+  t = kGcsTarget;
+  t.bucket = "open_sensor";
+  CHECK(!target_error(t));
+  for (const std::string_view bucket : {"goog-air", "my-google-air", "a.."}) {
+    t.bucket = bucket;
+    CHECK(target_error(t) == TargetError::BadBucket);
+  }
+
+  // Generic stores. B2 refused If-None-Match, so Auto sends none there.
+  t = {.kind = TargetKind::S3,
+       .endpoint = "https://s3.us-west-004.backblazeb2.com",
+       .bucket = "opensensor"};
+  CHECK(resolved(t).precondition == Precondition::None);
+  t.create_only = CreateOnlyMode::Header;
+  CHECK(resolved(t).precondition == Precondition::IfNoneMatch);
+  t.endpoint = "https://acct.r2.cloudflarestorage.com";
+  t.create_only = CreateOnlyMode::Auto;
+  CHECK(resolved(t).precondition == Precondition::IfNoneMatch);
+  t.create_only = CreateOnlyMode::Off;
+  CHECK(resolved(t).precondition == Precondition::None);
+  t.endpoint = "";
+  CHECK(target_error(t) == TargetError::BadEndpoint);
+
+  // source.coop is pinned to its proxy over https.
+  const ResolvedTarget coop = resolved(kCoopTarget);
+  CHECK(coop.endpoint.host == kSourceCoopHost &&
+        coop.endpoint.scheme == Scheme::Https && coop.endpoint.port == 0 &&
+        coop.region == "us-west-2" &&
+        coop.precondition == Precondition::IfNoneMatch);
+  t = kCoopTarget;
+  t.endpoint = "https://data.source.coop";
+  CHECK(!target_error(t));
+  t.endpoint = "https://data.source.coop.example.org";
+  CHECK(target_error(t) == TargetError::FixedEndpoint);
+  t.endpoint = "https://data.source.coop:8443";
+  CHECK(target_error(t) == TargetError::FixedEndpoint);
+  t.endpoint = "http://data.source.coop";
+  CHECK(target_error(t) == TargetError::HttpRefused);
+  t = kCoopTarget;
+  t.allow_http_lan = true;
+  CHECK(target_error(t) == TargetError::HttpRefused);
+  t = kCoopTarget;
+  t.style = AddressStyle::VirtualHost;
+  CHECK(target_error(t) == TargetError::BadStyle);
+  t = kCoopTarget;
+  t.flavor = S3Flavor::Aws;
+  CHECK(target_error(t) == TargetError::BadFlavor);
+  t = kCoopTarget;
+  t.bucket = "Walkthru";
+  CHECK(target_error(t) == TargetError::BadBucket);
+  for (const std::string_view prefix : {"", "Opensensor", "-x/y", "a_b"}) {
+    t = kCoopTarget;
+    t.prefix = prefix;
+    CHECK(target_error(t) == TargetError::BadPrefix);
+  }
+  t = kCoopTarget;
+  t.prefix = "opensensor-space/intake";
+  CHECK(!target_error(t));
+
+  // Azure. https only, no region, container names.
+  const ResolvedTarget azure = resolved(kAzureTarget);
+  CHECK(azure.endpoint.host == "acct.blob.core.windows.net" &&
+        azure.precondition == Precondition::IfNoneMatch);
+  t = kAzureTarget;
+  t.endpoint = "http://acct.blob.core.windows.net";
+  CHECK(target_error(t) == TargetError::HttpRefused);
+  t.endpoint = "http://10.0.0.5:10000";
+  t.allow_http_lan = true;
+  CHECK(target_error(t) == TargetError::HttpRefused);
+  t = kAzureTarget;
+  t.endpoint = "";
+  CHECK(target_error(t) == TargetError::BadEndpoint);
+  t = kAzureTarget;
+  t.region = "westeurope";
+  CHECK(target_error(t) == TargetError::BadRegion);
+  t = kAzureTarget;
+  t.flavor = S3Flavor::Gcs;
+  CHECK(target_error(t) == TargetError::BadFlavor);
+  t = kAzureTarget;
+  t.style = AddressStyle::VirtualHost;
+  CHECK(target_error(t) == TargetError::BadStyle);
+  for (const std::string_view container :
+       {"ab", "a--b", "Open", "a_b", "a.b", "-ab", "ab-"}) {
+    t.style = AddressStyle::Path;
+    t.bucket = container;
+    CHECK(target_error(t) == TargetError::BadBucket);
+  }
+
+  // Key prefix and public URL base.
+  for (const std::string_view prefix :
+       {"air/../x", "/air", "air/", "a//b", "a/./b", ".", "..", "a b", "a%b",
+        "a\\b",
+        "a2345678901234567890123456789012345678901234567890123456789012345678"
+        "901234567890123456789012345678901234567890123456789012345678901"}) {
+    CHECK(!target_prefix_ok(prefix));
+    t = kAwsTarget;
+    t.prefix = prefix;
+    CHECK(target_error(t) == TargetError::BadPrefix);
+  }
+  CHECK(target_prefix_ok(""));
+  CHECK(target_prefix_ok("a.b/c_d=e-f/.x"));
+  CHECK(target_prefix_ok(std::string(kMaxTargetPrefix, 'a')));
+  t = kAwsTarget;
+  for (const std::string_view base :
+       {"http://cdn.example.org", "https://cdn.example.org/data/",
+        "https://cdn.example.org/a//b", "https://cdn.example.org?x=1",
+        "https://cdn.example.org/a/../b", "cdn.example.org"}) {
+    t.public_url_base = base;
+    CHECK(target_error(t) == TargetError::BadPublicUrl);
+  }
+  t.public_url_base = "https://cdn.example.org/data";
+  CHECK(!target_error(t));
+}
+
+void test_globs_and_hrefs() {
+  const Destination dev{.tree = Tree::Dev, .board = "cores3"};
+  std::array<char, kMaxGlobLocation + 8> out{};
+  const auto glob = [&](const Target &t, const Destination &d) {
+    const auto g = glob_location(resolved(t), d, out);
+    CHECK(g.has_value());
+    return g ? std::string(g->scheme) + "://" + std::string(out.data(), g->size)
+             : std::string();
+  };
+  CHECK(glob(kCoopTarget, dev) ==
+        "s3://us-west-2.opendata.source.coop/walkthru-earth/opensensor-space/"
+        "dev/opensensor-space-firmware/cores3");
+  CHECK(glob(kAwsTarget, dev) ==
+        "s3://opensensor-test/air/dev/opensensor-space-firmware/cores3");
+  CHECK(glob(kGcsTarget, dev) ==
+        "gs://opensensor-gcs/air/dev/opensensor-space-firmware/cores3");
+  CHECK(glob(kAzureTarget, dev) == "az://acct.blob.core.windows.net/opensensor/"
+                                   "dev/opensensor-space-firmware/cores3");
+  CHECK(
+      glob(kMinioTarget,
+           {.tree = Tree::Prod, .board = "cores3", .prod_prefix = "intake/"}) ==
+      "s3://opensensor/intake");
+  // Bounded by the Collection builder's prefix limit.
+  Target longest = kAwsTarget;
+  const std::string bucket(63, 'b');
+  const std::string prefix(kMaxTargetPrefix, 'p');
+  longest.bucket = bucket;
+  longest.prefix = prefix;
+  CHECK(glob_location(resolved(longest), dev, out).error() ==
+        TargetError::Overflow);
+  std::array<char, 16> tiny{};
+  CHECK(glob_location(resolved(kAwsTarget), dev, tiny).error() ==
+        TargetError::Overflow);
+  CHECK(glob_location(resolved(kAwsTarget), {.tree = Tree::Dev, .board = "A"},
+                      out)
+            .error() == TargetError::BadPrefix);
+
+  std::array<char, 512> href{};
+  const auto object = [&](const ResolvedTarget &r, std::string_view key) {
+    const auto n = object_href(r, key, href);
+    CHECK(n.has_value());
+    return n ? std::string(href.data(), *n) : std::string();
+  };
+  const std::string key = "air/thing=x/a.parquet";
+  CHECK(object(resolved(kCoopTarget), "opensensor-space/" + key) ==
+        "s3://us-west-2.opendata.source.coop/walkthru-earth/opensensor-space/" +
+            key);
+  CHECK(object(resolved(kAwsTarget), key) == "s3://opensensor-test/" + key);
+  CHECK(object(resolved(kGcsTarget), key) == "gs://opensensor-gcs/" + key);
+  CHECK(object(resolved(kMinioTarget), key) == "s3://opensensor/" + key);
+  // The blob URL, never with the SAS.
+  CHECK(object(resolved(kAzureTarget), key) ==
+        "https://acct.blob.core.windows.net/opensensor/" + key);
+  Target cdn = kAwsTarget;
+  cdn.public_url_base = "https://cdn.example.org/data";
+  CHECK(object(resolved(cdn), key) == "https://cdn.example.org/data/" + key);
+  CHECK(!object_href(resolved(kAwsTarget), "/x", href));
+  CHECK(!object_href(resolved(kAwsTarget), "a b", href));
+  CHECK(!object_href(resolved(kAwsTarget), "", href));
+  CHECK(object_href(resolved(kAwsTarget), key, tiny).error() ==
+        TargetError::Overflow);
+
+  // A Generic store names its endpoint in a custom-s3 storage scheme.
+  const auto n = endpoint_url(resolved(kMinioTarget), href);
+  CHECK(n && std::string_view(href.data(), *n) == "http://192.168.1.20:9000");
+  CHECK(needs_custom_s3(resolved(kMinioTarget)));
+  CHECK(!needs_custom_s3(resolved(kAwsTarget)));
+  CHECK(!needs_custom_s3(resolved(kGcsTarget)));
+  CHECK(!needs_custom_s3(resolved(kCoopTarget)));
+  CHECK(!needs_custom_s3(resolved(kAzureTarget)));
+}
+
+void test_sas() {
+  const auto ok = validate_sas(kSas);
+  CHECK(ok && ok->create && ok->overwrite && !ok->stored_policy);
+  CHECK(ok &&
+        ok->expires_utc_s == parse_iso8601("2026-12-31T23:59:59Z").value_or(0));
+  const auto create =
+      validate_sas("sv=2026-04-06&sr=c&sp=c&se=2026-12-31&sig=EXAMPLEsig%3D");
+  CHECK(create && create->create && !create->overwrite &&
+        create->expires_utc_s ==
+            parse_iso8601("2026-12-31T00:00:00Z").value_or(0));
+  const auto minutes = validate_sas(
+      "sv=2026-04-06&sr=c&sp=w&se=2026-12-31T23%3a59Z&sig=EXAMPLEsig%3D");
+  CHECK(minutes && minutes->overwrite &&
+        minutes->expires_utc_s ==
+            parse_iso8601("2026-12-31T23:59:00Z").value_or(0));
+  CHECK(validate_sas("sv=2026-04-06&sr=c&sp=cw&se=2026-12-31T23:59:59."
+                     "1234567Z&sig=EXAMPLEsig%3D"));
+  const auto policy =
+      validate_sas("sv=2026-04-06&sr=c&si=upload&sig=EXAMPLEsig%3D");
+  CHECK(policy && policy->stored_policy && policy->expires_utc_s == 0);
+  for (const std::string_view bad : {
+           "",
+           "?sv=2026-04-06&sr=c&sp=cw&se=2026-12-31&sig=x",
+           "sr=c&sp=cw&se=2026-12-31&sig=x",
+           "sv=2026-04-06&sp=cw&se=2026-12-31&sig=x",
+           "sv=2026-04-06&sr=c&sp=cw&se=2026-12-31",
+           "sv=2026-04-06&sr=b&sp=cw&se=2026-12-31&sig=x",
+           "sv=2026-04-06&sr=c&sp=rl&se=2026-12-31&sig=x",
+           "sv=2026-04-06&sr=c&sp=CW&se=2026-12-31&sig=x",
+           "sv=2026-04-06&sr=c&sp=cw&sig=x",
+           "sv=2026-04-06&sr=c&se=2026-12-31&sig=x",
+           "sv=2026-04-06&sr=c&sp=cw&se=2026-12-31T23:59:59&sig=x",
+           "sv=2026-04-06&sr=c&sp=cw&se=2026-12-31%3B&sig=x",
+           "sv=2026-04-06&sr=c&sp=cw&se=2026-12-31&sig=a+b",
+           "sv=2026-04-06&sr=c&sp=cw&se=2026-12-31&sig=a/b",
+           "sv=2026-04-06&sr=c&sp=cw&se=2026-12-31&sig=a b",
+           "sv=2026-04-06&sr=c&sp=cw&se=2026-12-31&sig=",
+           "sv=2026-04-06&sr=c&sp=cw&se=2026-12-31&sig=x&",
+           "sv=2026-04-06&&sr=c&sp=cw&se=2026-12-31&sig=x",
+           "sv=1&sv=2&sr=c&sp=cw&se=2026-12-31&sig=x",
+           "sv=2026-04-06&sr=c&sp=cw&se=2026-12-31&sig=x#y",
+       })
+    CHECK(!validate_sas(bad));
+  CHECK(!validate_sas(std::string(kMaxSas - kSas.size() + 1, 'a') + "=1&" +
+                      std::string(kSas)));
+}
+
+std::optional<std::string_view> header_of(std::span<const Header> headers,
+                                          std::string_view name) {
+  for (const Header &h : headers)
+    if (h.name == name)
+      return h.value;
+  return std::nullopt;
+}
+
+void test_requests() {
+  CHECK(std::string_view(format_http_date(1793091907)->data(),
+                         kHttpDateBytes) == "Tue, 27 Oct 2026 09:05:07 GMT");
+  CHECK(std::string_view(format_http_date(1577836800)->data(),
+                         kHttpDateBytes) == "Wed, 01 Jan 2020 00:00:00 GMT");
+  CHECK(std::string_view(format_http_date(4102444799)->data(),
+                         kHttpDateBytes) == "Thu, 31 Dec 2099 23:59:59 GMT");
+  CHECK(!format_http_date(1577836799));
+  CHECK(!format_http_date(4102444800));
+
+  const PutParams base{
+      .kind = ObjectKind::Parquet,
+      .key = "air/thing=x/a.parquet",
+      .payload_sha256_hex = kEmpty,
+      .amz_date = kDate,
+      .keys = {.access_key_id = kStaticKeyId,
+               .secret_access_key = kStaticSecret},
+  };
+  // Path and virtual host canonical requests, pinned by the separate Python
+  // SigV4 that also reproduces the source.coop pins below.
+  {
+    Target path = kAwsTarget;
+    path.style = AddressStyle::Path;
+    TeeSha256 tee;
+    PutRequest req;
+    CHECK(req.build(tee, resolved(path), base).has_value());
+    CHECK(tee.first_ ==
+          "PUT\n/opensensor-test/air/thing%3Dx/a.parquet\n\n"
+          "content-type:application/vnd.apache.parquet\n"
+          "host:s3.eu-central-1.amazonaws.com\nif-none-match:*\n"
+          "x-amz-content-sha256:" +
+              std::string(kEmpty) +
+              "\nx-amz-date:20150830T123600Z\n\ncontent-type;host;if-none-"
+              "match;x-amz-content-sha256;x-amz-date\n" +
+              std::string(kEmpty));
+    CHECK(header_of(req.headers(), "authorization") ==
+          "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20150830/"
+          "eu-central-1/s3/aws4_request, SignedHeaders=content-type;host;"
+          "if-none-match;x-amz-content-sha256;x-amz-date, Signature="
+          "3d24fdcbb0ded2a041ebc37b9f79dc799c80976800620536b956cb029776dff3");
+    const HttpRequest http = req.http(0, nullptr);
+    CHECK(http.host == "s3.eu-central-1.amazonaws.com" &&
+          http.path == "/opensensor-test/air/thing%3Dx/a.parquet" &&
+          http.scheme == Scheme::Https && http.port == 0 && http.query.empty());
+  }
+  {
+    TeeSha256 tee;
+    PutRequest req;
+    CHECK(req.build(tee, resolved(kAwsTarget), base).has_value());
+    CHECK(tee.first_ ==
+          "PUT\n/air/thing%3Dx/a.parquet\n\n"
+          "content-type:application/vnd.apache.parquet\n"
+          "host:opensensor-test.s3.eu-central-1.amazonaws.com\n"
+          "if-none-match:*\nx-amz-content-sha256:" +
+              std::string(kEmpty) +
+              "\nx-amz-date:20150830T123600Z\n\ncontent-type;host;if-none-"
+              "match;x-amz-content-sha256;x-amz-date\n" +
+              std::string(kEmpty));
+    CHECK(header_of(req.headers(), "authorization") ==
+          "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20150830/"
+          "eu-central-1/s3/aws4_request, SignedHeaders=content-type;host;"
+          "if-none-match;x-amz-content-sha256;x-amz-date, Signature="
+          "c5a39128ed584747904adfaee7b22a527b72dae2f81763cebec40dc27e66f85f");
+    const HttpRequest http = req.http(0, nullptr);
+    CHECK(http.host == "opensensor-test.s3.eu-central-1.amazonaws.com" &&
+          http.path == "/air/thing%3Dx/a.parquet");
+    // A static key sends no token header at all.
+    CHECK(!header_of(req.headers(), "x-amz-security-token"));
+    CHECK(!header_of(req.headers(), "host"));
+    req.wipe();
+    CHECK(req.headers().empty() && req.host_header().empty());
+  }
+  // A session token is sent and signed only when there is one.
+  {
+    PutParams p = base;
+    p.keys.session_token = "EXAMPLEsessionTOKEN";
+    RefSha256 hash;
+    PutRequest req;
+    CHECK(req.build(hash, resolved(kAwsTarget), p).has_value());
+    CHECK(header_of(req.headers(), "x-amz-security-token") ==
+          "EXAMPLEsessionTOKEN");
+    CHECK(header_of(req.headers(), "authorization")
+              ->find("x-amz-date;x-amz-security-token, ") !=
+          std::string_view::npos);
+  }
+  // Content type and create only per object kind. The Collection, README
+  // and AGENTS.md overwrite, Parquet and Items never do.
+  struct KindCase {
+    ObjectKind kind;
+    std::string_view type;
+    bool create_only;
+  };
+  for (const KindCase &c :
+       {KindCase{ObjectKind::Parquet, "application/vnd.apache.parquet", true},
+        KindCase{ObjectKind::Sidecar, "application/json", true},
+        KindCase{ObjectKind::Collection, "application/json", false},
+        KindCase{ObjectKind::Readme, "text/markdown", false},
+        KindCase{ObjectKind::Agents, "text/markdown", false}}) {
+    CHECK(create_only(c.kind) == c.create_only);
+    CHECK(content_type_of(c.kind) == c.type);
+    PutParams p = base;
+    p.kind = c.kind;
+    RefSha256 hash;
+    PutRequest req;
+    for (const Target &t : {kAwsTarget, kMinioTarget, kCoopTarget}) {
+      CHECK(req.build(hash, resolved(t), p).has_value());
+      CHECK(header_of(req.headers(), "content-type") == c.type);
+      CHECK(header_of(req.headers(), "if-none-match").has_value() ==
+            c.create_only);
+      CHECK(!header_of(req.headers(), "x-goog-if-generation-match"));
+    }
+    CHECK(req.build(hash, resolved(kGcsTarget), p).has_value());
+    CHECK(!header_of(req.headers(), "if-none-match"));
+    CHECK(
+        header_of(req.headers(), "x-goog-if-generation-match") ==
+        (c.create_only ? std::optional<std::string_view>("0") : std::nullopt));
+    PutParams az = p;
+    az.sas = kSas;
+    az.http_date = "Tue, 27 Oct 2026 09:05:07 GMT";
+    CHECK(req.build(hash, resolved(kAzureTarget), az).has_value());
+    CHECK(header_of(req.headers(), "content-type") == c.type);
+    CHECK(header_of(req.headers(), "if-none-match").has_value() ==
+          c.create_only);
+  }
+  // Off and the B2 default send no precondition at all.
+  {
+    Target off = kAwsTarget;
+    off.create_only = CreateOnlyMode::Off;
+    RefSha256 hash;
+    PutRequest req;
+    CHECK(req.build(hash, resolved(off), base).has_value());
+    CHECK(!header_of(req.headers(), "if-none-match"));
+  }
+  // The signed Host carries a port the URL names, as esp_http_client sends.
+  {
+    TeeSha256 tee;
+    PutRequest req;
+    CHECK(req.build(tee, resolved(kMinioTarget), base).has_value());
+    CHECK(req.host_header() == "192.168.1.20:9000");
+    CHECK(tee.first_.find("\nhost:192.168.1.20:9000\n") != std::string::npos);
+    const HttpRequest http = req.http(0, nullptr);
+    CHECK(http.scheme == Scheme::Http && http.host == "192.168.1.20" &&
+          http.port == 9000 &&
+          http.path == "/opensensor/air/thing%3Dx/a.parquet");
+    Target tls = kAwsTarget;
+    tls.endpoint = "https://s3.eu-central-1.amazonaws.com:443";
+    CHECK(req.build(tee, resolved(tls), base).has_value());
+    CHECK(req.host_header() == "opensensor-test.s3.eu-central-1.amazonaws.com");
+    tls.endpoint = "https://s3.example.org:8443";
+    tls.flavor = S3Flavor::Generic;
+    CHECK(req.build(tee, resolved(tls), base).has_value());
+    CHECK(req.host_header() == "opensensor-test.s3.example.org:8443");
+  }
+  // Azure Put Blob. Nothing signed here, the SAS is the query.
+  {
+    PutParams p = base;
+    p.http_date = "Tue, 27 Oct 2026 09:05:07 GMT";
+    p.sas = kSas;
+    RefSha256 hash;
+    PutRequest req;
+    CHECK(req.build(hash, resolved(kAzureTarget), p).has_value());
+    const auto h = req.headers();
+    CHECK(h.size() == 5);
+    CHECK(h[0].name == "content-type" &&
+          h[0].value == "application/vnd.apache.parquet");
+    CHECK(h[1].name == "if-none-match" && h[1].value == "*");
+    CHECK(h[2].name == "x-ms-blob-type" && h[2].value == "BlockBlob");
+    CHECK(h[3].name == "x-ms-date" &&
+          h[3].value == "Tue, 27 Oct 2026 09:05:07 GMT");
+    CHECK(h[4].name == "x-ms-version" && h[4].value == "2026-04-06");
+    const HttpRequest http = req.http(9, nullptr);
+    CHECK(http.method == "PUT" && http.scheme == Scheme::Https &&
+          http.host == "acct.blob.core.windows.net" &&
+          http.path == "/opensensor/air/thing%3Dx/a.parquet" &&
+          http.query == kSas && http.body_bytes == 9);
+    for (const Header &x : h)
+      CHECK(x.value.find("sig=") == std::string_view::npos);
+    // A create only SAS cannot overwrite the Collection.
+    p.kind = ObjectKind::Collection;
+    p.sas = "sv=2026-04-06&sr=c&sp=c&se=2026-12-31&sig=EXAMPLEsig%3D";
+    CHECK(req.build(hash, resolved(kAzureTarget), p).error() ==
+          RequestError::SasPermission);
+    CHECK(req.headers().empty());
+    p.kind = ObjectKind::Parquet;
+    CHECK(req.build(hash, resolved(kAzureTarget), p).has_value());
+    p.sas = "sv=2026-04-06&sr=c&sp=r&se=2026-12-31&sig=EXAMPLEsig%3D";
+    CHECK(req.build(hash, resolved(kAzureTarget), p).error() ==
+          RequestError::BadSas);
+  }
+  {
+    RefSha256 hash;
+    PutRequest req;
+    for (const std::string_view key : {"", "/a", "a b", "a?b", "a%2Fb"}) {
+      PutParams p = base;
+      p.key = key;
+      CHECK(req.build(hash, resolved(kAwsTarget), p).error() ==
+            RequestError::BadKey);
+    }
+    PutParams p = base;
+    p.keys.secret_access_key = "";
+    CHECK(req.build(hash, resolved(kAwsTarget), p).error() ==
+          RequestError::Sign);
+  }
+
+  // Replies per kind.
+  using enum TargetKind;
+  CHECK(classify_response(AzureSas, 201, "") == PutClass::Created);
+  CHECK(classify_response(AzureSas, 409, "BlobAlreadyExists") ==
+        PutClass::Exists);
+  CHECK(classify_response(AzureSas, 412, "ConditionNotMet") ==
+        PutClass::Exists);
+  CHECK(classify_response(AzureSas, 409, "LeaseIdMissing") ==
+        PutClass::Transient);
+  CHECK(classify_response(AzureSas, 403, "AuthenticationFailed") ==
+        PutClass::Auth);
+  CHECK(classify_response(AzureSas, 403, "ExpiredToken") == PutClass::Auth);
+  CHECK(classify_response(AzureSas, 503, "ServerBusy") == PutClass::Transient);
+  CHECK(classify_response(AzureSas, 500, "OperationTimedOut") ==
+        PutClass::Transient);
+  CHECK(classify_response(S3, 200, "") == PutClass::Created);
+  CHECK(classify_response(S3, 409, "BlobAlreadyExists") == PutClass::Transient);
+  CHECK(classify_response(S3, 412, "PreconditionFailed") == PutClass::Exists);
+  CHECK(classify_response(S3, 403, "ExpiredToken") == PutClass::Expired);
+  CHECK(classify_response(SourceCoop, 403, "ExpiredToken") ==
+        PutClass::Expired);
+  CHECK(classify_response(S3, 401, "") == PutClass::Auth);
+  CHECK(classify_response(S3, 503, "SlowDown") == PutClass::Transient);
+  CHECK(classify_response(S3, 429, "") == PutClass::Transient);
 }
 
 // ---- Session against fakes ----------------------------------------------
@@ -1133,8 +1798,9 @@ struct FakeCloud final : Transport {
       seen.emplace_back(h.name);
       seen.emplace_back(h.value);
     }
-    CHECK(r.host == "data.source.coop");
-    std::string body;
+    CHECK(r.host == "data.source.coop" && r.scheme == Scheme::Https &&
+          r.port == 0 && r.query.empty());
+    std::string body{};
     std::array<std::uint8_t, 7> buf{};
     while (body.size() < r.body_bytes) {
       const auto got = r.body->read(body.size(), buf);
@@ -1206,16 +1872,11 @@ struct FakeCloud final : Transport {
 // of the signed path, so the footer slug would move the pinned signatures.
 // test_policy, test_admission and test_board_slugs use the footer slugs.
 const SessionConfig kConfig{
-    .host = "data.source.coop",
-    .bucket = "walkthru-earth",
-    .region = "us-west-2",
-    .destination = {.target = Target::Dev,
-                    .product = "opensensor-space",
-                    .board = "cores3",
-                    .prod_prefix = ""},
+    .target = kCoopTarget,
+    .destination = {.tree = Tree::Dev, .board = "cores3", .prod_prefix = ""},
     .role_arn = "arn:aws:iam::example--board:role/FullAccess",
     .session_name = "cores3",
-    .api_key = kApiKey,
+    .secrets = {.api_key = kApiKey},
 };
 
 // 2026-10-27T09:05:07Z, inside the STS credential lifetime above.
@@ -1606,6 +2267,244 @@ void test_session_config_guard() {
   CHECK(s.step(running(), kNow).outcome == Outcome::RequestRejected);
   CHECK(s.step(running(1ULL << 40), kNow).gate == Gate::Stopped);
   CHECK(cloud.sts_calls == 0 && cloud.put_calls == 0);
+  // A target that fails validation sends nothing, the key included.
+  for (const std::string_view endpoint :
+       {"https://sts.example.org", "http://data.source.coop"}) {
+    SessionConfig moved = kConfig;
+    moved.target.endpoint = endpoint;
+    Session m(moved, hash, cloud, archive, ledger);
+    CHECK(m.step(running(), kNow).outcome == Outcome::RequestRejected);
+  }
+  CHECK(cloud.sts_calls == 0 && cloud.put_calls == 0);
+}
+
+// Records every request of the non source.coop kinds and answers like the
+// store would, created_status for a new key and exists_status after.
+struct RecordingCloud final : Transport {
+  struct Sent {
+    std::string method;
+    Scheme scheme = Scheme::Https;
+    std::string host;
+    std::uint16_t port = 0;
+    std::string path;
+    std::string query;
+    std::vector<std::pair<std::string, std::string>> headers{};
+    std::string body{};
+
+    [[nodiscard]] std::optional<std::string> header(std::string_view n) const {
+      for (const auto &[name, value] : headers)
+        if (name == n)
+          return value;
+      return std::nullopt;
+    }
+  };
+  std::vector<Sent> sent;
+  std::map<std::string, std::string> objects;
+  int created_status = 200;
+  int exists_status = 412;
+  std::string exists_body = "<Error><Code>PreconditionFailed</Code></Error>";
+  int put_status = 0;
+  std::string put_body;
+
+  std::expected<HttpResponse, TransportError>
+  send(const HttpRequest &r, std::span<char> out) override {
+    Sent x{.method = std::string(r.method),
+           .scheme = r.scheme,
+           .host = std::string(r.host),
+           .port = r.port,
+           .path = std::string(r.path),
+           .query = std::string(r.query)};
+    for (const Header &h : r.headers)
+      x.headers.emplace_back(h.name, h.value);
+    std::array<std::uint8_t, 11> buf{};
+    while (x.body.size() < r.body_bytes) {
+      const auto got = r.body->read(x.body.size(), buf);
+      if (!got || *got == 0)
+        return std::unexpected(TransportError::Body);
+      x.body.append(reinterpret_cast<const char *>(buf.data()), *got);
+    }
+    sent.push_back(x);
+    HttpResponse resp;
+    const auto reply = [&](int status, std::string_view text) {
+      resp.status = status;
+      resp.body_bytes = std::min(text.size(), out.size());
+      std::memcpy(out.data(), text.data(), resp.body_bytes);
+      return resp;
+    };
+    if (put_status != 0)
+      return reply(put_status, put_body);
+    const std::string where = x.host + x.path;
+    if (objects.contains(where))
+      return reply(exists_status, exists_body);
+    objects[where] = x.body;
+    return reply(created_status, "");
+  }
+};
+
+const std::string kFirstObject =
+    "dev/opensensor-space-firmware/cores3/"
+    "thing%3D8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10/year%3D2026/month%3D10/"
+    "day%3D26/data_2300_0123456789abcdef0123456789abcdef_0-59-0.parquet";
+
+SessionConfig static_config(const Target &target) {
+  return {.target = target,
+          .destination = {.tree = Tree::Dev, .board = "cores3"},
+          .secrets = {.access_key_id = kStaticKeyId,
+                      .secret_access_key = kStaticSecret}};
+}
+
+// Static keys, no STS and no token. Each Authorization is pinned by the
+// separate Python SigV4 that reproduces expected_signature() above.
+void test_session_static_keys() {
+  struct Case {
+    Target target;
+    Scheme scheme;
+    std::string_view host;
+    std::uint16_t port;
+    std::string path;
+    std::string_view authorization;
+    std::string_view precondition;
+  };
+  const Case cases[] = {
+      {kAwsTarget, Scheme::Https,
+       "opensensor-test.s3.eu-central-1.amazonaws.com", 0,
+       "/air/" + kFirstObject,
+       "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261027/"
+       "eu-central-1/s3/aws4_request, SignedHeaders=content-type;host;"
+       "if-none-match;x-amz-content-sha256;x-amz-date, Signature="
+       "8bfd4eded529da43ada7c691c66c5ae357de75a295ee677ed7fea2f081dd69c2",
+       "if-none-match"},
+      {kMinioTarget, Scheme::Http, "192.168.1.20", 9000,
+       "/opensensor/" + kFirstObject,
+       "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261027/us-east-1/"
+       "s3/aws4_request, SignedHeaders=content-type;host;if-none-match;"
+       "x-amz-content-sha256;x-amz-date, Signature="
+       "486d91667c050b399c5d69dcbb7c3263d2a03bf9161d7941107115d26759e7d1",
+       "if-none-match"},
+      {kGcsTarget, Scheme::Https, "storage.googleapis.com", 0,
+       "/opensensor-gcs/air/" + kFirstObject,
+       "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261027/auto/s3/"
+       "aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;"
+       "x-amz-date;x-goog-if-generation-match, Signature="
+       "95228c1358dc9c9c8d6307d398ae70e49db9fe6148d0f0f2a8e6868b45851c77",
+       "x-goog-if-generation-match"},
+  };
+  for (const Case &c : cases) {
+    RefSha256 hash;
+    FakeArchive archive = sample_archive();
+    FakeLedger ledger;
+    RecordingCloud cloud;
+    const SessionConfig config = static_config(c.target);
+    Session s(config, hash, cloud, archive, ledger);
+    CHECK(s.step(running(), kNow).outcome == Outcome::Uploaded);
+    CHECK(cloud.sent.size() == 1);
+    const auto &put = cloud.sent.front();
+    CHECK(put.method == "PUT" && put.scheme == c.scheme && put.host == c.host &&
+          put.port == c.port && put.path == c.path && put.query.empty());
+    CHECK(put.header("authorization") == c.authorization);
+    CHECK(put.header(c.precondition).has_value());
+    CHECK(!put.header("x-amz-security-token"));
+    CHECK(put.body == std::string(2500, 'a'));
+    // A lost ledger learns the upload from the store's 412.
+    FakeLedger fresh;
+    Session again(config, hash, cloud, archive, fresh);
+    CHECK(again.step(running(), kNow).outcome == Outcome::AlreadyUploaded);
+    CHECK(cloud.sent.size() == 2);
+  }
+  {
+    // A store that issued temporary keys gets the token, signed.
+    RefSha256 hash;
+    FakeArchive archive = sample_archive();
+    FakeLedger ledger;
+    RecordingCloud cloud;
+    SessionConfig config = static_config(kAwsTarget);
+    config.secrets.session_token = "EXAMPLEsessionTOKEN";
+    Session s(config, hash, cloud, archive, ledger);
+    CHECK(s.step(running(), kNow).outcome == Outcome::Uploaded);
+    CHECK(cloud.sent.front().header("x-amz-security-token") ==
+          "EXAMPLEsessionTOKEN");
+    CHECK(cloud.sent.front()
+              .header("authorization")
+              ->find(";x-amz-security-token, ") != std::string::npos);
+    // An expired static token waits for the phone, it cannot be renewed.
+    cloud.put_status = 400;
+    cloud.put_body = "<Error><Code>ExpiredToken</Code></Error>";
+    CHECK(s.step(running(2000), kNow).outcome == Outcome::AuthRejected);
+    CHECK(s.step(running(1ULL << 40), kNow).gate == Gate::Stopped);
+  }
+  {
+    // No key, no request.
+    RefSha256 hash;
+    FakeArchive archive = sample_archive();
+    FakeLedger ledger;
+    RecordingCloud cloud;
+    SessionConfig config = static_config(kAwsTarget);
+    config.secrets.secret_access_key = "";
+    Session s(config, hash, cloud, archive, ledger);
+    CHECK(s.step(running(), kNow).outcome == Outcome::RequestRejected);
+    // Plain http to a public address never leaves the device.
+    config = static_config(kMinioTarget);
+    config.target.endpoint = "http://8.8.8.8:9000";
+    Session wan(config, hash, cloud, archive, ledger);
+    CHECK(wan.step(running(), kNow).outcome == Outcome::RequestRejected);
+    config.target.endpoint = "http://192.168.1.20:9000";
+    config.target.allow_http_lan = false;
+    Session closed(config, hash, cloud, archive, ledger);
+    CHECK(closed.step(running(), kNow).outcome == Outcome::RequestRejected);
+    CHECK(cloud.sent.empty());
+  }
+}
+
+void test_session_azure() {
+  RefSha256 hash;
+  FakeArchive archive = sample_archive();
+  FakeLedger ledger;
+  RecordingCloud cloud;
+  cloud.created_status = 201;
+  cloud.exists_status = 409;
+  cloud.exists_body = "<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>"
+                      "BlobAlreadyExists</Code></Error>";
+  const SessionConfig config{
+      .target = kAzureTarget,
+      .destination = {.tree = Tree::Dev, .board = "cores3"},
+      .secrets = {.sas = kSas},
+  };
+  Session s(config, hash, cloud, archive, ledger);
+  CHECK(s.step(running(), kNow).outcome == Outcome::Uploaded);
+  CHECK(cloud.sent.size() == 1);
+  const auto &put = cloud.sent.front();
+  CHECK(put.method == "PUT" && put.scheme == Scheme::Https &&
+        put.host == "acct.blob.core.windows.net" && put.port == 0 &&
+        put.path == "/opensensor/" + kFirstObject && put.query == kSas);
+  CHECK(put.header("x-ms-blob-type") == "BlockBlob");
+  CHECK(put.header("x-ms-version") == "2026-04-06");
+  CHECK(put.header("x-ms-date") == "Tue, 27 Oct 2026 09:05:07 GMT");
+  CHECK(put.header("if-none-match") == "*");
+  CHECK(!put.header("authorization"));
+  CHECK(!put.header("x-amz-date"));
+  for (const auto &[name, value] : put.headers)
+    CHECK(value.find("EXAMPLEsig") == std::string::npos);
+  CHECK(put.path.find("EXAMPLEsig") == std::string::npos);
+  FakeLedger fresh;
+  Session again(config, hash, cloud, archive, fresh);
+  CHECK(again.step(running(), kNow).outcome == Outcome::AlreadyUploaded);
+  CHECK(fresh.text.find(dated(26, 2300) + " 2500 ") == 0);
+  // A refused SAS stops until the phone sends a new one.
+  cloud.put_status = 403;
+  cloud.put_body = "<Error><Code>AuthenticationFailed</Code></Error>";
+  FakeLedger other;
+  Session refused(config, hash, cloud, archive, other);
+  CHECK(refused.step(running(), kNow).outcome == Outcome::AuthRejected);
+  // No SAS, or one that cannot write, sends nothing.
+  const std::size_t before = cloud.sent.size();
+  SessionConfig none = config;
+  none.secrets.sas = "";
+  Session empty(none, hash, cloud, archive, other);
+  CHECK(empty.step(running(), kNow).outcome == Outcome::RequestRejected);
+  none.secrets.sas = "sv=2026-04-06&sr=c&sp=r&se=2026-12-31&sig=EXAMPLEsig";
+  Session read_only(none, hash, cloud, archive, other);
+  CHECK(read_only.step(running(), kNow).outcome == Outcome::RequestRejected);
+  CHECK(cloud.sent.size() == before);
 }
 
 } // namespace
@@ -1702,6 +2601,10 @@ int main(int argc, char **argv) {
   test_ledger();
   test_admission();
   test_board_slugs(argc, argv);
+  test_target();
+  test_globs_and_hrefs();
+  test_sas();
+  test_requests();
   test_plan();
   test_session_happy_and_rerun();
   test_session_lost_ledger_records_412();
@@ -1709,6 +2612,8 @@ int main(int argc, char **argv) {
   test_session_auth_stops();
   test_session_transient_and_refresh();
   test_session_config_guard();
+  test_session_static_keys();
+  test_session_azure();
   std::printf("upload: %d checks passed\n", checks);
   return 0;
 }

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 
@@ -15,8 +16,52 @@ SOURCES = (
     "os_upload_sigv4.cpp",
     "os_upload_sts.cpp",
     "os_upload_policy.cpp",
+    "os_upload_target.cpp",
+    "os_upload_request.cpp",
     "os_upload_ledger.cpp",
     "os_upload_session.cpp",
+)
+
+# Each load bearing guard, broken one at a time. The tests must fail on every
+# mutant (upload round decision 11). (name, file, text that occurs once, new).
+MUTATIONS = (
+    ("allow http to any host", "os_upload_target.cpp",
+     "(!target.allow_http_lan || !rfc1918_ipv4(r.endpoint.host)))",
+     "(!target.allow_http_lan))"),
+    ("allow http without the owner flag", "os_upload_target.cpp",
+     "(!target.allow_http_lan || !rfc1918_ipv4(r.endpoint.host)))",
+     "(!rfc1918_ipv4(r.endpoint.host)))"),
+    ("transport sends http anywhere", "os_upload_target.cpp",
+     "return scheme == Scheme::Https || rfc1918_ipv4(host);",
+     "return scheme == Scheme::Https || !host.empty();"),
+    ("accept a public octet range", "os_upload_target.cpp",
+     "(a[0] == 172 && a[1] >= 16 && a[1] <= 31)", "(a[0] == 172)"),
+    ("let source.coop use another host", "os_upload_target.cpp",
+     "if (e->host != kSourceCoopHost || e->port != 0)", "if (false)"),
+    ("send an empty token", "os_upload_request.cpp",
+     "const bool token = !params.keys.session_token.empty();",
+     "const bool token = true;"),
+    ("README and AGENTS.md create only", "os_upload_policy.h",
+     "return kind == ObjectKind::Parquet || kind == ObjectKind::Sidecar;",
+     "return kind != ObjectKind::Collection;"),
+    ("Collection create only", "os_upload_target.h",
+     "return create_only(kind) ? target.precondition : Precondition::None;",
+     "return create_only(kind) || kind == ObjectKind::Collection\n"
+     "             ? target.precondition\n             : Precondition::None;"),
+    ("If-None-Match on GCS", "os_upload_target.cpp",
+     "    if (gcs)\n      return Precondition::GenerationMatchZero;\n", ""),
+    ("unsigned port in Host", "os_upload_request.cpp",
+     "  signed_host.put(host_view);\n  if (port_ != 0 && port_ != 80 && port_ != 443) {",
+     "  signed_host.put(host_view);\n  if (false) {"),
+    ("Collection with a create only SAS", "os_upload_request.cpp",
+     "if (!create_only(params.kind) && !sas->overwrite)", "if (false)"),
+    ("Azure 409 as a failure", "os_upload_request.cpp",
+     'if (status == 409 && error_code == "BlobAlreadyExists")', "if (false)"),
+    ("add the STS offset", "os_upload_sts.cpp",
+     "second - offset_s;", "second + offset_s;"),
+    ("STS throttling stops", "os_upload_policy.cpp",
+     'if (throttling_code(code) || code == "IDPCommunicationError")\n    return Outcome::Transient;',
+     'if (code == "IDPCommunicationError")\n    return Outcome::Transient;'),
 )
 
 # The footer thing.board slug in a board's telemetry_contract.h.
@@ -55,9 +100,62 @@ def check_header_guard(root: Path) -> None:
         raise SystemExit(f"FAIL {relative}: one guarded set_header call only")
 
 
+def compile_flags(root: Path) -> list[str]:
+    return ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror", "-I", str(root / "firmware/common/src")]
+
+
+def build(root: Path, tests: Path, upload: Path, executable: Path, sanitize: bool) -> None:
+    command = [*compile_flags(root), str(tests),
+               *(str(upload / source) for source in SOURCES), "-o", str(executable)]
+    if sanitize:
+        command += ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+    subprocess.run(command, check=True)
+
+
+def mutation_proofs(root: Path, directory: Path, slugs: list[str]) -> None:
+    """Each guard in MUTATIONS is load bearing, the tests fail without it."""
+    upload = root / "firmware/common/upload/src"
+    # Plain objects once. A .cpp mutant rebuilds only its own file, a header
+    # mutant rebuilds everything that includes it.
+    objects = directory / "objects"
+    objects.mkdir()
+    units = {"test_upload.cpp": root / "tools/test_upload.cpp",
+             **{source: upload / source for source in SOURCES}}
+    for name, source in units.items():
+        subprocess.run([*compile_flags(root), "-c", str(source), "-o", str(objects / f"{name}.o")],
+                       check=True)
+    for index, (name, relative, old, new) in enumerate(MUTATIONS):
+        # test_upload.cpp includes "../firmware/common/upload/src/...", so the
+        # mutant keeps the same layout.
+        mutant = directory / f"mutant-{index}"
+        shutil.copytree(upload, mutant / "firmware/common/upload/src")
+        (mutant / "tools").mkdir()
+        shutil.copy(root / "tools/test_upload.cpp", mutant / "tools/test_upload.cpp")
+        target = mutant / "firmware/common/upload/src" / relative
+        text = target.read_text()
+        if text.count(old) != 1:
+            raise SystemExit(f"mutation '{name}' text is not in {relative} once")
+        target.write_text(text.replace(old, new))
+        executable = mutant / "upload-test"
+        if relative.endswith(".h"):
+            build(root, mutant / "tools/test_upload.cpp", mutant / "firmware/common/upload/src",
+                  executable, False)
+        else:
+            changed = mutant / f"{relative}.o"
+            subprocess.run([*compile_flags(root), "-c", str(target), "-o", str(changed)], check=True)
+            linked = [str(changed if unit == relative else objects / f"{unit}.o") for unit in units]
+            subprocess.run(["clang++", *linked, "-o", str(executable)], check=True)
+        result = subprocess.run([str(executable), *slugs], capture_output=True, text=True)
+        if result.returncode == 0:
+            raise SystemExit(f"mutation '{name}' was not caught")
+        failed = result.stderr.strip().splitlines()
+        print(f"upload mutation caught: {name} ({failed[-1][-90:] if failed else 'abort'})")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sanitize", action="store_true")
+    parser.add_argument("--skip-mutations", action="store_true")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     upload = root / "firmware/common/upload/src"
@@ -65,17 +163,14 @@ def main() -> None:
     check_header_guard(root)
     with tempfile.TemporaryDirectory(prefix="os-upload-") as directory:
         executable = Path(directory) / "upload-test"
-        command = ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror",
-                   "-I", str(root / "firmware/common/src"),
-                   str(root / "tools/test_upload.cpp"),
-                   *(str(upload / source) for source in SOURCES),
-                   "-o", str(executable)]
-        if args.sanitize:
-            command += ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
-        subprocess.run(command, check=True)
+        build(root, root / "tools/test_upload.cpp", upload, executable, args.sanitize)
         subprocess.run([str(executable), *slugs], check=True)
+        if not args.skip_mutations:
+            mutation_proofs(root, Path(directory), slugs)
     print("upload SigV4 vectors, STS body and parser, policy, admission, order, "
-          f"ledger and session passed, dev keys for {len(slugs)} footer slugs")
+          "targets, requests, ledger and session passed, dev keys for "
+          f"{len(slugs)} footer slugs"
+          + ("" if args.skip_mutations else f", {len(MUTATIONS)} mutations caught"))
 
 
 if __name__ == "__main__":

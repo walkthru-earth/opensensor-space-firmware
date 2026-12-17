@@ -15,7 +15,9 @@
 namespace opensensor::upload {
 
 struct TransportScratch {
-  std::array<char, 8 + 255 + 1 + 1800> url{};
+  // "https://" host ":65535" path "?" SAS and the NUL. The SAS is a secret
+  // too.
+  std::array<char, 8 + kMaxHost + 6 + kPathMax + 1 + kMaxSas + 1> url{};
   std::array<char, 64> name{};
   std::array<char, 2100> value{};
   std::array<std::uint8_t, kChunkBytes> chunk{};

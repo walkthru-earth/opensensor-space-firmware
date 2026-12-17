@@ -1,0 +1,77 @@
+#pragma once
+
+// The request and response a Transport carries (#81). Pure types, so the
+// session and the request builders run on the host against fakes. The
+// device transport is os_upload_device.h.
+
+#include "os_upload_ledger.h"
+#include "os_upload_sigv4.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <string_view>
+
+namespace opensensor::upload {
+
+enum class IoError : std::uint8_t { Failed };
+
+class BodySource {
+public:
+  [[nodiscard]] virtual std::expected<std::size_t, IoError>
+  read(std::uint64_t offset, std::span<std::uint8_t> out) = 0;
+
+protected:
+  ~BodySource() = default;
+};
+
+// Plain http is only ever built for an RFC 1918 IPv4 literal host behind
+// Target::allow_http_lan, see os_upload_target.h. The transport checks the
+// host again before it connects.
+enum class Scheme : std::uint8_t { Https, Http };
+
+struct HttpRequest {
+  std::string_view method{};
+  Scheme scheme = Scheme::Https;
+  std::string_view host{};
+  // 0 is the scheme default. esp_http_client writes "Host: host:port" for
+  // any port but 80 and 443, which is the value the signer signs.
+  std::uint16_t port = 0;
+  // Already encoded, sent as is.
+  std::string_view path{};
+  // Sent after '?' when not empty. An Azure SAS is a secret, so the
+  // transport never logs the URL.
+  std::string_view query{};
+  // Sent as given. `host` and `content-length` come from the transport.
+  std::span<const Header> headers{};
+  std::uint64_t body_bytes = 0;
+  BodySource *body = nullptr;
+};
+
+struct HttpResponse {
+  int status = 0;
+  std::size_t body_bytes = 0;
+  bool truncated = false;
+  std::array<char, kMaxEtag + 4> etag{};
+  std::size_t etag_bytes = 0;
+
+  [[nodiscard]] std::string_view etag_view() const {
+    return {etag.data(), etag_bytes};
+  }
+};
+
+enum class TransportError : std::uint8_t { Connect, Io, Body, Busy };
+
+class Transport {
+public:
+  // Sends the request, then reads up to `body_out.size()` response bytes.
+  [[nodiscard]] virtual std::expected<HttpResponse, TransportError>
+  send(const HttpRequest &request, std::span<char> body_out) = 0;
+
+protected:
+  ~Transport() = default;
+};
+
+} // namespace opensensor::upload

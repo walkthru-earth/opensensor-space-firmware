@@ -10,7 +10,7 @@
 //   3. Errors back off exponentially.
 //   4. A 401 or 403 stops the uploader until the key changes, so a revoked
 //      key never loops.
-//   5. The `Dev` target can never write outside the dev prefix.
+//   5. The `Dev` tree can never write outside the dev prefix.
 //   6. Three object kinds only (#144). A finalized dated Parquet, its STAC
 //      File Item sidecar "<stem>.json", and the caller's own Thing
 //      Collection "thing=<id>/collection.json". The sidecar goes only after
@@ -36,38 +36,58 @@ inline constexpr std::size_t kMaxObjectKey = 512;
 inline constexpr std::string_view kParquetContentType =
     "application/vnd.apache.parquet";
 inline constexpr std::string_view kJsonContentType = "application/json";
+inline constexpr std::string_view kMarkdownContentType = "text/markdown";
 // The Thing Collection file name under "thing=<id>/" (decision 0001, #145).
 inline constexpr std::string_view kCollectionFile = "collection.json";
 
-enum class Target : std::uint8_t { Dev, Prod };
+// Which key tree an upload writes to. Every key sits below the target
+// prefix (Target::prefix in os_upload_target.h), the root below.
+enum class Tree : std::uint8_t { Dev, Prod };
 
 struct Destination {
-  Target target = Target::Dev;
-  // The source.coop product, the first key segment, like "opensensor-space".
-  std::string_view product;
+  Tree tree = Tree::Dev;
   // The footer thing.board slug, lowercase [a-z0-9-], like "m5stack-cores3"
   // or "waveshare-esp32-s3-sim7670g". tools/test_upload.py checks every
   // board's footer slug builds a dev key.
-  std::string_view board;
+  std::string_view board{};
   // Prod only. Ends in '/', never starts with "dev/". Waits on the owner.
-  std::string_view prod_prefix;
+  std::string_view prod_prefix{};
   // The caller's own Thing id, the lowercase UUID after "thing=". Only the
   // Collection of this Thing is admitted. Empty admits no Collection.
   std::string_view thing = {};
 };
 
-// What an admitted archive name is.
-enum class ObjectKind : std::uint8_t { Parquet, Sidecar, Collection };
+// What an object is. admit_object gives the first three. The Collection
+// README.md and AGENTS.md (decision 10 of the upload round) have a content
+// type and a write rule here, and the wiring step adds their archive names.
+enum class ObjectKind : std::uint8_t {
+  Parquet,
+  Sidecar,
+  Collection,
+  Readme,
+  Agents,
+};
 
 [[nodiscard]] constexpr std::string_view content_type_of(ObjectKind kind) {
-  return kind == ObjectKind::Parquet ? kParquetContentType : kJsonContentType;
+  switch (kind) {
+  case ObjectKind::Parquet:
+    return kParquetContentType;
+  case ObjectKind::Sidecar:
+  case ObjectKind::Collection:
+    return kJsonContentType;
+  case ObjectKind::Readme:
+  case ObjectKind::Agents:
+    return kMarkdownContentType;
+  }
+  return kParquetContentType;
 }
 
 // Parquet and sidecar are created once and never rewritten, so a retry
-// sends If-None-Match * and a 412 means already there. The Collection is
-// the one object the board rewrites, so it is a plain put.
+// sends the target's create only header and a 412 means already there. The
+// Collection, its README.md and its AGENTS.md are the objects the board
+// rewrites, so they are plain puts that overwrite.
 [[nodiscard]] constexpr bool create_only(ObjectKind kind) {
-  return kind != ObjectKind::Collection;
+  return kind == ObjectKind::Parquet || kind == ObjectKind::Sidecar;
 }
 
 enum class [[nodiscard]] NameError : std::uint8_t {
@@ -97,7 +117,8 @@ admit_object(std::string_view name, std::string_view own_thing);
 sidecar_parquet(std::string_view sidecar, std::span<char> out);
 
 enum class KeyError : std::uint8_t {
-  BadProduct,
+  // The root is not a valid target prefix, see target_prefix_ok.
+  BadRoot,
   BadBoard,
   BadPrefix,
   BadName,
@@ -105,15 +126,25 @@ enum class KeyError : std::uint8_t {
   OutsideTarget,
 };
 
-// "<product>/dev/opensensor-space-firmware/<board>/<name>" for Dev and
-// "<product>/<prod_prefix><name>" for Prod. `name` is the SD relative
-// archive name, used verbatim (decision 16), and must pass admit_object
-// with `dest.thing`. Not NUL terminated.
+// The folder every key of `dest` sits in, without a final slash.
+// "<root>/dev/opensensor-space-firmware/<board>" for Dev and
+// "<root>/<prod_prefix>" without its final slash for Prod. object_key and
+// the Collection partition:glob (glob_location) both build on it.
 [[nodiscard]] std::expected<std::size_t, KeyError>
-object_key(const Destination &dest, std::string_view name, std::span<char> out);
+tree_root(const Destination &dest, std::string_view root, std::span<char> out);
+
+// "<root>/dev/opensensor-space-firmware/<board>/<name>" for Dev and
+// "<root>/<prod_prefix><name>" for Prod, without "<root>/" when the root is
+// empty. `root` is the target prefix, so on source.coop it starts with the
+// product. `name` is the SD relative archive name, used verbatim (decision
+// 16), and must pass admit_object with `dest.thing`. Not NUL terminated.
+[[nodiscard]] std::expected<std::size_t, KeyError>
+object_key(const Destination &dest, std::string_view root,
+           std::string_view name, std::span<char> out);
 
 // Second guard, run on the final key right before signing.
 [[nodiscard]] bool key_within_target(const Destination &dest,
+                                     std::string_view root,
                                      std::string_view key);
 
 // The same character rules as sync::safe_parquet_name, for a string_view.
@@ -278,11 +309,19 @@ enum class PutClass : std::uint8_t {
   Rejected,
 };
 
-// `status` 0 means the transport failed before a response.
+// An S3 PUT reply. `status` 0 means the transport failed before a response.
+// Throttling codes (SlowDown, Throttling and the like) and
+// RequestTimeTooSkewed are transient whatever the status, so a clock step or
+// a busy store backs off instead of stopping. os_upload_request.h has the
+// per target kind form, classify_response.
 [[nodiscard]] PutClass classify_put(int status, std::string_view error_code);
-// A failed STS exchange. Any 4xx but 408 and 429, including
-// InvalidIdentityToken, stops the uploader. Everything else, including a 2xx
-// body that did not parse, is transient.
-[[nodiscard]] Outcome classify_sts_failure(int status);
+// True for the error codes that mean slow down and try again later.
+[[nodiscard]] bool throttling_code(std::string_view error_code);
+// A failed STS exchange. InvalidIdentityToken (a bad or revoked key) stops
+// the uploader, as does any other 4xx but 408 and 429. Throttling codes, 408,
+// 429, 5xx and everything else, including a 2xx body that did not parse, are
+// transient.
+[[nodiscard]] Outcome classify_sts_failure(int status,
+                                           std::string_view error_code);
 
 } // namespace opensensor::upload

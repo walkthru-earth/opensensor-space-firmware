@@ -1,15 +1,19 @@
 #pragma once
 
-// One upload step (#81). Ties the policy, the STS exchange, the signer and
-// the ledger together behind small interfaces, so the whole flow runs on
-// the host against fakes. The device supplies an HTTPS transport
+// One upload step (#81). Ties the policy, the target, the STS exchange, the
+// request builder and the ledger together behind small interfaces, so the
+// whole flow runs on the host against fakes for every target kind. The
+// device supplies an HTTPS transport
 // (os_upload_device.h) and, in the integration PR, an archive and a ledger
 // routed through the storage worker, the only task that touches files.
 
+#include "os_upload_http.h"
 #include "os_upload_ledger.h"
 #include "os_upload_policy.h"
+#include "os_upload_request.h"
 #include "os_upload_sigv4.h"
 #include "os_upload_sts.h"
+#include "os_upload_target.h"
 
 #include <array>
 #include <cstddef>
@@ -25,52 +29,6 @@ namespace opensensor::upload {
 inline constexpr std::int64_t kRefreshMarginSeconds = 300;
 inline constexpr std::size_t kResponseMax = 4096;
 inline constexpr std::size_t kChunkBytes = 1024;
-
-enum class IoError : std::uint8_t { Failed };
-
-class BodySource {
-public:
-  [[nodiscard]] virtual std::expected<std::size_t, IoError>
-  read(std::uint64_t offset, std::span<std::uint8_t> out) = 0;
-
-protected:
-  ~BodySource() = default;
-};
-
-struct HttpRequest {
-  std::string_view method;
-  std::string_view host;
-  // Already encoded, sent as is.
-  std::string_view path;
-  // Sent as given. `host` and `content-length` come from the transport.
-  std::span<const Header> headers;
-  std::uint64_t body_bytes = 0;
-  BodySource *body = nullptr;
-};
-
-struct HttpResponse {
-  int status = 0;
-  std::size_t body_bytes = 0;
-  bool truncated = false;
-  std::array<char, kMaxEtag + 4> etag{};
-  std::size_t etag_bytes = 0;
-
-  [[nodiscard]] std::string_view etag_view() const {
-    return {etag.data(), etag_bytes};
-  }
-};
-
-enum class TransportError : std::uint8_t { Connect, Io, Body, Busy };
-
-class Transport {
-public:
-  // Sends the request, then reads up to `body_out.size()` response bytes.
-  [[nodiscard]] virtual std::expected<HttpResponse, TransportError>
-  send(const HttpRequest &request, std::span<char> body_out) = 0;
-
-protected:
-  ~Transport() = default;
-};
 
 class Archive {
 public:
@@ -94,17 +52,29 @@ protected:
   ~Ledger() = default;
 };
 
+// The write only secrets of a target (upload round decision 3). Only the
+// ones of the target kind are read.
+struct Secrets {
+  // SourceCoop. The board API key, a `<sck key>`. Only ever sent in the STS
+  // body.
+  std::string_view api_key{};
+  // S3. A static access key, and a session token only when the store issued
+  // temporary credentials.
+  std::string_view access_key_id{};
+  std::string_view secret_access_key{};
+  std::string_view session_token{};
+  // AzureSas. The container SAS query string, sent only as the PUT query.
+  std::string_view sas{};
+};
+
 struct SessionConfig {
-  // "data.source.coop"
-  std::string_view host;
-  // The source.coop account, the first path segment.
-  std::string_view bucket;
-  std::string_view region;
+  Target target;
+  // The key tree below the target prefix.
   Destination destination;
-  std::string_view role_arn;
-  std::string_view session_name;
-  // The board API key, a `<sck key>`. Only ever sent in the STS body.
-  std::string_view api_key;
+  // SourceCoop only.
+  std::string_view role_arn{};
+  std::string_view session_name{};
+  Secrets secrets;
 };
 
 struct StepResult {
@@ -130,7 +100,8 @@ public:
 private:
   Outcome run(std::int64_t utc_s);
   // nullopt when fresh credentials are in place, else the failure.
-  std::optional<Outcome> refresh(std::int64_t utc_s);
+  std::optional<Outcome> refresh(const ResolvedTarget &target,
+                                 std::int64_t utc_s);
   Outcome put(std::string_view name, std::uint64_t bytes, std::int64_t utc_s);
 
   const SessionConfig &config_;
@@ -139,7 +110,10 @@ private:
   Archive &archive_;
   Ledger &ledger_;
   PolicyState state_{};
+  // SourceCoop STS credentials.
   Credentials creds_{};
+  PutRequest request_{};
+  std::array<char, kMaxObjectKey> key_{};
   std::array<char, kResponseMax> response_{};
   std::array<std::uint8_t, kChunkBytes> chunk_{};
 };

@@ -129,26 +129,37 @@ HttpsTransport::send(const HttpRequest &request, std::span<char> body_out) {
   else if (request.method != "GET")
     return std::unexpected(TransportError::Body);
 
-  auto &url = scratch.url;
-  const std::string_view scheme = "https://";
-  if (scheme.size() + request.host.size() + request.path.size() + 1 >
-      url.size())
+  // Checked again here, so no caller can send a body over plain http to a
+  // host that is not an RFC 1918 IPv4 literal.
+  if (!http_allowed(request.scheme, request.host))
+    return std::unexpected(TransportError::Connect);
+  const bool https = request.scheme == Scheme::Https;
+  text::Writer url(scratch.url);
+  url.put(https ? "https://" : "http://");
+  url.put(request.host);
+  if (request.port != 0) {
+    url.put(':');
+    url.put_uint(request.port);
+  }
+  url.put(request.path);
+  if (!request.query.empty()) {
+    url.put('?');
+    url.put(request.query);
+  }
+  if (!url.terminate())
     return std::unexpected(TransportError::Body);
-  auto end = std::copy(scheme.begin(), scheme.end(), url.begin());
-  end = std::copy(request.host.begin(), request.host.end(), end);
-  end = std::copy(request.path.begin(), request.path.end(), end);
-  *end = '\0';
 
   HttpResponse response;
   // Zeroed, then set by name. The SDK struct grows between releases.
   esp_http_client_config_t config{};
-  config.url = url.data();
+  config.url = scratch.url.data();
   config.user_agent = "opensensor-space-firmware";
   config.method = method;
   config.timeout_ms = timeout_ms_;
   config.disable_auto_redirect = true;
   config.event_handler = on_event;
-  config.transport_type = HTTP_TRANSPORT_OVER_SSL;
+  config.transport_type =
+      https ? HTTP_TRANSPORT_OVER_SSL : HTTP_TRANSPORT_OVER_TCP;
   config.buffer_size_tx = 1024;
   config.user_data = &response;
   config.crt_bundle_attach = esp_crt_bundle_attach;
