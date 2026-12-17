@@ -37,7 +37,11 @@ pixi run epaper397-build
 Component manifests pin M5Unified **0.3.1**, M5GFX **0.3.1**, mDNS **1.16.0**
 and Waveshare led_strip **3.1.1**. `pixi run telemetry-contract-test` fails
 when the CoreS3 M5 versions in `dependencies.env`, the `os_cores3` manifest,
-the footer `kConfiguration` and `dependencies.lock` disagree. The location
+the footer `kConfiguration` and `dependencies.lock` disagree.
+`pixi run component-pins-test` fails when any exact manifest pin differs from
+a board `dependencies.lock`, a `dependencies.env` version or its
+`THIRD_PARTY_NOTICES.md` row, when a lock lacks mDNS or the H3 library, or
+when the H3 or LZ4 notice row names another tag, commit or version. The location
 component pins [embedded-h3-location](https://github.com/walkthru-earth/embedded-h3-location)
 **v2.1.0** as a git dependency, and each board `dependencies.lock` records its
 commit. The library vendors official H3 **4.6.0** with exact source and license

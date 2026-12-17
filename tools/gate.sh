@@ -56,6 +56,7 @@ tasks=(
   "stack-budget-test"
   "board-conditionals-test"
   "retired-names-test"
+  "component-pins-test"
   # Local signing key guard and sign task, throwaway keys only
   "secrets-check-test"
   # Read-only esptool and espefuse wrappers (#258)
