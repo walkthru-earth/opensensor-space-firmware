@@ -6,18 +6,19 @@
       "name": "Cairo bike sensor owner",
       "roles": [
         "producer",
-        "licensor"
-      ]
-    },
-    {
-      "name": "Walkthru.Earth",
-      "roles": [
+        "licensor",
         "host"
       ],
-      "url": "https://walkthru.earth"
+      "url": "https://example.com/cairo-bike-sensor"
     }
   ],
-  "prefix": "walkthru-earth/opensensor-space",
+  "target": {
+    "kind": "s3",
+    "flavor": "aws",
+    "bucket": "cairo-bike-sensor",
+    "region": "eu-central-1",
+    "prefix": "opensensor"
+  },
   "columns": {
     "pm25_atmospheric_ug_m3": {
       "title": "PM2.5",

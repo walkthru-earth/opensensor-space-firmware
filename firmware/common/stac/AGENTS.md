@@ -62,32 +62,57 @@ Wiring it into the storage worker and the upload ledger waits on #144.
   greater name in unsigned byte order. Instants are int64 microseconds and
   compare as integers. An equal later entry never replaces an earlier one.
 - The extent is the union box of every file and the open interval from the
-  earliest start. Columns keep template order. An owner hint replaces the
+  earliest start. `updated` is the latest file end (portolan.mjs
+  `latestEnd`), and a file that ends before it starts is `BadFile`. One
+  `child` link per UTC year, from the start year through the `updated` year,
+  points at `./year=YYYY/catalog.json`, the year Catalog the host writes.
+  Columns keep template order. An owner hint replaces the
   template member in place, and a hint the template lacks goes after the
   template members in owner order. Scales are those of the template with the
   owner value preferred, then the owner only ones, kept only when a column
   names one.
+- Providers are written with the one host last (`providersOf`). The host
+  needs an http or https `url` or an `email`. The Collection is a mirror
+  when no producer has the host name, compared after a JavaScript `trim()`
+  and an ASCII case fold. A mirror gets a `via` link to `Owner.source_url`,
+  which must be `https://` with a host, or the input is `NoSourceUrl`. A
+  Collection that is no mirror never gets a `via` link. Names past ASCII
+  compare as bytes, where `toLowerCase()` would fold them, so such a pair is
+  a mirror here and asks for a `source_url` the script would not need.
+- A blank owner title or description, empty or only the spaces JavaScript
+  `trim()` drops, falls back to the template title and to the sentence of
+  `descriptionOf`. An owner title or description with a control byte is
+  `BadOwner`, as profile.json refuses one. The template title must be plain
+  text of at most 256 bytes and the sample interval a number JavaScript
+  prints the same way, so the fallback quotes them as the script does.
 - The builder is stricter than `buildCollection` where the profile would fail
   later. It refuses a hint key outside the seven check-profile hints, a hint
   for no column, a column scale nobody defines, a primary that is not a
-  column, a provider list without a producer or a host, an unknown provider
-  role and a prefix that is empty, over 384 bytes, not printable ASCII or has
-  a slash at either end.
-- `Owner.glob_scheme` sets the `partition:glob` scheme from the upload
-  target, s3, gs or az, with empty as s3, the only form `buildCollection`
-  writes. Anything else is `BadPrefix`. The upload component computes the
-  scheme and the prefix with `glob_location` (#261). Every other Collection
-  field stays as the pinned script writes it until stac-opensensor moves.
+  column, a provider list without a producer or with no host or two, an
+  unknown provider role, a storage scheme that breaks the checks.mjs
+  `portolanErrors` rules (`BadStorage`) and a prefix that is empty, over 384
+  bytes, not printable ASCII or has a slash at either end.
+- Prefix change (dbcc4a41). The script reads `owner.target`, builds the glob
+  and the storage scheme with `targetOf`, and ignores the old `owner.prefix`.
+  The builder never reads a target. The upload component gives its results,
+  `Owner.glob_scheme` (s3, gs or az, empty means s3), `Owner.prefix` (the
+  bucket or container and key prefix before `/thing=<id>/`, from
+  `glob_location`, #261) and `Owner.storage` (the `storage:schemes` `upload`
+  entry, empty type for none, as for gs). A source.coop target puts the
+  account as the bucket and the product before the owner prefix. The Storage
+  extension is listed exactly when `Owner.storage` has a type, and the
+  Portolan extension is always listed. The wiring PR must prove
+  `glob_location` and the storage entry equal `targetOf` for every target
+  kind.
 - Input JSON (the template, contacts, hint and scale values) is read by a
   bounded scanner, at most 24 levels deep and with no escaped key, and copied
   token by token, so the output is compact whatever the input spacing. An
   object that names one key twice is refused, so no key is copied twice.
-- Two firmware rules differ from `buildCollection` on purpose. Owner config
+- One firmware rule differs from `buildCollection` on purpose. Owner config
   keeps an unset text as an empty one (an absent NVS key reads back empty),
-  so the builder cannot tell an empty owner title or primary from an absent
-  one. An empty title is left out, where the script writes `""`, so the
-  template title fallback of PROFILE "Thing name" stays visible. An empty
-  primary falls back to the template primary, where the script omits it.
+  so the builder cannot tell an empty owner primary from an absent one. An
+  empty primary falls back to the template primary, where the script omits
+  it.
 - A provider with no roles is written without `roles`, as the script passes
   providers through.
 - The builder does not check that a scale with a registry id equals the
@@ -99,7 +124,11 @@ Wiring it into the storage worker and the upload ledger waits on #144.
   ASCII, so they never do.
 - `pixi run stac-collection-test` proves the output equal to the pinned
   script on `tools/fixtures/stac/collection_cases.json`, valid against the
-  pinned schemas and clean under the check-profile `hintErrors`,
-  `columnErrors` and public column rules, and checks listed source mutants.
+  pinned schemas and clean under the checks.mjs `hintErrors`, `columnErrors`
+  and `portolanErrors` and the public column rules, and checks listed source
+  mutants. The cases cover every upload target kind (s3 aws, s3 generic with
+  and without a region and with a `{bucket}` endpoint, s3 gcs, sourcecoop and
+  azure_sas), an owner that hosts, mirrors with a `source_url`, the owner
+  configs the script refuses, and files over three UTC years.
   New cases come from `generate_collection_cases.mjs` run with the pinned
   `canonical.mjs`, never by editing the expected output.

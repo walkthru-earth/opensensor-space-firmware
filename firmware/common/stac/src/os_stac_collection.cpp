@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <numeric>
 #include <optional>
 
 // Built with -ffp-contract=off like the Item, see CMakeLists.txt. The
@@ -43,6 +44,10 @@ const char *collection_error_name(CollectionError error) {
     return "bad-scale";
   case CollectionError::UnknownScale:
     return "unknown-scale";
+  case CollectionError::NoSourceUrl:
+    return "no-source-url";
+  case CollectionError::BadStorage:
+    return "bad-storage";
   case CollectionError::JsonOverflow:
     return "json-overflow";
   case CollectionError::JsonNotFinite:
@@ -71,19 +76,23 @@ std::expected<Extent, CollectionError>
 extent_of(std::span<const FileSummary> files) {
   if (files.empty())
     return std::unexpected(CollectionError::NoFile);
-  Extent extent{.start_us = files[0].start_us, .bbox = files[0].bbox};
+  Extent extent{.start_us = files[0].start_us,
+                .end_us = files[0].end_us,
+                .bbox = files[0].bbox};
   for (const auto &file : files) {
     const auto [west, south, east, north] = file.bbox;
     if (file.name.empty() ||
         !std::ranges::all_of(file.bbox,
                              [](double v) { return std::isfinite(v); }) ||
         west < -180 || east > 180 || west > east || south < -90 || north > 90 ||
-        south > north)
+        south > north || file.end_us < file.start_us)
       return std::unexpected(CollectionError::BadFile);
-    if (file.start_us < 0 || file.start_us >= kMaxTimeUs)
+    if (file.start_us < 0 || file.end_us >= kMaxTimeUs)
       return std::unexpected(CollectionError::TimeRange);
-    // canonical.mjs earliest, compared as instants.
+    // canonical.mjs earliest and portolan.mjs latestEnd, compared as
+    // instants.
     extent.start_us = std::min(extent.start_us, file.start_us);
+    extent.end_us = std::max(extent.end_us, file.end_us);
     extent.bbox[0] = std::min(extent.bbox[0], west);
     extent.bbox[1] = std::min(extent.bbox[1], south);
     extent.bbox[2] = std::max(extent.bbox[2], east);
@@ -405,10 +414,116 @@ bool unique_keys(std::string_view value) {
   return true;
 }
 
+// ---- text rules ----
+
+// One UTF-8 code point and its length. A byte that starts no valid sequence
+// is its own code point, which is never a space.
+struct CodePoint {
+  char32_t value;
+  std::size_t size;
+};
+CodePoint decode(std::string_view t, std::size_t i) {
+  const auto byte = [&](std::size_t k) {
+    return static_cast<unsigned char>(t[i + k]);
+  };
+  const unsigned lead = byte(0);
+  const auto tail = [&](std::size_t count, char32_t value) -> CodePoint {
+    if (t.size() - i <= count)
+      return {.value = 0xFFFD, .size = 1};
+    for (std::size_t k = 1; k <= count; ++k) {
+      if ((byte(k) & 0xC0U) != 0x80U)
+        return {.value = 0xFFFD, .size = 1};
+      value = (value << 6) | (byte(k) & 0x3FU);
+    }
+    return {.value = value, .size = count + 1};
+  };
+  if (lead < 0x80)
+    return {.value = lead, .size = 1};
+  if (lead >= 0xC2 && lead <= 0xDF)
+    return tail(1, lead & 0x1FU);
+  if (lead >= 0xE0 && lead <= 0xEF)
+    return tail(2, lead & 0x0FU);
+  if (lead >= 0xF0 && lead <= 0xF4)
+    return tail(3, lead & 0x07U);
+  return {.value = 0xFFFD, .size = 1};
+}
+
+// ECMAScript WhiteSpace and LineTerminator, what String.prototype.trim()
+// drops and what \s matches. Unicode 15 Zs plus TAB, VT, FF, ZWNBSP, LF, CR,
+// LS and PS. U+180E has been Cf since Unicode 6.3, so it is no space.
+bool js_space(char32_t c) {
+  switch (c) {
+  case 0x09:
+  case 0x0A:
+  case 0x0B:
+  case 0x0C:
+  case 0x0D:
+  case 0x20:
+  case 0xA0:
+  case 0x1680:
+  case 0x2028:
+  case 0x2029:
+  case 0x202F:
+  case 0x205F:
+  case 0x3000:
+  case 0xFEFF:
+    return true;
+  default:
+    return c >= 0x2000 && c <= 0x200A;
+  }
+}
+
+// text.trim() in JavaScript.
+std::string_view js_trim(std::string_view text) {
+  std::size_t first = text.size();
+  std::size_t last = 0;
+  for (std::size_t i = 0; i < text.size();) {
+    const auto point = decode(text, i);
+    if (!js_space(point.value)) {
+      first = std::min(first, i);
+      last = i + point.size;
+    }
+    i += point.size;
+  }
+  return first < last ? text.substr(first, last - first) : std::string_view{};
+}
+
+// canonical.mjs `text?.trim()` is falsy.
+bool js_blank(std::string_view text) { return js_trim(text).empty(); }
+
+bool has_space(std::string_view text) {
+  for (std::size_t i = 0; i < text.size();) {
+    const auto point = decode(text, i);
+    if (js_space(point.value))
+      return true;
+    i += point.size;
+  }
+  return false;
+}
+
+// profile.json title and description, no U+0000 to U+001F and no U+007F.
+bool has_control(std::string_view text) {
+  return std::ranges::any_of(text, [](char c) {
+    return static_cast<unsigned char>(c) < 0x20 || c == 0x7f;
+  });
+}
+
+// A JSON number whose text is the one JavaScript String(n) gives, so the
+// description fallback quotes it as canonical.mjs does. No sign, exponent or
+// trailing zero in a fraction, and at most 15 digits, where the text and the
+// double agree.
+bool js_number_text(std::string_view text) {
+  if (text.empty() || number_end(text, 0) != text.size() || text.size() > 16 ||
+      text.front() == '-' || text.find_first_of("eE") != std::string_view::npos)
+    return false;
+  return !text.contains('.') || text.back() != '0';
+}
+
 // ---- the template ----
 
 // What the Collection copies from the board template, as checked JSON.
 struct Template {
+  std::string_view title; // the text, checked to need no escape
   std::string_view keywords;
   std::string_view instruments;
   std::string_view interval;
@@ -452,7 +567,9 @@ std::expected<Template, CollectionError> read_template(std::string_view json) {
   std::string_view item_assets;
   std::string_view links;
   for (Walk walk(doc); const auto m = walk.next();) {
-    if (m->key == "keywords")
+    if (m->key == "title")
+      out.title = m->value;
+    else if (m->key == "keywords")
       out.keywords = m->value;
     else if (m->key == "instruments")
       out.instruments = m->value;
@@ -468,8 +585,13 @@ std::expected<Template, CollectionError> read_template(std::string_view json) {
       links = m->value;
   }
   if (!non_empty_array(out.keywords) || !non_empty_array(out.instruments) ||
-      number_end(out.interval, 0) != out.interval.size() || !is_array(links))
+      !js_number_text(out.interval) || !is_array(links))
     return Fail(CollectionError::BadTemplate);
+  const auto title = plain_string(out.title);
+  if (!title || title->empty() || title->size() > kMaxTemplateTitleBytes ||
+      has_control(*title))
+    return Fail(CollectionError::BadTemplate);
+  out.title = *title;
   if (!out.scales.empty() && !is_object(out.scales))
     return Fail(CollectionError::BadTemplate);
   if (!out.primary.empty()) {
@@ -600,24 +722,112 @@ bool absolute_href(std::string_view href) {
          });
 }
 
+bool has_role(const Provider &provider, std::string_view role) {
+  return std::ranges::find(provider.roles, role) != provider.roles.end();
+}
+
+// profile.json, a host url "^https?://[^\s]+$".
+bool host_url(std::string_view url) {
+  const auto rest = url.starts_with("https://")  ? url.substr(8)
+                    : url.starts_with("http://") ? url.substr(7)
+                                                 : std::string_view{};
+  return !rest.empty() && !has_space(rest);
+}
+
+// profile.json, a host email "^[^@\s]+@[^@\s]+\.[^@\s]+$".
+bool host_email(std::string_view email) {
+  const auto at = email.find('@');
+  if (at == 0 || at == std::string_view::npos || has_space(email) ||
+      email.find('@', at + 1) != std::string_view::npos)
+    return false;
+  const auto domain = email.substr(at + 1);
+  const auto dot = domain.find('.', 1);
+  return dot != std::string_view::npos && dot + 1 < domain.size();
+}
+
 std::expected<void, CollectionError> check_providers(const Owner &owner) {
   bool producer = false;
-  bool host = false;
+  std::size_t hosts = 0;
   for (const auto &provider : owner.providers) {
     if (provider.name.empty())
       return Fail(CollectionError::BadProvider);
-    for (const auto role : provider.roles) {
-      if (std::ranges::find(kRoles, role) == kRoles.end())
+    if (std::ranges::any_of(provider.roles, [](std::string_view role) {
+          return std::ranges::find(kRoles, role) == kRoles.end();
+        }))
+      return Fail(CollectionError::BadProvider);
+    producer = producer || has_role(provider, "producer");
+    if (has_role(provider, "host")) {
+      // PROFILE.md Portolan, exactly one host, reachable by url or email.
+      if (++hosts > 1 ||
+          !(host_url(provider.url) || host_email(provider.email)))
         return Fail(CollectionError::BadProvider);
-      producer = producer || role == "producer";
-      host = host || role == "host";
     }
   }
   if (!producer)
     return Fail(CollectionError::NoProducer);
-  if (!host)
+  if (hosts == 0)
     return Fail(CollectionError::NoHost);
   return {};
+}
+
+// canonical.mjs nameKey equality, both names trimmed as JavaScript trims
+// and ASCII letters case folded. Bytes past ASCII must match exactly, where
+// JavaScript toLowerCase() would also fold letters such as U+00C9 and
+// U+00E9. Such a host and producer pair is then a mirror here and not in
+// canonical.mjs, so a board asks for a source_url it does not strictly need.
+bool same_name(std::string_view a, std::string_view b) {
+  a = js_trim(a);
+  b = js_trim(b);
+  const auto fold = [](char c) {
+    return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+  };
+  return a.size() == b.size() && std::ranges::equal(a, b, {}, fold, fold);
+}
+
+// canonical.mjs isMirror. Called after check_providers(), so one host.
+bool is_mirror(const Owner &owner) {
+  const auto host = std::ranges::find_if(
+      owner.providers, [](const Provider &p) { return has_role(p, "host"); });
+  return !std::ranges::any_of(owner.providers, [&](const Provider &p) {
+    return has_role(p, "producer") && same_name(p.name, host->name);
+  });
+}
+
+// canonical.mjs buildCollection, "^https://[^/?#]+".
+bool source_url(std::string_view url) {
+  return url.starts_with("https://") && url.size() > 8 && url[8] != '/' &&
+         url[8] != '?' && url[8] != '#';
+}
+
+// checks.mjs portolanErrors, the storage scheme describes the bucket or
+// container the glob names, and a gs glob has none.
+bool storage_fits(const Owner &owner) {
+  const auto &s = owner.storage;
+  const auto scheme = owner.glob_scheme.empty() ? "s3" : owner.glob_scheme;
+  const auto bucket = owner.prefix.substr(0, owner.prefix.find('/'));
+  if (scheme == "gs")
+    return s.type.empty();
+  if (s.platform.empty())
+    return false;
+  if (scheme == "az") {
+    const auto lower_alnum = [](char c) {
+      return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+    };
+    return s.type == "ms-azure" && s.container == bucket &&
+           s.account.size() >= 3 && s.account.size() <= 24 &&
+           std::ranges::all_of(s.account, lower_alnum);
+  }
+  if (s.bucket != bucket)
+    return false;
+  if (s.type == "aws-s3")
+    return !s.region.empty();
+  if (s.type != "custom-s3")
+    return false;
+  // "^https?://[^/]+$", an endpoint with no path.
+  const auto host = s.platform.starts_with("https://")  ? s.platform.substr(8)
+                    : s.platform.starts_with("http://") ? s.platform.substr(7)
+                                                        : std::string_view{};
+  return !host.empty() && !host.contains('/');
 }
 
 std::expected<void, CollectionError> check_hints(const Template &t,
@@ -656,6 +866,7 @@ std::expected<void, CollectionError> check_hints(const Template &t,
 struct Checked {
   Template t;
   Extent extent;
+  bool mirror = false;
 };
 
 std::expected<Checked, CollectionError> check_all(const CollectionInputs &in) {
@@ -671,10 +882,14 @@ std::expected<Checked, CollectionError> check_all(const CollectionInputs &in) {
   if (!t)
     return Fail(t.error());
   const auto &owner = in.owner;
-  if (owner.description.empty())
+  if ((!js_blank(owner.title) && has_control(owner.title)) ||
+      (!js_blank(owner.description) && has_control(owner.description)))
     return Fail(CollectionError::BadOwner);
   if (const auto providers = check_providers(owner); !providers)
     return Fail(providers.error());
+  const bool mirror = is_mirror(owner);
+  if (mirror && !source_url(owner.source_url))
+    return Fail(CollectionError::NoSourceUrl);
   if (!owner.contacts.empty()) {
     const auto contacts = one_value(owner.contacts);
     if (!is_array(contacts) || !unique_keys(contacts))
@@ -687,9 +902,11 @@ std::expected<Checked, CollectionError> check_all(const CollectionInputs &in) {
   if (!owner.glob_scheme.empty() && owner.glob_scheme != "s3" &&
       owner.glob_scheme != "gs" && owner.glob_scheme != "az")
     return Fail(CollectionError::BadPrefix);
+  if (!storage_fits(owner))
+    return Fail(CollectionError::BadStorage);
   if (const auto hints = check_hints(*t, owner); !hints)
     return Fail(hints.error());
-  return Checked{.t = *t, .extent = *extent};
+  return Checked{.t = *t, .extent = *extent, .mirror = mirror};
 }
 
 // ---- writing ----
@@ -797,26 +1014,74 @@ private:
   std::size_t used_ = 0;
 };
 
+void write_provider(json::Writer &json, const Provider &provider) {
+  json.begin_object();
+  json.text("name", provider.name);
+  if (!provider.description.empty())
+    json.text("description", provider.description);
+  // canonical.mjs passes a provider through, so one with no roles has no
+  // roles member. An empty list and no list are the same input here.
+  if (!provider.roles.empty()) {
+    json.open_array("roles");
+    for (const auto role : provider.roles)
+      json.string_value(role);
+    json.close_array();
+  }
+  if (!provider.url.empty())
+    json.text("url", provider.url);
+  if (!provider.email.empty())
+    json.text("email", provider.email);
+  json.end_object();
+}
+
+// canonical.mjs providersOf, the others in owner order and the host last.
 void write_providers(json::Writer &json, const Owner &owner) {
   json.open_array("providers");
   for (const auto &provider : owner.providers) {
-    json.begin_object();
-    json.text("name", provider.name);
-    if (!provider.description.empty())
-      json.text("description", provider.description);
-    // canonical.mjs passes a provider through, so one with no roles has no
-    // roles member. An empty list and no list are the same input here.
-    if (!provider.roles.empty()) {
-      json.open_array("roles");
-      for (const auto role : provider.roles)
-        json.string_value(role);
-      json.close_array();
-    }
-    if (!provider.url.empty())
-      json.text("url", provider.url);
-    json.end_object();
+    if (!has_role(provider, "host"))
+      write_provider(json, provider);
+  }
+  for (const auto &provider : owner.providers) {
+    if (has_role(provider, "host"))
+      write_provider(json, provider);
   }
   json.close_array();
+}
+
+// The storage:schemes upload entry, canonical.mjs targetOf.
+void write_storage(json::Writer &json, const StorageScheme &s) {
+  json.open("storage:schemes");
+  json.open("upload");
+  const std::array<std::pair<std::string_view, std::string_view>, 7> members = {
+      {{"type", s.type},
+       {"platform", s.platform},
+       {"bucket", s.bucket},
+       {"region", s.region},
+       {"account", s.account},
+       {"container", s.container},
+       {"title", s.title}}};
+  for (const auto &[key, value] : members) {
+    if (!value.empty())
+      json.text(key, value);
+  }
+  json.close();
+  json.close();
+}
+
+// canonical.mjs THUMBNAIL, the map preview the catalog host draws.
+void write_assets(json::Writer &json) {
+  json.open("assets");
+  json.open("thumbnail");
+  json.text("href", "./thumbnail.png");
+  json.text("type", "image/png");
+  json.open_array("roles");
+  json.string_value("thumbnail");
+  json.close_array();
+  json.text("title", "Map preview");
+  json.text("description",
+            "The H3 cells of the Thing, drawn by the catalog host.");
+  json.close();
+  json.close();
 }
 
 void write_extent(json::Writer &json, const Extent &extent,
@@ -901,8 +1166,17 @@ void write_item_assets(json::Writer &json, const Template &t,
   json.close();
 }
 
-void write_links(json::Writer &json, const Template &t,
-                 const CollectionInputs &in) {
+// The four digit UTC year of an rfc3339() text.
+int year_of(std::string_view time) {
+  const auto digits = time.substr(0, 4);
+  return std::accumulate(digits.begin(), digits.end(), 0, [](int year, char c) {
+    return year * 10 + (c - '0');
+  });
+}
+
+void write_links(json::Writer &json, const Checked &checked,
+                 const CollectionInputs &in, std::string_view start,
+                 std::string_view updated) {
   const auto link = [&json](std::string_view rel, std::string_view href,
                             std::string_view type) {
     json.begin_object();
@@ -915,16 +1189,43 @@ void write_links(json::Writer &json, const Template &t,
   json.end_object();
   link("parent", "../catalog.json", "application/json");
   json.end_object();
-  copy(json, t.dictionary);
+  // canonical.mjs README_LINK and AGENTS_LINK.
+  link("describedby", "./README.md", "text/markdown");
+  json.text("title", "README");
+  json.end_object();
+  link("agents", "./AGENTS.md", "text/markdown");
+  json.text("title", "Guide for AI agents");
+  json.end_object();
+  copy(json, checked.t.dictionary);
   link("describedby", in.template_href, "application/json");
   json.text("title", "Board template");
   Text<68> checksum;
   checksum << "1220" << in.template_sha256;
   json.text("file:checksum", checksum.view());
   json.end_object();
+  if (checked.mirror) {
+    link("via", in.owner.source_url, "text/html");
+    json.text("title", "Thing source");
+    json.end_object();
+  }
   link("license", "https://creativecommons.org/licenses/by/4.0/", "text/html");
   json.text("title", "CC BY 4.0");
   json.end_object();
+  // canonical.mjs yearsOf, one child per UTC year from the extent start
+  // through updated, to the year Catalog the host writes.
+  for (int year = year_of(start); year <= year_of(updated); ++year) {
+    std::array<char, 4> digits{};
+    for (int i = 3, rest = year; i >= 0; --i, rest /= 10)
+      digits[i] = static_cast<char>('0' + rest % 10);
+    const std::string_view text(digits.data(), digits.size());
+    Text<32> href;
+    href << "./year=" << text << "/catalog.json";
+    Text<16> title;
+    title << "Files of " << text;
+    link("child", href.view(), "application/json");
+    json.text("title", title.view());
+    json.end_object();
+  }
   json.close_array();
 }
 
@@ -946,9 +1247,14 @@ write_collection(const CollectionInputs &in, std::span<char> staging,
   const auto &t = checked->t;
   std::array<char, kTimeBytes> start{};
   const auto start_length = rfc3339(start, checked->extent.start_us);
-  if (!start_length)
+  std::array<char, kTimeBytes> updated{};
+  const auto updated_length = rfc3339(updated, checked->extent.end_us);
+  if (!start_length || !updated_length)
     return Fail(CollectionError::TimeRange);
+  const std::string_view start_text(start.data(), *start_length);
+  const std::string_view updated_text(updated.data(), *updated_length);
   const auto &owner = in.owner;
+  const bool storage = !owner.storage.type.empty();
 
   json::Writer json(staging, sink, limit);
   json.begin();
@@ -959,25 +1265,34 @@ write_collection(const CollectionInputs &in, std::span<char> staging,
        {kTableExtension, kCfExtension, kClassificationExtension, kFileExtension,
         kPartitionExtension})
     json.string_value(extension);
+  if (storage)
+    json.string_value(kStorageExtension);
   if (!owner.contacts.empty())
     json.string_value(kContactsExtension);
+  json.string_value(kPortolanExtension);
   json.string_value(kOpensensorExtension);
   json.string_value(kProfileSchema);
   json.close_array();
   json.text("id", in.thing);
-  // canonical.mjs writes an empty title as "". Here empty is unset, as in
-  // owner config, and a reader then falls back to the template title
-  // (PROFILE.md Thing name), which an empty title would hide.
-  if (!owner.title.empty())
-    json.text("title", owner.title);
-  json.text("description", owner.description);
+  // canonical.mjs titleOf and descriptionOf.
+  json.text("title", js_blank(owner.title) ? t.title : owner.title);
+  if (js_blank(owner.description)) {
+    Text<kMaxTemplateTitleBytes + 128> text;
+    text << "A " << mobility_name(in.mobility) << " Thing, " << t.title
+         << ". Each Item is one Parquet file of " << t.interval
+         << " second samples.";
+    json.text("description", text.view());
+  } else {
+    json.text("description", owner.description);
+  }
   json.text("license", "CC-BY-4.0");
   member_copy(json, "keywords", t.keywords);
   member_copy(json, "instruments", t.instruments);
   write_providers(json, owner);
   if (!owner.contacts.empty())
     member_copy(json, "contacts", owner.contacts);
-  write_extent(json, checked->extent, {start.data(), *start_length});
+  json.text("updated", updated_text);
+  write_extent(json, checked->extent, start_text);
   member_copy(json, "opensensor:sample_interval_s", t.interval);
   json.text("opensensor:mobility", mobility_name(in.mobility));
   if (const auto primary = primary_of(t, owner); !primary.empty())
@@ -998,9 +1313,12 @@ write_collection(const CollectionInputs &in, std::span<char> staging,
        << owner.prefix << "/thing=" << in.thing
        << "/year=*/month=*/day=*/*.parquet";
   json.text("partition:glob", glob.view());
+  if (storage)
+    write_storage(json, owner.storage);
   write_scales(json, t, owner);
+  write_assets(json);
   write_item_assets(json, t, owner);
-  write_links(json, t, in);
+  write_links(json, *checked, in, start_text, updated_text);
   json.end_object();
   const auto length = json.finish();
   if (!length)

@@ -159,14 +159,25 @@ void read_input(const char *path, Store &store) {
       owner.primary = store.hex(t[1]);
     else if (kind == "glob_scheme")
       owner.glob_scheme = store.hex(t[1]);
+    else if (kind == "source_url")
+      owner.source_url = store.hex(t[1]);
+    else if (kind == "storage")
+      owner.storage = {.type = store.hex(t[1]),
+                       .platform = store.hex(t[2]),
+                       .bucket = store.hex(t[3]),
+                       .region = store.hex(t[4]),
+                       .account = store.hex(t[5]),
+                       .container = store.hex(t[6]),
+                       .title = store.hex(t[7])};
     else if (kind == "provider") {
       auto &roles = store.roles.emplace_back();
-      for (std::size_t i = 4; i < t.size(); ++i)
+      for (std::size_t i = 5; i < t.size(); ++i)
         roles.push_back(store.hex(t[i]));
       store.providers.push_back({.name = store.hex(t[1]),
                                  .description = store.hex(t[2]),
                                  .roles = roles,
-                                 .url = store.hex(t[3])});
+                                 .url = store.hex(t[3]),
+                                 .email = store.hex(t[4])});
     } else if (kind == "hint")
       store.hints.push_back({.column = store.hex(t[1]),
                              .key = store.hex(t[2]),
@@ -283,6 +294,7 @@ int unit() {
   };
   const auto extent = stac::extent_of(files);
   check(extent && extent->start_us == 6, "the earliest start, not the first");
+  check(extent && extent->end_us == 9, "the latest end, not the last");
   check(extent && extent->bbox == std::array<double, 4>{-1, 2, 3, 5},
         "the union of the boxes");
   auto bad = files;
@@ -303,8 +315,17 @@ int unit() {
   check(fails(stac::extent_of(bad), CollectionError::TimeRange),
         "a start before 1970");
   bad[0].start_us = stac::kMaxTimeUs;
+  bad[0].end_us = stac::kMaxTimeUs;
   check(fails(stac::extent_of(bad), CollectionError::TimeRange),
         "a start in 2100");
+  bad = files;
+  bad[0].end_us = stac::kMaxTimeUs;
+  check(fails(stac::extent_of(bad), CollectionError::TimeRange),
+        "an end in 2100");
+  bad = files;
+  bad[0].end_us = bad[0].start_us - 1;
+  check(fails(stac::extent_of(bad), CollectionError::BadFile),
+        "an end before its start");
   for (int e = 0; e <= static_cast<int>(CollectionError::JsonSink); ++e) {
     const std::string_view name =
         stac::collection_error_name(static_cast<CollectionError>(e));

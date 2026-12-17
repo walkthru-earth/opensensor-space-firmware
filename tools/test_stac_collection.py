@@ -2,7 +2,7 @@
 
 Builds tools/test_stac_collection.cpp and proves five things.
 
-1. The vendored stac-opensensor fixtures are the bytes of commit 204365f9
+1. The vendored stac-opensensor fixtures are the bytes of commit dbcc4a41
    (tools/fixtures/stac/SHA256SUMS), and collection_cases.json came from
    canonical.mjs at that commit.
 2. latest_file() picks the file canonical.mjs latestFile picks, for every list
@@ -15,9 +15,9 @@ Builds tools/test_stac_collection.cpp and proves five things.
    for several staging chunk sizes. The three base cases also equal the
    published examples/thing=*/collection.json.
 4. Every Collection validates against the pinned profile.json and extension
-   schema.json, passes the check-profile hintErrors and columnErrors rules
-   with the pinned registry/scales.json, and keeps every column member that is
-   not a display hint equal to its template column.
+   schema.json, passes the checks.mjs hintErrors, columnErrors and
+   portolanErrors rules with the pinned registry/scales.json, and keeps every
+   column member that is not a display hint equal to its template column.
 5. Each bad input gives its own error before any byte reaches the sink, and an
    overflow or a refusing sink stops the document.
 
@@ -30,9 +30,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 from host_cxx import CXX_STD
@@ -42,7 +44,7 @@ from test_stac_item import (FIXTURES, SANITIZE, board_dir, differences, key_orde
 
 ROOT = Path(__file__).resolve().parent.parent
 COMMON = ROOT / "firmware/common"
-CANONICAL_SHA256 = "157821ff8dbc53331b4a035385594badb67ccbd3cb0cff294111049dca37c478"
+CANONICAL_SHA256 = "d79d0d34dd6040ab56abad8decd8dcecc6157f6c8547cca177d9b841f190acc5"
 # os_stac_item.h, which holds rfc3339() and Mobility, reads the generated
 # field tables of a board. The Collection itself is board neutral, so any
 # board's tables do.
@@ -78,23 +80,44 @@ def template_texts(case: dict) -> list[tuple[str, dict, str]]:
     return [("stored", template, stored), ("minified", template, minified)]
 
 
+GLOB_TAIL = "/year=*/month=*/day=*/*.parquet"
+STORAGE = "https://stac-extensions.github.io/storage/v2.0.0/schema.json"
+STORAGE_KEYS = ("type", "platform", "bucket", "region", "account", "container", "title")
+
+
+def glob_location(case: dict) -> tuple[str, str]:
+    """The glob scheme and location canonical.mjs targetOf gives, what
+    upload::glob_location gives a board. A case may set either by hand."""
+    glob = case["target"]["glob"]
+    scheme, rest = glob.split("://", 1)
+    require(rest.endswith(GLOB_TAIL) and "/thing=" in rest, f"{case['name']} glob {glob} has no thing tail")
+    return case.get("glob_scheme", scheme), case.get("prefix", rest[:rest.rindex("/thing=")])
+
+
 def input_text(case: dict, template: str) -> str:
     owner = case["owner"]
+    scheme, prefix = glob_location(case)
     lines = [
         f"thing {hx(case['thing'])}",
         f"mobility {case['mobility']}",
         f"template {hx(template)}",
         f"href {hx(case['template_href'])}",
         f"sha256 {hx(case['template_sha256'])}",
+        f"glob_scheme {hx(scheme)}",
+        f"prefix {hx(prefix)}",
     ]
-    for key in ("title", "description", "prefix", "glob_scheme", "primary"):
+    for key in ("title", "description", "primary", "source_url"):
         if key in owner:
             lines.append(f"{key} {hx(owner[key])}")
+    storage = case.get("storage", (case["target"].get("schemes") or {}).get("upload"))
+    if storage:
+        lines.append(" ".join(["storage", *(hx(storage.get(key, "")) for key in STORAGE_KEYS)]))
     if "contacts" in owner:
         lines.append(f"contacts {hx(json.dumps(owner['contacts'], ensure_ascii=False))}")
     for provider in owner["providers"]:
         lines.append(" ".join(["provider", hx(provider["name"]), hx(provider.get("description", "")),
-                               hx(provider.get("url", "")), *map(hx, provider.get("roles", []))]))
+                               hx(provider.get("url", "")), hx(provider.get("email", "")),
+                               *map(hx, provider.get("roles", []))]))
     for column, hints in owner.get("columns", {}).items():
         for key, value in hints.items():
             lines.append(f"hint {hx(column)} {hx(key)} {hx(json.dumps(value, ensure_ascii=False))}")
@@ -168,6 +191,73 @@ def column_errors(doc: dict) -> list[str]:
     return errors
 
 
+def name_key(provider: dict) -> str | None:
+    """checks.mjs nameKey. Python strip() and lower() match JavaScript trim()
+    and toLowerCase() on the names the cases hold."""
+    name = provider.get("name")
+    return name.strip().lower() if isinstance(name, str) else None
+
+
+def year_of(text: str) -> int:
+    return int(str(text)[:4])
+
+
+def portolan_errors(doc: dict) -> list[str]:
+    """checks.mjs portolanErrors at dbcc4a41."""
+    errors = []
+    providers = doc.get("providers") or []
+    hosts = [p for p in providers if "host" in (p.get("roles") or [])]
+    if len(hosts) != 1:
+        errors.append(f"{len(hosts)} host providers, Portolan asks for exactly one")
+    elif providers[-1] is not hosts[0]:
+        errors.append("the host provider is not the last provider")
+    mirror = len(hosts) == 1 and not any(
+        "producer" in (p.get("roles") or []) and name_key(p) == name_key(hosts[0]) for p in providers)
+    via = [link for link in doc.get("links") or [] if link.get("rel") == "via"]
+    if mirror and not any(link.get("type") == "text/html" and re.match(r"https://[^/?#]+", link.get("href") or "")
+                          for link in via):
+        errors.append("a mirror, its host is no producer, has no https text/html via link to its source")
+    if not mirror and via:
+        errors.append("a via link on a Collection whose host is a producer")
+    glob = re.match(r"(s3|gs|az)://([^/]+)/", doc.get("partition:glob") or "")
+    schemes = list((doc.get("storage:schemes") or {}).values())
+    if glob:
+        scheme, bucket = glob.groups()
+        entry = next((s for s in schemes if (s.get("container") if scheme == "az" else s.get("bucket")) == bucket),
+                     None)
+        kind = (entry or {}).get("type")
+        if scheme == "s3" and kind not in ("aws-s3", "custom-s3"):
+            errors.append(f"no aws-s3 or custom-s3 storage:schemes entry for bucket {bucket} of the s3 glob")
+        elif scheme == "s3" and kind == "custom-s3" and not re.fullmatch(r"https?://[^/]+",
+                                                                         entry.get("platform") or ""):
+            errors.append("the custom-s3 platform is not an http or https endpoint with no path")
+        elif scheme == "s3" and kind == "aws-s3" and not entry.get("region"):
+            errors.append("the aws-s3 storage:schemes entry has no region")
+        elif scheme == "az" and (kind != "ms-azure" or not re.fullmatch(r"[a-z0-9]{3,24}",
+                                                                         entry.get("account") or "")):
+            errors.append(f"no ms-azure storage:schemes entry with an account for container {bucket}")
+        elif scheme == "gs" and entry:
+            errors.append("a storage:schemes entry for a gs glob, Google Cloud Storage needs none")
+    if bool(schemes) != (STORAGE in (doc.get("stac_extensions") or [])):
+        errors.append("the Storage extension is declared exactly when storage:schemes is present")
+    start = ((doc.get("extent") or {}).get("temporal") or {}).get("interval", [[None]])[0][0]
+    years = [link for link in doc.get("links") or [] if link.get("rel") == "child"]
+    first, last = year_of(start), year_of(doc.get("updated"))
+    want = [f"./year={y}/catalog.json" for y in range(first, last + 1)]
+    if [link.get("href") for link in years] != want:
+        errors.append(f"child links are not one ./year=YYYY/catalog.json per year from {first} to {last}")
+    for link in years:
+        if link.get("type") != "application/json" or not isinstance(link.get("title"), str) or not link["title"]:
+            errors.append(f"child link {link.get('href')} has no application/json type or no title")
+    if parse_time(doc.get("updated")) < parse_time(start):
+        errors.append("updated is before the extent start")
+    return errors
+
+
+def parse_time(text: str) -> datetime:
+    return datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+
+
 def public_errors(doc: dict, template: dict) -> list[str]:
     """check-profile.mjs publicColumn, every member that is not a hint is the
     template's, in template column order."""
@@ -210,7 +300,7 @@ def collection_problems(output: str, expect: dict, template: dict, label: str, v
     problems += [f"{label} {d}" for d in key_order(doc, expect)]
     problems += schema_problems(validators, doc, label)
     problems += [f"{label} {e}" for e in hint_errors(doc, registry) + column_errors(doc)
-                 + public_errors(doc, template)]
+                 + public_errors(doc, template) + portolan_errors(doc)]
     if not compact(output):
         problems.append(f"{label} has blanks outside strings")
     return problems
@@ -242,6 +332,13 @@ def case_problems(executable: Path, directory: Path, cases: dict, validators: di
                 if case["name"] == case["base"] and output.startswith("{"):
                     example = json.loads((FIXTURES / EXAMPLES[case["base"]]).read_text())
                     problems += [f"{label} example {d}" for d in differences(json.loads(output), example)]
+    for case in cases["refused"]:
+        base = next(c for c in cases["collections"] if c["name"] == case["base"])
+        refused = dict(base, name=case["name"], owner=case["owner"], target=case["target"])
+        output = run(executable, directory, input_text(refused, template_texts(base)[0][2]))
+        if output != f"error {case['error']} sent 0":
+            problems.append(f"{case['name']} gave {output[:100]}, buildCollection refuses it")
+        count += 1
     latest_path = directory / "latest.txt"
     latest_path.write_text("".join(latest_line(entry["files"]) + "\n" for entry in cases["latest"]))
     got = subprocess.run([str(executable), "latest", str(latest_path)], capture_output=True,
@@ -303,6 +400,15 @@ def repeated_key(case: dict, edit, sentinel: str, twice: str) -> None:
     text_template(case, text.replace(sentinel, twice))
 
 
+def interval_text(case: dict, value: str) -> str:
+    """The template text with the sample interval written as `value`."""
+    template = json.loads((FIXTURES / case["template"]).read_text())
+    template["opensensor:sample_interval_s"] = 987654321
+    text = json.dumps(template, indent=1, ensure_ascii=False)
+    require(text.count("987654321") == 1, "the interval sentinel is not in the template once")
+    return text.replace("987654321", value)
+
+
 def dictionary_of(template: dict) -> dict:
     return next(link for link in template["links"] if link.get("type") == "text/plain")
 
@@ -318,7 +424,11 @@ def error_cases(base: dict) -> list[tuple[str, dict, str]]:
         ("NaN box", lambda c: c["files"][0].__setitem__("bbox", [float("nan"), 0.0, 1.0, 1.0]), "bad-file"),
         ("empty file name", lambda c: c["files"][0].__setitem__("name", ""), "bad-file"),
         ("start before 1970", lambda c: c["files"][0].__setitem__("start_us", -1), "time-range"),
-        ("start in 2100", lambda c: c["files"][0].__setitem__("start_us", 4102444800000000), "time-range"),
+        ("start in 2100", lambda c: c["files"][0].update(start_us=4102444800000000, end_us=4102444800000000),
+         "time-range"),
+        ("end in 2100", lambda c: c["files"][0].__setitem__("end_us", 4102444800000000), "time-range"),
+        ("end before its start", lambda c: c["files"][0].__setitem__("end_us", c["files"][0]["start_us"] - 1),
+         "bad-file"),
         ("upper case Thing", lambda c: c.__setitem__("thing", c["thing"].upper()), "bad-thing"),
         ("Thing without dashes", lambda c: c.__setitem__("thing", c["thing"].replace("-", "0")), "bad-thing"),
         ("relative template href", lambda c: c.__setitem__("template_href", "templates/x.json"),
@@ -347,19 +457,71 @@ def error_cases(base: dict) -> list[tuple[str, dict, str]]:
         ("template primary not a column", lambda c: (
             set_template(c, lambda t: t.__setitem__("opensensor:primary", "nope")),
             c["owner"].pop("primary", None)), "bad-primary"),
-        ("no description", lambda c: c["owner"].pop("description"), "bad-owner"),
+        ("control byte in the title", lambda c: c["owner"].__setitem__("title", "Osu\u0001"), "bad-owner"),
+        ("tab inside the title", lambda c: c["owner"].__setitem__("title", "Osu\tair"), "bad-owner"),
+        ("DEL in the description", lambda c: c["owner"].__setitem__("description", "Air\u007f"), "bad-owner"),
+        ("two hosts", lambda c: c["owner"]["providers"].append(
+            {"name": "Second host", "roles": ["host"], "url": "https://example.org"}), "bad-provider"),
+        ("host without url or email", lambda c: c["owner"]["providers"][-1].pop("url"), "bad-provider"),
+        ("host url ftp", lambda c: c["owner"]["providers"][-1].__setitem__("url", "ftp://walkthru.earth"),
+         "bad-provider"),
+        ("host url with a space", lambda c: c["owner"]["providers"][-1].__setitem__("url", "https://a b"),
+         "bad-provider"),
+        ("host email without a dot", lambda c: (c["owner"]["providers"][-1].pop("url"),
+                                                c["owner"]["providers"][-1].__setitem__("email", "data@host")),
+         "bad-provider"),
+        ("host email with two at signs", lambda c: (c["owner"]["providers"][-1].pop("url"),
+                                                    c["owner"]["providers"][-1].__setitem__("email", "a@b@c.org")),
+         "bad-provider"),
+        ("mirror source http", lambda c: c["owner"].__setitem__("source_url", "http://opensensor.space"),
+         "no-source-url"),
+        ("mirror source query only", lambda c: c["owner"].__setitem__("source_url", "https://?x"), "no-source-url"),
+        ("storage for another bucket", lambda c: c.__setitem__("storage", dict(
+            c["target"]["schemes"]["upload"], bucket="other")), "bad-storage"),
+        ("no storage for an s3 glob", lambda c: c.__setitem__("storage", None), "bad-storage"),
+        ("custom-s3 endpoint with a path", lambda c: c.__setitem__("storage", dict(
+            c["target"]["schemes"]["upload"], platform="https://data.source.coop/x")), "bad-storage"),
+        ("custom-s3 endpoint ftp", lambda c: c.__setitem__("storage", dict(
+            c["target"]["schemes"]["upload"], platform="ftp://data.source.coop")), "bad-storage"),
+        ("aws-s3 without region", lambda c: c.__setitem__("storage", {
+            "type": "aws-s3", "platform": "https://{bucket}.s3.{region}.amazonaws.com", "bucket": "walkthru-earth"}),
+         "bad-storage"),
+        ("unknown storage type", lambda c: c.__setitem__("storage", dict(
+            c["target"]["schemes"]["upload"], type="minio")), "bad-storage"),
+        ("storage for a gs glob", lambda c: c.__setitem__("glob_scheme", "gs"), "bad-storage"),
+        ("ms-azure for an s3 glob", lambda c: c.__setitem__("storage", {
+            "type": "ms-azure", "platform": "https://{account}.blob.core.windows.net", "account": "walkthru",
+            "container": "walkthru-earth"}), "bad-storage"),
+        ("az glob with custom-s3", lambda c: c.__setitem__("glob_scheme", "az"), "bad-storage"),
+        ("ms-azure account in capitals", lambda c: (c.__setitem__("glob_scheme", "az"), c.__setitem__("storage", {
+            "type": "ms-azure", "platform": "https://{account}.blob.core.windows.net", "account": "Walkthru",
+            "container": "walkthru-earth"})), "bad-storage"),
+        ("ms-azure account of 25 bytes", lambda c: (c.__setitem__("glob_scheme", "az"), c.__setitem__("storage", {
+            "type": "ms-azure", "platform": "https://{account}.blob.core.windows.net", "account": "a" * 25,
+            "container": "walkthru-earth"})), "bad-storage"),
+        ("ms-azure for another container", lambda c: (c.__setitem__("glob_scheme", "az"), c.__setitem__(
+            "storage", {"type": "ms-azure", "platform": "https://{account}.blob.core.windows.net",
+                        "account": "walkthru", "container": "other"})), "bad-storage"),
+        ("template title empty", lambda c: set_template(c, lambda t: t.__setitem__("title", "")), "bad-template"),
+        ("template title with a newline", lambda c: set_template(c, lambda t: t.__setitem__("title", "a\nb")),
+         "bad-template"),
+        ("template title of 257 bytes", lambda c: set_template(c, lambda t: t.__setitem__("title", "t" * 257)),
+         "bad-template"),
+        ("template title not text", lambda c: set_template(c, lambda t: t.__setitem__("title", 5)), "bad-template"),
+        ("template interval with an exponent", lambda c: text_template(c, interval_text(c, "1e1")), "bad-template"),
+        ("template interval 10.0", lambda c: text_template(c, interval_text(c, "10.0")), "bad-template"),
         ("provider without name", lambda c: c["owner"]["providers"][0].__setitem__("name", ""), "bad-provider"),
         ("provider role owner", lambda c: c["owner"]["providers"][0]["roles"].append("owner"), "bad-provider"),
         ("no producer", lambda c: c["owner"]["providers"][0].__setitem__("roles", ["licensor"]), "no-producer"),
         ("no host", lambda c: c["owner"]["providers"].pop(), "no-host"),
         ("contacts not an array", lambda c: c["owner"].__setitem__("contacts", {"name": "x"}), "bad-contacts"),
-        ("empty prefix", lambda c: c["owner"].__setitem__("prefix", ""), "bad-prefix"),
-        ("prefix with a leading slash", lambda c: c["owner"].__setitem__("prefix", "/bucket"), "bad-prefix"),
-        ("prefix with a trailing slash", lambda c: c["owner"].__setitem__("prefix", "bucket/"), "bad-prefix"),
-        ("prefix with a space", lambda c: c["owner"].__setitem__("prefix", "my bucket"), "bad-prefix"),
-        ("prefix of 385 bytes", lambda c: c["owner"].__setitem__("prefix", "b" * 385), "bad-prefix"),
-        ("glob scheme https", lambda c: c["owner"].__setitem__("glob_scheme", "https"), "bad-prefix"),
-        ("glob scheme in capitals", lambda c: c["owner"].__setitem__("glob_scheme", "S3"), "bad-prefix"),
+        ("empty prefix", lambda c: c.__setitem__("prefix", ""), "bad-prefix"),
+        ("prefix with a leading slash", lambda c: c.__setitem__("prefix", "/bucket"), "bad-prefix"),
+        ("prefix with a trailing slash", lambda c: c.__setitem__("prefix", "bucket/"), "bad-prefix"),
+        ("prefix with a space", lambda c: c.__setitem__("prefix", "my bucket"), "bad-prefix"),
+        ("prefix of 385 bytes", lambda c: c.__setitem__("prefix", "b" * 385), "bad-prefix"),
+        ("glob scheme https", lambda c: c.__setitem__("glob_scheme", "https"), "bad-prefix"),
+        ("glob scheme in capitals", lambda c: c.__setitem__("glob_scheme", "S3"), "bad-prefix"),
         ("primary not a column", lambda c: c["owner"].__setitem__("primary", "nope"), "bad-primary"),
         ("hint key not a display hint", owner_hint("type", "string"), "bad-hint"),
         ("hint for no column", owner_hint("title", "x", "nope"), "bad-hint"),
@@ -416,7 +578,11 @@ def error_problems(executable: Path, directory: Path, base: dict) -> tuple[list[
     # The edges that must still pass. No title is a generated case, so its
     # bytes are checked there.
     for name, edit in [
-        ("prefix of 384 bytes", lambda c: c["owner"].__setitem__("prefix", "b" * 384)),
+        ("prefix of 384 bytes", lambda c: c.__setitem__("prefix", "walkthru-earth/" + "b" * 369)),
+        ("end at its start", lambda c: c["files"][0].__setitem__("end_us", c["files"][0]["start_us"])),
+        ("template title of 256 bytes", lambda c: set_template(c, lambda t: t.__setitem__("title", "t" * 256))),
+        ("host by email alone", lambda c: (c["owner"]["providers"][-1].pop("url"),
+                                           c["owner"]["providers"][-1].__setitem__("email", "data@walkthru.earth"))),
         ("hint as deep as the reader allows", lambda c: c["owner"]["columns"]["pm25_atmospheric_ug_m3"]
          .__setitem__("opensensor:title_i18n", nest(24))),
         ("start at the epoch", lambda c: c["files"][0].__setitem__("start_us", 0)),
@@ -424,16 +590,6 @@ def error_problems(executable: Path, directory: Path, base: dict) -> tuple[list[
         output = run(executable, directory, input_text(edited(base, edit), stored))
         if not output.startswith("{"):
             problems.append(f"{name} gave {output[:100]}, want a Collection")
-        count += 1
-    # The upload target picks the glob scheme, nothing else moves (#261).
-    plain = json.loads(run(executable, directory, input_text(base, stored)))
-    for scheme in ("s3", "gs", "az"):
-        output = run(executable, directory,
-                     input_text(edited(base, lambda c: c["owner"].__setitem__("glob_scheme", scheme)), stored))
-        moved = json.loads(output) if output.startswith("{") else {}
-        want = dict(plain, **{"partition:glob": scheme + plain["partition:glob"].removeprefix("s3")})
-        if moved != want:
-            problems.append(f"glob scheme {scheme} gave {output[:100]}")
         count += 1
     # The writer stops at the limit and when the sink refuses.
     full = run(executable, directory, text)
@@ -482,13 +638,31 @@ def comparator_proofs(case: dict, validators: dict, registry: dict) -> None:
         key = next(iter(doc))
         doc[key] = doc.pop(key)
     caught(move_first, "a member out of key order")
+    hosts = [p for p in expect["providers"] if "host" in p.get("roles", [])]
+    if len(expect["providers"]) > 1:
+        caught(lambda d: d["providers"].reverse(), "the host not last")
+    caught(lambda d: d["links"].append({"rel": "child", "href": "./year=2099/catalog.json",
+                                        "type": "application/json", "title": "Files of 2099"}), "a year too many")
+    caught(lambda d: d["stac_extensions"].remove(STORAGE) if STORAGE in d["stac_extensions"]
+           else d["stac_extensions"].insert(0, STORAGE), "the Storage extension off its schemes")
+    caught(lambda d: d.__setitem__("updated", d["extent"]["temporal"]["interval"][0][0]), "updated at the start")
+    require(len(hosts) == 1, "a canonical Collection without one host")
+    doc = json.loads(good)
+    doc["links"] = [link for link in doc["links"] if link["rel"] != "via"]
+    mirror = not any("producer" in p.get("roles", []) and name_key(p) == name_key(hosts[0])
+                     for p in expect["providers"])
+    require(bool(portolan_errors(doc)) == mirror, "portolan_errors misses a mirror without its via link")
+    doc = json.loads(good)
+    doc["updated"] = "1970-01-01T00:00:00Z"
+    require(bool(portolan_errors(doc)), "portolan_errors misses updated before the start")
     require(not compact(json.dumps(expect, indent=1)), "compact() misses blanks")
     profile = validators["profile.json"]
     for edit, what in [
         (lambda d: d.__setitem__("providers", [p for p in d["providers"] if "host" not in p.get("roles", [])]),
          "no host provider"),
         (lambda d: d.__setitem__("partition:glob", "s3://bucket/year=*/*.parquet"), "a glob without thing"),
-        (lambda d: d.__setitem__("links", d["links"][:2] + d["links"][3:]), "no dictionary link"),
+        (lambda d: d.__setitem__("links", [link for link in d["links"] if link.get("type") != "text/plain"]),
+         "no dictionary link"),
     ]:
         doc = json.loads(good)
         edit(doc)
@@ -536,10 +710,50 @@ MUTATIONS = [
      "return a.name <=> b.name;", "return b.name <=> a.name;"),
     ("let an equal later file win", SOURCE,
      "if (compare_files(files[i], files[latest]) > 0)", "if (compare_files(files[i], files[latest]) >= 0)"),
-    ("drop the last provider", SOURCE,
-     "for (const auto &provider : owner.providers) {\n    json.begin_object();",
-     "for (const auto &provider : owner.providers.first(owner.providers.size() - 1)) {\n"
-     "    json.begin_object();"),
+    ("write the providers in owner order", SOURCE,
+     "    if (!has_role(provider, \"host\"))\n      write_provider(json, provider);\n  }\n"
+     "  for (const auto &provider : owner.providers) {\n    if (has_role(provider, \"host\"))\n"
+     "      write_provider(json, provider);\n  }",
+     "    write_provider(json, provider);\n  }"),
+    ("drop the host provider", SOURCE,
+     "    if (has_role(provider, \"host\"))\n      write_provider(json, provider);",
+     "    if (false)\n      write_provider(json, provider);"),
+    ("drop the provider email", SOURCE, "if (!provider.email.empty())", "if (false)"),
+    ("allow two hosts", SOURCE, "if (++hosts > 1 ||", "if (++hosts > 9 ||"),
+    ("accept an unreachable host", SOURCE,
+     "!(host_url(provider.url) || host_email(provider.email))", "false"),
+    ("build a mirror without a source", SOURCE,
+     "if (mirror && !source_url(owner.source_url))", "if (false)"),
+    ("drop the via link", SOURCE, "if (checked.mirror) {", "if (false) {"),
+    ("put a via link on every Collection", SOURCE, "if (checked.mirror) {", "if (true) {"),
+    ("compare names untrimmed", SOURCE, "  a = js_trim(a);\n  b = js_trim(b);\n", ""),
+    ("compare names with case", SOURCE,
+     "return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;", "return c;"),
+    ("trim ASCII spaces only", SOURCE, "return c >= 0x2000 && c <= 0x200A;", "return false;"),
+    ("skip the title fallback", SOURCE,
+     'json.text("title", js_blank(owner.title) ? t.title : owner.title);', 'json.text("title", owner.title);'),
+    ("skip the description fallback", SOURCE, "if (js_blank(owner.description)) {", "if (false) {"),
+    ("allow a control byte in the title", SOURCE,
+     "(!js_blank(owner.title) && has_control(owner.title)) ||", ""),
+    ("stop the years at the start", SOURCE,
+     "year <= year_of(updated); ++year)", "year <= year_of(start); ++year)"),
+    ("date updated at the start", SOURCE,
+     "rfc3339(updated, checked->extent.end_us);", "rfc3339(updated, checked->extent.start_us);"),
+    ("end at the first file", SOURCE,
+     "extent.end_us = std::max(extent.end_us, file.end_us);", ""),
+    ("accept an end before its start", SOURCE, "south > north || file.end_us < file.start_us)", "south > north)"),
+    ("drop the storage extension", SOURCE,
+     "  if (storage)\n    json.string_value(kStorageExtension);\n", ""),
+    ("drop the Portolan extension", SOURCE, "  json.string_value(kPortolanExtension);\n", ""),
+    ("drop the storage schemes", SOURCE,
+     "  if (storage)\n    write_storage(json, owner.storage);\n", ""),
+    ("skip the storage check", SOURCE, "if (!storage_fits(owner))", "if (false)"),
+    ("accept an aws-s3 entry without region", SOURCE, "return !s.region.empty();", "return true;"),
+    ("drop the thumbnail", SOURCE, "  write_assets(json);\n", ""),
+    ("drop the README link", SOURCE, 'link("describedby", "./README.md", "text/markdown");',
+     'link("describedby", "./README.txt", "text/markdown");'),
+    ("accept any template interval", SOURCE, "!js_number_text(out.interval)",
+     "number_end(out.interval, 0) != out.interval.size()"),
     ("start at the latest file", SOURCE,
      "extent.start_us = std::min(extent.start_us, file.start_us);",
      "extent.start_us = std::max(extent.start_us, file.start_us);"),
@@ -590,8 +804,6 @@ MUTATIONS = [
      'json.text("name", provider.name);',
      'Text<4096> quoted;\n    quoted << "\\"" << provider.name << "\\"";\n'
      '    json.raw("name", quoted.view());'),
-    ("write an empty title", SOURCE,
-     'if (!owner.title.empty())\n    json.text("title", owner.title);', 'json.text("title", owner.title);'),
     ("always write roles", SOURCE, "if (!provider.roles.empty()) {", "if (true) {"),
     ("copy a repeated key twice", SOURCE, "if (b && b->key == a->key)\n          return false;",
      "if (b && b->key == a->key)\n          continue;"),
@@ -630,12 +842,12 @@ def main() -> None:
     manifest()
     cases = json.loads((FIXTURES / "collection_cases.json").read_text())
     require(cases["canonical_sha256"] == CANONICAL_SHA256,
-            "collection_cases.json is not from canonical.mjs at 204365f9")
+            "collection_cases.json is not from canonical.mjs at dbcc4a41")
     names = [case["name"] for case in cases["collections"]]
     require(len(set(names)) == len(names), "collection case names repeat")
     require(set(EXAMPLES) <= set(names), "a base case is missing")
-    # The Collection builder still follows 204365f9, so its profile.json.
-    validators = schema_validators(ROOT / "tools/stac_opensensor/v0.1.0/profile.json")
+    require(cases["refused"], "no refused owner config")
+    validators = schema_validators()
     registry = json.loads((FIXTURES / "registry/scales.json").read_text())
     for case in cases["collections"]:
         comparator_proofs(case, validators, registry)
@@ -647,8 +859,9 @@ def main() -> None:
         subprocess.run([str(executable), "unit"], check=True)
         problems, count = case_problems(executable, directory, cases, validators, registry)
         require(not problems, "Collections differ from canonical.mjs or their checks\n" + "\n".join(problems[:20]))
-        print(f"stac collection: {count} Collections equal canonical.mjs buildCollection and pass "
-              f"profile.json, schema.json, hintErrors and columnErrors, "
+        print(f"stac collection: {count} Collections equal canonical.mjs buildCollection, or are refused "
+              f"as it refuses them, and pass profile.json, schema.json, hintErrors, columnErrors and "
+              f"portolanErrors, "
               f"{len(cases['latest']) + len(names)} latest_file lists equal latestFile")
         problems, errors = error_problems(executable, directory, base)
         require(not problems, "error paths\n" + "\n".join(problems[:20]))
