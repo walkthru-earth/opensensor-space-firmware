@@ -50,7 +50,7 @@ jobs:
         env:
           # Online audits look up known vulnerable and impostor action commits.
           GH_TOKEN: ${{ github.token }}
-        run: pixi exec -s zizmor==1.31.1 -- zizmor --format=github .github
+        run: pixi exec -s zizmor==1.33.1 -- zizmor --format=github .github
 
   host-gate:
     name: Host gate
