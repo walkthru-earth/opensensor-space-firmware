@@ -1,4 +1,4 @@
-# Optional STAC File Item and Thing Collection builders
+# Optional STAC File Item, Thing Collection and Collection Markdown builders
 
 `src/os_stac_item.*` builds the STAC File Item a board writes as `<file>.json`
 next to each finalized dated Parquet file (#142). It follows the canonical form
@@ -132,3 +132,38 @@ Wiring it into the storage worker and the upload ledger waits on #144.
   configs the script refuses, and files over three UTC years.
   New cases come from `generate_collection_cases.mjs` run with the pinned
   `canonical.mjs`, never by editing the expected output.
+
+## Collection README.md and AGENTS.md (#144)
+
+`src/os_stac_markdown.*` renders the README.md and AGENTS.md a host puts next
+to a Thing Collection, the text of `scripts/portolan.mjs`
+`renderCollectionReadme` and `renderCollectionAgents` at commit `dbcc4a41`,
+byte for byte. Nothing calls it yet, wiring waits on #144.
+
+- `render_markdown(kind, collection, line, staging, sink, limit)` reads the
+  Collection JSON text `write_collection()` made, so hints, fallbacks and
+  provider order are already applied. It allocates nothing. A dry pass runs
+  first, so an error sends no byte.
+- `line` holds one paragraph before the 120 column wrap. Pass
+  `kMarkdownLineBytes` (4096), which fits a description of about 2000 bytes
+  that all escape. The fixture cases render up to 10,389 bytes of README and
+  4,719 bytes of AGENTS.
+- The wrap counts UTF-16 code units, as JavaScript `String.length` does, and
+  never breaks inside a code span or a link, as `wrapLine` does.
+- The renderer reads `src/os_stac_json_read.h`, the JSON reader it shares
+  with the Collection builder. It refuses what portolan.mjs would print as
+  `undefined` or another JS form. That covers a missing or mistyped member, a
+  key named twice, an escaped string where it slices or compares text, and a
+  number JavaScript would print another way.
+- `NoAccess` is `accessOf` giving no store. The glob is not of the profile
+  form, or no `storage:schemes` entry fits its bucket.
+- One divergence. `accessOf` walks `storage:schemes` in `Object.values`
+  order, which puts integer like keys first. The renderer walks them in text
+  order. `write_collection()` writes one entry under `upload`, so the two
+  agree for every Collection a board builds.
+- `pixi run stac-markdown-test` proves the bytes equal to the pinned script
+  on `tools/fixtures/stac/markdown_cases.json` for several staging sizes,
+  checks the text against a port of `markdownErrors`, checks the error paths,
+  and checks listed source mutants. New cases come from
+  `generate_markdown_cases.mjs` run with the pinned `portolan.mjs`, never by
+  editing the expected output.

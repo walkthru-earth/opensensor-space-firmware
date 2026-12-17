@@ -783,7 +783,7 @@ MUTATIONS = [
     ("publish an unknown scale", SOURCE,
      "if (id && !find_scale(owner.scales, *id) && !template_scale(t, *id))", "if (false)"),
     ("skip the producer check", SOURCE, "if (!producer)\n", "if (false)\n"),
-    ("read values as deep as the writer", SOURCE,
+    ("read values as deep as the writer", "stac/src/os_stac_json_read.h",
      "constexpr std::size_t kMaxDepth = 24;", "constexpr std::size_t kMaxDepth = 32;"),
     ("keep the s3 glob scheme", SOURCE,
      '(owner.glob_scheme.empty() ? "s3" : owner.glob_scheme)', '"s3"'),
@@ -805,7 +805,7 @@ MUTATIONS = [
      'Text<4096> quoted;\n    quoted << "\\"" << provider.name << "\\"";\n'
      '    json.raw("name", quoted.view());'),
     ("always write roles", SOURCE, "if (!provider.roles.empty()) {", "if (true) {"),
-    ("copy a repeated key twice", SOURCE, "if (b && b->key == a->key)\n          return false;",
+    ("copy a repeated key twice", "stac/src/os_stac_json_read.h", "if (b && b->key == a->key)\n          return false;",
      "if (b && b->key == a->key)\n          continue;"),
 ]
 

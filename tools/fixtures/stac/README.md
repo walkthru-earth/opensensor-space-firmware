@@ -1,7 +1,8 @@
-# STAC File Item and Thing Collection fixtures
+# STAC File Item, Thing Collection and Collection Markdown fixtures
 
-These files feed `pixi run stac-item-test` (#142) and
-`pixi run stac-collection-test` (#145). The first test proves the board
+These files feed `pixi run stac-item-test` (#142),
+`pixi run stac-collection-test` (#145) and `pixi run stac-markdown-test`
+(#144). The first test proves the board
 STAC File Item builder in `firmware/common/stac` equal to the stac-opensensor
 reference script, under that script's own `differences` rules. It also
 validates every Item the board builds against the pinned `profile.json` and
@@ -9,6 +10,9 @@ extension `schema.json` in `tools/stac_opensensor/v0.1.0`. The second proves
 the Thing Collection builder equal to `buildCollection` and `latestFile` of
 the same script, valid against the same schemas, and clean under the
 `hintErrors`, `columnErrors` and `portolanErrors` rules of `scripts/checks.mjs`.
+The third proves the Collection README.md and AGENTS.md equal to
+`renderCollectionReadme` and `renderCollectionAgents` of `scripts/portolan.mjs`
+and clean under its `markdownErrors`.
 
 ## Source
 
@@ -37,6 +41,13 @@ also match `examples/thing=<id>/collection.json`. The `refused` list holds
 owner configs `buildCollection` refuses, each with the firmware error. The
 file also holds `latestFile` results for file lists alone.
 
+`generate_markdown_cases.mjs` and the `markdown_cases.json` it writes also
+belong to this repository under the same license. Each case names a
+Collection of `collection_cases.json`, or lists the members of the cores3
+Collection with a few edits, with the README.md and AGENTS.md portolan.mjs
+renders for it. The `refused` list holds Collections the firmware refuses,
+each with its error, and all of them make portolan.mjs throw.
+
 ## Regenerate
 
 Use a stac-opensensor checkout at the pinned commit, with `npm ci` run so that
@@ -49,9 +60,13 @@ node tools/fixtures/stac/generate_cases.mjs \
 node tools/fixtures/stac/generate_collection_cases.mjs \
   <stac-opensensor>/scripts/canonical.mjs tools/fixtures/stac \
   > tools/fixtures/stac/collection_cases.json
+node tools/fixtures/stac/generate_markdown_cases.mjs \
+  <stac-opensensor>/scripts/portolan.mjs tools/fixtures/stac \
+  > tools/fixtures/stac/markdown_cases.json
 ```
 
-Both scripts refuse any `canonical.mjs` other than the dbcc4a41 bytes. `generate_cases.mjs`
+The first two scripts refuse any `canonical.mjs` other than the dbcc4a41
+bytes, and the third any `portolan.mjs` other than them. `generate_cases.mjs`
 also refuses any h3-js other than 4.5.0. The output is the same bytes on every run.
 
 ## Manifest

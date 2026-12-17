@@ -71,6 +71,7 @@ common_sources=(
   firmware/common/connectivity/src/network_time.cpp
   firmware/common/stac/src/os_stac_item.cpp
   firmware/common/stac/src/os_stac_collection.cpp
+  firmware/common/stac/src/os_stac_markdown.cpp
   firmware/common/gnss/src/os_gnss.cpp
   firmware/common/gnss_reader/src/os_gnss_reader.cpp
   firmware/common/connectivity/src/sync_service.cpp
