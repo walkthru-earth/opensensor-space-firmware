@@ -254,7 +254,10 @@ and the worker never waits on the network.
 
 Each job is one bounded step, so the worker keeps its heartbeat and its 10 s
 sampling. The upload task waits on each reply with a timeout and backs off on
-a timeout. The ledger lives on the card. While no card is usable the
+a timeout. The ledger lives on the card, one folder per destination
+(`upload/ledger/<8 hex id>/`, see
+[Ledger and destination](../ble-sync-protocol.md#ledger-and-destination)), so
+a new target uploads the whole archive again. While no card is usable the
 uploader waits (`wait_storage`), and files spooled to flash
 ([0004](0004-flash-fallback-archive.md)) upload after their copy back. A
 ledger on flash is a later change.

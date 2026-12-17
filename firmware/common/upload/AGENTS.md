@@ -3,26 +3,25 @@
 Decision record [0006](../../../docs/shared/decisions/0006-upload-to-any-object-storage.md)
 and [Upload target](../../../docs/shared/ble-sync-protocol.md#upload-target)
 are the contract. This component holds the pure layer of it, the engine,
-the planner, the transport and the upload task. The logger glue is
-`firmware/common/logger/src/os_logger_upload.*`. The config keys, NVS and
-the CA files land in a later #144 PR, see the end of this file.
+the planner, the `up.` config, the transport and the upload task. The logger
+glue is `firmware/common/logger/src/os_logger_upload.*` and
+`os_logger_upload_config.*`.
 
 ## Rules
 
-- Off by default through `CONFIG_OS_UPLOAD_ENABLE`, and no board turns it
-  on yet. Each board logger component REQUIREs `upload`, so every file
-  compiles in CI. With it off the logger glue calls none of the engine, so
-  the image links none of it and boots with `UPLOAD task=off
-  reason=disabled`. With it on, the task starts and stays in state `off`
-  until a `TargetSource` reports `up.on`. The logger passes `NoTarget`
-  until the config PR replaces it.
+- `CONFIG_OS_UPLOAD_ENABLE` is on for every board (owner decision
+  2026-12-17). The task starts and stays in state `off` until the owner
+  commits a target and sets `up.on=1`. A build with it off links none of
+  the engine, answers page 8 with `ERROR` 1 `detail="page"` and boots with
+  `UPLOAD task=off reason=disabled`. `NoTarget` stays the fallback when the
+  config block cannot be allocated.
 - Never put a real or realistic `sck_` key, PSK, PIN, token, access key,
   secret or SAS in code, tests, logs or docs. Use `<sck key>` style
   placeholders, the public AWS example keys and a SAS with an `EXAMPLEsig`
   signature. The API key is only ever sent in the STS POST body, never in a
   URL, header or log line. A SAS is only ever the PUT query.
 - Pure modules (`sigv4`, `sts`, `policy`, `target`, `request`, `ledger`,
-  `extent`, `status`, `engine`, `planner`, `text`, `http`) have no IO, heap,
+  `extent`, `status`, `engine`, `planner`, `config`, `text`, `http`) have no IO, heap,
   clocks or board names. `os_upload_device.*` (a PSA SHA-256 and an
   esp_http_client transport with the cert bundle) and `os_upload_task.*`
   are the only ESP-IDF code.
@@ -216,21 +215,55 @@ rules, the contract limits and others) and requires the tests to fail.
 - Log lines start `UPLOAD`, are written only when the state, class or HTTP
   status changes, and hold only states, classes and counts.
 
-## Left for #144 (config PR)
+## Config (`os_upload_config.*`)
 
-- The `up.` keys of `SET_CONFIG` with a draft and `up.commit`, the request
-  shapes, the `.add` line split, pages 8 to 12 (the s3 object always carries
-  every key in aws order, with gcs style `path` and `http_lan` 0), the
-  `*_set` flags and `ERROR` 12 with the key as detail, an empty `key_id`,
-  `secret` or `sc.key` among them. Page 11 reads `task_status()`.
-- Config in NVS namespace `osup`, two slot keys per secret and the `cfg`
-  record as the commit point, behind a `TargetSource` that replaces
-  `NoTarget` in `os_logger_upload.cpp`. The owner CA (`up.ca`) in two slot
-  files under `/flash/osup/` through the storage worker, never in NVS, and a
-  transport that then trusts only it. Secrets arrive only over
-  authenticated BLE and never read back.
-- Turning `CONFIG_OS_UPLOAD_ENABLE` on per board, with the stack budget
-  measured from CI and the flash, RAM and PSRAM figures on each board.
+- `conf::Config` is the whole `up.` key layer of
+  [Upload target](../../../docs/shared/ble-sync-protocol.md#upload-target).
+  It parses one `SET_CONFIG` body (request shapes, line rules, the draft,
+  `.add` parts, the commit check in the doc's key order), writes pages 8, 9,
+  10 and 12 and is the engine's `TargetSource`. NVS, the CA files, the link
+  generations, the owner value rules, X.509 parsing and the task actions sit
+  behind `Store` and `Host`, so `tools/test_upload.cpp` drives every rule
+  with fakes and `MUTATIONS` breaks the secret, draft, checksum, CA block,
+  mirror and boot cleanup guards.
+- Secrets (`up.s3.key_id`, `up.s3.secret`, `up.sc.key`, `up.az.sas` and its
+  `.add`) are refused off BLE with `ERROR` 13 `ble-only`, and on an
+  unauthenticated BLE link with `ble-auth`. Other keys and actions work over
+  BLE, LAN and the serial console. No page, detail or log line holds a
+  secret, and every scratch copy is wiped.
+- NVS namespace `osup`. `cfg` (magic `OSUP`, version 1, at most 689 B with a
+  CRC-32) is the commit point and names one of two slot keys per secret and
+  one of two CA files `/flash/osup/ca_<a|b>.pem`. Boot erases what `cfg` does
+  not name and every `.tmp`. A damaged `cfg` erases nothing and reports
+  `complete` 0 until `up.forget` or a new commit. Factory reset wipes `osup`
+  and `/flash/osup` and restarts the device (#277).
+- The logger keeps `Config` in PSRAM behind a mutex. Every call but `load()`
+  runs on the storage worker, which owns NVS writes and the CA files, and
+  `load()` runs on the upload task.
+- The secret scratch of the transport stays in internal bss.
+  `os_upload_scratch.h` already has the static_assert that
+  `kSessionTokenMax` fits `buffer_size_tx`.
+
+## Ledger per destination
+
+- `ledger_id()` is a CRC-32 over the kind, flavour, endpoint scheme, host and
+  port, bucket (source.coop account, Azure container), product, Azure account
+  and prefix. The ledger lives at `upload/ledger/<8 hex id>/` on the card, so
+  a new destination backfills the whole archive and a switch back finds its
+  old ledger. Region, style, create only and credentials keep the id. Old
+  ledger folders stay on the card and are never deleted.
+- `osup/ext` version 2 (57 B) carries the ledger id. The planner census hands
+  every recorded File Item extent to a `CensusSink`, so the worker rebuilds
+  the summary for a new ledger, and the render answers `NoFile` while the
+  summary belongs to another ledger. The Collection goes up only once
+  nothing is pending, so the first one on a new destination follows its
+  backfill.
+
+## Not built yet
+
 - A ledger on the flash volume, so a Thing with no card can upload. Today
   the state is `wait_storage` until a card is mounted, and flash files
   upload after their copy back.
+- A host `upload-catalog` task that writes the month Catalogs and the root
+  Catalog the profile assigns to the host. The board writes only its Thing
+  Collection, README.md and AGENTS.md.

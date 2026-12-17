@@ -75,11 +75,13 @@ initialization and each board's schema/provenance remain in its own trial.
   progress. A job opens one folder or file at a time, under the bus lock,
   and stamps the heartbeat per entry and chunk. The ledger append is `a+b`
   with a torn tail fix, then fflush and fsync, and the ledger lives on the
-  card under `upload/ledger/`. A finalize, a copy back and a remount call
+  card under `upload/ledger/<8 hex id>/`, one folder per destination. A finalize, a copy back and a remount call
   `upload_port::finalized`, `copied_back` and `mounted`. With
   `CONFIG_OS_UPLOAD_ENABLE` off every entry point is a no op.
-  `src/os_logger_upload_render.cpp` keeps the uploaded extent in NVS
-  `osup/ext` and renders the Thing Collection, README.md and AGENTS.md. A
+  `src/os_logger_upload_config.cpp` holds the `up.` config in PSRAM, runs
+  its NVS and `/flash/osup/` CA writes on the worker and answers pages 8 to
+  12. `src/os_logger_upload_render.cpp` keeps the uploaded extent of the
+  current ledger in NVS `osup/ext` and renders the Thing Collection, README.md and AGENTS.md. A
   record saves its extent there before its ledger line, so a reset between
   the two leaves the file to upload again and loses no extent.
 - The Thing id loads through `thing_id::load_or_create()` in
