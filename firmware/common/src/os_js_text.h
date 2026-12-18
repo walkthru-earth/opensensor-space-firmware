@@ -8,13 +8,21 @@
 // component does not depend on stac, so the rule lives here. Pure, no heap.
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <string_view>
 
 namespace opensensor::js {
 
-// One UTF-8 code point and its length. A byte that starts no valid sequence
-// is its own code point, which is never a space.
+// One UTF-8 code point and its length, read at t[i]. The caller keeps
+// i < t.size(). A byte that starts no valid sequence, or a sequence cut by
+// the end of t, is its own code point U+FFFD, which is never a space.
+// decode() is lenient. It accepts overlong forms and surrogates, so E0 80 A0
+// reads as U+0020 and counts as a space. That is safe for today's callers.
+// owner.provider and up.host_name are stored only after check_text() in
+// runtime/src/device_config.cpp refuses overlong forms, surrogates and C0
+// controls, both at most 64 bytes, and the Collection builder gets those
+// same stored names. A caller with unchecked bytes must check them first.
 struct CodePoint {
   char32_t value;
   std::size_t size;
@@ -45,6 +53,17 @@ constexpr CodePoint decode(std::string_view t, std::size_t i) {
     return tail(3, lead & 0x07U);
   return {.value = 0xFFFD, .size = 1};
 }
+
+namespace detail {
+// A name cut inside a three byte sequence, with no byte after it, so a
+// decode() that reads past the end is no constant expression and the build
+// fails (#288 review).
+inline constexpr std::array<char, 3> kCutName = {'a', '\xE3', '\x80'};
+} // namespace detail
+static_assert(
+    decode({detail::kCutName.data(), detail::kCutName.size()}, 1).value ==
+        0xFFFD &&
+    decode({detail::kCutName.data(), detail::kCutName.size()}, 1).size == 1);
 
 // ECMAScript WhiteSpace and LineTerminator, what String.prototype.trim()
 // drops and what \s matches. Unicode 15 Zs plus TAB, VT, FF, ZWNBSP, LF, CR,
@@ -85,6 +104,8 @@ constexpr std::string_view trim(std::string_view text) {
   }
   return first < last ? text.substr(first, last - first) : std::string_view{};
 }
+static_assert(trim({detail::kCutName.data(), detail::kCutName.size()}).size() ==
+              detail::kCutName.size());
 
 // canonical.mjs nameKey equality, both names trimmed as JavaScript trims
 // and ASCII letters case folded. Bytes past ASCII must match exactly, where
