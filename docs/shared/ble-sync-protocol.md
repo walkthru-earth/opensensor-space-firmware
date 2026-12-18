@@ -812,8 +812,13 @@ and `licensor`. When `up.host_name` is empty the owner is also the `host` and
 the Collection is official, and `owner.url` is the host link the profile
 requires. Otherwise a second provider `up.host_name` with `up.host_url` is the
 `host`, listed last. When its name differs from
-`owner.provider`, compared trimmed and case folded, the Collection is a
-Portolan mirror and needs `up.source_url` for its `via` link. The device
+`owner.provider`, the Collection is a Portolan mirror and needs
+`up.source_url` for its `via` link. The names are compared as stac-opensensor
+`canonical.mjs` compares them, each trimmed as JavaScript `String.prototype.trim()`
+trims (every ECMAScript WhiteSpace and LineTerminator, U+3000, U+00A0, U+FEFF
+and U+2028 among them) and with ASCII letters case folded. Bytes past ASCII
+must match exactly. Page 11, the `up.commit` check and the Collection builder
+use this one rule. The device
 writes no Collection when `owner.provider` is empty, when the owner is the
 host and `owner.url` is empty, or for a mirror with no `up.source_url`, and
 page 11 says why in `collection`. Parquet and Items still upload. `up.commit`

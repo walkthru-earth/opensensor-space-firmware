@@ -4,6 +4,7 @@
 #include "os_upload_text.h"
 
 #include <json_writer.h>
+#include <os_js_text.h>
 #include <os_wipe.h>
 
 #include <algorithm>
@@ -243,23 +244,6 @@ bool slug_ok(std::string_view s) {
 
 constexpr std::string_view kBase62 =
     "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-
-// owner.provider and up.host_name compared trimmed and case folded.
-bool same_provider(std::string_view a, std::string_view b) {
-  const auto trim = [](std::string_view s) {
-    while (!s.empty() && (s.front() == ' ' || s.front() == '\t'))
-      s.remove_prefix(1);
-    while (!s.empty() && (s.back() == ' ' || s.back() == '\t'))
-      s.remove_suffix(1);
-    return s;
-  };
-  const auto fold = [](char c) {
-    return text::is_upper(c) ? static_cast<char>(c - 'A' + 'a') : c;
-  };
-  a = trim(a);
-  b = trim(b);
-  return a.size() == b.size() && std::ranges::equal(a, b, {}, fold, fold);
-}
 
 template <std::size_t N>
 [[nodiscard]] bool append(TargetText<N> &t, std::string_view value) {
@@ -1148,7 +1132,8 @@ std::optional<std::string_view> Config::check(Draft &w, bool at_commit,
   if (at_commit && p.host_name.size != 0 && p.source_url.size == 0) {
     std::array<char, kMaxHostName + 1> owner{};
     const std::size_t n = host_.owner_provider(owner);
-    if (!same_provider(
+    // The engine's and the Collection builder's mirror rule (#287).
+    if (!js::same_provider_name(
             p.host_name.view(),
             std::string_view(owner.data(), std::min(n, kMaxHostName))))
       return bad(K::SourceUrl);

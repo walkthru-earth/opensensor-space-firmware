@@ -9,6 +9,45 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## One mirror name rule for page 11, up.commit and the Collection (fix/mirror-trim-287, #287)
+
+**Config rule and page 11 value.** Needs a reflash of every board with the
+matched app build. No column, field id, LIVE key, STATUS key, decimals,
+dictionary, digest, schema string, template, footer, opcode, page layout,
+log line or frame layout changes, and no firmware identity string moves.
+`proto` stays 3.
+
+**What changed.**
+
+- The board decides whether `up.host_name` names the owner
+  (`owner.provider`) with one rule in all three places, the page 11
+  `collection` reason, the `up.commit` check of an empty `up.source_url`
+  and the Thing Collection builder. Both names are trimmed as JavaScript
+  `String.prototype.trim()` trims, every ECMAScript WhiteSpace and
+  LineTerminator (TAB, LF, VT, FF, CR, space, U+00A0, U+1680, U+2000 to
+  U+200A, U+2028, U+2029, U+202F, U+205F, U+3000 and U+FEFF), then compared
+  with only ASCII letters case folded. Bytes past ASCII must match exactly.
+  This is the stac-opensensor `canonical.mjs` rule the builder already used.
+- Page 11 and `up.commit` used to trim only space and tab. A host name that
+  equals the owner name but for a leading or trailing U+3000, U+00A0,
+  U+FEFF, U+2028 or another such space, with no `up.source_url`, used to get
+  `ERROR` 12 `detail="up.source_url"` at commit and page 11
+  `"collection":"no_source_url"`, while the builder would have treated it as
+  the owner. That commit is now accepted, and page 11 says `"ok"`, and the
+  Collection gets no `via` link. Names that were the owner or a mirror under
+  the old rule keep their answer, apart from these.
+- Why. The gate and the builder disagreed, so a board could skip a
+  Collection the contract allows (#287, found in the review of mobile #405).
+
+**What the app must do.**
+
+- Use one comparison for both its `NO_SOURCE_URL` refusal before
+  `up.commit` and its `via` link preview, JavaScript `trim()` of both names
+  and an ASCII only case fold, as above. Drop the space and tab only trim.
+  Kotlin `String.trim()` trims `Char.isWhitespace()`, which is not the
+  ECMAScript set (it trims U+001C to U+001F and keeps U+FEFF),
+  so trim with the explicit list above.
+
 ## CA body rule and resubscribe during an upload draft (fix/upload-review-285, #285)
 
 **Config rule and doc.** Needs a reflash of every board with the matched app

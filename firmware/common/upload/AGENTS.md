@@ -218,6 +218,12 @@ from the source and `GLUE_MUTATIONS` breaks each one and requires
   block of about 89 KiB, allocated at the first render and kept. A render
   without that block or without a readable `osup/ext` is `Unavailable`, the
   engine backs off and the batch stays due.
+- Whether the data host is the owner, for the page 11 `no_source_url`
+  reason and the `up.commit` refusal of an empty `up.source_url`, is
+  `js::same_provider_name` in `firmware/common/src/os_js_text.h`, the
+  Collection builder's JavaScript `trim()` and ASCII case fold rule (#287).
+  The upload component does not depend on stac, so the rule lives in
+  common. Never copy it into this component.
 - Log lines start `UPLOAD`, are written only when the state, class or HTTP
   status changes, and hold only states, classes and counts.
 

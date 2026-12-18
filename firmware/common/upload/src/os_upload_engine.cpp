@@ -3,6 +3,7 @@
 #include "os_upload_text.h"
 
 #include <os_crc32.h>
+#include <os_js_text.h>
 
 #include <algorithm>
 #include <utility>
@@ -81,24 +82,6 @@ bool lower_hex32(std::string_view s) {
 
 bool thing_uuid_char(char c) {
   return text::is_lower(c) || text::is_digit(c) || c == '-' || c == '_';
-}
-
-// Trimmed of ASCII space and compared with ASCII letters folded, the
-// contract's mirror rule for provider names.
-bool same_provider(std::string_view a, std::string_view b) {
-  const auto trim = [](std::string_view s) {
-    while (!s.empty() && (s.front() == ' ' || s.front() == '\t'))
-      s.remove_prefix(1);
-    while (!s.empty() && (s.back() == ' ' || s.back() == '\t'))
-      s.remove_suffix(1);
-    return s;
-  };
-  const auto fold = [](char c) {
-    return text::is_upper(c) ? static_cast<char>(c - 'A' + 'a') : c;
-  };
-  a = trim(a);
-  b = trim(b);
-  return a.size() == b.size() && std::ranges::equal(a, b, {}, fold, fold);
 }
 
 // 400, 501 or NotImplemented, a store that refuses the create only header.
@@ -233,7 +216,9 @@ CollectionState Engine::collection_state(const Environment &env) const {
                                  : CollectionState::Ok;
   if (stored_.host_url.size == 0)
     return CollectionState::NoHostUrl;
-  if (!same_provider(stored_.host_name.view(), env.owner_provider) &&
+  // The Collection builder's mirror rule, JavaScript trim() and an ASCII
+  // case fold (#287).
+  if (!js::same_provider_name(stored_.host_name.view(), env.owner_provider) &&
       stored_.source_url.size == 0)
     return CollectionState::NoSourceUrl;
   return CollectionState::Ok;

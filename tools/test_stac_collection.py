@@ -561,6 +561,51 @@ def error_cases(base: dict) -> list[tuple[str, dict, str]]:
     return out
 
 
+# Host names against the producer "Osu air sensor owner", and whether the
+# host is that producer. JavaScript trim() and an ASCII case fold, the rule
+# the upload gate shares (firmware/common/src/os_js_text.h). The upload test
+# (tools/test_upload.cpp kMirrorNames) holds the same names (#287).
+MIRROR_NAMES = [
+    (" osu AIR sensor OWNER ", True),
+    ("\tOsu air sensor owner\t", True),
+    ("osu air sensor owner\u3000", True),
+    ("\u00a0Osu air sensor owner", True),
+    ("Osu air sensor owner\ufeff", True),
+    ("\u2028OSU air sensor owner\u2029", True),
+    ("\u2000\u200aOsu air sensor owner\u202f\u205f\u1680", True),
+    ("\n\v\f\rOsu air sensor owner", True),
+    # Not ECMAScript spaces, or a space inside the name.
+    ("Osu air sensor owner\u200b", False),
+    ("Osu air sensor owner\u0085", False),
+    ("Osu air sensor owner\u180e", False),
+    ("Osu air sensor\u3000owner", False),
+    ("Osu air sensor owner network", False),
+]
+
+
+def mirror_name_problems(executable: Path, directory: Path, base: dict, stored: str,
+                         first: bool = False) -> tuple[list[str], int]:
+    """A host named as the producer gets no via link and needs no source_url.
+    Any other host is a mirror, refused without one."""
+    problems: list[str] = []
+    for count, (host, owner) in enumerate(MIRROR_NAMES, 1):
+        case = edited(base, lambda c: (c["owner"]["providers"][-1].__setitem__("name", host),
+                                       c["owner"].pop("source_url", None)))
+        output = run(executable, directory, input_text(case, stored))
+        if owner:
+            try:
+                links = json.loads(output).get("links") or []
+            except (json.JSONDecodeError, AttributeError):
+                links = None
+            if links is None or any(link.get("rel") == "via" for link in links):
+                problems.append(f"host {host!r} gave {output[:100]}, want a Collection with no via link")
+        elif output != "error no-source-url sent 0":
+            problems.append(f"host {host!r} gave {output[:100]}, want error no-source-url sent 0")
+        if first and problems:
+            return problems, count
+    return problems, len(MIRROR_NAMES)
+
+
 # One object that names a key twice.
 REPEATED = '{"ar":"a","ar":"b"}'
 
@@ -625,6 +670,11 @@ def error_problems(executable: Path, directory: Path, base: dict,
         count += 1
         if first and problems:
             return problems, count
+    names, named = mirror_name_problems(executable, directory, base, stored, first)
+    problems += names
+    count += named
+    if first and problems:
+        return problems, count
     # The writer stops at the limit and when the sink refuses.
     full = run(executable, directory, text)
     if not full.startswith("{"):
@@ -748,6 +798,8 @@ def build(directory: Path, h3_objects: list[str], sanitize: bool, sources: Path 
 # Each mutation is a bug the gate must catch, given as (name, file, old text,
 # new text). The old text must appear exactly once.
 SOURCE = "stac/src/os_stac_collection.cpp"
+# The ECMAScript trim and the provider name rule, shared with the upload gate.
+JS_TEXT = "src/os_js_text.h"
 MUTATIONS = [
     ("swap the name tie break", "stac/src/os_stac_collection.h",
      "return a.name <=> b.name;", "return b.name <=> a.name;"),
@@ -769,10 +821,14 @@ MUTATIONS = [
      "if (mirror && !source_url(owner.source_url))", "if (false)"),
     ("drop the via link", SOURCE, "if (checked.mirror) {", "if (false) {"),
     ("put a via link on every Collection", SOURCE, "if (checked.mirror) {", "if (true) {"),
-    ("compare names untrimmed", SOURCE, "  a = js_trim(a);\n  b = js_trim(b);\n", ""),
-    ("compare names with case", SOURCE,
+    ("compare names untrimmed", JS_TEXT, "  a = trim(a);\n  b = trim(b);\n", ""),
+    ("compare names with case", JS_TEXT,
      "return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;", "return c;"),
-    ("trim ASCII spaces only", SOURCE, "return c >= 0x2000 && c <= 0x200A;", "return false;"),
+    ("trim ASCII spaces only", JS_TEXT, "return c >= 0x2000 && c <= 0x200A;", "return false;"),
+    # The upload gate's rule before #287.
+    ("trim space and tab alone", JS_TEXT, "constexpr bool is_space(char32_t c) {\n",
+     "constexpr bool is_space(char32_t c) {\n  return c == 0x20 || c == 0x09;\n"),
+    ("trim no U+3000", JS_TEXT, "  case 0x3000:\n", ""),
     ("skip the title fallback", SOURCE,
      'json.text("title", js_blank(owner.title) ? t.title : owner.title);', 'json.text("title", owner.title);'),
     ("skip the description fallback", SOURCE, "if (js_blank(owner.description)) {", "if (false) {"),
@@ -861,10 +917,10 @@ def mutation_proofs(directory: Path, h3_objects: list[str], cases: dict, validat
         # Each mutant has its own folder for its sources, binary and inputs,
         # so mutants run side by side.
         sources = directory / f"mutant-{index}"
-        for part in ("location/src", "stac/src"):
+        for part in ("src", "location/src", "stac/src"):
             shutil.copytree(COMMON / part, sources / part)
         for part in INCLUDE:
-            if part not in ("location/src", "stac/src"):
+            if part not in ("src", "location/src", "stac/src"):
                 (sources / part).parent.mkdir(parents=True, exist_ok=True)
                 (sources / part).symlink_to(COMMON / part)
         target = sources / relative
