@@ -6,6 +6,8 @@ record the resolved commit in each board dependencies.lock. Host tests compile
 the same commit. The library is cloned once at its release tag into the user
 cache and checked against every lock, the same way tools/h3_library.py does
 for H3, so a host test never builds a different codec than the boards link.
+Before a release the manifest may name a full 40 hex commit in place of a
+tag. That commit is fetched on its own and must be the one the locks hold.
 
 `python tools/sensor_codecs_library.py` prints the checkout path after the
 checks.
@@ -30,7 +32,7 @@ SOURCES = ("src/pms_frame.cpp",)
 
 
 def pinned_tag(root: Path) -> str:
-    """The git ref in the sensors component manifest."""
+    """The git ref in the sensors component manifest, a tag or a full commit."""
     match = re.search(r'^\s+version:\s+"([^"]+)"\s*$',
                       (root / MANIFEST).read_text(), re.MULTILINE)
     if match is None:
@@ -76,8 +78,16 @@ def checkout(root: Path) -> Path:
         if not (target / ".git").is_dir():
             partial = target.with_name(f"{commit}.partial")
             shutil.rmtree(partial, ignore_errors=True)
-            subprocess.run(["git", "-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1",
-                            "--branch", tag, URL, str(partial)], check=True)
+            if re.fullmatch(r"[0-9a-f]{40}", tag):
+                # git clone --branch takes no commit, so fetch the one commit.
+                subprocess.run(["git", "init", "--quiet", str(partial)], check=True)
+                subprocess.run(["git", "-C", str(partial), "fetch", "--quiet", "--depth", "1", URL, tag],
+                               check=True)
+                subprocess.run(["git", "-C", str(partial), "-c", "advice.detachedHead=false", "checkout",
+                                "--quiet", "FETCH_HEAD"], check=True)
+            else:
+                subprocess.run(["git", "-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1",
+                                "--branch", tag, URL, str(partial)], check=True)
             partial.rename(target)
     head = subprocess.run(["git", "-C", str(target), "rev-parse", "HEAD"],
                           check=True, capture_output=True, text=True).stdout.strip()
