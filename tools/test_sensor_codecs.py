@@ -19,7 +19,7 @@ import sensor_codecs_library
 # Test name to (source under tools/, links the library sources, pass line).
 TESTS = {
     "pms_frame": ("test_pms_frame.cpp", True,
-                  "Plantower frame models, resync, noise and both length guards passed"),
+                  "Plantower frame models, resync, noise, both length guards and command answer counting passed"),
     "pms_wake": ("test_pms_wake.cpp", False,
                  "Plantower warm-up from wake, stale rewake and int64 edges passed"),
     "ltr553": ("test_ltr553.cpp", False,
