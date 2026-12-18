@@ -251,8 +251,9 @@ base64_decode(std::string_view in, std::span<std::uint8_t> out);
 // break and the footer, exactly as the pinned mbedtls_base64_decode
 // (tf-psa-crypto/utilities/base64.c, Mbed TLS 4.1.1 in ESP-IDF 6.1.1) does
 // for mbedtls_pem_read_buffer. Lines end in LF or CRLF. Spaces may stand
-// only right before a line end or at the end of the body. A tab, a bare CR,
-// any other byte and a space inside or at the start of a line are refused.
+// only right before a line end or at the end of the body, so a line of only
+// spaces is a line end. A space followed by base64 data on its line, a tab,
+// a bare CR and any other byte are refused.
 // At most two '=', only at the end, and whole quads. Bits below the last
 // byte are ignored. The bytes written, or nothing for bad input or a short
 // `out`.

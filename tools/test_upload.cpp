@@ -4762,6 +4762,8 @@ void test_config_pem_body() {
   CHECK(pem_body("TWFu  \r\nTWE=") == "ManMa");
   CHECK(pem_body("TWFu\nTWE=   ") == "ManMa");
   CHECK(pem_body("   ") == "");
+  CHECK(pem_body("TWFu\n  \nTWE=") == "ManMa");
+  CHECK(pem_body("TWFu\n \r\nTWE=") == "ManMa");
   CHECK(pem_body("") == "");
   // A space inside a line, at the start of a line or of the body.
   CHECK(!pem_body("TW Fu"));

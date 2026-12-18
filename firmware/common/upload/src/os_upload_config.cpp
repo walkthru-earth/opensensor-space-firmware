@@ -659,7 +659,7 @@ pem_body_decode(std::string_view in, std::span<std::uint8_t> out) {
     }
     if (in[i] == '\n')
       continue;
-    // A space inside or at the start of a line, a tab or a bare CR.
+    // Spaces followed by data on the same line, a tab or a bare CR.
     if (spaces)
       return std::unexpected(StoreError::Io);
     ++count;
