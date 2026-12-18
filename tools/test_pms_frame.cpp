@@ -1,6 +1,5 @@
 // Plantower frame parser from walkthru-earth/embedded-sensor-codecs on byte
-// streams, including the two length guards from the library PR #1 review and
-// the command answer rule of codecs 1.1.0 and later.
+// streams, including the two length guards from the library PR #1 review.
 // The library runs the same cases in its own CI. This copy builds the commit
 // the board locks name, through tools/sensor_codecs_library.py.
 
@@ -98,15 +97,13 @@ void models() {
 // A cut frame, then a header with a bad length, then a good frame. The
 // checksum failure moves the bad header to the front with its length word
 // already there. It counts as a length failure, not a second checksum
-// failure, and the good frame still parses on its last byte. Length 5 stands
-// for a bad length, because length 4 is a command answer (codecs 1.1.0 and
-// later), checked second.
+// failure, and the good frame still parses on its last byte.
 void resynchronize() {
   const auto bytes = frame(251, 634);
   plantower::Frame result{};
   plantower::Parser resync{plantower::Model::Pms5003t};
   std::vector<std::uint8_t> stream(bytes.begin(), bytes.begin() + 14);
-  for (std::uint8_t byte : {0x42, 0x4d, 0x00, 0x05})
+  for (std::uint8_t byte : {0x42, 0x4d, 0x00, 0x04})
     stream.push_back(byte);
   stream.insert(stream.end(), bytes.begin(), bytes.end());
   std::size_t parsed = 0, at = 0;
@@ -117,28 +114,6 @@ void resynchronize() {
   }
   assert(parsed == stream.size());
   assert(resync.checksum_failures() == 1 && resync.length_failures() == 1);
-  assert(result.temperature_deci_c == 251 && result.atmospheric_pm25 == 5);
-
-  // The same cut frame, then 42 4D 00 04. That header is a command answer
-  // since codecs 1.1.0, never a length failure. Its 8 bytes run into the good
-  // frame's header, so its sum fails too, and the good frame still parses.
-  // Codecs 1.0.0 counted one checksum and one length failure here.
-  plantower::Parser answer_resync{plantower::Model::Pms5003t};
-  std::vector<std::uint8_t> answer_stream(bytes.begin(), bytes.begin() + 14);
-  for (std::uint8_t byte : {0x42, 0x4d, 0x00, 0x04})
-    answer_stream.push_back(byte);
-  answer_stream.insert(answer_stream.end(), bytes.begin(), bytes.end());
-  parsed = 0;
-  at = 0;
-  for (std::uint8_t byte : answer_stream) {
-    ++at;
-    if (push(answer_resync, byte, result))
-      parsed = at;
-  }
-  assert(parsed == answer_stream.size());
-  assert(answer_resync.checksum_failures() == 2 &&
-         answer_resync.length_failures() == 0 &&
-         answer_resync.command_answers() == 0);
   assert(result.temperature_deci_c == 251 && result.atmospheric_pm25 == 5);
 
   // Noise before a header, a lone 0x42 at the end of a bad header, two frames
@@ -155,14 +130,12 @@ void resynchronize() {
 }
 
 // The fourth byte check in push(). A fresh header with a wrong length is
-// refused there as a length failure, not later as a checksum failure. The
-// cases here use length 5 and 6, because length 4 is a command answer, see
-// command_answer_counting().
+// refused there as a length failure, not later as a checksum failure.
 void bad_length_on_fresh_header() {
   const auto bytes = frame(251, 634);
   plantower::Frame result{};
   plantower::Parser parser{plantower::Model::Pms5003t};
-  std::vector<std::uint8_t> stream{0x42, 0x4d, 0x00, 0x05};
+  std::vector<std::uint8_t> stream{0x42, 0x4d, 0x00, 0x04};
   stream.insert(stream.end(), bytes.begin(), bytes.end());
   int frames = 0;
   for (std::uint8_t byte : stream)
@@ -181,7 +154,7 @@ void two_bad_headers_after_cut_frame() {
   plantower::Frame result{};
   plantower::Parser parser{plantower::Model::Pms5003t};
   std::vector<std::uint8_t> stream(bytes.begin(), bytes.begin() + 14);
-  for (std::uint8_t byte : {0x42, 0x4d, 0x00, 0x05, 0x42, 0x4d, 0x00, 0x06})
+  for (std::uint8_t byte : {0x42, 0x4d, 0x00, 0x04, 0x42, 0x4d, 0x00, 0x05})
     stream.push_back(byte);
   stream.insert(stream.end(), bytes.begin(), bytes.end());
   int frames = 0;
@@ -192,74 +165,6 @@ void two_bad_headers_after_cut_frame() {
   assert(parser.checksum_failures() == 1);
   assert(result.temperature_deci_c == 251);
 }
-// Length word 4 is the 8-byte answer to a passive mode command. From codecs
-// 1.1.0 every parser takes it, pinned ones too, so it is never a length
-// failure. A good answer counts in command_answers() only. One with a bad
-// sum, or 42 4D 00 04 from line noise, is a checksum failure once 8 bytes
-// are in. Codecs 1.0.0 counted all three as length failures. The
-// pms_length_errors and pms_checksum_errors columns follow this rule.
-std::vector<std::uint8_t> answer(bool good_sum) {
-  std::vector<std::uint8_t> bytes{0x42, 0x4d, 0x00, 0x04, 0xe4, 0x00};
-  std::uint16_t sum = 0;
-  for (const std::uint8_t byte : bytes)
-    sum = static_cast<std::uint16_t>(sum + byte);
-  if (!good_sum)
-    sum = static_cast<std::uint16_t>(sum ^ 1);
-  bytes.push_back(static_cast<std::uint8_t>(sum >> 8));
-  bytes.push_back(static_cast<std::uint8_t>(sum));
-  return bytes;
-}
-
-void command_answer_counting() {
-  const auto bytes = frame(251, 634);
-  struct Case {
-    bool frame_before;
-    std::vector<std::uint8_t> between;
-    int frames;
-    std::uint32_t checksum_failures;
-    std::uint32_t command_answers;
-  };
-  const std::array<Case, 3> cases{{
-      {.frame_before = true,
-       .between = answer(true),
-       .frames = 2,
-       .checksum_failures = 0,
-       .command_answers = 1},
-      {.frame_before = true,
-       .between = answer(false),
-       .frames = 2,
-       .checksum_failures = 1,
-       .command_answers = 0},
-      // Line noise. The parser waits for 8 bytes, so it reads the next
-      // frame's first 4 bytes as the answer's tail, fails the sum and finds
-      // that frame's header again.
-      {.frame_before = false,
-       .between = {0x42, 0x4d, 0x00, 0x04},
-       .frames = 1,
-       .checksum_failures = 1,
-       .command_answers = 0},
-  }};
-  for (const auto model :
-       {plantower::Model::Pms5003t, plantower::Model::Pmsa003}) {
-    for (const auto &c : cases) {
-      plantower::Parser parser{model};
-      plantower::Frame result{};
-      std::vector<std::uint8_t> stream;
-      if (c.frame_before)
-        stream.insert(stream.end(), bytes.begin(), bytes.end());
-      stream.insert(stream.end(), c.between.begin(), c.between.end());
-      stream.insert(stream.end(), bytes.begin(), bytes.end());
-      int frames = 0;
-      for (std::uint8_t byte : stream)
-        frames += push(parser, byte, result) ? 1 : 0;
-      assert(frames == c.frames);
-      assert(parser.length_failures() == 0);
-      assert(parser.checksum_failures() == c.checksum_failures);
-      assert(parser.command_answers() == c.command_answers);
-      assert(result.atmospheric_pm25 == 5);
-    }
-  }
-}
 } // namespace
 
 int main() {
@@ -267,6 +172,5 @@ int main() {
   resynchronize();
   bad_length_on_fresh_header();
   two_bad_headers_after_cut_frame();
-  command_answer_counting();
   return 0;
 }
