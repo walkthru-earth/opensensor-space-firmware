@@ -9,13 +9,13 @@
 #include <column_semantics.h>
 #include <cstdint>
 #include <cstring>
+#include <embedded_sensor_codecs/pms_status.h>
 #include <iterator>
 #include <numeric_sample.h>
 #include <os_battery_health.h>
 #include <os_logger.h>
 #include <os_logger_live.h>
 #include <pinned_uri.h>
-#include <pms_status.h>
 #include <span>
 #include <string_view>
 #include <utc_clock.h>
@@ -42,7 +42,7 @@ namespace contract {
 constexpr std::int32_t kSchemaVersion = 6;
 constexpr const char *kSchemaName = "cores3-telemetry-v6";
 constexpr const char *kDictionaryVersion = "cores3-telemetry-v9";
-constexpr const char *kFirmware = "idf-cores3-parquet-v6.38";
+constexpr const char *kFirmware = "idf-cores3-parquet-v6.39";
 constexpr const char *kCreatedBy = "opensensor-space-firmware version 0.3";
 // Raw telemetry_fields.inc at a pinned commit on main (#89), so the bytes at
 // the URI hash to kDictionarySha256. It is also the template describedby href.
@@ -235,11 +235,13 @@ enum PmsStatus : std::int32_t {
   kPmsSensorError = 3,
   kPmsValid = 4,
 };
-static_assert(kPmsMissing == int(plantower::Reading::Missing) &&
-              kPmsWarming == int(plantower::Reading::Warming) &&
-              kPmsStale == int(plantower::Reading::Stale) &&
-              kPmsSensorError == int(plantower::Reading::SensorError) &&
-              kPmsValid == int(plantower::Reading::Valid));
+static_assert(
+    kPmsMissing == int(embedded_sensor_codecs::plantower::Reading::Missing) &&
+    kPmsWarming == int(embedded_sensor_codecs::plantower::Reading::Warming) &&
+    kPmsStale == int(embedded_sensor_codecs::plantower::Reading::Stale) &&
+    kPmsSensorError ==
+        int(embedded_sensor_codecs::plantower::Reading::SensorError) &&
+    kPmsValid == int(embedded_sensor_codecs::plantower::Reading::Valid));
 // The one PMS status rule of this board (#165, #169). collect() writes it to
 // the row, and the screen and the MEAS line show it, so neither calls a value
 // valid that the row nulls. Warm-up runs from the last PMS wake
@@ -250,10 +252,12 @@ static_assert(kPmsMissing == int(plantower::Reading::Missing) &&
                                                 std::int64_t received_mono_us,
                                                 std::int64_t wake_mono_us,
                                                 std::uint8_t sensor_error) {
-  return static_cast<PmsStatus>(plantower::classify(
+  return static_cast<PmsStatus>(embedded_sensor_codecs::plantower::classify(
       {.present = present,
-       .warming = plantower::warming(now, wake_mono_us, kPmsWarmupUs),
-       .age_ms = plantower::frame_age_ms(now, received_mono_us),
+       .warming = embedded_sensor_codecs::plantower::warming(now, wake_mono_us,
+                                                             kPmsWarmupUs),
+       .age_ms = embedded_sensor_codecs::plantower::frame_age_ms(
+           now, received_mono_us),
        .sensor_error = sensor_error},
       kPmsStaleAfterMs));
 }
@@ -264,8 +268,8 @@ static_assert(kPmsMissing == int(plantower::Reading::Missing) &&
 pms_wake_after_frame(std::int64_t wake_mono_us, bool seen,
                      std::int64_t previous_mono_us,
                      std::int64_t frame_mono_us) {
-  return plantower::wake_after_frame(wake_mono_us, seen, previous_mono_us,
-                                     frame_mono_us, kPmsRewakeAfterMs);
+  return embedded_sensor_codecs::plantower::wake_after_frame(
+      wake_mono_us, seen, previous_mono_us, frame_mono_us, kPmsRewakeAfterMs);
 }
 enum LightStatus : std::int32_t {
   kLightUnavailable = 0,

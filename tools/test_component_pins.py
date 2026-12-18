@@ -3,8 +3,9 @@
 Each registry component pinned with an exact `==X` in an idf_component.yml
 must resolve to X in every board dependencies.lock that holds it, be named X
 by any dependencies.env variable that records it, and have a
-THIRD_PARTY_NOTICES.md row that says X. The embedded-h3-location row must name
-the manifest tag and the commit the locks resolved. The vendored LZ4 row must
+THIRD_PARTY_NOTICES.md row that says X. The embedded-h3-location and
+embedded-sensor-codecs rows must name the manifest tag and the commit the
+locks resolved. The vendored LZ4 row must
 match LZ4_VERSION in every dependencies.env. mDNS must be in every lock,
 because every app links firmware/common/connectivity. Every dependencies.env
 line must be blank, a `#` comment or a plain `NAME=value`, so no pin hides
@@ -23,10 +24,18 @@ import re
 import sys
 
 import h3_library
+import sensor_codecs_library
 
 ROOT = Path(__file__).resolve().parents[1]
 NOTICES = "THIRD_PARTY_NOTICES.md"
 H3 = h3_library.NAME
+CODECS = sensor_codecs_library.NAME
+# Walkthru.Earth libraries fetched from GitHub at a tag, to the manifest that
+# names the tag. Their locks hold the commit, not a version.
+GIT = {
+    H3: "firmware/common/location/idf_component.yml",
+    CODECS: "firmware/common/sensors/idf_component.yml",
+}
 # dependencies.env variable for each registry component that has one.
 ENV_NAMES = {
     "M5UNIFIED_VERSION": "m5stack/m5unified",
@@ -34,7 +43,7 @@ ENV_NAMES = {
     "LED_STRIP_VERSION": "espressif/led_strip",
 }
 # Components every app must lock, whatever its board.
-EVERY_LOCK = ("espressif/mdns", H3)
+EVERY_LOCK = ("espressif/mdns", H3, CODECS)
 # The only dependencies.env line shape besides blanks and `#` comments. The
 # shell sources the file, so an `export` prefix, quotes, spaces or a trailing
 # comment would still set the variable while this check skipped it.
@@ -93,13 +102,15 @@ def check(texts: dict[str, str], locks: list[str], mans: list[str], envs: list[s
             if pins.get(component, version) != version:
                 errors.append(f"{component} pinned to both {pins[component]} and {version}")
             pins[component] = version
-    h3_tag = re.search(r'^\s+version:\s+"([^"]+)"\s*$',
-                       texts["firmware/common/location/idf_component.yml"], re.MULTILINE)
-    if h3_tag is None:
-        errors.append(f"{H3} manifest names no tag")
-        return errors
+    tags: dict[str, str] = {}
+    for component, manifest in GIT.items():
+        tag = re.search(r'^\s+version:\s+"([^"]+)"\s*$', texts[manifest], re.MULTILINE)
+        if tag is None:
+            errors.append(f"{component} manifest names no tag")
+            return errors
+        tags[component] = tag.group(1)
 
-    h3_commits = set()
+    commits: dict[str, set[str]] = {component: set() for component in GIT}
     locked: set[str] = set()
     for name in locks:
         entries = lock_entries(texts[name])
@@ -110,8 +121,8 @@ def check(texts: dict[str, str], locks: list[str], mans: list[str], envs: list[s
             if component == "idf":
                 continue
             locked.add(component)
-            if component == H3:
-                h3_commits.add(version)
+            if component in GIT:
+                commits[component].add(version)
             elif component not in pins:
                 errors.append(f"{name} locks {component} {version} with no exact manifest pin")
             elif version != pins[component]:
@@ -119,8 +130,9 @@ def check(texts: dict[str, str], locks: list[str], mans: list[str], envs: list[s
     for component in pins:
         if component not in locked:
             errors.append(f"no board lock holds {component}")
-    if len(h3_commits) != 1:
-        errors.append(f"board locks disagree on the {H3} commit: {sorted(h3_commits)}")
+    for component, found in commits.items():
+        if len(found) != 1:
+            errors.append(f"board locks disagree on the {component} commit: {sorted(found)}")
 
     lz4 = set()
     for name in envs:
@@ -152,14 +164,15 @@ def check(texts: dict[str, str], locks: list[str], mans: list[str], envs: list[s
         if len(found) != 1:
             errors.append(f"{NOTICES} has {len(found)} rows for {component}")
             continue
-        if component == H3:
-            expected = h3_tag.group(1).removeprefix("v")
-            commit = next(iter(h3_commits)) if len(h3_commits) == 1 else None
-            line = re.search(rf"^\| `{re.escape(H3)}`[^\n]*$", texts[NOTICES], re.MULTILINE)
-            if f"tag `{h3_tag.group(1)}`" not in line.group(0):
-                errors.append(f"{NOTICES} {H3} row names another tag than {h3_tag.group(1)}")
+        if component in GIT:
+            tag = tags[component]
+            expected = tag.removeprefix("v")
+            commit = next(iter(commits[component])) if len(commits[component]) == 1 else None
+            line = re.search(rf"^\| `{re.escape(component)}`[^\n]*$", texts[NOTICES], re.MULTILINE)
+            if f"tag `{tag}`" not in line.group(0):
+                errors.append(f"{NOTICES} {component} row names another tag than {tag}")
             if commit is not None and f"commit `{commit}`" not in line.group(0):
-                errors.append(f"{NOTICES} {H3} row names another commit than {commit}")
+                errors.append(f"{NOTICES} {component} row names another commit than {commit}")
         else:
             expected = pins.get(component)
         if found[0] != expected:
@@ -202,6 +215,16 @@ def self_test(texts: dict[str, str], locks: list[str], mans: list[str], envs: li
         ("h3 notices tag", NOTICES, lambda t: t.replace("tag `v", "tag `w", 1)),
         ("h3 notices commit", NOTICES,
          lambda t: re.sub(r"(embedded-h3-location` \(git, tag `[^`]+`, commit `)[0-9a-f]", r"\g<1>z", t, count=1)),
+        ("codecs notices tag", NOTICES,
+         lambda t: re.sub(r"(embedded-sensor-codecs` \(git, tag `)v", r"\g<1>w", t, count=1)),
+        ("codecs notices commit", NOTICES,
+         lambda t: re.sub(r"(embedded-sensor-codecs` \(git, tag `[^`]+`, commit `)[0-9a-f]", r"\g<1>z", t,
+                          count=1)),
+        ("codecs commit in the diagnostic lock", diagnostic_lock,
+         lambda t: re.sub(r"(^  walkthru-earth/embedded-sensor-codecs:\n(?:    .*\n)*?    version: )[0-9a-f]",
+                          r"\g<1>0", t, count=1, flags=re.MULTILINE)),
+        ("codecs missing from the CoreS3 lock", cores3_lock,
+         lambda t: t.replace("  walkthru-earth/embedded-sensor-codecs:\n", "  walkthru-earth/embedded-sensor-codecz:\n", 1)),
         ("lz4 notices row", NOTICES,
          lambda t: re.sub(r"(^\| LZ4 library \|[^|]*\| )\S+", r"\g<1>9.9.9", t, count=1, flags=re.MULTILINE)),
         ("mdns in the CoreS3 lock", cores3_lock, sub_lock(mdns_block, "1.15.1")),

@@ -24,7 +24,9 @@ board_modules::PowerRead row_power{};
 // The ltr553 module init. Starts the LTR-553 on the M5Unified internal I2C
 // bus and prints whether it answered.
 bool start_light() {
-  const bool light = light_sensor.begin();
+  // Every Ltr553Error means the sensor is not available, so the log line
+  // stays light_available=true or false.
+  const bool light = light_sensor.begin().has_value();
   oslog.printf("PARQUET HARDWARE board=cores3 light_available=%s\n",
                light ? "true" : "false");
   return light;
@@ -239,7 +241,8 @@ PmsReading pms_reading(bool present, std::int64_t now_us,
   // Class names are string literals, so data() is terminated.
   return {.status = status,
           .name = contract::pms_status_name(status).data(),
-          .age_ms = plantower::frame_age_ms(now_us, received_mono_us)};
+          .age_ms = embedded_sensor_codecs::plantower::frame_age_ms(
+              now_us, received_mono_us)};
 }
 std::int64_t pms_wake_after_frame(std::int64_t wake_mono_us, bool seen,
                                   std::int64_t previous_mono_us,

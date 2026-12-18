@@ -18,6 +18,7 @@
 #include <cstring>
 #include <debug_log.h>
 #include <device_config.h>
+#include <embedded_sensor_codecs/sen6x.h>
 #include <esp_flash.h>
 #include <esp_heap_caps.h>
 #include <esp_psram.h>
@@ -36,7 +37,6 @@
 #include <optional>
 #include <os_console.h>
 #include <os_logger.h>
-#include <os_sen6x.h>
 #include <os_stac_item.h>
 #include <power.h>
 #include <span>
@@ -54,16 +54,17 @@ namespace epd = opensensor::epd;
 namespace ui = opensensor::ui;
 using board_modules::Sen63cReading;
 using board_modules::Sen63cSnapshot;
-using opensensor::Sen6x;
-using opensensor::Sen6xError;
+using embedded_sensor_codecs::Sen6x;
+using embedded_sensor_codecs::Sen6xError;
 
 // ---------------------------------------------------------------------------
 // SEN63C. The board task owns the sensor, the snapshot and the I2C bus.
 
-constexpr opensensor::Sen6xIo kSensorIo{.context = nullptr,
-                                        .write = board::sensor_write,
-                                        .read = board::sensor_read,
-                                        .delay_ms = board::sensor_delay_ms};
+constexpr embedded_sensor_codecs::Sen6xIo kSensorIo{
+    .context = nullptr,
+    .write = board::sensor_write,
+    .read = board::sensor_read,
+    .delay_ms = board::sensor_delay_ms};
 constinit Sen6x sen6x{kSensorIo};
 constinit Sen63cSnapshot snapshot{};
 
@@ -143,7 +144,8 @@ void sensor_failed(const char *operation, Sen6xError error, std::int64_t now) {
   if (++control.failures < kLostAfterFailures)
     return;
   oslog.printf("OS SEN6X lost operation=%s error=%s i2c_error=%d\n", operation,
-               opensensor::sen6x_error_name(error), board::sensor_last_error());
+               embedded_sensor_codecs::sen6x_error_name(error),
+               board::sensor_last_error());
   snapshot.present = false;
   snapshot.measuring = false;
   snapshot.has_values = false;
@@ -169,14 +171,14 @@ void read_status(std::int64_t now) {
     const auto clear = sen6x.read_and_clear_device_status();
     if (clear) {
       raw |= clear->raw;
-      latest = clear->raw & ~opensensor::Sen6xStatus::kSen63cErrors;
+      latest = clear->raw & ~embedded_sensor_codecs::Sen6xStatus::kSen63cErrors;
       cleared = true;
     } else {
       sensor_failed("clear-status", clear.error(), now);
     }
   }
   if (!control.status_logged || raw != control.logged_status) {
-    const opensensor::Sen6xStatus bits{.raw = raw};
+    const embedded_sensor_codecs::Sen6xStatus bits{.raw = raw};
     oslog.printf("OS SEN6X status=0x%08lx rht_error=%u co2_error=%u "
                  "pm_error=%u fan_error=%u fan_speed_warning=%u cleared=%u\n",
                  static_cast<unsigned long>(raw), bits.rht_error(),
@@ -199,7 +201,7 @@ void probe(std::int64_t now) {
     if (!control.absent_logged) {
       oslog.printf("OS SEN6X absent error=%s i2c_error=%d sda=%d scl=%d "
                    "addr=0x%02x\n",
-                   opensensor::sen6x_error_name(name.error()),
+                   embedded_sensor_codecs::sen6x_error_name(name.error()),
                    board::sensor_last_error(), board::kSensorSda,
                    board::kSensorScl, Sen6x::kAddress);
       control.absent_logged = true;
@@ -231,7 +233,8 @@ void probe(std::int64_t now) {
   read_status(now);
 }
 
-opensensor::Sen6xTemperatureOffset offset_of(const SensorSettings &s) {
+embedded_sensor_codecs::Sen6xTemperatureOffset
+offset_of(const SensorSettings &s) {
   // Tenths of a degree to the 1/200 C the sensor takes.
   return {.offset_x200 = static_cast<std::int16_t>(s.temp_offset_dc * 20),
           .slope_x10000 = 0,
@@ -264,7 +267,8 @@ bool configure(std::int64_t now) {
   if (!done) {
     oslog.printf("OS SEN6X config-failed operation=%s error=%s "
                  "i2c_error=%d\n",
-                 operation, opensensor::sen6x_error_name(done.error()),
+                 operation,
+                 embedded_sensor_codecs::sen6x_error_name(done.error()),
                  board::sensor_last_error());
     sensor_failed(operation, done.error(), now);
     back_off(now);
@@ -334,7 +338,7 @@ void start(std::int64_t now) {
     return;
   }
   oslog.printf("OS SEN6X start-failed error=%s i2c_error=%d\n",
-               opensensor::sen6x_error_name(started.error()),
+               embedded_sensor_codecs::sen6x_error_name(started.error()),
                board::sensor_last_error());
   sensor_failed("start", started.error(), now);
   back_off(now);
@@ -407,7 +411,7 @@ bool fan_clean(std::int64_t now) {
   const auto cleaning = sen6x.start_fan_cleaning();
   if (!cleaning) {
     oslog.printf("OS SEN6X fan-cleaning-failed error=%s i2c_error=%d\n",
-                 opensensor::sen6x_error_name(cleaning.error()),
+                 embedded_sensor_codecs::sen6x_error_name(cleaning.error()),
                  board::sensor_last_error());
     sensor_failed("fan-cleaning", cleaning.error(), now);
     control.next_attempt_us = now;

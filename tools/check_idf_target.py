@@ -94,11 +94,10 @@ def partitions(data: bytes) -> list[tuple]:
     raise ValueError("unterminated partition table")
 
 
-# The C++ dialect is written in four places. They must name the same standard.
+# The C++ dialect is written in three places. They must name the same standard.
 DIALECT_SOURCES = (
     ("firmware/cmake/os_cxx_standard.cmake", r"-std=gnu\+\+(\d+)"),
     ("tools/host_cxx.py", r'CXX_STD = "-std=c\+\+(\d+)"'),
-    ("pixi.toml", r"clang\+\+ -std=c\+\+(\d+)"),
     ("tools/lint.sh", r"--std=c\+\+(\d+)"),
 )
 
@@ -145,13 +144,29 @@ def check_compile_dialect(commands: list[dict], firmware_std: str) -> int:
     """Every repo-owned C++ file must end on the pinned -std, and repo C files get no C++ -std.
 
     Every repo-owned C and C++ file must also map the repo root, so the image
-    holds no checkout path."""
+    holds no checkout path.
+
+    The walkthru-earth libraries the board manifests fetch (managed component
+    folders named walkthru-earth__*) append the same -std to their own C++
+    sources, so an SDK default change cannot move them either. Their path maps
+    are their own, so only the dialect is checked there."""
     checked = 0
     for entry in commands:
         source = Path(entry["file"]).resolve()
         if not source.is_relative_to(ROOT):
             continue
         parts = source.relative_to(ROOT).parts
+        if "managed_components" in parts and "build" not in parts:
+            component = parts[parts.index("managed_components") + 1:][:1]
+            if component and component[0].startswith("walkthru-earth__") and source.suffix == ".cpp":
+                directory = Path(entry.get("directory", "."))
+                arguments = expand_response_files(entry.get("arguments") or shlex.split(entry["command"]),
+                                                  directory)
+                standards = [argument for argument in arguments if argument.startswith("-std=")]
+                require(bool(standards) and standards[-1] == firmware_std,
+                        f"{source.relative_to(ROOT)} builds with {standards[-1] if standards else 'no -std'}, "
+                        f"expected {firmware_std}. The walkthru-earth library must pin it")
+            continue
         if "managed_components" in parts or "build" in parts:
             continue
         directory = Path(entry.get("directory", "."))

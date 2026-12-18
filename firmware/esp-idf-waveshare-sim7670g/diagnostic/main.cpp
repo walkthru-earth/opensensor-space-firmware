@@ -1,11 +1,11 @@
 #include "../board_io.h"
+#include <embedded_sensor_codecs/pms_frame.h>
 #include <esp_flash.h>
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <os_console.h>
-#include <pms_frame.h>
 
 #ifdef CONFIG_SPIRAM
 #error This first diagnostic must not initialize PSRAM before its mode is verified.
@@ -22,8 +22,9 @@ using board::kSensorTx;
 constexpr std::uint32_t kBaud = 9600;
 constexpr std::uint32_t kReportMs = 10000;
 
-plantower::Parser parser{plantower::Model::Pms5003t};
-plantower::Frame latest{};
+embedded_sensor_codecs::plantower::Parser parser{
+    embedded_sensor_codecs::plantower::Model::Pms5003t};
+embedded_sensor_codecs::plantower::Frame latest{};
 std::uint32_t frames = 0;
 std::uint32_t last_frame_ms = 0;
 std::uint32_t last_report_ms = 0;
@@ -57,9 +58,8 @@ void poll_board() {
     const int byte = board::read_sensor();
     if (byte < 0)
       break;
-    plantower::Frame frame;
-    if (parser.push(static_cast<std::uint8_t>(byte), frame)) {
-      latest = frame;
+    if (const auto frame = parser.push(static_cast<std::uint8_t>(byte))) {
+      latest = *frame;
       ++frames;
       last_frame_ms = static_cast<std::uint32_t>(esp_timer_get_time() / 1000);
     }

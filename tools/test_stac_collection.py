@@ -42,6 +42,7 @@ from pathlib import Path
 
 from host_cxx import CXX_STD
 from h3_library import checkout, compile_library
+import sensor_codecs_library
 from test_stac_item import (FIXTURES, SANITIZE, board_dir, differences, key_order, manifest,
                             schema_validators, schema_problems)
 
@@ -57,7 +58,7 @@ HINTS = ["title", "description", "opensensor:title_i18n", "opensensor:descriptio
          "opensensor:decimals", "opensensor:group", "opensensor:scale"]
 LIMIT = 1 << 20
 CHUNKS = (1, 7, 64, 4096)
-INCLUDE = ["src", "sensors/src", "sensors/modules", "logger/src", "connectivity/src",
+INCLUDE = ["src", "sensors/modules", "logger/src", "connectivity/src",
            "runtime/src", "location/src", "power/src", "stac/src"]
 
 
@@ -774,7 +775,8 @@ def build(directory: Path, h3_objects: list[str], sanitize: bool, sources: Path 
     command = ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror", "-ffp-contract=off",
                "-I", str(board_dir(BOARD)), "-I", str(library / "include"),
                "-I", str(directory / "embedded-h3-location/include"),
-               "-I", str(library / "vendor/h3/h3lib/include")]
+               "-I", str(library / "vendor/h3/h3lib/include"),
+               *sensor_codecs_library.include_flags(ROOT)]
     for path in INCLUDE:
         command += ["-I", str(sources / path)]
     if sanitize:

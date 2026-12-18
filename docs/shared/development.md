@@ -54,7 +54,15 @@ hashes in its own `vendor/h3/manifest.json`. Host tests build the same commit
 through `tools/h3_library.py`, which clones it once per locked commit into
 `${XDG_CACHE_HOME:-~/.cache}/opensensor-space-firmware/embedded-h3-location/<commit>/`
 and fails when the board locks disagree. It reads the locks of every app in
-the board registry.
+the board registry. The sensors component pins
+[embedded-sensor-codecs](https://github.com/walkthru-earth/embedded-sensor-codecs)
+**v1.0.0** (commit `a850abb515e508a14a368503066810eaad2e5ab1`) the same way.
+It holds the SEN6x, LTR-553 and MAX17048 drivers, the Plantower parser and
+warm-up rule and the sensor module contract. `tools/sensor_codecs_library.py`
+clones it once per locked commit into
+`${XDG_CACHE_HOME:-~/.cache}/opensensor-space-firmware/embedded-sensor-codecs/<commit>/`
+and fails when the board locks disagree. `tools/test_sensor_codecs.py` builds
+the firmware driver tests against it.
 Policy is to pin the latest stable release of every dependency. Rechecking on
 **2026-12-17** moved mDNS to **1.16.0** and M5Unified and M5GFX to **0.3.1**,
 and confirmed led_strip **3.1.1** and embedded-h3-location **v2.1.0** as
@@ -248,16 +256,15 @@ for chip targets, so every repo-owned component calls
 which appends `$<$<COMPILE_LANGUAGE:CXX>:-std=gnu++23>`. Board and fixture
 projects include that file before `project.cmake`. C sources such as vendored
 H3 keep the SDK C dialect, and third-party components keep the SDK default.
-The standard is named in four places. Change them together.
+The standard is named in three places. Change them together.
 
 | Place | Spelling |
 | --- | --- |
 | `firmware/cmake/os_cxx_standard.cmake` | `-std=gnu++23` in the function body |
 | `tools/host_cxx.py` | `CXX_STD = "-std=c++23"` for every `tools/test_*.py` |
-| `pixi.toml` task `pms-frame-test` | `clang++ -std=c++23` |
 | `tools/lint.sh` | cppcheck `--std=c++23` |
 
-`python tools/check_idf_target.py --cxx-dialect` fails when the four disagree,
+`python tools/check_idf_target.py --cxx-dialect` fails when the three disagree,
 or when a `tools/test_*.py` hardcodes a C++ `-std` instead of importing
 `CXX_STD`. C standards such as `-std=c99` for H3 stay allowed.
 `tools/lint.sh` runs it first. Every board build runs `check_idf_target.py`,
@@ -292,6 +299,8 @@ The old logger source file names are retired too (#111). The logger sources
 are `firmware/common/logger/src/os_logger*`.
 The old common source file names are retired too (#111). They are now
 `os_location`, `os_battery_health`, `os_console`, `os_ltr553` and `os_max17048`.
+The last two later moved to embedded-sensor-codecs as
+`embedded_sensor_codecs/ltr553.h` and `embedded_sensor_codecs/max17048.h` (#17).
 `retired-names-test` covers the rule.
 
 ### Source paths

@@ -5,6 +5,8 @@
 #include <device_config.h>
 #include <driver/gpio.h>
 #include <driver/uart.h>
+#include <embedded_sensor_codecs/max17048.h>
+#include <embedded_sensor_codecs/pms_frame.h>
 #include <esp_flash.h>
 #include <esp_heap_caps.h>
 #include <esp_psram.h>
@@ -18,9 +20,7 @@
 #include <os_console.h>
 #include <os_gnss_reader.h>
 #include <os_logger.h>
-#include <os_max17048.h>
 #include <os_stac_item.h>
-#include <pms_frame.h>
 #include <power.h>
 #include <sdkconfig.h>
 
@@ -56,12 +56,13 @@ constexpr config::SensorPolicy kSensorPolicy{
     pms5003t::kVendor, pms5003t::kModel, pms5003t::valid_serial,
     pms5003t::batch_eligible};
 
-plantower::Parser parser{plantower::Model::Pms5003t};
+embedded_sensor_codecs::plantower::Parser parser{
+    embedded_sensor_codecs::plantower::Model::Pms5003t};
 PmsSnapshot latest;
 bool logging = false;
 bool storage_mounted = false;
 bool gauge_bus_ready = false;
-const opensensor::Max17048 gauge{
+const embedded_sensor_codecs::Max17048 gauge{
     {nullptr, board::gauge_read, board::gauge_write}};
 opensensor::battery::Monitor battery_monitor{kBatteryThresholds};
 
@@ -105,7 +106,8 @@ BatteryHealth read_gauge(std::int64_t now) {
 // so a later reset is visible again.
 void check_gauge_reset() {
   const auto ext = gauge.read_extended();
-  const bool ri = ext.status_bit(opensensor::Max17048Extended::kStatusRi);
+  const bool ri =
+      ext.status_bit(embedded_sensor_codecs::Max17048Extended::kStatusRi);
   oslog.printf("OS GAUGE status=0x%04x status_ok=%u ri=%u version=0x%04x "
                "hibrt=0x%04x config=0x%04x\n",
                ext.status.raw, ext.status.ok, ri, ext.version.raw,
@@ -115,7 +117,7 @@ void check_gauge_reset() {
   battery_monitor.note_gauge_reset(esp_timer_get_time() / 1000);
   const auto result = gauge.clear_reset_indicator();
   oslog.printf("OS GAUGE ri_clear=%s error=%d\n",
-               opensensor::clear_result_name(result),
+               embedded_sensor_codecs::clear_result_name(result),
                board::gauge_last_error());
 }
 
@@ -304,7 +306,7 @@ bool init_board() {
     gauge_bus_ready = board::start_gauge();
     oslog.printf("OS GAUGE bus_ready=%u sda=%d scl=%d addr=0x%02x\n",
                  gauge_bus_ready, kGaugeSda, kGaugeScl,
-                 opensensor::Max17048::kAddress);
+                 embedded_sensor_codecs::Max17048::kAddress);
   }
   sources.gauge_bus_ready = gauge_bus_ready;
   ossensor::init_all(kModules);
@@ -338,9 +340,8 @@ void poll_board() {
     const int byte = board::read_sensor();
     if (byte < 0)
       break;
-    plantower::Frame frame;
-    if (parser.push(static_cast<std::uint8_t>(byte), frame))
-      take_frame(latest, frame, esp_timer_get_time());
+    if (const auto frame = parser.push(static_cast<std::uint8_t>(byte)))
+      take_frame(latest, *frame, esp_timer_get_time());
   }
   latest.checksum_errors = parser.checksum_failures();
   latest.length_errors = parser.length_failures();

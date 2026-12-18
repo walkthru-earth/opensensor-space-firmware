@@ -35,11 +35,11 @@ static_assert(ui::info(ui::Metric::Rh).lowest ==
               board_modules::kHumidityMinPercent);
 static_assert(ui::info(ui::Metric::Rh).highest ==
               board_modules::kHumidityMaxPercent);
-static_assert(*opensensor::Sen6x::decode_sen63c({0xFFFE, 0xFFFE, 0xFFFE, 0xFFFE,
-                                                 0, 0, 0x7FFE})
+static_assert(*embedded_sensor_codecs::Sen6x::decode_sen63c(
+                   {0xFFFE, 0xFFFE, 0xFFFE, 0xFFFE, 0, 0, 0x7FFE})
                    .pm25_ug_m3 == ui::info(ui::Metric::Pm25).highest);
-static_assert(*opensensor::Sen6x::decode_sen63c({0xFFFE, 0xFFFE, 0xFFFE, 0xFFFE,
-                                                 0, 0, 0x7FFE})
+static_assert(*embedded_sensor_codecs::Sen6x::decode_sen63c(
+                   {0xFFFE, 0xFFFE, 0xFFFE, 0xFFFE, 0, 0, 0x7FFE})
                    .co2_ppm == ui::info(ui::Metric::Co2).highest);
 
 namespace {
@@ -138,15 +138,15 @@ void assert_status_gates() {
   // A PM error keeps RH and T, an RHT error drops them, a fan speed warning
   // is no error.
   s = measuring(kNow);
-  s.device_status = opensensor::Sen6xStatus::kPmError;
+  s.device_status = embedded_sensor_codecs::Sen6xStatus::kPmError;
   auto r = reading_of(s, kNow);
   assert(r.status == sen63c::kStatusSensorError && r.temperature_c &&
          !r.pm25_ug_m3 && r.device_status == 0x800U);
-  s.device_status = opensensor::Sen6xStatus::kRhtError;
+  s.device_status = embedded_sensor_codecs::Sen6xStatus::kRhtError;
   r = reading_of(s, kNow);
   assert(r.status == sen63c::kStatusSensorError && !r.temperature_c &&
          !r.relative_humidity_percent);
-  s.device_status = opensensor::Sen6xStatus::kFanSpeedWarning;
+  s.device_status = embedded_sensor_codecs::Sen6xStatus::kFanSpeedWarning;
   assert(status_of(s, kNow) == sen63c::kStatusValid);
   // Range gates null one value, never the row.
   s = measuring(kNow);
@@ -173,7 +173,7 @@ void assert_module() {
   sources.sensor = &snapshot;
   static constexpr auto kTable = board_modules::table(sources);
   static_assert(kTable[0].procedure == sen63c::kProcedure);
-  snapshot.device_status = opensensor::Sen6xStatus::kPmError;
+  snapshot.device_status = embedded_sensor_codecs::Sen6xStatus::kPmError;
   snapshot.device_status_latest = 0;
   Sample first{}, second{};
   board_modules::collect(kTable, first, kNow);
@@ -247,10 +247,10 @@ board_modules::Sen63cSnapshot snapshot_for(std::size_t i, std::int64_t now) {
     s.received_mono_us = now - kSen6xStaleAfterUs - 1;
     break;
   case 3:
-    s.device_status = opensensor::Sen6xStatus::kPmError;
+    s.device_status = embedded_sensor_codecs::Sen6xStatus::kPmError;
     break;
   case 4:
-    s.device_status = opensensor::Sen6xStatus::kRhtError;
+    s.device_status = embedded_sensor_codecs::Sen6xStatus::kRhtError;
     break;
   case 5:
     s.values.relative_humidity_percent = 101.0F;

@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 // This adapter owns V2 UART1, SDMMC and the optional gauge/RGB controllers.
 // It is deliberately local to the Waveshare trial; shared services borrow
@@ -41,11 +42,11 @@ bool start_gauge();
 // Max17048Io::read adapter for the gauge device on I2C_NUM_0. `address` must
 // be the device address bound in start_gauge. Keeps the last esp_err_t.
 bool gauge_read(void *context, std::uint8_t address, std::uint8_t reg,
-                std::uint8_t *data, std::size_t size);
+                std::span<std::uint8_t> data);
 // Max17048Io::write adapter, same device and error tracking. Only the
 // shared driver's reset-indicator clear uses it.
 bool gauge_write(void *context, std::uint8_t address, std::uint8_t reg,
-                 const std::uint8_t *data, std::size_t size);
+                 std::span<const std::uint8_t> data);
 int gauge_last_error();
 bool start_indicator();
 void indicator(std::uint8_t red, std::uint8_t green, std::uint8_t blue);

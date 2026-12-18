@@ -9,11 +9,20 @@
 # The generator expression limits the flag to C++ sources, so components that
 # also compile C keep the C dialect.
 #
-# The dialect is also named in tools/host_cxx.py, the pms-frame-test task in
-# pixi.toml and tools/lint.sh. tools/check_idf_target.py fails when they
-# disagree, and it fails a board build when any repo C++ file misses this flag.
+# The dialect is also named in tools/host_cxx.py and tools/lint.sh.
+# tools/check_idf_target.py fails when they disagree, and it fails a board
+# build when any repo C++ file misses this flag. The walkthru-earth libraries
+# the boards fetch (embedded-h3-location, embedded-sensor-codecs) append the
+# same flag to their own sources, and the board build checks that too.
 include_guard(GLOBAL)
 
 function(os_pin_cxx_standard target)
+    # A component with no sources is an INTERFACE library, which compiles
+    # nothing and takes no PRIVATE option. Each component that includes its
+    # headers pins its own sources.
+    get_target_property(type ${target} TYPE)
+    if(type STREQUAL "INTERFACE_LIBRARY")
+        return()
+    endif()
     target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-std=gnu++23>")
 endfunction()

@@ -903,8 +903,10 @@ def reserved_ids(root: Path) -> frozenset[str]:
 
     It is a token scan, not a C++ parser. At the ossensor block's own brace
     depth and outside parentheses it takes a name followed by "(" (a
-    function) or preceded by namespace, struct, class, union or using. Upper
-    case k and CamelCase names cannot match a module id. It fails closed when
+    function) or preceded by namespace, struct, class, union or using, and
+    the last name of a using-declaration such as
+    `using embedded_sensor_codecs::resolve;`. Upper case k and CamelCase
+    names cannot match a module id. It fails closed when
     the braces do not balance or detail and resolve are not found. A lower
     case variable, plain enum or concept added there needs this scan
     extended."""
@@ -932,6 +934,15 @@ def reserved_ids(root: Path) -> frozenset[str]:
                 token not in CXX_KEYWORDS and (following == "(" or previous in ("namespace", "struct", "class",
                                                                                 "union", "using")):
             names.add(token)
+        if inside is not None and depth == inside and parens == 0 and token == "using":
+            # A using-declaration names a member of another namespace here.
+            # Its last name before the ";" is declared in ossensor. An alias
+            # (using Name = type) declares only the name the branch above took.
+            statement = tokens[index + 1:tokens.index(";", index)]
+            if "=" not in statement:
+                last = [name for name in statement if IDENTIFIER.match(name)]
+                if last and last[-1] not in CXX_KEYWORDS:
+                    names.add(last[-1])
     require(inside is None and depth == 0, f"{SENSOR_GLUE}: braces do not balance")
     require("detail" in names and "resolve" in names, f"{SENSOR_GLUE}: namespace ossensor declarations not found")
     return frozenset(names | SHADOWED)

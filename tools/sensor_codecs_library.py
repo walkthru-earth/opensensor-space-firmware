@@ -1,0 +1,109 @@
+"""Host build of the pinned embedded-sensor-codecs library for tools/test_*.
+
+The board builds fetch walkthru-earth/embedded-sensor-codecs through the IDF
+component manager, as firmware/common/sensors/idf_component.yml asks, and
+record the resolved commit in each board dependencies.lock. Host tests compile
+the same commit. The library is cloned once at its release tag into the user
+cache and checked against every lock, the same way tools/h3_library.py does
+for H3, so a host test never builds a different codec than the boards link.
+
+`python tools/sensor_codecs_library.py` prints the checkout path after the
+checks.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+
+import h3_library
+
+URL = "https://github.com/walkthru-earth/embedded-sensor-codecs.git"
+NAME = "walkthru-earth/embedded-sensor-codecs"
+MANIFEST = "firmware/common/sensors/idf_component.yml"
+# The library sources a host test links. The rest is header only.
+SOURCES = ("src/pms_frame.cpp",)
+
+
+def pinned_tag(root: Path) -> str:
+    """The git ref in the sensors component manifest."""
+    match = re.search(r'^\s+version:\s+"([^"]+)"\s*$',
+                      (root / MANIFEST).read_text(), re.MULTILINE)
+    if match is None:
+        raise ValueError(f"{MANIFEST} names no version for {NAME}")
+    return match.group(1)
+
+
+def locked_commit(root: Path) -> str:
+    """The one commit every board lock resolved the library to.
+
+    Every app builds firmware/common/sensors, so every lock that
+    h3_library.lock_files() lists must name the library."""
+    commits = set()
+    for relative in h3_library.lock_files(root):
+        text = (root / relative).read_text()
+        block = re.search(rf"^  {re.escape(NAME)}:\n((?:    .*\n)+)", text,
+                          re.MULTILINE)
+        if block is None:
+            raise ValueError(f"{relative} does not lock {NAME}")
+        body = block.group(1)
+        if f"      git: {URL}\n" not in body or "      type: git\n" not in body:
+            raise ValueError(f"{relative} locks {NAME} from another source")
+        version = re.search(r"^    version: ([0-9a-f]{40})$", body, re.MULTILINE)
+        if version is None:
+            raise ValueError(f"{relative} locks {NAME} without a commit")
+        commits.add(version.group(1))
+    if len(commits) != 1:
+        raise ValueError(f"board locks disagree on {NAME}: {sorted(commits)}")
+    return commits.pop()
+
+
+def checkout(root: Path) -> Path:
+    """A verified clone of the pinned library, made once per commit."""
+    tag = pinned_tag(root)
+    commit = locked_commit(root)
+    cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+    target = cache / "opensensor-space-firmware/embedded-sensor-codecs" / commit
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # Host tests started together on an empty cache would otherwise clone into
+    # the same partial folder. The lock is held from the check to the rename.
+    with (target.parent / f"{commit}.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not (target / ".git").is_dir():
+            partial = target.with_name(f"{commit}.partial")
+            shutil.rmtree(partial, ignore_errors=True)
+            subprocess.run(["git", "-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1",
+                            "--branch", tag, URL, str(partial)], check=True)
+            partial.rename(target)
+    head = subprocess.run(["git", "-C", str(target), "rev-parse", "HEAD"],
+                          check=True, capture_output=True, text=True).stdout.strip()
+    if head != commit:
+        raise ValueError(f"{NAME} {tag} is {head}, the board locks say {commit}")
+    tagged = subprocess.run(["git", "-C", str(target), "rev-parse", f"{tag}^{{commit}}"],
+                            check=True, capture_output=True, text=True).stdout.strip()
+    if tagged != commit:
+        raise ValueError(f"{NAME} tag {tag} is {tagged}, the board locks say {commit}")
+    dirty = subprocess.run(["git", "-C", str(target), "status", "--porcelain"],
+                           check=True, capture_output=True, text=True).stdout
+    if dirty:
+        raise ValueError(f"{target} has local changes")
+    return target
+
+
+def include_flags(root: Path) -> list[str]:
+    """The -I flag for <embedded_sensor_codecs/...>."""
+    return ["-I", str(checkout(root) / "include")]
+
+
+def sources(root: Path) -> list[str]:
+    """The library sources a host test that parses PMS frames links."""
+    library = checkout(root)
+    return [str(library / name) for name in SOURCES]
+
+
+if __name__ == "__main__":
+    print(checkout(Path(__file__).resolve().parent.parent))

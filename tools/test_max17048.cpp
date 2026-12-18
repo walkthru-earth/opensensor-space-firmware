@@ -1,12 +1,19 @@
-#include "../firmware/common/sensors/src/os_max17048.h"
+// MAX17048 driver from walkthru-earth/embedded-sensor-codecs on a fake bus.
+// The library runs the same cases in its own CI. This copy builds the commit
+// the board locks name, through tools/sensor_codecs_library.py.
+
+#include <embedded_sensor_codecs/max17048.h>
 
 #include <array>
 #include <cassert>
 #include <cstdint>
+#include <span>
 #include <utility>
 #include <vector>
 
 namespace {
+namespace codecs = embedded_sensor_codecs;
+
 struct FakeBus {
   std::array<std::uint16_t, 32> registers{};
   std::vector<std::uint8_t> reads;
@@ -17,13 +24,13 @@ struct FakeBus {
   bool ignore_write = false; // the device ACKs but keeps the old value
   int fail_read_after_write = -1;
 
-  opensensor::Max17048Io callbacks() { return {this, read}; }
-  opensensor::Max17048Io read_write() { return {this, read, write}; }
+  codecs::Max17048Io callbacks() { return {this, read}; }
+  codecs::Max17048Io read_write() { return {this, read, write}; }
   static bool read(void *context, std::uint8_t address, std::uint8_t reg,
-                   std::uint8_t *data, std::size_t size) {
+                   std::span<std::uint8_t> data) {
     auto &bus = *static_cast<FakeBus *>(context);
-    assert(address == opensensor::Max17048::kAddress);
-    assert(size == 2 && reg < bus.registers.size());
+    assert(address == codecs::Max17048::kAddress);
+    assert(data.size() == 2 && reg < bus.registers.size());
     bus.reads.push_back(reg);
     if (reg == bus.fail_reg || (bus.fail_mask & (1u << reg)) != 0)
       return false;
@@ -34,10 +41,10 @@ struct FakeBus {
     return true;
   }
   static bool write(void *context, std::uint8_t address, std::uint8_t reg,
-                    const std::uint8_t *data, std::size_t size) {
+                    std::span<const std::uint8_t> data) {
     auto &bus = *static_cast<FakeBus *>(context);
-    assert(address == opensensor::Max17048::kAddress);
-    assert(size == 2 && reg < bus.registers.size());
+    assert(address == codecs::Max17048::kAddress);
+    assert(data.size() == 2 && reg < bus.registers.size());
     const auto value = static_cast<std::uint16_t>((data[0] << 8) | data[1]);
     bus.writes.emplace_back(reg, value);
     if (bus.fail_write)
@@ -49,17 +56,17 @@ struct FakeBus {
 };
 
 // Decoding is usable at compile time.
-static_assert(opensensor::Max17048::decode(0xd200, 0x6400).millivolts == 4200);
-static_assert(opensensor::Max17048::decode(0xd200, 0x6400).percent == 100);
-static_assert(opensensor::Max17048::decode(0xd200, 0x6400).valid());
-static_assert(!opensensor::Max17048::decode(0, 0x5000).valid());
-static_assert(!opensensor::Max17048::decode(0, 0x5000).vcell_valid());
-static_assert(opensensor::Max17048::decode(0, 0x5000).soc_valid());
-static_assert(opensensor::Max17048::decode(0xd200, 0xffff).vcell_valid());
-static_assert(!opensensor::Max17048::decode(0xd200, 0xffff).soc_valid());
+static_assert(codecs::Max17048::decode(0xd200, 0x6400).millivolts == 4200);
+static_assert(codecs::Max17048::decode(0xd200, 0x6400).percent == 100);
+static_assert(codecs::Max17048::decode(0xd200, 0x6400).valid());
+static_assert(!codecs::Max17048::decode(0, 0x5000).valid());
+static_assert(!codecs::Max17048::decode(0, 0x5000).vcell_valid());
+static_assert(codecs::Max17048::decode(0, 0x5000).soc_valid());
+static_assert(codecs::Max17048::decode(0xd200, 0xffff).vcell_valid());
+static_assert(!codecs::Max17048::decode(0xd200, 0xffff).soc_valid());
 
 void decode_bounds() {
-  using opensensor::Max17048;
+  using codecs::Max17048;
   const auto nominal = Max17048::decode(0xc800, 0x4b80);
   assert(nominal.valid() && nominal.millivolts == 4000 &&
          nominal.percent == 75 && nominal.raw_vcell == 0xc800 &&
@@ -93,65 +100,68 @@ void decode_bounds() {
 
 void bus_reads() {
   FakeBus bus;
-  bus.registers[opensensor::Max17048::kRegVcell] = 0xd200;
-  bus.registers[opensensor::Max17048::kRegSoc] = 0x3280;
-  bus.registers[opensensor::Max17048::kRegVersion] = 0x0012;
-  const opensensor::Max17048 gauge{bus.callbacks()};
+  bus.registers[codecs::Max17048::kRegVcell] = 0xd200;
+  bus.registers[codecs::Max17048::kRegSoc] = 0x3280;
+  bus.registers[codecs::Max17048::kRegVersion] = 0x0012;
+  const codecs::Max17048 gauge{bus.callbacks()};
   const auto reading = gauge.read();
   assert(reading.valid() && reading.millivolts == 4200 &&
          reading.percent == 50);
   assert((bus.reads == std::vector<std::uint8_t>{0x02, 0x04}));
-  std::uint16_t version = 0;
-  assert(gauge.read_version(version) && version == 0x0012);
+  const auto version = gauge.read_version();
+  assert(version && *version == 0x0012);
 
   // Each basic register fails on its own. SOC is still read after a failed
   // VCELL, and a failed SOC keeps the decoded VCELL.
   bus.reads.clear();
-  bus.fail_reg = opensensor::Max17048::kRegVcell;
+  bus.fail_reg = codecs::Max17048::kRegVcell;
   const auto no_vcell = gauge.read();
   assert(!no_vcell.vcell_ok && !no_vcell.vcell_valid() && !no_vcell.valid());
   assert(no_vcell.raw_vcell == 0 && no_vcell.millivolts == 0);
   assert(no_vcell.soc_valid() && no_vcell.raw_soc == 0x3280 &&
          no_vcell.percent == 50);
   assert((bus.reads == std::vector<std::uint8_t>{0x02, 0x04}));
-  bus.fail_reg = opensensor::Max17048::kRegSoc;
+  bus.fail_reg = codecs::Max17048::kRegSoc;
   const auto no_soc = gauge.read();
   assert(no_soc.vcell_valid() && no_soc.raw_vcell == 0xd200 &&
          no_soc.millivolts == 4200);
   assert(!no_soc.soc_ok && !no_soc.soc_valid() && !no_soc.valid() &&
          no_soc.raw_soc == 0 && no_soc.percent == 0);
   bus.fail_reg = -1;
-  bus.fail_mask = (1u << opensensor::Max17048::kRegVcell) |
-                  (1u << opensensor::Max17048::kRegSoc);
+  bus.fail_mask =
+      (1u << codecs::Max17048::kRegVcell) | (1u << codecs::Max17048::kRegSoc);
   const auto neither = gauge.read();
   assert(!neither.vcell_ok && !neither.soc_ok && !neither.valid());
   bus.fail_mask = 0;
   // SOC 0xFFFF reads fine but is implausible. VCELL stays valid.
-  bus.registers[opensensor::Max17048::kRegSoc] = 0xffff;
+  bus.registers[codecs::Max17048::kRegSoc] = 0xffff;
   const auto wild_soc = gauge.read();
   assert(wild_soc.vcell_valid() && wild_soc.millivolts == 4200 &&
          wild_soc.soc_ok && !wild_soc.soc_valid() &&
          wild_soc.raw_soc == 0xffff);
-  bus.registers[opensensor::Max17048::kRegSoc] = 0x3280;
+  bus.registers[codecs::Max17048::kRegSoc] = 0x3280;
   // A VCELL word outside the range keeps a good SOC.
-  bus.registers[opensensor::Max17048::kRegVcell] = 0xffff;
+  bus.registers[codecs::Max17048::kRegVcell] = 0xffff;
   const auto wild_vcell = gauge.read();
   assert(wild_vcell.vcell_ok && !wild_vcell.vcell_valid() &&
          wild_vcell.soc_valid() && wild_vcell.percent == 50);
-  bus.registers[opensensor::Max17048::kRegVcell] = 0xd200;
-  bus.fail_reg = opensensor::Max17048::kRegVersion;
-  version = 0x7777;
-  assert(!gauge.read_version(version) && version == 0x7777);
+  bus.registers[codecs::Max17048::kRegVcell] = 0xd200;
+  bus.fail_reg = codecs::Max17048::kRegVersion;
+  const auto no_version = gauge.read_version();
+  assert(!no_version &&
+         no_version.error() == codecs::Max17048Error::ReadFailed);
 
   // Unset IO never dereferences a null callback.
-  const opensensor::Max17048 unwired{opensensor::Max17048Io{}};
+  const codecs::Max17048 unwired{codecs::Max17048Io{}};
   const auto none = unwired.read();
   assert(!none.vcell_ok && !none.soc_ok && !none.valid());
-  assert(!unwired.read_version(version));
+  const auto unwired_version = unwired.read_version();
+  assert(!unwired_version &&
+         unwired_version.error() == codecs::Max17048Error::ReadFailed);
 }
 void extended_reads() {
-  using opensensor::Max17048;
-  using Ext = opensensor::Max17048Extended;
+  using codecs::Max17048;
+  using Ext = codecs::Max17048Extended;
   FakeBus bus;
   bus.registers[Max17048::kRegMode] = 0x1000;
   bus.registers[Max17048::kRegVersion] = 0x0012;
@@ -211,7 +221,7 @@ void extended_reads() {
     bus.fail_mask = 1u << reg;
     const auto partial = gauge.read_extended();
     assert(bus.reads.size() == 7);
-    const opensensor::Max17048Word *words[] = {
+    const codecs::Max17048Word *words[] = {
         &partial.mode,  &partial.version, &partial.hibrt, &partial.config,
         &partial.valrt, &partial.crate,   &partial.status};
     for (std::size_t i = 0; i < 7; ++i)
@@ -231,27 +241,30 @@ void extended_reads() {
   (void)gauge.read();
   assert((bus.reads == std::vector<std::uint8_t>{0x02, 0x04}));
 
-  const opensensor::Max17048 unwired{opensensor::Max17048Io{}};
+  const codecs::Max17048 unwired{codecs::Max17048Io{}};
   const auto none = unwired.read_extended();
   assert(!none.mode.ok && !none.status.ok && !none.crate.ok);
 }
 
 void reset_indicator_clear() {
-  using opensensor::Max17048;
-  using Result = opensensor::Max17048ClearResult;
+  using codecs::Max17048;
+  using codecs::Max17048Error;
+  using codecs::Max17048ResetIndicator;
   {
     // RI is cleared and every other bit survives.
     FakeBus bus;
     bus.registers[Max17048::kRegStatus] = 0x7f00 | 0x00a5;
     const Max17048 gauge{bus.read_write()};
-    assert(gauge.clear_reset_indicator() == Result::Cleared);
+    const auto cleared = gauge.clear_reset_indicator();
+    assert(cleared && *cleared == Max17048ResetIndicator::Cleared);
     assert(bus.writes.size() == 1 && bus.writes[0].first == 0x1a &&
            bus.writes[0].second == 0x7ea5);
     assert(bus.registers[Max17048::kRegStatus] == 0x7ea5);
     assert((bus.reads == std::vector<std::uint8_t>{0x1a, 0x1a}));
     // A second call writes nothing.
     bus.reads.clear();
-    assert(gauge.clear_reset_indicator() == Result::AlreadyClear);
+    const auto again = gauge.clear_reset_indicator();
+    assert(again && *again == Max17048ResetIndicator::AlreadyClear);
     assert(bus.writes.size() == 1);
     assert((bus.reads == std::vector<std::uint8_t>{0x1a}));
   }
@@ -260,7 +273,8 @@ void reset_indicator_clear() {
     FakeBus bus;
     bus.registers[Max17048::kRegStatus] = 0x0100;
     const Max17048 gauge{bus.callbacks()};
-    assert(gauge.clear_reset_indicator() == Result::WriteUnset);
+    const auto result = gauge.clear_reset_indicator();
+    assert(!result && result.error() == Max17048Error::WriteUnset);
     assert(bus.reads.empty() && bus.writes.empty());
   }
   {
@@ -268,7 +282,8 @@ void reset_indicator_clear() {
     bus.registers[Max17048::kRegStatus] = 0x0100;
     bus.fail_reg = Max17048::kRegStatus;
     const Max17048 gauge{bus.read_write()};
-    assert(gauge.clear_reset_indicator() == Result::ReadFailed);
+    const auto result = gauge.clear_reset_indicator();
+    assert(!result && result.error() == Max17048Error::ReadFailed);
     assert(bus.writes.empty());
   }
   {
@@ -276,7 +291,8 @@ void reset_indicator_clear() {
     bus.registers[Max17048::kRegStatus] = 0x0300;
     bus.fail_write = true;
     const Max17048 gauge{bus.read_write()};
-    assert(gauge.clear_reset_indicator() == Result::WriteFailed);
+    const auto result = gauge.clear_reset_indicator();
+    assert(!result && result.error() == Max17048Error::WriteFailed);
     assert(bus.registers[Max17048::kRegStatus] == 0x0300);
   }
   {
@@ -284,26 +300,50 @@ void reset_indicator_clear() {
     bus.registers[Max17048::kRegStatus] = 0x0100;
     bus.ignore_write = true;
     const Max17048 gauge{bus.read_write()};
-    assert(gauge.clear_reset_indicator() == Result::VerifyFailed);
+    const auto result = gauge.clear_reset_indicator();
+    assert(!result && result.error() == Max17048Error::VerifyFailed);
   }
   {
     FakeBus bus;
     bus.registers[Max17048::kRegStatus] = 0x0100;
     bus.fail_read_after_write = Max17048::kRegStatus;
     const Max17048 gauge{bus.read_write()};
-    assert(gauge.clear_reset_indicator() == Result::VerifyFailed);
+    const auto result = gauge.clear_reset_indicator();
+    assert(!result && result.error() == Max17048Error::VerifyFailed);
     assert(bus.writes.size() == 1);
   }
 }
 
-static_assert(opensensor::clear_result_name(
-                  opensensor::Max17048ClearResult::Cleared)[0] == 'c');
-static_assert(opensensor::clear_result_name(
-                  opensensor::Max17048ClearResult::VerifyFailed)[0] == 'v');
+// The names match the firmware log words of the old result enum.
+constexpr bool same(const char *a, const char *b) {
+  while (*a != '\0' && *a == *b) {
+    ++a;
+    ++b;
+  }
+  return *a == *b;
+}
+static_assert(
+    same(codecs::clear_result_name(codecs::Max17048ResetIndicator::Cleared),
+         "cleared"));
+static_assert(same(
+    codecs::clear_result_name(codecs::Max17048ResetIndicator::AlreadyClear),
+    "already-clear"));
+static_assert(same(codecs::clear_result_name(
+                       std::unexpected(codecs::Max17048Error::ReadFailed)),
+                   "read-failed"));
+static_assert(same(codecs::clear_result_name(
+                       std::unexpected(codecs::Max17048Error::WriteFailed)),
+                   "write-failed"));
+static_assert(same(codecs::clear_result_name(
+                       std::unexpected(codecs::Max17048Error::WriteUnset)),
+                   "write-unset"));
+static_assert(same(codecs::clear_result_name(
+                       std::unexpected(codecs::Max17048Error::VerifyFailed)),
+                   "verify-failed"));
 
 // The calibration entry point carries the default model only.
-static_assert(opensensor::Max17048ModelCalibration{}.rcomp0 == 0x97);
-static_assert(!opensensor::Max17048ModelCalibration{}.loaded);
+static_assert(codecs::Max17048ModelCalibration{}.rcomp0 == 0x97);
+static_assert(!codecs::Max17048ModelCalibration{}.loaded);
 } // namespace
 
 int main() {

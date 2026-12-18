@@ -43,11 +43,11 @@ struct MetricInfo {
 };
 
 // The value ranges the boards feed the UI today, all from the SEN63C.
-// PM mass is a uint16 word over 10 with 0xFFFF as unknown, datasheet table
-// 32 and os_sen6x.h, so at most 6553.4 ug/m3, past the 0 to 1000 plausible
-// range of sen63c/module.json and four whole digits either way. CO2 is an
-// int16 word with 0x7FFF as unknown, so at most 32766 ppm, past the 380 to
-// 32000 plausible range. The boards keep T in -40 to 80 C and RH in 0 to
+// PM mass is a uint16 word over 10 with 0xFFFF as unknown, datasheet table 32
+// and embedded_sensor_codecs/sen6x.h, so at most 6553.4 ug/m3, past the 0 to
+// 1000 plausible range of sen63c/module.json and four whole digits either way.
+// CO2 is an int16 word with 0x7FFF as unknown, so at most 32766 ppm, past the
+// 380 to 32000 plausible range. The boards keep T in -40 to 80 C and RH in 0 to
 // 100 percent and null anything outside (#169, kTemperatureMinC and its
 // neighbours in each board's logger/sensor_modules.h).
 inline constexpr float kPmHighest = 6553.4F;

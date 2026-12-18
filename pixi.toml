@@ -105,8 +105,8 @@ version-drift = "python tools/check_version_drift.py"
 version-drift-test = "python tools/test_version_drift.py"
 # Component versions agree across manifests, board locks, dependencies.env and THIRD_PARTY_NOTICES.md.
 component-pins-test = "python tools/test_component_pins.py"
-pms-frame-test = "clang++ -std=c++23 -Wall -Wextra -Werror -fsanitize=address,undefined tools/test_pms_frame.cpp firmware/common/sensors/src/pms_frame.cpp -o /tmp/aq-pms-frame-test && /tmp/aq-pms-frame-test"
-pms-wake-test = "clang++ -std=c++23 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all tools/test_pms_wake.cpp -o /tmp/os-pms-wake-test && /tmp/os-pms-wake-test"
+pms-frame-test = "python tools/test_sensor_codecs.py pms_frame --sanitize"
+pms-wake-test = "python tools/test_sensor_codecs.py pms_wake --sanitize"
 telemetry-contract-test = "python tools/test_telemetry_contract.py"
 
 # --- native ESP-IDF: one pinned SDK, independent board applications ---
@@ -195,7 +195,7 @@ frame-ring-test = "python tools/test_frame_ring.py --sanitize"
 ble-policy-test = "python tools/test_ble_policy.py --sanitize"
 config-test = "python tools/test_device_config.py --sanitize"
 common-test = "python tools/test_common.py --sanitize"
-ltr553-test = "python tools/test_ltr553.py --sanitize"
+ltr553-test = "python tools/test_sensor_codecs.py ltr553 --sanitize"
 column-semantics-test = "python tools/test_column_semantics.py --sanitize"
 # Pre and post build desc gate of the embedded board template (#85).
 board-template-check-test = "python tools/test_check_board_template.py"
@@ -217,8 +217,8 @@ sensor-module-test = "python tools/test_sensor_module.py --sanitize"
 pinned-uris-test = "python tools/test_pinned_uris.py"
 # Pin kDictionaryUri and kTemplateHref to the commits that last wrote their bytes (#89).
 pin-uris = "python tools/pinned_uris.py --write"
-max17048-test = "python tools/test_max17048.py --sanitize"
-sen6x-test = "python tools/test_sen6x.py --sanitize"
+max17048-test = "python tools/test_sensor_codecs.py max17048 --sanitize"
+sen6x-test = "python tools/test_sensor_codecs.py sen6x --sanitize"
 # Shared e-paper UI in firmware/common/epaper_ui. The test runs the canvas,
 # charts, pages, history, rotation and refresh policy on host with sanitizers
 # and holds the CrowPanel 400x300 frames to golden hashes. The preview also

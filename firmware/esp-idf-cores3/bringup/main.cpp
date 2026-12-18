@@ -7,7 +7,7 @@
 #include "telemetry_logger.h"
 #include "wifi_link.h"
 #include <M5Unified.h>
-#include <pms_frame.h>
+#include <embedded_sensor_codecs/pms_frame.h>
 #include <sd_transfer_buffer.h>
 
 #include "os_console.h"
@@ -74,8 +74,9 @@ int read_pms_byte() {
   return uart_read_bytes(kPmsPort, &byte, 1, 0) == 1 ? byte : -1;
 }
 
-using PmsFrame = plantower::Frame;
-plantower::Parser pms_parser{plantower::Model::Pmsa003};
+using PmsFrame = embedded_sensor_codecs::plantower::Frame;
+embedded_sensor_codecs::plantower::Parser pms_parser{
+    embedded_sensor_codecs::plantower::Model::Pmsa003};
 PmsFrame latest_pms_frame{};
 bool has_pms_frame = false;
 bool sd_mounted = false;
@@ -457,7 +458,9 @@ std::expected<void, ossensor::pmsa003::InitError> telemetry::probe_pms() {
       const int value = read_pms_byte();
       if (value < 0)
         break;
-      if (pms_parser.push(static_cast<std::uint8_t>(value), latest_pms_frame)) {
+      if (const auto frame =
+              pms_parser.push(static_cast<std::uint8_t>(value))) {
+        latest_pms_frame = *frame;
         note_pms_frame();
         received = true;
         break;
@@ -503,9 +506,11 @@ void poll_pms() {
     const int value = read_pms_byte();
     if (value < 0)
       break;
-    if (!pms_parser.push(static_cast<std::uint8_t>(value), latest_pms_frame)) {
+    const auto frame = pms_parser.push(static_cast<std::uint8_t>(value));
+    if (!frame) {
       continue;
     }
+    latest_pms_frame = *frame;
     note_pms_frame();
   }
 }

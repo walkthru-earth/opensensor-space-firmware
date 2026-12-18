@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 
 from h3_library import library_flags
+import sensor_codecs_library
 
 import duckdb
 import board_template
@@ -158,14 +159,15 @@ def main() -> None:
         directory = Path(temporary)
         executable = directory / "fixture"
         # A pure header compiles alone, so it never leans on include order.
-        for header in (common / "sensors/src/pms_status.h",):
-            alone = directory / f"{header.stem}_alone.cpp"
-            alone.write_text(f'#include "{header.as_posix()}"\n')
-            subprocess.run(["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror", "-fsyntax-only", str(alone)],
-                           check=True)
+        codecs = sensor_codecs_library.include_flags(root)
+        for header in ("embedded_sensor_codecs/pms_status.h",):
+            alone = directory / f"{Path(header).stem}_alone.cpp"
+            alone.write_text(f"#include <{header}>\n")
+            subprocess.run(["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror", "-fsyntax-only", *codecs,
+                            str(alone)], check=True)
         print("PASS pms_status.h compiles on its own", flush=True)
-        command = ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror"]
-        for include in ("src", "sensors/src", "sensors/modules", "logger/src", "connectivity/src", "runtime/src",
+        command = ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror", *codecs]
+        for include in ("src", "sensors/modules", "logger/src", "connectivity/src", "runtime/src",
                         "gnss/src", "power/src"):
             command += ["-I", str(common / include)]
         if args.sanitize:
@@ -177,7 +179,7 @@ def main() -> None:
                     str(common / "gnss/src/os_gnss.cpp"),
                     str(common / "power/src/os_battery_health.cpp"),
                     str(common / "src/parquet_writer.cpp"), str(common / "src/lz4_codec.cpp"),
-                    str(common / "sensors/src/pms_frame.cpp"), "-o", str(executable)]
+                    *sensor_codecs_library.sources(root), "-o", str(executable)]
         subprocess.run(command, check=True)
         dictionary = json.loads(subprocess.check_output([str(executable), "dictionary"], text=True))
         require(dictionary["sha256"] == hashlib.sha256((firmware / "telemetry_fields.inc").read_bytes()).hexdigest(),
@@ -218,7 +220,7 @@ def main() -> None:
         require(not names.intersection({"particles_gt50_per_01l", "particles_gt100_per_01l",
                                         "imu_temperature_c", "accel_x_g", "rtc_read_ok", "touch_points"}),
                 "no invented PMS5003T bins or CoreS3 peripherals")
-        require(dictionary["firmware"] == "idf-waveshare-parquet-v2.31", "firmware identity")
+        require(dictionary["firmware"] == "idf-waveshare-parquet-v2.32", "firmware identity")
         footer_contract.check_board(executable, firmware, dictionary, "waveshare-esp32-s3-sim7670g")
         live = subprocess.check_output([str(executable), "live"], text=True).strip()
         live_key_fixture.assert_rejects_drift("waveshare", dictionary["sha256"], dictionary["firmware"], live)

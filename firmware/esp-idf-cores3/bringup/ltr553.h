@@ -1,28 +1,30 @@
 #pragma once
 
 #include <M5Unified.h>
+#include <embedded_sensor_codecs/ltr553.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
-#include <os_ltr553.h>
+#include <span>
 
 namespace telemetry {
 
-using Ltr553Reading = opensensor::Ltr553Reading;
+using Ltr553Reading = embedded_sensor_codecs::Ltr553Reading;
 
 // The CoreS3 adapter borrows M5Unified's initialized internal I2C controller.
 // Call from the task that owns M5.update(), after M5.begin().
-class Ltr553 : public opensensor::Ltr553 {
+class Ltr553 : public embedded_sensor_codecs::Ltr553 {
 public:
   Ltr553()
-      : opensensor::Ltr553(
+      : embedded_sensor_codecs::Ltr553(
             {nullptr, read_register, write_register, wait, now}) {}
 
 private:
   static bool read_register(void *, std::uint8_t address, std::uint8_t reg,
-                            std::uint8_t *data, std::size_t size) {
+                            std::span<std::uint8_t> data) {
     // readRegister8 cannot report an I2C error; keep the status-returning API.
-    return M5.In_I2C.readRegister(address, reg, data, size, kFrequency);
+    return M5.In_I2C.readRegister(address, reg, data.data(), data.size(),
+                                  kFrequency);
   }
   static bool write_register(void *, std::uint8_t address, std::uint8_t reg,
                              std::uint8_t value) {

@@ -9,6 +9,37 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Sensor drivers from embedded-sensor-codecs v1.0.0 (feat/use-embedded-sensor-codecs, #17)
+
+**Needs a matched reflash of every board. The app needs no code change beyond
+accepting the new firmware strings.** Firmware identities move to
+`idf-cores3-parquet-v6.39`, `idf-waveshare-parquet-v2.32`,
+`idf-crowpanel-parquet-v0.7` and `idf-epaper397-parquet-v0.7`. No column,
+field id, LIVE key, STATUS key, config key, decimals, dictionary, digest,
+schema string, template, footer key, opcode, frame layout or log line
+changes. `proto` stays 3.
+
+**What changed.**
+
+- The SEN6x, LTR-553 and MAX17048 drivers, the Plantower frame parser and
+  warm-up rule and the board-neutral half of the sensor module contract moved
+  out of `firmware/common/sensors/src` and `os_sensor_module.h` into
+  [walkthru-earth/embedded-sensor-codecs](https://github.com/walkthru-earth/embedded-sensor-codecs)
+  v1.0.0 (commit `a850abb515e508a14a368503066810eaad2e5ab1`). Every board
+  fetches it as a git component and records the commit in its
+  `dependencies.lock`.
+- The drivers decode the same bytes the same way. The library API takes
+  `std::span` bus callbacks and returns `std::optional` and `std::expected`
+  results, and the board code was adapted to it. Two new Plantower cases (a bad
+  length word on a fresh header, and two bad headers after a cut frame) pass
+  on both the old firmware parser and the library. Rows, `pms_status` and
+  every log line keep their meaning.
+
+**Why.** Owner decision of 2026-12-18 (#17). The drivers are board neutral and
+now live in their own CC-BY-4.0 repository that other projects can pin.
+
+**What the app must do.** Accept the new firmware strings.
+
 ## One mirror name rule for page 11, up.commit and the Collection (fix/mirror-trim-287, #287)
 
 **Config rule and page 11 value.** Needs a reflash of every board with the

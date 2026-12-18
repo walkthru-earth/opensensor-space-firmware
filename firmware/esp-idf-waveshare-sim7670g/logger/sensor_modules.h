@@ -75,12 +75,16 @@ inline constexpr auto kHealthSlots =
 // The shared Plantower rule returns the generated pms_status codes. The
 // board enums in telemetry_contract.h take their values from the generated
 // constants, so they need no check here.
-static_assert(int(plantower::Reading::Missing) == pms5003t::kStatusMissing &&
-              int(plantower::Reading::Warming) == pms5003t::kStatusWarming &&
-              int(plantower::Reading::Stale) == pms5003t::kStatusStale &&
-              int(plantower::Reading::SensorError) ==
+static_assert(int(embedded_sensor_codecs::plantower::Reading::Missing) ==
+                  pms5003t::kStatusMissing &&
+              int(embedded_sensor_codecs::plantower::Reading::Warming) ==
+                  pms5003t::kStatusWarming &&
+              int(embedded_sensor_codecs::plantower::Reading::Stale) ==
+                  pms5003t::kStatusStale &&
+              int(embedded_sensor_codecs::plantower::Reading::SensorError) ==
                   pms5003t::kStatusSensorError &&
-              int(plantower::Reading::Valid) == pms5003t::kStatusValid);
+              int(embedded_sensor_codecs::plantower::Reading::Valid) ==
+                  pms5003t::kStatusValid);
 
 // The latest frame with its age at `now`, saturated so a sensor that went
 // silent 49.7 days ago stays stale (#169).
@@ -88,7 +92,8 @@ static_assert(int(plantower::Reading::Missing) == pms5003t::kStatusMissing &&
 aged(const contract::PmsSnapshot &latest, std::int64_t now) {
   contract::PmsSnapshot snapshot = latest;
   if (snapshot.present)
-    snapshot.age_ms = plantower::frame_age_ms(now, snapshot.received_mono_us);
+    snapshot.age_ms = embedded_sensor_codecs::plantower::frame_age_ms(
+        now, snapshot.received_mono_us);
   return snapshot;
 }
 // The shared Plantower rule (pms_status.h), then the model check. Warm-up runs
@@ -100,13 +105,13 @@ aged(const contract::PmsSnapshot &latest, std::int64_t now) {
 [[nodiscard]] inline std::int32_t status_of(const contract::PmsSnapshot &pms,
                                             std::int64_t now) {
   const auto &frame = pms.frame;
-  const auto reading = plantower::classify(
+  const auto reading = embedded_sensor_codecs::plantower::classify(
       {.present = pms.present,
        .warming = contract::pms_warming(now, pms.last_wake_mono_us),
        .age_ms = pms.age_ms,
        .sensor_error = frame.sensor_error},
       contract::kPmsStaleAfterMs);
-  if (reading != plantower::Reading::Valid)
+  if (reading != embedded_sensor_codecs::plantower::Reading::Valid)
     return static_cast<std::int32_t>(reading);
   return !frame.has_temperature_humidity || frame.particle_count_fields != 4
              ? pms5003t::kStatusModelMismatch
@@ -199,7 +204,7 @@ inline void write_gauge(oslogger::Row &row,
   const auto &ext = health.extended;
   if (soc_ok)
     out.number<battery_soc_raw_percent>(static_cast<float>(
-        opensensor::Max17048::raw_soc_percent(reading.raw_soc)));
+        embedded_sensor_codecs::Max17048::raw_soc_percent(reading.raw_soc)));
   if (ext.crate.ok)
     out.number<battery_charge_rate_percent_per_h>(
         static_cast<float>(ext.crate_milli_percent_per_hour()) / 1000.0F);

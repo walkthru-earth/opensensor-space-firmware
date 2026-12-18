@@ -35,6 +35,11 @@ get_filename_component(OS_SOURCE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE
 get_filename_component(OS_SOURCE_ROOT_REAL "${CMAKE_CURRENT_LIST_DIR}/../.." REALPATH)
 
 function(os_map_source_paths target)
+    # Nothing to map in a component with no sources, see os_pin_cxx_standard().
+    get_target_property(type ${target} TYPE)
+    if(type STREQUAL "INTERFACE_LIBRARY")
+        return()
+    endif()
     # GCC matches the old prefix only at a directory boundary, so the root
     # maps to ".", as the SDK maps the project directory. A checkout reached
     # through a symlink gets both spellings.

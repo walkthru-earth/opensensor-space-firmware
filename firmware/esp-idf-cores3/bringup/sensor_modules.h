@@ -27,10 +27,10 @@
 #include "telemetry_contract.h"
 #include <array>
 #include <cstdint>
+#include <embedded_sensor_codecs/ltr553.h>
 #include <expected>
 #include <ltr553/ltr553_module.h>
 #include <optional>
-#include <os_ltr553.h>
 #include <os_sensor_module.h>
 #include <pmsa003/pmsa003_module.h>
 #include <span>
@@ -69,7 +69,7 @@ struct ImuRead {
 // One LTR-553 read and whether begin() found the sensor.
 struct LightRead {
   bool available = false;
-  opensensor::Ltr553Reading reading{};
+  embedded_sensor_codecs::Ltr553Reading reading{};
 };
 
 // The status returning power reads (#166) and the M5Unified charge state.
@@ -161,7 +161,8 @@ inline void write_pms(oslogger::Row &row, const telemetry::PmsSnapshot &pms,
   out.counter<pms_checksum_errors>(pms.checksum_errors);
   out.counter<pms_length_errors>(pms.length_errors);
   if (pms.present) {
-    out.counter<pms_age_ms>(plantower::frame_age_ms(now, pms.received_mono_us));
+    out.counter<pms_age_ms>(embedded_sensor_codecs::plantower::frame_age_ms(
+        now, pms.received_mono_us));
     out.counter<pms_received_mono_us>(pms.received_mono_us);
     out.integer<pms_firmware>(pms.firmware);
     out.integer<pms_error>(pms.error);
