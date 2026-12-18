@@ -5,7 +5,9 @@ must resolve to X in every board dependencies.lock that holds it, be named X
 by any dependencies.env variable that records it, and have a
 THIRD_PARTY_NOTICES.md row that says X. The embedded-h3-location and
 embedded-sensor-codecs rows must name the manifest tag and the commit the
-locks resolved. The vendored LZ4 row must
+locks resolved. A manifest may pin a full 40 hex commit instead of a tag
+while a library release is not out yet. Then the locks must resolve that
+commit, and its row names the commit alone with the version `unreleased`. The vendored LZ4 row must
 match LZ4_VERSION in every dependencies.env. mDNS must be in every lock,
 because every app links firmware/common/connectivity. Every dependencies.env
 line must be blank, a `#` comment or a plain `NAME=value`, so no pin hides
@@ -30,8 +32,9 @@ ROOT = Path(__file__).resolve().parents[1]
 NOTICES = "THIRD_PARTY_NOTICES.md"
 H3 = h3_library.NAME
 CODECS = sensor_codecs_library.NAME
-# Walkthru.Earth libraries fetched from GitHub at a tag, to the manifest that
-# names the tag. Their locks hold the commit, not a version.
+# Walkthru.Earth libraries fetched from GitHub at a tag, or at a full commit
+# before a release, to the manifest that names it. Their locks hold the
+# commit, not a version.
 GIT = {
     H3: "firmware/common/location/idf_component.yml",
     CODECS: "firmware/common/sensors/idf_component.yml",
@@ -47,6 +50,10 @@ EVERY_LOCK = ("espressif/mdns", H3, CODECS)
 # The only dependencies.env line shape besides blanks and `#` comments. The
 # shell sources the file, so an `export` prefix, quotes, spaces or a trailing
 # comment would still set the variable while this check skipped it.
+# A manifest git ref that is a commit, not a tag.
+COMMIT_REF = re.compile(r"[0-9a-f]{40}")
+# The notices version of a component pinned to a commit.
+UNRELEASED = "unreleased"
 ENV_LINE = re.compile(r"([A-Z][A-Z0-9_]*)=([^\s'\"#$`\\]+)")
 
 
@@ -133,6 +140,8 @@ def check(texts: dict[str, str], locks: list[str], mans: list[str], envs: list[s
     for component, found in commits.items():
         if len(found) != 1:
             errors.append(f"board locks disagree on the {component} commit: {sorted(found)}")
+        elif COMMIT_REF.fullmatch(tags[component]) and found != {tags[component]}:
+            errors.append(f"{component} manifest pins commit {tags[component]}, the locks hold {sorted(found)}")
 
     lz4 = set()
     for name in envs:
@@ -166,11 +175,16 @@ def check(texts: dict[str, str], locks: list[str], mans: list[str], envs: list[s
             continue
         if component in GIT:
             tag = tags[component]
-            expected = tag.removeprefix("v")
             commit = next(iter(commits[component])) if len(commits[component]) == 1 else None
             line = re.search(rf"^\| `{re.escape(component)}`[^\n]*$", texts[NOTICES], re.MULTILINE)
-            if f"tag `{tag}`" not in line.group(0):
-                errors.append(f"{NOTICES} {component} row names another tag than {tag}")
+            if COMMIT_REF.fullmatch(tag):
+                expected = UNRELEASED
+                if "tag `" in line.group(0):
+                    errors.append(f"{NOTICES} {component} row names a tag, the manifest pins commit {tag}")
+            else:
+                expected = tag.removeprefix("v")
+                if f"tag `{tag}`" not in line.group(0):
+                    errors.append(f"{NOTICES} {component} row names another tag than {tag}")
             if commit is not None and f"commit `{commit}`" not in line.group(0):
                 errors.append(f"{NOTICES} {component} row names another commit than {commit}")
         else:
@@ -215,11 +229,18 @@ def self_test(texts: dict[str, str], locks: list[str], mans: list[str], envs: li
         ("h3 notices tag", NOTICES, lambda t: t.replace("tag `v", "tag `w", 1)),
         ("h3 notices commit", NOTICES,
          lambda t: re.sub(r"(embedded-h3-location` \(git, tag `[^`]+`, commit `)[0-9a-f]", r"\g<1>z", t, count=1)),
+        # A tag pin gets a wrong tag. A commit pin gets a tag it does not have.
         ("codecs notices tag", NOTICES,
-         lambda t: re.sub(r"(embedded-sensor-codecs` \(git, tag `)v", r"\g<1>w", t, count=1)),
+         lambda t: re.sub(r"(embedded-sensor-codecs` \(git, )(?:tag `v|(?=commit `))",
+                          lambda m: m.group(1) + ("tag `w" if m.group(0).endswith("v") else "tag `v9.9.9`, "),
+                          t, count=1)),
         ("codecs notices commit", NOTICES,
-         lambda t: re.sub(r"(embedded-sensor-codecs` \(git, tag `[^`]+`, commit `)[0-9a-f]", r"\g<1>z", t,
+         lambda t: re.sub(r"(embedded-sensor-codecs` \(git, (?:tag `[^`]+`, )?commit `)[0-9a-f]", r"\g<1>z", t,
                           count=1)),
+        # A tag the notices row does not name, or a commit no lock holds.
+        ("codecs manifest ref", GIT[CODECS],
+         lambda t: re.sub(r'^(\s+version:\s+")(.)', lambda m: m.group(1) + ("w" if m.group(2) == "v" else
+                          "0" if m.group(2) != "0" else "1"), t, count=1, flags=re.MULTILINE)),
         ("codecs commit in the diagnostic lock", diagnostic_lock,
          lambda t: re.sub(r"(^  walkthru-earth/embedded-sensor-codecs:\n(?:    .*\n)*?    version: )[0-9a-f]",
                           r"\g<1>0", t, count=1, flags=re.MULTILINE)),
