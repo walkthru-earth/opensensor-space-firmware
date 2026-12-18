@@ -8,7 +8,7 @@ own peripheral initialization and consume only the required components.
 
 | Module | Shared responsibility | Consumer supplies |
 | --- | --- | --- |
-| `embedded_sensor_codecs/pms_frame.h`, `pms_status.h` (library) | Plantower byte framing, checksum, model-specific decoding, command answers and the warm-up rule | UART, selected sensor model, freshness policy |
+| `embedded_sensor_codecs/pms_frame.h`, `pms_status.h` (library) | Plantower byte framing, checksum, model-specific decoding and the warm-up rule | UART, selected sensor model, freshness policy |
 | `embedded_sensor_codecs/sps30.h` (library) | SPS30 I2C framing, CRC-8 and float decoding, used by no board yet (#292) | Existing bus read/write and timing callbacks |
 | `embedded_sensor_codecs/sen6x.h` (library) | SEN6x I2C framing, CRC-8, decoding and command timing | Existing bus read/write and timing callbacks |
 | `embedded_sensor_codecs/ltr553.h` (library) | LTR553 register setup and raw validity | Existing bus read/write and timing callbacks |
