@@ -9,7 +9,7 @@
   "keywords": ["weather", "air temperature", "air pressure"],
   "segments": [
     {"module": "system", "segment": "head"},
-    {"module": "bme280", "segment": "core"},
+    {"module": "bme280", "segment": "core", "overrides": {"air_temperature_c": {"title": "Air temperature, BME280", "opensensor:title_i18n": {"ar": "درجة حرارة الهواء من BME280"}}}},
     {"module": "max17048", "segment": "core"},
     {"module": "system", "segment": "runtime"},
     {"module": "system", "segment": "clock_close"},

@@ -109,6 +109,8 @@ Our proposed mapping:
 | Location / HistoricalLocation | Deployment geometry and when it applied; unknown until provisioned |
 | Feature of interest | What was observed: local air for PM, board for power health; not automatically the Thing location |
 
+One ObservedProperty may have several Datastreams on one Thing, one column per procedure. A co-location Thing can carry PM2.5 from a PMS5003T, a SEN63C and an SPS30 side by side, each its own column with the same property URI. The plugin gate lets a property repeat on a board only across procedures (#292).
+
 One physical Parquet row can supply several semantic observations. Keep the wide row efficient on SD, and project per-instrument results on the host. Group PMS fields into a structured particle result; IMU and power results retain separate provenance. Device health counters are not ambient environmental observations. A driver/procedure identifier is not a sensor serial number or evidence that an optional accessory was attached.
 
 ```mermaid
@@ -157,7 +159,7 @@ pixi run waveshare-contract-test --dictionary-out firmware/esp-idf-waveshare-sim
 pixi run parquet-device command --port <checked-port> 'parquet schema'
 ```
 
-`parquet schema` emits a BEGIN line (schema, columns, the dictionary `sha256`, the board template `desc` and its `desc_bytes`), one FIELD line per leaf of the running schema and END; it is a bounded diagnostic, not a SensorThings endpoint. Physical type codes match the writer: 1 = INT32, 2 = INT64, 4 = FLOAT. Property URIs include the exact column name, so CF=1/atmospheric PM and raw/physical quantities cannot be silently conflated. Procedure IDs describe logical code paths; append Thing/deployment/instrument identity in the later service mapping.
+`parquet schema` emits a BEGIN line (schema, columns, the dictionary `sha256`, the board template `desc` and its `desc_bytes`), one FIELD line per leaf of the running schema and END; it is a bounded diagnostic, not a SensorThings endpoint. Physical type codes match the writer: 1 = INT32, 2 = INT64, 4 = FLOAT. Property URIs name the exact quantity and processing variant, so CF=1/atmospheric PM and raw/physical quantities cannot be silently conflated. One property may repeat on a board only across procedures, one column per sensor. Procedure IDs describe logical code paths; append Thing/deployment/instrument identity in the later service mapping.
 
 ### Timing and validity dictionary
 

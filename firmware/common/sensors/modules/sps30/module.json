@@ -1,0 +1,458 @@
+{
+  "type": "OpenSensorModule",
+  "module_version": "0.1.0",
+  "stac_opensensor": "0.1.0",
+  "id": "sps30",
+  "procedure": "sps30",
+  "vendor": "Sensirion",
+  "model": "SPS30",
+  "buses": [
+    "i2c"
+  ],
+  "requires": {
+    "i2c_address": [
+      105
+    ]
+  },
+  "settle_s": 30,
+  "init_errors": [
+    "bus_unavailable",
+    "absent"
+  ],
+  "status": {
+    "column": "sps30_status"
+  },
+  "segments": {
+    "core": [
+      {
+        "name": "sps30_status",
+        "title": "SPS30 particle sensor status",
+        "opensensor:title_i18n": {
+          "ar": "حالة مستشعر الجسيمات SPS30"
+        },
+        "unit": "{code}",
+        "roles": [
+          "qualityInformation"
+        ],
+        "classification:classes": [
+          {
+            "value": 0,
+            "name": "missing",
+            "nodata": true,
+            "title": "Sensor missing"
+          },
+          {
+            "value": 1,
+            "name": "warming",
+            "title": "Warming up"
+          },
+          {
+            "value": 2,
+            "name": "stale",
+            "title": "No fresh reading"
+          },
+          {
+            "value": 3,
+            "name": "sensor-error",
+            "title": "Sensor error"
+          },
+          {
+            "value": 4,
+            "name": "valid",
+            "title": "Valid"
+          }
+        ],
+        "opensensor:property": "urn:walkthru-earth:property:particle_sensor_status",
+        "opensensor:aggregate": "mode",
+        "opensensor:group": "device",
+        "firmware": {
+          "type": "Int32",
+          "unit": "code",
+          "validity": "always",
+          "live_key": "sps",
+          "decimals": 0
+        }
+      },
+      {
+        "name": "sps30_device_status",
+        "title": "SPS30 status flags",
+        "opensensor:title_i18n": {
+          "ar": "أعلام حالة SPS30"
+        },
+        "unit": "{bitmask}",
+        "roles": [
+          "qualityInformation"
+        ],
+        "opensensor:property": "urn:walkthru-earth:property:particle_sensor_device_status_flags",
+        "opensensor:valid_when": {
+          "column": "sps30_device_status",
+          "finite": true
+        },
+        "opensensor:aggregate": "mode",
+        "opensensor:group": "device",
+        "classification:bitfields": [
+          {
+            "offset": 4,
+            "length": 1,
+            "name": "fan-error",
+            "description": "Fan failure, the fan runs at 0 RPM",
+            "classes": [
+              {
+                "value": 0,
+                "name": "ok"
+              },
+              {
+                "value": 1,
+                "name": "set"
+              }
+            ]
+          },
+          {
+            "offset": 5,
+            "length": 1,
+            "name": "laser-error",
+            "description": "Laser current out of range",
+            "classes": [
+              {
+                "value": 0,
+                "name": "ok"
+              },
+              {
+                "value": 1,
+                "name": "set"
+              }
+            ]
+          },
+          {
+            "offset": 21,
+            "length": 1,
+            "name": "fan-speed-warning",
+            "description": "Fan speed out of range",
+            "classes": [
+              {
+                "value": 0,
+                "name": "ok"
+              },
+              {
+                "value": 1,
+                "name": "set"
+              }
+            ]
+          }
+        ],
+        "firmware": {
+          "type": "Int64",
+          "unit": "bitmask",
+          "validity": "sps30_present",
+          "live_key": "",
+          "decimals": 0
+        }
+      },
+      {
+        "name": "sps30_pm1_mass_ug_m3",
+        "title": "SPS30 PM1 mass concentration",
+        "opensensor:title_i18n": {
+          "ar": "تركيز كتلة الجسيمات PM1 من SPS30"
+        },
+        "unit": "ug/m3",
+        "roles": [
+          "physicalMeasurement"
+        ],
+        "cf:standard_name": "mass_concentration_of_pm1_ambient_aerosol_particles_in_air",
+        "opensensor:property": "http://vocab.nerc.ac.uk/standard_name/mass_concentration_of_pm1_ambient_aerosol_particles_in_air/",
+        "opensensor:valid_when": {
+          "column": "sps30_status",
+          "equals": 4
+        },
+        "opensensor:settle_s": 30,
+        "opensensor:aggregate": "mean",
+        "opensensor:plausible_range": [
+          0,
+          1000
+        ],
+        "opensensor:group": "particulate",
+        "firmware": {
+          "type": "Float",
+          "unit": "ug/m3",
+          "validity": "sps30_valid",
+          "live_key": "",
+          "decimals": 1
+        }
+      },
+      {
+        "name": "sps30_pm25_mass_ug_m3",
+        "title": "SPS30 PM2.5 mass concentration",
+        "opensensor:title_i18n": {
+          "ar": "تركيز كتلة الجسيمات PM2.5 من SPS30"
+        },
+        "unit": "ug/m3",
+        "roles": [
+          "physicalMeasurement"
+        ],
+        "cf:standard_name": "mass_concentration_of_pm2p5_ambient_aerosol_particles_in_air",
+        "opensensor:property": "http://vocab.nerc.ac.uk/collection/P07/current/YUDG9DXK/",
+        "opensensor:valid_when": {
+          "column": "sps30_status",
+          "equals": 4
+        },
+        "opensensor:settle_s": 30,
+        "opensensor:aggregate": "mean",
+        "opensensor:plausible_range": [
+          0,
+          1000
+        ],
+        "opensensor:group": "particulate",
+        "opensensor:scale": "who-2021-pm25",
+        "firmware": {
+          "type": "Float",
+          "unit": "ug/m3",
+          "validity": "sps30_valid",
+          "live_key": "s25",
+          "decimals": 1
+        }
+      },
+      {
+        "name": "sps30_pm4_mass_ug_m3",
+        "title": "SPS30 PM4 mass concentration",
+        "opensensor:title_i18n": {
+          "ar": "تركيز كتلة الجسيمات PM4 من SPS30"
+        },
+        "unit": "ug/m3",
+        "roles": [
+          "physicalMeasurement"
+        ],
+        "opensensor:property": "urn:walkthru-earth:property:pm4_mass_concentration",
+        "opensensor:valid_when": {
+          "column": "sps30_status",
+          "equals": 4
+        },
+        "opensensor:settle_s": 30,
+        "opensensor:aggregate": "mean",
+        "opensensor:plausible_range": [
+          0,
+          1000
+        ],
+        "opensensor:group": "particulate",
+        "firmware": {
+          "type": "Float",
+          "unit": "ug/m3",
+          "validity": "sps30_valid",
+          "live_key": "",
+          "decimals": 1
+        }
+      },
+      {
+        "name": "sps30_pm10_mass_ug_m3",
+        "title": "SPS30 PM10 mass concentration",
+        "opensensor:title_i18n": {
+          "ar": "تركيز كتلة الجسيمات PM10 من SPS30"
+        },
+        "unit": "ug/m3",
+        "roles": [
+          "physicalMeasurement"
+        ],
+        "cf:standard_name": "mass_concentration_of_pm10_ambient_aerosol_particles_in_air",
+        "opensensor:property": "http://vocab.nerc.ac.uk/standard_name/mass_concentration_of_pm10_ambient_aerosol_particles_in_air/",
+        "opensensor:valid_when": {
+          "column": "sps30_status",
+          "equals": 4
+        },
+        "opensensor:settle_s": 30,
+        "opensensor:aggregate": "mean",
+        "opensensor:plausible_range": [
+          0,
+          1000
+        ],
+        "opensensor:group": "particulate",
+        "opensensor:scale": "who-2021-pm10",
+        "firmware": {
+          "type": "Float",
+          "unit": "ug/m3",
+          "validity": "sps30_valid",
+          "live_key": "",
+          "decimals": 1
+        }
+      },
+      {
+        "name": "sps30_nc05_per_cm3",
+        "title": "SPS30 PM0.5 number concentration",
+        "opensensor:title_i18n": {
+          "ar": "تركيز عدد الجسيمات PM0.5 من SPS30"
+        },
+        "unit": "{particles}/cm3",
+        "roles": [
+          "physicalMeasurement"
+        ],
+        "opensensor:property": "urn:walkthru-earth:property:pm0p5_number_concentration",
+        "opensensor:valid_when": {
+          "column": "sps30_status",
+          "equals": 4
+        },
+        "opensensor:settle_s": 30,
+        "opensensor:aggregate": "mean",
+        "opensensor:plausible_range": [
+          0,
+          3000
+        ],
+        "opensensor:group": "particulate",
+        "firmware": {
+          "type": "Float",
+          "unit": "count/cm3",
+          "validity": "sps30_valid",
+          "live_key": "",
+          "decimals": 1
+        }
+      },
+      {
+        "name": "sps30_nc1_per_cm3",
+        "title": "SPS30 PM1 number concentration",
+        "opensensor:title_i18n": {
+          "ar": "تركيز عدد الجسيمات PM1 من SPS30"
+        },
+        "unit": "{particles}/cm3",
+        "roles": [
+          "physicalMeasurement"
+        ],
+        "opensensor:property": "urn:walkthru-earth:property:pm1_number_concentration",
+        "opensensor:valid_when": {
+          "column": "sps30_status",
+          "equals": 4
+        },
+        "opensensor:settle_s": 30,
+        "opensensor:aggregate": "mean",
+        "opensensor:plausible_range": [
+          0,
+          3000
+        ],
+        "opensensor:group": "particulate",
+        "firmware": {
+          "type": "Float",
+          "unit": "count/cm3",
+          "validity": "sps30_valid",
+          "live_key": "",
+          "decimals": 1
+        }
+      },
+      {
+        "name": "sps30_nc25_per_cm3",
+        "title": "SPS30 PM2.5 number concentration",
+        "opensensor:title_i18n": {
+          "ar": "تركيز عدد الجسيمات PM2.5 من SPS30"
+        },
+        "unit": "{particles}/cm3",
+        "roles": [
+          "physicalMeasurement"
+        ],
+        "opensensor:property": "urn:walkthru-earth:property:pm2p5_number_concentration",
+        "opensensor:valid_when": {
+          "column": "sps30_status",
+          "equals": 4
+        },
+        "opensensor:settle_s": 30,
+        "opensensor:aggregate": "mean",
+        "opensensor:plausible_range": [
+          0,
+          3000
+        ],
+        "opensensor:group": "particulate",
+        "firmware": {
+          "type": "Float",
+          "unit": "count/cm3",
+          "validity": "sps30_valid",
+          "live_key": "",
+          "decimals": 1
+        }
+      },
+      {
+        "name": "sps30_nc4_per_cm3",
+        "title": "SPS30 PM4 number concentration",
+        "opensensor:title_i18n": {
+          "ar": "تركيز عدد الجسيمات PM4 من SPS30"
+        },
+        "unit": "{particles}/cm3",
+        "roles": [
+          "physicalMeasurement"
+        ],
+        "opensensor:property": "urn:walkthru-earth:property:pm4_number_concentration",
+        "opensensor:valid_when": {
+          "column": "sps30_status",
+          "equals": 4
+        },
+        "opensensor:settle_s": 30,
+        "opensensor:aggregate": "mean",
+        "opensensor:plausible_range": [
+          0,
+          3000
+        ],
+        "opensensor:group": "particulate",
+        "firmware": {
+          "type": "Float",
+          "unit": "count/cm3",
+          "validity": "sps30_valid",
+          "live_key": "",
+          "decimals": 1
+        }
+      },
+      {
+        "name": "sps30_nc10_per_cm3",
+        "title": "SPS30 PM10 number concentration",
+        "opensensor:title_i18n": {
+          "ar": "تركيز عدد الجسيمات PM10 من SPS30"
+        },
+        "unit": "{particles}/cm3",
+        "roles": [
+          "physicalMeasurement"
+        ],
+        "opensensor:property": "urn:walkthru-earth:property:pm10_number_concentration",
+        "opensensor:valid_when": {
+          "column": "sps30_status",
+          "equals": 4
+        },
+        "opensensor:settle_s": 30,
+        "opensensor:aggregate": "mean",
+        "opensensor:plausible_range": [
+          0,
+          3000
+        ],
+        "opensensor:group": "particulate",
+        "firmware": {
+          "type": "Float",
+          "unit": "count/cm3",
+          "validity": "sps30_valid",
+          "live_key": "",
+          "decimals": 1
+        }
+      },
+      {
+        "name": "sps30_typical_particle_size_um",
+        "title": "SPS30 typical particle size",
+        "opensensor:title_i18n": {
+          "ar": "الحجم النموذجي للجسيمات من SPS30"
+        },
+        "unit": "um",
+        "roles": [
+          "physicalMeasurement"
+        ],
+        "opensensor:property": "urn:walkthru-earth:property:typical_particle_size",
+        "opensensor:valid_when": {
+          "column": "sps30_status",
+          "equals": 4
+        },
+        "opensensor:settle_s": 30,
+        "opensensor:aggregate": "mean",
+        "opensensor:plausible_range": [
+          0,
+          10
+        ],
+        "opensensor:group": "particulate",
+        "firmware": {
+          "type": "Float",
+          "unit": "um",
+          "validity": "sps30_valid",
+          "live_key": "",
+          "decimals": 2
+        }
+      }
+    ]
+  }
+}

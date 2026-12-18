@@ -2,6 +2,32 @@
 
 Newest first. Versions follow section 7 of the [README](README.md).
 
+## 0.1.11, 2026-12-18
+
+- Board segment `overrides` (#292). A segment entry in `board.json` may
+  rename or relabel module columns for that board, keyed by a module column
+  name of the segment. Each override sets only `name`, `live_key`, `title`
+  and `opensensor:title_i18n`. The FIELD, SEM and CLASS rows, the lock and
+  the template use the board values. A renamed column takes `live_key` `""`
+  unless the override gives one. A new name is unique on the board and no
+  column name of its own module. Every `valid_when` and `derived` reference
+  from the module follows the rename, and a reference left on the module
+  name fails. A `system` segment takes no overrides, since the logger finds
+  system columns by name. The schema and the gate both refuse one. The
+  example weather board relabels its BME280 temperature.
+- An `opensensor:property` may repeat on a board across procedures, so
+  sensors of different models can measure one quantity side by side. Two
+  columns of one procedure still never share a property.
+- New shared module `sps30`, the Sensirion SPS30 on I2C address 0x69, with
+  status, device status flags, mass PM1 to PM10, number concentration PM0.5
+  to PM10 and typical particle size. LIVE keys `sps` and `s25`. No board
+  carries it yet.
+- New `numbers` segment on `sen63c` after `core`, the SEN6x number
+  concentrations PM0.5 to PM10. The CrowPanel and ePaper-3.97 keep `core`
+  only and now resolve their slots with the segment form of
+  `ossensor::resolve`, so the new columns compile to no write.
+- No `dict`, `desc` or row moves on any board.
+
 ## 0.1.10, 2026-12-17
 
 - The pmsa003 manifest appends `sensor_error` to `init_errors` (#17). The

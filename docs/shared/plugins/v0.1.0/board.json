@@ -81,14 +81,35 @@
         "required": ["module", "segment"],
         "properties": {
           "module": {"$ref": "module.json#/definitions/id"},
-          "segment": {"$ref": "module.json#/definitions/id"}
+          "segment": {"$ref": "module.json#/definitions/id"},
+          "overrides": {
+            "description": "Board values for columns of this segment, keyed by the module column name. A renamed column takes live_key \"\" unless the override gives one.",
+            "type": "object",
+            "minProperties": 1,
+            "propertyNames": {"$ref": "module.json#/definitions/name"},
+            "additionalProperties": {"$ref": "#/definitions/columnOverride"}
+          }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "if": {"properties": {"module": {"const": "system"}}},
+        "then": {"not": {"required": ["overrides"]}, "description": "The logger finds system columns by name, so a system segment takes no overrides."}
       }
     }
   },
   "additionalProperties": false,
   "definitions": {
+    "columnOverride": {
+      "description": "What a board may change on one module column. Only these four, so units, types, validity and semantics stay the module's.",
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "name": {"$ref": "module.json#/definitions/name"},
+        "live_key": {"$ref": "module.json#/definitions/firmware/properties/live_key"},
+        "title": {"type": "string", "minLength": 1},
+        "opensensor:title_i18n": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/schema.json#/definitions/i18n"}
+      },
+      "additionalProperties": false
+    },
     "stepId": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$", "not": {"enum": ["find", "pair", "permission", "done"]}},
     "stepLabel": {"description": "The wizard page or Device settings card title. A catalog id may omit it, a board step or section carries it.", "type": "string", "minLength": 1},
     "stepKeys": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/definitions/configKey"}},

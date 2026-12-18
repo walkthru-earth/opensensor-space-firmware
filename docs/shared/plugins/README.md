@@ -32,7 +32,8 @@ files of a new board once and never touches an existing one.
 | Schemas, v0.1.0 | [`v0.1.0/module.json`](v0.1.0/module.json), [`v0.1.0/board.json`](v0.1.0/board.json), [`v0.1.0/lock.json`](v0.1.0/lock.json) |
 | Examples | [`examples/bme280.module.json`](examples/bme280.module.json), [`examples/weather.board.json`](examples/weather.board.json) |
 | Logger segments | [`firmware/common/logger/system.module.json`](../../../firmware/common/logger/system.module.json) |
-| Shared sensor modules | `firmware/common/sensors/modules/<id>/module.json` for `pmsa003`, `pms5003t`, `ltr553`, `sht20`, `max17048`, `battery_health` and `sen63c` |
+| Shared sensor modules | `firmware/common/sensors/modules/<id>/module.json` for `pmsa003`, `pms5003t`, `ltr553`, `sht20`, `max17048`, `battery_health`, `sen63c` and `sps30`. `sen63c` has a `numbers` segment after `core`. `sps30` has no driver in embedded-sensor-codecs and is on no board yet (#292) |
+| Segment overrides, 0.1.11 | A board renames or relabels a module column for itself, see [Segment overrides](#segment-overrides) (#292) |
 | Board local modules | CoreS3 `bringup/modules/` (`m5_imu`, `axp2101`, `bm8563`, `ft6336`), Waveshare `logger/modules/waveshare` |
 | Board manifests and locks | `board.json` and `shipped.lock` beside each board `telemetry_fields.inc` |
 | Gate | [`tools/plugin_contract.py`](../../../tools/plugin_contract.py), `pixi run plugin-contract`, proved by mutation in `pixi run plugin-contract-test`, part of `pixi run gate` |
@@ -240,7 +241,7 @@ The excerpt leaves out `id`, `buses`, `requires`, `status` and the
 | sample_interval_s | number | **REQUIRED**. Written to the template `opensensor:sample_interval_s`, must equal the `oslogger::Config` value |
 | title, keywords | string, \[string] | Template title and keywords. CoreS3 and Waveshare keep "air quality" |
 | local_modules | \[path] | Manifests that live in the board app, such as the CoreS3 M5 IMU, AXP2101, BM8563 and FT6336 and the Waveshare `pms_identity` segment |
-| segments | \[\{module, segment\}] | **REQUIRED**. Ordered segment list. `module` is a module id or `system`. Each segment appears at most once |
+| segments | \[\{module, segment, overrides\}] | **REQUIRED**. Ordered segment list. `module` is a module id or `system`. Each segment appears at most once. `overrides` is optional, see [Segment overrides](#segment-overrides) |
 | class_subsets | Map\<string, \[string]> | Class names a board ships for a column, in the module's value order. Absent means all |
 | tooling | object | Host tool facts read by `tools/boards.py` (#141). `alias`, `variants` with the `board.json` folder first, `backup_prefixes`, `flash_bytes`, `psram_mode`, `sdkconfig`, `components_required` and `components_forbidden`. Optional in the schema, required by the registry on every board app. Not hashed into `dict`, `desc` or `shipped.lock` |
 
@@ -266,6 +267,64 @@ so their manifest lives at `firmware/common/logger/system.module.json`.
 three procedures (`owner_provisioned_identity`,
 `airgradient_20260408_count_candidate_v1`, `batch_candidate_gate`), declared
 in the Waveshare app with per column procedures.
+
+### Segment overrides
+
+Built in plugin contract 0.1.11 for a co-location Thing (#292). Two
+modules may define the same column name, such as `ambient_temperature_c`
+in the PMS5003T `tail` and the SEN63C `core`. A board holds one column per
+name, and shipped segments are append only, so neither module can rename
+its column. The board renames it instead, for itself only.
+
+`overrides` is an object on a segment entry, keyed by a module column name
+of that segment. Each value may set only these four members.
+
+| Member | Type | Effect |
+| --- | --- | --- |
+| name | string | The board column name, same pattern as a module column name |
+| live_key | string | The FIELD LIVE key, same pattern as `firmware.live_key`, `""` allowed |
+| title | string | The template column title |
+| opensensor:title_i18n | object | The template column titles by BCP 47 tag, it replaces the module map |
+
+Unit, type, validity, decimals, procedure and semantics stay the module's.
+A `system` segment takes no overrides. The logger finds system columns by
+name, so a renamed one would stay null or stop logging. The schema and the
+gate both refuse it.
+The FIELD, SEM and CLASS rows, the lock and the template all use the board
+values. Beyond that, the gate enforces six rules, each proved by mutation in
+`pixi run plugin-contract-test`.
+
+- An override names a column of its own segment.
+- A renamed column takes `live_key` `""` unless the override gives one, so
+  a LIVE key never follows a rename on its own.
+- A new name is unique on the board and is no column name of its own module,
+  so two columns never swap names. A rename to the same name is refused.
+- Every `opensensor:valid_when` and `opensensor:derived` reference to a
+  renamed column from its own module, in any segment, is rewritten to the
+  board name. A reference left on the module name fails.
+- The LIVE fixture rule still holds, one key to one column across boards.
+- A shipped board still carries `title` and an Arabic
+  `opensensor:title_i18n` on every column, overridden or not.
+
+```json
+{"module": "pms5003t", "segment": "tail", "overrides": {
+  "ambient_temperature_c": {"name": "pms5003t_temperature_c", "title": "PMS5003T air temperature",
+                            "opensensor:title_i18n": {"ar": "درجة حرارة PMS5003T"}},
+  "relative_humidity_percent": {"name": "pms5003t_humidity_percent"}}}
+```
+
+The generated module header keeps the module names, so module code still
+writes by its own `Column`. `ossensor::resolve` on the firmware's codecs
+v1.0.0 looks a module name up in the board table by name only. A renamed
+column that clashes, such as the PMS5003T `ambient_temperature_c` next to
+the SEN63C one, would silently resolve to the SEN63C slot.
+`pixi run sensor-module-test` fails any board that renames, and that is
+the real safety net today. A board that renames must pass the codecs
+`Rename` list (embedded-sensor-codecs 1.1.0, resolve with renames) in its
+`sensor_modules.h`. The Waveshare wiring PR does that (#292). A `name` or `live_key` override changes FIELD rows,
+so on a segment a board already shipped the lock refuses it unless an owner
+approved `baseline` lists that segment. Give the override when the board
+first adds the segment. A `title` override moves only `desc`.
 
 ### Setup, settings and config keys
 
@@ -360,10 +419,14 @@ list, and `crowpanel-contract-test` checks it against the keys
 
 1. Validate every module and board manifest against its schema.
 2. Check cross rules a schema cannot express. Column names are unique on a
-   board, LIVE keys keep one key to one column across boards
-   (`tools/live_key_fixture.py`), the board stays within `kMaxColumns` 96,
-   and the board file matches its `shipped.lock` (below). The 480 byte LIVE
-   cap stays with the LIVE fixture tests.
+   board after any [segment override](#segment-overrides), an
+   `opensensor:property` repeats only across procedures (one column per
+   sensor, as SensorThings maps a column to a Datastream), LIVE keys keep
+   one key to one column across boards (`tools/live_key_fixture.py`), a
+   reference never names a renamed column by its module name, the board
+   stays within `kMaxColumns` 96, and the board file matches its
+   `shipped.lock` (below). The 480 byte LIVE cap stays with the LIVE fixture
+   tests.
 3. Expand each board's segment list into FIELD, SEM and CLASS rows, the
    template columns, instruments, LIVE keys and unit labels. It also
    expands each module manifest into its C++ header (section 10).

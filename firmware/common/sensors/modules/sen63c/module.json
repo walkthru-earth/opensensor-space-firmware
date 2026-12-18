@@ -395,6 +395,178 @@
           "decimals": 0
         }
       }
+    ],
+    "numbers": [
+      {
+        "name": "sen6x_nc05_per_cm3",
+        "title": "PM0.5 number concentration",
+        "opensensor:title_i18n": {
+          "ar": "تركيز عدد الجسيمات PM0.5"
+        },
+        "description": "Particles up to 0.5 um per cubic centimetre. The SEN6x datasheet D1 V1.0 gives no number concentration range, so the plausible range ends at the wire maximum, 65534 tenths.",
+        "opensensor:description_i18n": {
+          "ar": "عدد الجسيمات حتى 0.5 ميكرومتر في السنتيمتر المكعب. لا تحدد ورقة البيانات نطاقا لتركيز العدد، لذلك ينتهي النطاق المعقول عند أقصى قيمة يرسلها الحساس."
+        },
+        "unit": "{particles}/cm3",
+        "roles": [
+          "physicalMeasurement"
+        ],
+        "opensensor:property": "urn:walkthru-earth:property:pm0p5_number_concentration",
+        "opensensor:valid_when": {
+          "column": "sen6x_status",
+          "equals": 4
+        },
+        "opensensor:settle_s": 30,
+        "opensensor:aggregate": "mean",
+        "opensensor:plausible_range": [
+          0,
+          6553.4
+        ],
+        "opensensor:group": "particulate",
+        "firmware": {
+          "type": "Float",
+          "unit": "count/cm3",
+          "validity": "sen6x_valid",
+          "live_key": "",
+          "decimals": 1
+        }
+      },
+      {
+        "name": "sen6x_nc1_per_cm3",
+        "title": "PM1 number concentration",
+        "opensensor:title_i18n": {
+          "ar": "تركيز عدد الجسيمات PM1"
+        },
+        "description": "Particles up to 1.0 um per cubic centimetre. The SEN6x datasheet D1 V1.0 gives no number concentration range, so the plausible range ends at the wire maximum, 65534 tenths.",
+        "opensensor:description_i18n": {
+          "ar": "عدد الجسيمات حتى 1.0 ميكرومتر في السنتيمتر المكعب. لا تحدد ورقة البيانات نطاقا لتركيز العدد، لذلك ينتهي النطاق المعقول عند أقصى قيمة يرسلها الحساس."
+        },
+        "unit": "{particles}/cm3",
+        "roles": [
+          "physicalMeasurement"
+        ],
+        "opensensor:property": "urn:walkthru-earth:property:pm1_number_concentration",
+        "opensensor:valid_when": {
+          "column": "sen6x_status",
+          "equals": 4
+        },
+        "opensensor:settle_s": 30,
+        "opensensor:aggregate": "mean",
+        "opensensor:plausible_range": [
+          0,
+          6553.4
+        ],
+        "opensensor:group": "particulate",
+        "firmware": {
+          "type": "Float",
+          "unit": "count/cm3",
+          "validity": "sen6x_valid",
+          "live_key": "",
+          "decimals": 1
+        }
+      },
+      {
+        "name": "sen6x_nc25_per_cm3",
+        "title": "PM2.5 number concentration",
+        "opensensor:title_i18n": {
+          "ar": "تركيز عدد الجسيمات PM2.5"
+        },
+        "description": "Particles up to 2.5 um per cubic centimetre. The SEN6x datasheet D1 V1.0 gives no number concentration range, so the plausible range ends at the wire maximum, 65534 tenths.",
+        "opensensor:description_i18n": {
+          "ar": "عدد الجسيمات حتى 2.5 ميكرومتر في السنتيمتر المكعب. لا تحدد ورقة البيانات نطاقا لتركيز العدد، لذلك ينتهي النطاق المعقول عند أقصى قيمة يرسلها الحساس."
+        },
+        "unit": "{particles}/cm3",
+        "roles": [
+          "physicalMeasurement"
+        ],
+        "opensensor:property": "urn:walkthru-earth:property:pm2p5_number_concentration",
+        "opensensor:valid_when": {
+          "column": "sen6x_status",
+          "equals": 4
+        },
+        "opensensor:settle_s": 30,
+        "opensensor:aggregate": "mean",
+        "opensensor:plausible_range": [
+          0,
+          6553.4
+        ],
+        "opensensor:group": "particulate",
+        "firmware": {
+          "type": "Float",
+          "unit": "count/cm3",
+          "validity": "sen6x_valid",
+          "live_key": "",
+          "decimals": 1
+        }
+      },
+      {
+        "name": "sen6x_nc4_per_cm3",
+        "title": "PM4 number concentration",
+        "opensensor:title_i18n": {
+          "ar": "تركيز عدد الجسيمات PM4"
+        },
+        "description": "Particles up to 4.0 um per cubic centimetre. The SEN6x datasheet D1 V1.0 gives no number concentration range, so the plausible range ends at the wire maximum, 65534 tenths.",
+        "opensensor:description_i18n": {
+          "ar": "عدد الجسيمات حتى 4.0 ميكرومتر في السنتيمتر المكعب. لا تحدد ورقة البيانات نطاقا لتركيز العدد، لذلك ينتهي النطاق المعقول عند أقصى قيمة يرسلها الحساس."
+        },
+        "unit": "{particles}/cm3",
+        "roles": [
+          "physicalMeasurement"
+        ],
+        "opensensor:property": "urn:walkthru-earth:property:pm4_number_concentration",
+        "opensensor:valid_when": {
+          "column": "sen6x_status",
+          "equals": 4
+        },
+        "opensensor:settle_s": 30,
+        "opensensor:aggregate": "mean",
+        "opensensor:plausible_range": [
+          0,
+          6553.4
+        ],
+        "opensensor:group": "particulate",
+        "firmware": {
+          "type": "Float",
+          "unit": "count/cm3",
+          "validity": "sen6x_valid",
+          "live_key": "",
+          "decimals": 1
+        }
+      },
+      {
+        "name": "sen6x_nc10_per_cm3",
+        "title": "PM10 number concentration",
+        "opensensor:title_i18n": {
+          "ar": "تركيز عدد الجسيمات PM10"
+        },
+        "description": "Particles up to 10 um per cubic centimetre. The SEN6x datasheet D1 V1.0 gives no number concentration range, so the plausible range ends at the wire maximum, 65534 tenths.",
+        "opensensor:description_i18n": {
+          "ar": "عدد الجسيمات حتى 10 ميكرومتر في السنتيمتر المكعب. لا تحدد ورقة البيانات نطاقا لتركيز العدد، لذلك ينتهي النطاق المعقول عند أقصى قيمة يرسلها الحساس."
+        },
+        "unit": "{particles}/cm3",
+        "roles": [
+          "physicalMeasurement"
+        ],
+        "opensensor:property": "urn:walkthru-earth:property:pm10_number_concentration",
+        "opensensor:valid_when": {
+          "column": "sen6x_status",
+          "equals": 4
+        },
+        "opensensor:settle_s": 30,
+        "opensensor:aggregate": "mean",
+        "opensensor:plausible_range": [
+          0,
+          6553.4
+        ],
+        "opensensor:group": "particulate",
+        "firmware": {
+          "type": "Float",
+          "unit": "count/cm3",
+          "validity": "sen6x_valid",
+          "live_key": "",
+          "decimals": 1
+        }
+      }
     ]
   }
 }

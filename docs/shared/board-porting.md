@@ -108,7 +108,16 @@ example.
    [development gates](development.md#verification). A generic compile fixture
    never gets flashed. Write the board's `board.json` against the
    [plugin contract](plugins/README.md#writing-a-new-board-once), including its
-   `tooling` object (#141). `tools/boards.py` reads every
+   `tooling` object (#141). Pull sensors in as segments of the shared modules
+   under `firmware/common/sensors/modules/` (`pmsa003`, `pms5003t`, `ltr553`,
+   `sht20`, `max17048`, `battery_health`, `sen63c` and `sps30`) or of a
+   board local module. When two modules define the same column name, give
+   the second one a segment
+   [override](plugins/README.md#segment-overrides) that renames it. A
+   `system` segment takes no overrides. A board that renames passes the
+   codecs `Rename` list to `resolve` in its `sensor_modules.h`. A sensor
+   of a different model may share an `opensensor:property` with another, one
+   column per procedure. `tools/boards.py` reads every
    `firmware/esp-idf-*/*/board.json`, so the build, flash, backup, restore,
    target check, lint, core dump, partial rebuild and template tools pick the
    board up with no code edit. Then add the `<alias>-build` and
