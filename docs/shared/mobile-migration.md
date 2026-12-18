@@ -9,6 +9,41 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Sensor drivers from embedded-sensor-codecs v1.2.0 (feat/codecs-1.2.0, #292)
+
+**Needs a matched reflash of every board. The app needs no code change beyond
+accepting the new firmware strings.** Firmware identities move to
+`idf-cores3-parquet-v6.40`, `idf-waveshare-parquet-v2.33`,
+`idf-crowpanel-parquet-v0.8` and `idf-epaper397-parquet-v0.8`. No column,
+field id, LIVE key, STATUS key, config key, decimals, dictionary, digest,
+schema string, template, footer key, opcode, frame layout or log line
+changes. `proto` stays 3.
+
+**What changed.**
+
+- Every board builds its sensor drivers from embedded-sensor-codecs v1.2.0
+  in place of v1.0.0. The SEN6x, LTR-553 and MAX17048 drivers decode the same
+  bytes the same way, and each board keeps its pinned Plantower model.
+- One counting rule changed in the Plantower parser, for `pms_length_errors`
+  and `pms_checksum_errors` on CoreS3 and Waveshare V2. The sequence
+  `42 4D 00 04` is the start of the 8-byte answer to a passive mode command
+  in the Plantower manuals, and the parser now reads it as such, pinned or
+  not. Codecs 1.0.0 counted it as a length error. Now a good answer counts
+  in neither column. One with a bad sum, or line noise that forms
+  `42 4D 00 04`, counts as a checksum error. Every other bad length word is
+  still a length error, and every frame that parsed before still parses. No
+  board sends a command to its PMS today, so only noise can form this
+  sequence.
+
+**Why.** #292 moves the boards to the codecs release that adds the SPS30, the
+SEN6x family and board renames, which the Waveshare multi-sensor wiring needs.
+The parser keeps command answers because boards will use passive mode later.
+
+**What the app must do.** Accept the new firmware strings. Nothing structural
+changes. The two PMS error columns keep their names, types and digests, they
+stay diagnostic counters, and only the rule above moves a rare count from one
+to the other. Do not compare their totals across the reflash as one series.
+
 ## Sensor drivers from embedded-sensor-codecs v1.0.0 (feat/use-embedded-sensor-codecs, #17)
 
 **Needs a matched reflash of every board. The app needs no code change beyond

@@ -8,11 +8,12 @@ own peripheral initialization and consume only the required components.
 
 | Module | Shared responsibility | Consumer supplies |
 | --- | --- | --- |
-| `embedded_sensor_codecs/pms_frame.h`, `pms_status.h` (library) | Plantower byte framing, checksum, model-specific decoding and the warm-up rule | UART, selected sensor model, freshness policy |
+| `embedded_sensor_codecs/pms_frame.h`, `pms_status.h` (library) | Plantower byte framing, checksum, model-specific decoding, command answers and the warm-up rule | UART, selected sensor model, freshness policy |
+| `embedded_sensor_codecs/sps30.h` (library) | SPS30 I2C framing, CRC-8 and float decoding, used by no board yet (#292) | Existing bus read/write and timing callbacks |
 | `embedded_sensor_codecs/sen6x.h` (library) | SEN6x I2C framing, CRC-8, decoding and command timing | Existing bus read/write and timing callbacks |
 | `embedded_sensor_codecs/ltr553.h` (library) | LTR553 register setup and raw validity | Existing bus read/write and timing callbacks |
 | `embedded_sensor_codecs/max17048.h` (library) | MAX17048 VCELL/SOC and diagnostic register reads, decoding, range checks and a verified reset-indicator clear | Existing bus read callback, optional write callback, battery-installed policy |
-| `sensors/modules/<id>/module.json` | Plugin manifests for `pmsa003`, `pms5003t`, `ltr553`, `sht20`, `max17048`, `battery_health`, `sen63c` and `sps30`, with generated `<id>_module.h` headers. `sps30` has no driver yet (#292) | A `board.json` that selects segments, and segment overrides where two modules share a column name |
+| `sensors/modules/<id>/module.json` | Plugin manifests for `pmsa003`, `pms5003t`, `ltr553`, `sht20`, `max17048`, `battery_health`, `sen63c` and `sps30`, with generated `<id>_module.h` headers. No board wires `sps30` yet (#292) | A `board.json` that selects segments, and segment overrides where two modules share a column name |
 | `power/src/os_battery_health.*` | Pure battery state classifier with debounce, hysteresis and post-reset settling | Validated thresholds, monotonic time, gauge samples and any load shedding |
 | `stac/src/os_stac_item.*` | STAC File Item builder for the `<file>.json` sidecar the logger writes at finalize. Per file statistics and the resolution 8 cell outline | `Config::stac_columns` table built from the board FIELD and SEM tables. The logger owns every file operation |
 | `gnss/src/os_gnss.*` | GNSS fix type, receiver dialects, fix to H3 resolution 8 cell, freshness and the per row location source rule | `Hooks::gnss_fix` on a board with a receiver |
