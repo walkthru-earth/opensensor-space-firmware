@@ -221,10 +221,15 @@ class Column:
 
     module: str
     segment: str
-    spec: dict  # the manifest column
+    spec: dict  # the manifest column, with the board segment overrides applied
     procedure: str
     vendor: str
     model: str
+    source: str = ""  # the module column name, which a board override may rename
+
+    @property
+    def module_name(self) -> str:
+        return self.source or self.spec["name"]
 
     @property
     def name(self) -> str:
@@ -481,9 +486,75 @@ def load_board(root: Path, path: Path, checks: dict, common: dict[str, Module]) 
     return board
 
 
+OVERRIDE_HINTS = ("title", "opensensor:title_i18n")
+
+
+def segment_overrides(board: Board, common: dict[str, Module]) -> dict[str, dict[str, str]]:
+    """The renames of every module on the board, module id to {module column name: board name}.
+
+    Read before any column is built, so a reference in one segment follows a
+    rename made in another segment of the same module. An override names a
+    column of its own segment, and a new name is no column name of that
+    module, so two columns can never swap names and leave a reference
+    pointing at the wrong one."""
+    label = board.manifest["board"]
+    renames: dict[str, dict[str, str]] = {}
+    for entry in board.manifest["segments"]:
+        module = board.modules.get(entry["module"]) or common.get(entry["module"])
+        if module is None:
+            continue  # expand() names the unknown module
+        segment = module.manifest["segments"].get(entry["segment"])
+        if segment is None:
+            continue
+        where = f"{label} {entry['module']}.{entry['segment']}"
+        own = {c["name"] for c in segment}
+        everything = {c["name"] for cols in module.manifest["segments"].values() for c in cols}
+        for name, override in entry.get("overrides", {}).items():
+            require(name in own, f"{where}: overrides names {name}, which is not a column of the segment")
+            new = override.get("name")
+            if new is None:
+                continue
+            require(new != name, f"{where}: overrides renames {name} to its own name")
+            require(new not in everything, f"{where}: overrides renames {name} to {new}, a column name of module "
+                                           f"{module.id}")
+            renames.setdefault(module.id, {})[name] = new
+    return renames
+
+
+def rewrite_references(spec: dict, renamed: dict[str, str]) -> dict:
+    """spec with each opensensor:valid_when and opensensor:derived reference
+    to a renamed column of its own module spelled with the board name."""
+    out = dict(spec)
+    gate = spec.get("opensensor:valid_when")
+    if gate is not None and gate["column"] in renamed:
+        out["opensensor:valid_when"] = {**gate, "column": renamed[gate["column"]]}
+    derived = spec.get("opensensor:derived")
+    if derived is not None:
+        out["opensensor:derived"] = {**derived, "from": [renamed.get(n, n) for n in derived["from"]]}
+    return out
+
+
+def overridden(spec: dict, override: dict, renamed: dict[str, str]) -> dict:
+    """The board column, the module column with its segment override applied.
+
+    A renamed column takes live_key "" unless the override gives one, so a
+    LIVE key never follows a rename on its own."""
+    out = rewrite_references(spec, renamed)
+    firmware = dict(spec["firmware"])
+    if "name" in override:
+        out["name"] = override["name"]
+        firmware["live_key"] = override.get("live_key", "")
+    elif "live_key" in override:
+        firmware["live_key"] = override["live_key"]
+    out["firmware"] = firmware
+    out.update({key: override[key] for key in OVERRIDE_HINTS if key in override})
+    return out
+
+
 def expand(board: Board, common: dict[str, Module]) -> list[Column]:
     seen = set()
     out: list[Column] = []
+    renames = segment_overrides(board, common)
     for entry in board.manifest["segments"]:
         key = (entry["module"], entry["segment"])
         require(key not in seen, f"{board.manifest['board']}: segment {'.'.join(key)} repeats")
@@ -492,12 +563,16 @@ def expand(board: Board, common: dict[str, Module]) -> list[Column]:
         require(module is not None, f"{board.manifest['board']}: unknown module {entry['module']}")
         segment = module.manifest["segments"].get(entry["segment"])
         require(segment is not None, f"{board.manifest['board']}: unknown segment {'.'.join(key)}")
+        overrides = entry.get("overrides", {})
+        renamed = renames.get(module.id, {})
         for spec in segment:
             fw = spec["firmware"]
-            out.append(Column(module.id, entry["segment"], spec,
+            column = overridden(spec, overrides.get(spec["name"], {}), renamed)
+            out.append(Column(module.id, entry["segment"], column,
                               spec.get("opensensor:procedure", module.manifest["procedure"]),
                               fw.get("vendor", module.manifest.get("vendor", "")),
-                              fw.get("model", module.manifest.get("model", ""))))
+                              fw.get("model", module.manifest.get("model", "")),
+                              spec["name"]))
     return out
 
 
@@ -511,11 +586,24 @@ def cross_rules(label: str, columns: list[Column], board: Board, cap: int) -> No
     names = [c.name for c in columns]
     require(len(names) == len(set(names)), f"{label}: a column name repeats on the board")
     require(len(columns) <= cap, f"{label}: {len(columns)} columns, over kMaxColumns {cap}")
-    properties = [c.spec["opensensor:property"] for c in columns]
-    require(len(properties) == len(set(properties)), f"{label}: an opensensor:property repeats on the board")
+    # One observed property may have a column per procedure, so sensors of
+    # different models can sit side by side (SensorThings, one Datastream per
+    # column). Two columns of one procedure never share a property.
+    properties = [(c.spec["opensensor:property"], c.procedure) for c in columns]
+    require(len(properties) == len(set(properties)),
+            f"{label}: an opensensor:property repeats on the board for one procedure")
     live = [c.firmware["live_key"] for c in columns if c.firmware["live_key"]]
     require(len(live) == len(set(live)), f"{label}: a LIVE key repeats on the board")
     known = set(names)
+    # A board override renames a module column. Every reference to it from
+    # its own module must then use the board name, never the module name.
+    renamed = {(c.module, c.source): c.name for c in columns if c.source and c.source != c.name}
+    for c in columns:
+        gate = c.spec.get("opensensor:valid_when")
+        refs = ([gate["column"]] if gate else []) + list(c.spec.get("opensensor:derived", {}).get("from", []))
+        for ref in refs:
+            require((c.module, ref) not in renamed, f"{c.name}: a reference still names renamed column {ref}, "
+                                                    f"the board calls it {renamed.get((c.module, ref))}")
     for c in columns:
         gate = c.spec.get("opensensor:valid_when")
         require(gate is None or gate["column"] in known, f"{c.name}: valid_when names an unknown column")

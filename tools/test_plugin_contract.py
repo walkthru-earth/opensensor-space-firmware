@@ -119,6 +119,188 @@ def cores3_base(document: dict):
     return lambda path: document if path.parent.name == "bringup" else None
 
 
+# Board segment overrides (plugin contract 0.1.11, #292). A co-location
+# board carries SEN63C, PMS5003T and SPS30 side by side. The PMS5003T tail
+# and the SEN63C core both define ambient_temperature_c and
+# relative_humidity_percent, so the board renames the PMS5003T pair. A board
+# local module proves the rewrite of valid_when and derived references.
+COLOCATION = Path("firmware/esp-idf-example-colocation/app")
+AR = {"ar": "\u0642\u064a\u0645\u0629"}
+CMP_MODULE = {
+    "type": "OpenSensorModule", "module_version": "0.1.0", "stac_opensensor": "0.1.0", "id": "cmp",
+    "procedure": "cmp", "vendor": "Example", "model": "CMP1", "buses": ["i2c"], "status": {"column": "cmp_status"},
+    "segments": {"core": [
+        {"name": "cmp_status", "title": "Status", "opensensor:title_i18n": AR, "unit": "{code}",
+         "roles": ["qualityInformation"], "opensensor:property": "urn:walkthru-earth:property:cmp_status",
+         "opensensor:aggregate": "mode",
+         "classification:classes": [{"value": 0, "name": "ok"}, {"value": 1, "name": "missing", "nodata": True}],
+         "firmware": {"type": "Int32", "unit": "code", "validity": "always", "live_key": "", "decimals": 0}},
+        {"name": "cmp_value", "title": "Value", "opensensor:title_i18n": AR, "unit": "ug/m3",
+         "roles": ["physicalMeasurement"], "opensensor:property": "urn:walkthru-earth:property:cmp_value",
+         "opensensor:valid_when": {"column": "cmp_status", "equals": 0}, "opensensor:aggregate": "mean",
+         "firmware": {"type": "Float", "unit": "ug/m3", "validity": "cmp_ok", "live_key": "", "decimals": 1}},
+        {"name": "cmp_corrected", "title": "Corrected", "opensensor:title_i18n": AR, "unit": "ug/m3",
+         "roles": ["modelResult"], "opensensor:property": "urn:walkthru-earth:property:cmp_corrected",
+         "opensensor:valid_when": {"column": "cmp_status", "equals": 0}, "opensensor:aggregate": "mean",
+         "opensensor:derived": {"from": ["cmp_value"], "method": "urn:walkthru-earth:method:example_linear_v1"},
+         "firmware": {"type": "Float", "unit": "ug/m3", "validity": "cmp_ok", "live_key": "", "decimals": 1}},
+    ]},
+}
+PMS_RENAMES = {
+    "ambient_temperature_c": {"name": "pms5003t_temperature_c", "title": "PMS5003T air temperature",
+                              "opensensor:title_i18n": {"ar": "\u062f\u0631\u062c\u0629 \u062d\u0631\u0627\u0631\u0629 PMS5003T"}},
+    "relative_humidity_percent": {"name": "pms5003t_humidity_percent"},
+}
+
+
+def colocation_board() -> dict:
+    return {
+        "type": "OpenSensorBoard", "board_version": "0.1.0", "board": "example-colocation",
+        "schema": "example-colocation-telemetry-v1", "sample_interval_s": 10, "primary": "pm25_mass_ug_m3",
+        "title": "Example co-location Thing", "keywords": ["air quality"],
+        "local_modules": ["modules/cmp/module.json"],
+        "segments": [
+            {"module": "system", "segment": "head"},
+            {"module": "sen63c", "segment": "core"},
+            {"module": "sen63c", "segment": "numbers"},
+            {"module": "pms5003t", "segment": "core"},
+            {"module": "pms5003t", "segment": "tail", "overrides": json.loads(json.dumps(PMS_RENAMES))},
+            {"module": "sps30", "segment": "core"},
+            {"module": "cmp", "segment": "core", "overrides": {
+                "cmp_status": {"name": "cmp_state"}, "cmp_value": {"name": "cmp_raw_value"}}},
+            {"module": "system", "segment": "runtime"},
+            {"module": "system", "segment": "clock_close"},
+            {"module": "system", "segment": "clock_anchor"},
+            {"module": "system", "segment": "location"},
+        ],
+        "tooling": {"alias": "colocation", "variants": ["app"], "backup_prefixes": ["example-colocation"],
+                    "flash_bytes": 16777216, "psram_mode": "OCT", "sdkconfig": [], "components_required": [],
+                    "components_forbidden": []},
+    }
+
+
+def colocation(root: Path, change=None) -> Path:
+    directory = root / COLOCATION
+    (directory / "modules/cmp").mkdir(parents=True, exist_ok=True)
+    (directory / "modules/cmp/module.json").write_text(json.dumps(CMP_MODULE, indent=2) + "\n")
+    document = colocation_board()
+    if change:
+        change(document)
+    (directory / "board.json").write_text(json.dumps(document, indent=2, ensure_ascii=False) + "\n")
+    return directory / "board.json"
+
+
+def segment(document: dict, module: str, name: str) -> dict:
+    return next(e for e in document["segments"] if (e["module"], e["segment"]) == (module, name))
+
+
+def overrides_test(scratch: Path) -> None:
+    root = scratch_copy(scratch)
+    board_json = colocation(root)
+    gate.write_board(root, board_json)
+    files = {n: (root / COLOCATION / n).read_text() for n in gate.NEW_BOARD_FILES[:3]}
+    fields = files["telemetry_fields.inc"].splitlines()
+    # The SEN63C pair keeps its names and LIVE keys, the renamed PMS5003T pair
+    # takes "" because its overrides give no live_key.
+    gate.require('FIELD(ambient_temperature_c, Float, sen63c, "degC", sen6x_present, "t", 1)' in fields,
+                 "the SEN63C temperature keeps its name and LIVE key")
+    gate.require('FIELD(pms5003t_temperature_c, Float, pms5003t, "degC", pms_valid, "", 1)' in fields,
+                 f"a renamed column takes live_key \"\", {[f for f in fields if 'pms5003t_t' in f]}")
+    gate.require(any(f.startswith('FIELD(pms5003t_humidity_percent, Float, pms5003t, "%", ') and f.endswith(', "", 1)')
+                     for f in fields), "the renamed PMS5003T humidity takes live_key \"\"")
+    gate.require(not any("relative_humidity_percent, Float, pms5003t" in f for f in fields),
+                 "the PMS5003T humidity no longer uses the module name")
+    sem = files["telemetry_semantics.inc"]
+    gate.require(any(r.startswith("SEM(pms5003t_temperature_c, ") and ', "finite", ' in r for r in sem.splitlines()),
+                 "a finite gate on a renamed column follows it to the board name")
+    gate.require('SEM(cmp_raw_value, "ug/m3", physicalMeasurement, "", mean, , , 0, "cmp_state == 0"' in sem,
+                 "a valid_when on a renamed column of the module follows the rename")
+    gate.require('CLASS(cmp_state, 0, "ok", false)' in files["telemetry_classes.inc"],
+                 "the classes of a renamed column use the board name")
+    board, expanded = gate.board_for_app(root.resolve(), (root / COLOCATION).resolve())
+    columns = {c.name: c for c in expanded}
+    gate.require(columns["cmp_corrected"].spec["opensensor:derived"]["from"] == ["cmp_raw_value"],
+                 "a derived reference to a renamed column follows the rename")
+    gate.require(columns["pms5003t_temperature_c"].module_name == "ambient_temperature_c",
+                 "a renamed column keeps its module column name for resolve")
+    template = gate.template_column(columns["pms5003t_temperature_c"], 1, {})
+    gate.require(template["name"] == "pms5003t_temperature_c" and template["title"] == "PMS5003T air temperature"
+                 and template["opensensor:title_i18n"] == PMS_RENAMES["ambient_temperature_c"]["opensensor:title_i18n"],
+                 f"the template column uses the overridden name and titles, {template}")
+    gate.require(template["unit"] == "Cel" and template["opensensor:procedure"] == "pms5003t",
+                 "an override keeps the module unit and procedure")
+    humidity = gate.template_column(columns["pms5003t_humidity_percent"], 1, {})
+    gate.require(humidity["title"] == "Relative humidity", "a rename without a title keeps the module title")
+    # One observed property, three procedures, on one board.
+    owners = sorted(c.procedure for c in columns.values()
+                    if c.spec["opensensor:property"] == "http://vocab.nerc.ac.uk/collection/P07/current/YUDG9DXK/")
+    gate.require(owners == ["pms5003t", "sen63c", "sps30"], f"PM2.5 is shared by three procedures, {owners}")
+    # The gate accepts every written row, the titles and the lock, and stops
+    # only at the template the board has not published.
+    digest = gate.hashlib.sha256((root / COLOCATION / "telemetry_fields.inc").read_bytes()).hexdigest()
+    notes = root / gate.MIGRATION
+    notes.write_text(notes.read_text() + f"\n## Example co-location board\n\nNew dict `{digest}`.\n")
+    rejects(lambda: gate.check(root, no_base), f"example-colocation: no published template for dict {digest}",
+            "a co-location board with overrides, which passes FIELD, SEM, CLASS, titles and the lock")
+    # A shipped board keeps an Arabic title on a column an override relabels.
+    edit_json(COLOCATION / "board.json", lambda d: segment(d, "pms5003t", "tail")["overrides"][
+        "ambient_temperature_c"].update({"opensensor:title_i18n": {"fr": "Temp\u00e9rature"}}))(root)
+    rejects(lambda: gate.check(root, no_base), "pms5003t_temperature_c: no Arabic title",
+            "an override that drops the Arabic title")
+    shutil.rmtree(root)
+    print("PASS overrides rename columns, rewrite references, clear the LIVE key and relabel the template", flush=True)
+
+    # A rename that skipped the reference rewrite fails at the gate. The
+    # expansion always rewrites, so the test turns the rewrite off.
+    root = scratch_copy(scratch)
+    board_json = colocation(root)
+    rewrite = gate.rewrite_references
+    gate.rewrite_references = lambda spec, renamed: dict(spec)
+    try:
+        rejects(lambda: gate.write_board(root, board_json), "a reference still names renamed column ambient_temperature_c",
+                "a renamed column whose references were not rewritten")
+    finally:
+        gate.rewrite_references = rewrite
+    shutil.rmtree(root)
+    print("PASS rejects a reference left on the module name of a renamed column", flush=True)
+
+    def refused(change, expected: str, mutation: str) -> None:
+        root = scratch_copy(scratch)
+        board_json = colocation(root, change)
+        rejects(lambda: gate.write_board(root, board_json), expected, mutation)
+        gate.require(not any((root / COLOCATION / n).exists() for n in gate.NEW_BOARD_FILES),
+                     f"{mutation} wrote no file")
+        shutil.rmtree(root)
+        print(f"PASS rejects {mutation}", flush=True)
+
+    tail = lambda d: segment(d, "pms5003t", "tail")["overrides"]
+    refused(lambda d: tail(d).update(pms_status={"title": "Status"}), "pms_status, which is not a column of the segment",
+            "an override of a column of another segment")
+    refused(lambda d: tail(d).update(nope={"title": "x"}), "nope, which is not a column of the segment",
+            "an override of an unknown column")
+    refused(lambda d: tail(d)["ambient_temperature_c"].update(live_key="t"), "LIVE key repeats",
+            "a renamed column that keeps the LIVE key of the column it clashes with")
+    refused(lambda d: tail(d)["ambient_temperature_c"].update(live_key="als"), "LIVE key als",
+            "a renamed column taking a LIVE key another board gives another column")
+    refused(lambda d: tail(d)["ambient_temperature_c"].update(name="pm1_mass_ug_m3"), "column name repeats",
+            "a rename to a name another module uses on the board")
+    refused(lambda d: tail(d)["ambient_temperature_c"].update(name="pms_error"), "a column name of module pms5003t",
+            "a rename to a column name of its own module")
+    refused(lambda d: tail(d)["ambient_temperature_c"].update(name="ambient_temperature_c"), "to its own name",
+            "a rename to its own name")
+    refused(lambda d: tail(d).pop("relative_humidity_percent"), "column name repeats",
+            "two modules giving one column name without an override")
+    refused(lambda d: tail(d)["ambient_temperature_c"].update(unit="K"), "schema", "an override of the unit")
+    refused(lambda d: tail(d)["ambient_temperature_c"].update(firmware={"decimals": 2}), "schema",
+            "an override of a firmware member")
+    refused(lambda d: tail(d)["ambient_temperature_c"].update(name="Temp-C"), "schema", "a renamed column with a bad name")
+    refused(lambda d: tail(d)["ambient_temperature_c"].update(live_key="T!"), "schema", "an override with a bad LIVE key")
+    refused(lambda d: tail(d).update(pms_error={}), "schema", "an empty override")
+    refused(lambda d: segment(d, "sps30", "core").update(overrides={}), "schema", "an empty overrides object")
+    refused(lambda d: segment(d, "sps30", "core").update(overrides={"sps30_status": {"title": ""}}), "schema",
+            "an override with an empty title")
+
+
 def main() -> None:
     results, examples, headers = gate.check()
     for r in results:
@@ -213,6 +395,9 @@ def main() -> None:
             live_key="bat")), "LIVE key repeats", "a LIVE key repeat on one board")
         mutate(scratch, edit_json(IDENTITY, lambda d: column(d, "pms_identity", "sensor_serial_code")["firmware"]
                                   .update(live_key="imu_t")), "LIVE key imu_t", "a LIVE key naming two columns")
+        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pm1_cf1_ug_m3").update(
+            {"opensensor:property": column(d, "core", "pm25_cf1_ug_m3")["opensensor:property"]})),
+               "repeats on the board for one procedure", "two columns of one procedure sharing a property")
         mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pms_age_ms")["firmware"].update(
             decimals=2)), "decimals on a non Float", "decimals on an integer column")
         mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pm1_cf1_ug_m3").update(
@@ -883,6 +1068,8 @@ def main() -> None:
                      "a refused new board wrote no file")
         shutil.rmtree(root)
         print("PASS write mode refuses shipped boards, a reused slug, a LIVE key clash and a bad manifest", flush=True)
+
+        overrides_test(scratch)
 
         # The base loader fails closed when the ref is missing.
         os.environ["PLUGIN_CONTRACT_BASE"] = "refs/heads/plugin-contract-no-such-ref"
