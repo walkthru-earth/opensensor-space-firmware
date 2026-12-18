@@ -100,7 +100,10 @@ CompileFlags:
     - -I../firmware/common/stac/src
     - -I../firmware/common/gnss/src
     - -I../firmware/common/power/src
-    - -I../firmware/common/sensors/src
+    # embedded_sensor_codecs/*.h, the same way. Host tests read a cache clone
+    # (tools/sensor_codecs_library.py), the editor reads the copy
+    # `pixi run cores3-build` leaves in managed_components.
+    - -I../firmware/esp-idf-cores3/managed_components/walkthru-earth__embedded-sensor-codecs/include
     - -I../firmware/common/sensors/modules
     - -I../firmware/common/vendor/lz4
 
