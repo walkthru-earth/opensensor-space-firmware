@@ -45,6 +45,7 @@ The schematic's J3 USB-C connects VBUS directly to bus 5 V and carries no USB da
 | PM fields | Byte offsets 4/6/8: CF=1 PM1/2.5/10; 10/12/14: atmospheric PM1/2.5/10; µg/m³ |
 | Counts / status | Offsets 16..26: counts per 0.1 L above 0.3/0.5/1/2.5/5/10 µm; 28 version, 29 error |
 | Commands | `42 4D CMD 00 DATA checksum16`; E1: passive=0/active=1; E2: passive read; E4: sleep=0/wake=1 |
+| Error counters | From embedded-sensor-codecs 1.2.0 a `42 4D 00 04` header is the 8-byte command answer, so it is never a `pms_length_errors` count. A good answer counts nowhere and a bad sum is a `pms_checksum_errors` count. Any other length word than `001C` is a length error. The firmware sends no command today |
 
 Default active output has variable cadence and repeated frames; passive mode changes reporting, not fan power. Keep inlet/outlet clear and prevent recirculation; enclosure instructions are on p.11.
 
