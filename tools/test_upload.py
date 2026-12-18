@@ -193,7 +193,27 @@ MUTATIONS = (
     ("the same commit leaves an incomplete target", "os_upload_config.cpp",
      "    if (!complete_ || !ca_ok_) {", "    if (false) {"),
     ("a PEM header with no line break", "os_upload_config.cpp",
-     "    if (!rest.starts_with('\\n'))\n      return bad;", ""),
+     "    if (!rest.starts_with('\\n'))\n      return bad;\n    rest.remove_prefix(1);\n", ""),
+    ("a PEM body accepts a space inside a line", "os_upload_config.cpp",
+     "    if (spaces)\n      return std::unexpected(StoreError::Io);\n",
+     "    if (spaces && false)\n      return std::unexpected(StoreError::Io);\n"),
+    ("a PEM body accepts a tab", "os_upload_config.cpp",
+     "    if (in[i] == '\\n')\n      continue;\n",
+     "    if (in[i] == '\\n' || in[i] == '\\t')\n      continue;\n"),
+    ("a PEM body accepts a bare CR", "os_upload_config.cpp",
+     "    if (in[i] == '\\r' && i + 1 < in.size() && in[i + 1] == '\\n') {",
+     "    if (in[i] == '\\r') {\n      continue;\n    }\n    if (false) {"),
+    ("a PEM body refuses CRLF", "os_upload_config.cpp",
+     "    if (in[i] == '\\r' && i + 1 < in.size() && in[i + 1] == '\\n') {",
+     "    if (false) {"),
+    ("a PEM body refuses spaces before a line end", "os_upload_config.cpp",
+     "    while (i < in.size() && in[i] == ' ') {", "    while (false) {"),
+    ("a PEM body refuses stray low bits", "os_upload_config.cpp",
+     "  if (count % 4 != 0)\n    return std::unexpected(StoreError::Io);\n  return used;",
+     "  if (count % 4 != 0 || (acc & ((1U << bits) - 1U)) != 0)\n"
+     "    return std::unexpected(StoreError::Io);\n  return used;"),
+    ("a PEM body takes three '='", "os_upload_config.cpp",
+     "      if (++equals > 2)", "      if (++equals > 3)"),
     ("the ledger id ignores the prefix", "os_upload_target.cpp",
      "  feed(target.prefix);\n  return", "  return"),
     ("the ledger id ignores the bucket", "os_upload_target.cpp",
@@ -301,6 +321,13 @@ GLUE_LINK = re.compile(
 GLUE_CA_REMOVE = re.compile(
     r"bool ca_remove\(conf::Slot slot\) override \{[\s\S]{0,400}?"
     r"if \(!ca_available\(\)\)\s*return !kFlashVolume;")
+# A census held while NVS could not be read is folded in by render(), so the
+# adopt() call under the check is the guard, not the check alone (#285).
+GLUE_RENDER_FOLD = re.compile(
+    r"if \(held && held_ledger == context\.ledger\) \{\s*"
+    r"const up::ItemExtent acc = \*held;\s*"
+    r"held\.reset\(\);\s*"
+    r"adopt\(acc, context\.ledger\);\s*\}")
 
 
 def check_glue(root: Path) -> None:
@@ -316,8 +343,40 @@ def check_glue(root: Path) -> None:
                          "volume of an image that has one is not mounted")
     render = "firmware/common/logger/src/os_logger_upload_render.cpp"
     text = (root / render).read_text(encoding="utf-8")
-    if text.count("if (held && held_ledger == context.ledger) {") != 1:
+    if len(GLUE_RENDER_FOLD.findall(text)) != 1:
         raise SystemExit(f"FAIL {render}: render() must fold a held census union")
+
+
+GLUE_SOURCES = ("firmware/common/logger/src/os_logger_upload_config.cpp",
+                "firmware/common/logger/src/os_logger_upload_render.cpp")
+# Each glue guard is load bearing, check_glue fails without it (#285).
+GLUE_MUTATIONS = (
+    ("render() checks a held census and never folds it",
+     "os_logger_upload_render.cpp", "    adopt(acc, context.ledger);\n  }\n", "  }\n"),
+    ("ca_remove succeeds while the flash volume is not mounted",
+     "os_logger_upload_config.cpp", "return !kFlashVolume;", "return true;"),
+    ("a BLE request is judged by the open link",
+     "os_logger_upload_config.cpp", "conf::ble_link_authenticated(", "conf::ble_link_trusted("),
+)
+
+
+def glue_mutation_proofs(root: Path, directory: Path) -> None:
+    for index, (name, file, old, new) in enumerate(GLUE_MUTATIONS):
+        mutant = directory / f"glue-{index}"
+        for relative in GLUE_SOURCES:
+            (mutant / relative).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(root / relative, mutant / relative)
+        target = mutant / "firmware/common/logger/src" / file
+        text = target.read_text(encoding="utf-8")
+        if text.count(old) != 1:
+            raise SystemExit(f"glue mutation '{name}' text is not in {file} once")
+        target.write_text(text.replace(old, new), encoding="utf-8")
+        try:
+            check_glue(mutant)
+        except SystemExit:
+            print(f"upload glue mutation caught: {name}")
+            continue
+        raise SystemExit(f"glue mutation '{name}' was not caught")
 
 
 def compile_flags(root: Path) -> list[str]:
@@ -399,11 +458,13 @@ def main() -> None:
         build(root, root / "tools/test_upload.cpp", upload, executable, args.sanitize)
         subprocess.run([str(executable), *slugs], check=True)
         if not args.skip_mutations:
+            glue_mutation_proofs(root, Path(directory))
             mutation_proofs(root, Path(directory), slugs)
     print("upload SigV4 vectors, STS body and parser, policy, admission, order, "
           "targets, requests, ledger, status, extent, planner and engine passed, dev keys for "
           f"{len(slugs)} footer slugs"
-          + ("" if args.skip_mutations else f", {len(MUTATIONS)} mutations caught"))
+          + ("" if args.skip_mutations else f", {len(MUTATIONS)} mutations and "
+                                           f"{len(GLUE_MUTATIONS)} glue mutations caught"))
 
 
 if __name__ == "__main__":

@@ -4738,6 +4738,113 @@ void test_config_gcs_page() {
   CHECK(invalid(rig.set(kBle, "up.s3.http_lan=1"), "up.s3.http_lan"));
 }
 
+// The PEM body rule of the pinned mbedtls_base64_decode
+// (tf-psa-crypto/utilities/base64.c, Mbed TLS 4.1.1), one case per
+// character on each side (#285). "TWFu" is "Man", "TWE=" is "Ma".
+std::optional<std::string> pem_body(std::string_view in) {
+  std::array<std::uint8_t, 16> out{};
+  const auto n = conf::pem_body_decode(in, out);
+  if (!n)
+    return std::nullopt;
+  return std::string(reinterpret_cast<const char *>(out.data()), *n);
+}
+
+void test_config_pem_body() {
+  // Line ends, LF and CRLF, blank lines and a body with no line end.
+  CHECK(pem_body("TWFu\nTWE=\n") == "ManMa");
+  CHECK(pem_body("TWFu\r\nTWE=\r\n") == "ManMa");
+  CHECK(pem_body("\n\r\n\nTWFu\n\n") == "Man");
+  CHECK(pem_body("TWFuTWE=") == "ManMa");
+  CHECK(pem_body("TW\nFu") == "Man");
+  CHECK(pem_body("TWE\n=") == "Ma");
+  // Spaces right before a line end or at the end of the body.
+  CHECK(pem_body("TWFu \nTWE=") == "ManMa");
+  CHECK(pem_body("TWFu  \r\nTWE=") == "ManMa");
+  CHECK(pem_body("TWFu\nTWE=   ") == "ManMa");
+  CHECK(pem_body("   ") == "");
+  CHECK(pem_body("TWFu\n  \nTWE=") == "ManMa");
+  CHECK(pem_body("TWFu\n \r\nTWE=") == "ManMa");
+  CHECK(pem_body("") == "");
+  // A space inside a line, at the start of a line or of the body.
+  CHECK(!pem_body("TW Fu"));
+  CHECK(!pem_body("TWFu\n TWE="));
+  CHECK(!pem_body(" TWFu"));
+  CHECK(!pem_body("TWFu\r\n TWE="));
+  // A tab anywhere.
+  CHECK(!pem_body("TW\tFu"));
+  CHECK(!pem_body("TWFu\t\nTWE="));
+  CHECK(!pem_body("\tTWFu"));
+  CHECK(!pem_body("TWFu\t"));
+  CHECK(!pem_body("TWFu \t\n"));
+  // A bare CR, inside, before another CR, at the end and after spaces.
+  CHECK(!pem_body("TWFu\rTWE="));
+  CHECK(!pem_body("TWFu\r\r\nTWE="));
+  CHECK(!pem_body("TWFu\r"));
+  CHECK(!pem_body("TWFu \r"));
+  CHECK(!pem_body("\rTWFu"));
+  // Other whitespace and bytes outside the alphabet.
+  CHECK(!pem_body("TWFu\f"));
+  CHECK(!pem_body("TWFu\v"));
+  CHECK(!pem_body("TW-u"));
+  CHECK(!pem_body("TWF\xc3\xa9"));
+  CHECK(!pem_body(std::string_view("TW\0u", 4)));
+  // Padding, whole quads and the output size.
+  CHECK(pem_body("TQ==") == "M");
+  CHECK(!pem_body("TQ==="));
+  CHECK(!pem_body("T==="));
+  CHECK(!pem_body("TQ==TWFu"));
+  CHECK(!pem_body("TQ=a"));
+  CHECK(!pem_body("TWF"));
+  CHECK(!pem_body("TWFuT"));
+  CHECK(!pem_body("TWFuTQ="));
+  std::array<std::uint8_t, 2> small{};
+  CHECK(!conf::pem_body_decode("TWFu", small));
+  // mbedtls ignores the bits below the last byte, the up.ca wire form does
+  // not.
+  CHECK(pem_body("TR==") == "M");
+  std::array<std::uint8_t, 4> wire{};
+  CHECK(!conf::base64_decode("TR==", wire));
+  CHECK(!conf::base64_decode("TQ==\n", wire));
+  CHECK(conf::base64_decode("TQ==", wire) == 1U);
+
+  // Through a commit, a CA the TLS client reads is stored and one it
+  // refuses answers up.ca.
+  Rig rig;
+  rig.config->boot();
+  CHECK(ok(rig.set(kBle, kAwsBody + "up.commit=1")));
+  const std::string one = pem(1, '\x30', 60);
+  const std::size_t footer = one.find("\n-----END");
+  const auto commit_ca = [&](const std::string &text) {
+    const auto r = rig.set(kBle, "up.ca=" + base64(text) + "\nup.commit=1");
+    if (!ok(r))
+      CHECK(ok(rig.set(kBle, "up.discard=1")));
+    return r;
+  };
+  std::string crlf;
+  for (const char c : one)
+    crlf += c == '\n' ? std::string("\r\n") : std::string(1, c);
+  CHECK(ok(commit_ca(crlf)));
+  std::string spaced = one;
+  spaced.insert(footer, "  ");
+  CHECK(ok(commit_ca(spaced)));
+  std::string tab = one;
+  tab.insert(footer, "\t");
+  CHECK(invalid(commit_ca(tab), "up.ca"));
+  // A CR right before the footer's LF is CRLF, so the bare one goes inside.
+  std::string bare_cr = one;
+  bare_cr.insert(footer - 4, "\r");
+  CHECK(invalid(commit_ca(bare_cr), "up.ca"));
+  std::string inner = one;
+  inner.insert(footer - 8, " ");
+  CHECK(invalid(commit_ca(inner), "up.ca"));
+  std::string leading = one;
+  leading.insert(one.find('\n') + 1, " ");
+  CHECK(invalid(commit_ca(leading), "up.ca"));
+  // The good CA stays.
+  StoredTarget t;
+  CHECK(rig.config->load(t) && t.ca_pem.view() == spaced);
+}
+
 void test_config_persistence() {
   Rig rig;
   rig.config->boot();
@@ -5146,6 +5253,7 @@ int main(int argc, char **argv) {
   cfgtest::test_config_shapes_and_drafts();
   cfgtest::test_config_generic_az_ca_and_mirror();
   cfgtest::test_config_gcs_page();
+  cfgtest::test_config_pem_body();
   cfgtest::test_config_persistence();
   cfgtest::test_config_review_284();
   cfgtest::test_config_values_and_worst_pages();

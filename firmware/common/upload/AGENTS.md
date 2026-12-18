@@ -144,6 +144,9 @@ port and GCS, all computed by a separate Python SigV4 that reproduces the
 first ones. `tools/test_upload.py` also breaks each guard in `MUTATIONS`
 (http refusal, fixed hosts, a token on s3, create only per kind, the SAS
 rules, the contract limits and others) and requires the tests to fail.
+The logger glue is not built on the host, so `check_glue` reads its guards
+from the source and `GLUE_MUTATIONS` breaks each one and requires
+`check_glue` to fail.
 
 ## Engine (`os_upload_engine.*`)
 
@@ -229,6 +232,11 @@ rules, the contract limits and others) and requires the tests to fail.
   behind `Store` and `Host`, so `tools/test_upload.cpp` drives every rule
   with fakes and `MUTATIONS` breaks the secret, draft, checksum, CA block,
   mirror and boot cleanup guards.
+- A CA body is decoded by `pem_body_decode`, which accepts exactly what the
+  pinned mbedtls `mbedtls_base64_decode` accepts for `mbedtls_pem_read_buffer`
+  (`tf-psa-crypto/utilities/base64.c`, Mbed TLS 4.1.1). Re-read that file
+  after an ESP-IDF bump. The `up.ca` wire value keeps the strict
+  `base64_decode` with no whitespace (#285).
 - Secrets (`up.s3.key_id`, `up.s3.secret`, `up.sc.key`, `up.az.sas` and its
   `.add`) are refused off BLE with `ERROR` 13 `ble-only`, and on an
   unauthenticated BLE link with `ble-auth`. Other keys and actions work over

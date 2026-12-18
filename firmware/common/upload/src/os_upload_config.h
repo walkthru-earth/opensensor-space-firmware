@@ -247,6 +247,18 @@ struct Record {
 // The bytes written, or nothing for bad input or a short `out`.
 [[nodiscard]] std::expected<std::size_t, StoreError>
 base64_decode(std::string_view in, std::span<std::uint8_t> out);
+// Decodes the body of one PEM block, the bytes between the header's line
+// break and the footer, exactly as the pinned mbedtls_base64_decode
+// (tf-psa-crypto/utilities/base64.c, Mbed TLS 4.1.1 in ESP-IDF 6.1.1) does
+// for mbedtls_pem_read_buffer. Lines end in LF or CRLF. Spaces may stand
+// only right before a line end or at the end of the body, so a line of only
+// spaces is a line end. A space followed by base64 data on its line, a tab,
+// a bare CR and any other byte are refused.
+// At most two '=', only at the end, and whole quads. Bits below the last
+// byte are ignored. The bytes written, or nothing for bad input or a short
+// `out`.
+[[nodiscard]] std::expected<std::size_t, StoreError>
+pem_body_decode(std::string_view in, std::span<std::uint8_t> out);
 
 // True for every detail Config::set answers, an up. key name or one of the
 // fixed words, so the serial console may print it.
