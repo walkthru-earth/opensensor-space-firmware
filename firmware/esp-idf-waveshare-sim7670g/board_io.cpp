@@ -2,11 +2,11 @@
 #include <driver/i2c_master.h>
 #include <driver/sdmmc_host.h>
 #include <driver/uart.h>
+#include <embedded_sensor_codecs/max17048.h>
 #include <esp_vfs_fat.h>
 #include <fat_volume.h>
 #include <freertos/FreeRTOS.h>
 #include <led_strip.h>
-#include <os_max17048.h>
 #include <sd_transfer_buffer.h>
 #include <sdmmc_cmd.h>
 
@@ -16,7 +16,8 @@ sdmmc_card_t *card = nullptr;
 opensensor::storage::SdTransferBuffer sd_transfer_buffer;
 i2c_master_bus_handle_t gauge_bus = nullptr;
 i2c_master_dev_handle_t gauge = nullptr;
-constexpr std::uint8_t kGaugeAddress = opensensor::Max17048::kAddress;
+constexpr std::uint8_t kGaugeAddress =
+    embedded_sensor_codecs::Max17048::kAddress;
 esp_err_t gauge_error = ESP_OK;
 led_strip_handle_t led = nullptr;
 bool sensor_ready = false;
@@ -144,28 +145,28 @@ bool start_gauge() {
   return true;
 }
 bool gauge_read(void *, std::uint8_t address, std::uint8_t reg,
-                std::uint8_t *data, std::size_t size) {
-  gauge_error =
-      !gauge ? ESP_ERR_INVALID_STATE
-      : address != kGaugeAddress || !data
-          ? ESP_ERR_INVALID_ARG
-          : i2c_master_transmit_receive(gauge, &reg, 1, data, size, 20);
+                std::span<std::uint8_t> data) {
+  gauge_error = !gauge ? ESP_ERR_INVALID_STATE
+                : address != kGaugeAddress || data.empty()
+                    ? ESP_ERR_INVALID_ARG
+                    : i2c_master_transmit_receive(gauge, &reg, 1, data.data(),
+                                                  data.size(), 20);
   return gauge_error == ESP_OK;
 }
 bool gauge_write(void *, std::uint8_t address, std::uint8_t reg,
-                 const std::uint8_t *data, std::size_t size) {
+                 std::span<const std::uint8_t> data) {
   // Register address plus at most one 16-bit word.
   std::uint8_t frame[3]{};
   if (!gauge)
     gauge_error = ESP_ERR_INVALID_STATE;
-  else if (address != kGaugeAddress || !data || size == 0 ||
-           size > sizeof(frame) - 1)
+  else if (address != kGaugeAddress || data.empty() ||
+           data.size() > sizeof(frame) - 1)
     gauge_error = ESP_ERR_INVALID_ARG;
   else {
     frame[0] = reg;
-    for (std::size_t i = 0; i < size; ++i)
+    for (std::size_t i = 0; i < data.size(); ++i)
       frame[i + 1] = data[i];
-    gauge_error = i2c_master_transmit(gauge, frame, size + 1, 20);
+    gauge_error = i2c_master_transmit(gauge, frame, data.size() + 1, 20);
   }
   return gauge_error == ESP_OK;
 }

@@ -46,6 +46,7 @@ from referencing import Registry, Resource
 import boards as registry
 from host_cxx import CXX_STD
 from h3_library import checkout, compile_library
+import sensor_codecs_library
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tools/fixtures/stac"
@@ -405,7 +406,7 @@ def board_checks(board: str, executable: Path, directory: Path, cases: dict,
 def build(board: str, directory: Path, h3_objects: list[str], sanitize: bool,
           sources: Path = COMMON, name: str = "test") -> Path:
     executable = directory / f"{board}-{name}"
-    include = ["src", "sensors/src", "sensors/modules", "logger/src", "connectivity/src",
+    include = ["src", "sensors/modules", "logger/src", "connectivity/src",
                "runtime/src", "location/src", "power/src", "stac/src"]
     # The test calls H3 directly for its reference outlines, so it sees the
     # H3 headers the pinned library compiled with.
@@ -413,7 +414,8 @@ def build(board: str, directory: Path, h3_objects: list[str], sanitize: bool,
     command = ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror", "-ffp-contract=off",
                "-I", str(board_dir(board)), "-I", str(library / "include"),
                "-I", str(directory / "embedded-h3-location/include"),
-               "-I", str(library / "vendor/h3/h3lib/include")]
+               "-I", str(library / "vendor/h3/h3lib/include"),
+               *sensor_codecs_library.include_flags(ROOT)]
     for path in include:
         command += ["-I", str(sources / path)]
     if sanitize:
@@ -464,7 +466,7 @@ def mutation_proofs(directory: Path, h3_objects: list[str], cases: dict, numbers
         sources = directory / f"mutant-{index}"
         for part in ("location/src", "stac/src"):
             shutil.copytree(COMMON / part, sources / part)
-        for part in ("src", "sensors/src", "sensors/modules", "logger/src", "connectivity/src",
+        for part in ("src", "sensors/modules", "logger/src", "connectivity/src",
                      "runtime/src", "power/src"):
             (sources / part).parent.mkdir(parents=True, exist_ok=True)
             (sources / part).symlink_to(COMMON / part)

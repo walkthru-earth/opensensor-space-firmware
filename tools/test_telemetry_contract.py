@@ -18,6 +18,7 @@ import subprocess
 import tempfile
 
 from h3_library import library_flags
+import sensor_codecs_library
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -35,8 +36,10 @@ FIRMWARE = Path(__file__).resolve().parents[1] / "firmware/esp-idf-cores3/bringu
 # (#17 step 6). The row equality fixture compares the modules with it, so an
 # edit made the same way in both would pass there. This pin makes any edit to
 # the reference fail here, and the new hash shows up in review. Move it only
-# with a contract change the modules make on purpose.
-CORES3_COLLECT_REFERENCE_SHA256 = "5ef7175115a30483d6eda321a7e63fb3af960d47570aacdb96cbae3a1713b004"
+# with a contract change the modules make on purpose. The last move (#17) only
+# renamed the Plantower namespace to embedded_sensor_codecs::plantower when the
+# drivers moved to walkthru-earth/embedded-sensor-codecs.
+CORES3_COLLECT_REFERENCE_SHA256 = "3644520ce75c9d20ba84f3017caeeef65f814b92fbe49a3d5459b7b772586a18"
 
 def require(condition: bool, message: str) -> None:
     if not condition:
@@ -223,13 +226,13 @@ def main() -> None:
                         root / "firmware/common/runtime/src",
                         root / "firmware/common/gnss/src",
                         root / "firmware/common/power/src",
-                        root / "firmware/common/sensors/src",
                         root / "firmware/common/sensors/modules",
                         root / "tools/host_fakes/cores3_m5"):
             command += ["-I", str(include)]
         if args.sanitize:
             command += ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
-        command += [*library_flags(root, directory, args.sanitize),
+        command += [*sensor_codecs_library.include_flags(root),
+                    *library_flags(root, directory, args.sanitize),
                     str(root / "tools/telemetry_contract_fixture.cpp"),
                     str(root / "tools/cores3_collect_equality.cpp"),
                     str(root / "firmware/common/logger/src/os_logger_live.cpp"),
@@ -277,7 +280,7 @@ def main() -> None:
         require(all(f["decimals"] == 0 if f["type"] != 4 else 0 <= f["decimals"] <= live_key_fixture.MAX_LIVE_DECIMALS
                     for f in fields),
                 f"decimals is 0 for integer fields and at most {live_key_fixture.MAX_LIVE_DECIMALS} for Float")
-        require(dictionary["firmware"] == "idf-cores3-parquet-v6.38", "firmware identity")
+        require(dictionary["firmware"] == "idf-cores3-parquet-v6.39", "firmware identity")
         footer_contract.check_board(executable, firmware, dictionary, "m5stack-cores3")
         live = subprocess.check_output([str(executable), "live"], text=True).strip()
         live_key_fixture.assert_rejects_drift("cores3", dictionary["sha256"], dictionary["firmware"], live)

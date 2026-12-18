@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 
 from h3_library import library_flags
+import sensor_codecs_library
 
 import duckdb
 import board_template
@@ -179,8 +180,9 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="crowpanel-contract-") as temporary:
         directory = Path(temporary)
         executable = directory / "fixture"
-        command = ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror"]
-        for include in ("src", "sensors/src", "sensors/modules", "logger/src", "connectivity/src", "runtime/src",
+        command = ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror",
+                   *sensor_codecs_library.include_flags(root)]
+        for include in ("src", "sensors/modules", "logger/src", "connectivity/src", "runtime/src",
                         "gnss/src", "power/src", "epaper_ui/include", "text/src"):
             command += ["-I", str(common / include)]
         if args.sanitize:
@@ -227,7 +229,7 @@ def main() -> None:
         require(not names.intersection({"pm25_atmospheric_ug_m3", "particles_gt03_per_01l", "battery_mv",
                                         "imu_temperature_c", "touch_points"}),
                 "no Plantower, battery or CoreS3 columns")
-        require(dictionary["firmware"] == "idf-crowpanel-parquet-v0.6", "firmware identity")
+        require(dictionary["firmware"] == "idf-crowpanel-parquet-v0.7", "firmware identity")
         footer_contract.check_board(executable, firmware, dictionary, TEMPLATES)
         live = subprocess.check_output([str(executable), "live"], text=True).strip()
         live_key_fixture.assert_rejects_drift("crowpanel", dictionary["sha256"], dictionary["firmware"], live)

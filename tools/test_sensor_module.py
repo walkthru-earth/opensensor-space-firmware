@@ -39,12 +39,14 @@ import tempfile
 
 import plugin_contract as gate
 from host_cxx import CXX_STD
+import sensor_codecs_library
 
 ROOT = gate.ROOT
 COMMON = ROOT / "firmware/common"
-# The sensors component exports src and modules (firmware/common/sensors/CMakeLists.txt).
+# The sensors component exports modules (firmware/common/sensors/CMakeLists.txt),
+# and the drivers come from the pinned embedded-sensor-codecs checkout.
 # The Waveshare telemetry_contract.h includes generated module headers by that path.
-INCLUDES = ("src", "sensors/src", "sensors/modules", "logger/src", "connectivity/src", "runtime/src", "location/src", "power/src")
+INCLUDES = ("src", "sensors/modules", "logger/src", "connectivity/src", "runtime/src", "location/src", "power/src")
 # Each board app's telemetry_contract.h holds its column table here.
 FIELDS = "telemetry::contract::kFields"
 CORES3 = "m5stack-cores3"
@@ -60,7 +62,8 @@ def require(condition: bool, message: str) -> None:
 
 
 def compiler(sanitize: bool, include: Path) -> list[str]:
-    command = ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror", "-I", str(include)]
+    command = ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror", "-I", str(include),
+               *sensor_codecs_library.include_flags(ROOT)]
     for directory in INCLUDES:
         command += ["-I", str(COMMON / directory)]
     if sanitize:

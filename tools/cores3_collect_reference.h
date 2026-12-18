@@ -90,7 +90,8 @@ void collect(oslogger::Row &row, std::int64_t now, const PmsSnapshot &latest,
       pms.present, now, pms.received_mono_us, pms.last_wake_mono_us, pms.error);
   row.integer(pms_status, status);
   if (pms.present) {
-    row.counter(pms_age_ms, plantower::frame_age_ms(now, pms.received_mono_us));
+    row.counter(pms_age_ms, embedded_sensor_codecs::plantower::frame_age_ms(
+                                now, pms.received_mono_us));
     row.counter(pms_received_mono_us, pms.received_mono_us);
     row.integer(pms_firmware, pms.firmware);
     row.integer(pms_error, pms.error);

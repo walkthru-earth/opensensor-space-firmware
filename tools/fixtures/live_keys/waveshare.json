@@ -6,7 +6,7 @@
       "note": "Dictionary waveshare-sim7670g-telemetry-v9 (#172). The field table comments document the salted device_id. The LIVE keys and decimals are those of waveshare-sim7670g-telemetry-v8. Older digests are retired and no longer listed.",
       "builds": [
         {
-          "firmware": "idf-waveshare-parquet-v2.31",
+          "firmware": "idf-waveshare-parquet-v2.32",
           "emitter": "board field table through oslogger::format_live",
           "fields": {
             "seq": "sequence",

@@ -14,7 +14,7 @@ in `firmware/common/`. Device protocol and telemetry contracts live in
   tests use `-std=c++23` from `tools/host_cxx.py`. Every component we own calls
   the helper right after `idf_component_register()`. Third-party components
   keep the SDK default. `tools/check_idf_target.py` fails a build when a repo
-  `.cpp` misses the pin or the four places that name the standard disagree.
+  `.cpp` misses the pin or the three places that name the standard disagree.
 - Every component we own also calls `os_map_source_paths()` from
   `firmware/cmake/os_source_paths.cmake`, so the image holds no checkout path.
   The board build fails when a repo C or C++ file misses it, and the CI job

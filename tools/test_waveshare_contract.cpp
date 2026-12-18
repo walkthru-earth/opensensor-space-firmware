@@ -18,6 +18,7 @@
 #include <os_logger_footer.h>
 #include <os_logger_live.h>
 #include <os_logger_location.h>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -47,11 +48,22 @@ std::array<std::uint8_t, 32> sensor_bytes() {
   bytes[31] = static_cast<std::uint8_t>(sum);
   return bytes;
 }
+// The parser returns a frame only on the byte that completes one. The checks
+// below keep the last frame and whether the last byte completed it.
+bool push_frame(embedded_sensor_codecs::plantower::Parser &parser,
+                std::uint8_t byte,
+                embedded_sensor_codecs::plantower::Frame &frame) {
+  const auto parsed = parser.push(byte);
+  if (parsed)
+    frame = *parsed;
+  return parsed.has_value();
+}
 PmsSnapshot parsed_snapshot() {
-  plantower::Parser parser{plantower::Model::Pms5003t};
+  embedded_sensor_codecs::plantower::Parser parser{
+      embedded_sensor_codecs::plantower::Model::Pms5003t};
   PmsSnapshot pms{};
   for (const auto byte : sensor_bytes())
-    pms.present = parser.push(byte, pms.frame);
+    pms.present = push_frame(parser, byte, pms.frame);
   assert(pms.present && pms.frame.particle_count_fields == 4);
   assert(pms.frame.temperature_deci_c == -37);
   assert(pms.frame.humidity_deci_percent == 634);
@@ -131,8 +143,8 @@ void assert_identity_rules() {
   assert(!batch_eligible(kVendor, kModel, "PMS5003T-202605011332"));
   assert(!batch_eligible(kVendor, "PMSA003", "PMS5003T-202604081332"));
 }
-opensensor::Max17048Extended extended_ok() {
-  opensensor::Max17048Extended ext;
+embedded_sensor_codecs::Max17048Extended extended_ok() {
+  embedded_sensor_codecs::Max17048Extended ext;
   ext.mode = {0x1000, true};
   ext.crate = {0xfff6, true};  // -10 LSB, -2.08 %/h
   ext.status = {0x4000, true}; // EnVr only
@@ -145,10 +157,10 @@ struct GaugeBus {
   bool nack_vcell = false;
   bool nack_soc = false;
   static bool read(void *context, std::uint8_t, std::uint8_t reg,
-                   std::uint8_t *data, std::size_t) {
+                   std::span<std::uint8_t> data) {
     const auto &bus = *static_cast<GaugeBus *>(context);
-    const bool vcell = reg == opensensor::Max17048::kRegVcell;
-    if (!vcell && reg != opensensor::Max17048::kRegSoc)
+    const bool vcell = reg == embedded_sensor_codecs::Max17048::kRegVcell;
+    if (!vcell && reg != embedded_sensor_codecs::Max17048::kRegSoc)
       return false;
     if (vcell ? bus.nack_vcell : bus.nack_soc)
       return false;
@@ -163,7 +175,7 @@ struct GaugeBus {
 void assert_voltage_only_critical() {
   for (const bool nack : {true, false}) {
     GaugeBus bus{0xa500, 0xffff, false, nack}; // 3300 mV
-    const opensensor::Max17048 gauge{{&bus, GaugeBus::read}};
+    const embedded_sensor_codecs::Max17048 gauge{{&bus, GaugeBus::read}};
     opensensor::battery::Monitor monitor{kBatteryThresholds};
     opensensor::battery::Assessment last;
     BatteryHealth health{};
@@ -193,7 +205,7 @@ void assert_voltage_only_critical() {
   }
   // A NACKed VCELL with a good SOC keeps the percent and no voltage.
   GaugeBus bus{0xa500, 0x4b80, true, false};
-  const opensensor::Max17048 gauge{{&bus, GaugeBus::read}};
+  const embedded_sensor_codecs::Max17048 gauge{{&bus, GaugeBus::read}};
   Sample row{};
   board_modules::write_gauge(
       row, {.battery_installed = true, .reading = gauge.read()});
@@ -205,20 +217,21 @@ void assert_battery_gates() {
   // Mapping from the driver into the classifier input.
   auto ext = extended_ok();
   ext.status.raw = 0x4100;
-  const auto reading = opensensor::Max17048::decode(0xc800, 0x4b80);
+  const auto reading = embedded_sensor_codecs::Max17048::decode(0xc800, 0x4b80);
   const auto sample = battery_sample(1234, reading, ext);
   assert(sample.now_ms == 1234 && sample.vcell_ok && sample.soc_ok &&
          sample.millivolts == 4000 && sample.raw_soc == 0x4b80 &&
          sample.crate_ok && sample.crate_milli_percent_per_hour == -2080 &&
          sample.status_ok && sample.reset_indicator);
   // VCELL and SOC map on their own. A wild SOC keeps the voltage.
-  const auto wild_soc =
-      battery_sample(0, opensensor::Max17048::decode(0xd200, 0xffff), ext);
+  const auto wild_soc = battery_sample(
+      0, embedded_sensor_codecs::Max17048::decode(0xd200, 0xffff), ext);
   assert(wild_soc.vcell_ok && wild_soc.millivolts == 4200 && !wild_soc.soc_ok);
-  const auto wild_vcell =
-      battery_sample(0, opensensor::Max17048::decode(0xffff, 0x4b80), ext);
+  const auto wild_vcell = battery_sample(
+      0, embedded_sensor_codecs::Max17048::decode(0xffff, 0x4b80), ext);
   assert(!wild_vcell.vcell_ok && wild_vcell.soc_ok);
-  assert(!battery_sample(0, opensensor::Max17048Reading{}, ext).vcell_ok);
+  assert(!battery_sample(0, embedded_sensor_codecs::Max17048Reading{}, ext)
+              .vcell_ok);
   // Not installed leaves every new column null.
   Sample absent{};
   gauge_modules(absent, {});
@@ -242,8 +255,9 @@ void assert_battery_gates() {
          !row.valid[battery_minutes_to_empty]);
   // An uncapped raw SOC above 100% is still written as measured.
   Sample over{};
-  gauge_modules(over,
-                {true, opensensor::Max17048::decode(0xd5c0, 0x6bc9), {}, {}});
+  gauge_modules(
+      over,
+      {true, embedded_sensor_codecs::Max17048::decode(0xd5c0, 0x6bc9), {}, {}});
   float over_percent = 0;
   std::memcpy(&over_percent, &over.data[battery_soc_raw_percent],
               sizeof(over_percent));
@@ -466,7 +480,7 @@ struct GaugeCase {
   BatteryHealth health;
 };
 std::vector<GaugeCase> gauge_cases() {
-  const auto good = opensensor::Max17048::decode(0xc800, 0x4b80);
+  const auto good = embedded_sensor_codecs::Max17048::decode(0xc800, 0x4b80);
   auto soc_nack = good;
   soc_nack.soc_ok = false;
   auto vcell_nack = good;
@@ -488,9 +502,13 @@ std::vector<GaugeCase> gauge_cases() {
       {"volts only", {true, soc_nack, extended_ok(), critical}},
       {"soc only", {true, vcell_nack, extended_ok(), {}}},
       {"wild soc",
-       {true, opensensor::Max17048::decode(0xd200, 0xffff), {}, {}}},
+       {true,
+        embedded_sensor_codecs::Max17048::decode(0xd200, 0xffff),
+        {},
+        {}}},
       {"soc over 100",
-       {true, opensensor::Max17048::decode(0xd5c0, 0x6bc9), extended_ok(), ok}},
+       {true, embedded_sensor_codecs::Max17048::decode(0xd5c0, 0x6bc9),
+        extended_ok(), ok}},
       {"extended reads failed", {true, good, {}, ok}},
       {"partial extended", {true, good, partial, ok}},
       {"valid", {true, good, extended_ok(), ok}},
@@ -619,23 +637,32 @@ std::array<std::uint8_t, 32> pmsa003_bytes(std::uint16_t gt50,
 // written only inside the declared ranges.
 // The shared rule in pms_status.h, which both boards call (#169, #165).
 void assert_shared_pms_rule() {
-  using plantower::classify;
-  using plantower::Reading;
+  using embedded_sensor_codecs::plantower::classify;
+  using embedded_sensor_codecs::plantower::Reading;
   constexpr auto most = std::numeric_limits<std::uint32_t>::max();
-  static_assert(plantower::frame_age_ms(1000, 2000) == 0);
-  static_assert(plantower::frame_age_ms(2000, 2000) == 0);
-  static_assert(plantower::frame_age_ms(2999, 2000) == 0);
-  static_assert(plantower::frame_age_ms(3000, 2000) == 1);
-  static_assert(plantower::frame_age_ms(std::int64_t{most} * 1000, 0) == most);
-  static_assert(plantower::frame_age_ms(kSilentUs, 0) == most);
-  static_assert(plantower::frame_age_ms(
+  static_assert(embedded_sensor_codecs::plantower::frame_age_ms(1000, 2000) ==
+                0);
+  static_assert(embedded_sensor_codecs::plantower::frame_age_ms(2000, 2000) ==
+                0);
+  static_assert(embedded_sensor_codecs::plantower::frame_age_ms(2999, 2000) ==
+                0);
+  static_assert(embedded_sensor_codecs::plantower::frame_age_ms(3000, 2000) ==
+                1);
+  static_assert(embedded_sensor_codecs::plantower::frame_age_ms(
+                    std::int64_t{most} * 1000, 0) == most);
+  static_assert(embedded_sensor_codecs::plantower::frame_age_ms(kSilentUs, 0) ==
+                most);
+  static_assert(embedded_sensor_codecs::plantower::frame_age_ms(
                     std::numeric_limits<std::int64_t>::max(),
                     std::numeric_limits<std::int64_t>::min()) == most);
   // Warm-up runs from the wake. A clock before the wake is still warming.
-  static_assert(plantower::warming(29999999, 0, 30000000));
-  static_assert(!plantower::warming(30000000, 0, 30000000));
-  static_assert(plantower::warming(5, 10, 30000000));
-  static_assert(!plantower::warming(40000010, 10000010, 30000000));
+  static_assert(
+      embedded_sensor_codecs::plantower::warming(29999999, 0, 30000000));
+  static_assert(
+      !embedded_sensor_codecs::plantower::warming(30000000, 0, 30000000));
+  static_assert(embedded_sensor_codecs::plantower::warming(5, 10, 30000000));
+  static_assert(!embedded_sensor_codecs::plantower::warming(40000010, 10000010,
+                                                            30000000));
   // Missing, warming, stale, then the error byte, in that order.
   static_assert(classify({.present = false,
                           .warming = true,
@@ -677,10 +704,11 @@ void assert_silent_and_tail_gates() {
   // A PMSA003 on the PMS5003T parser. Smoke counts above 5 and 10 um would
   // read as 140.0 Cel and 120.0 % RH. Both stay null, PM stays.
   PmsSnapshot wired = parsed_snapshot();
-  plantower::Parser parser{plantower::Model::Pms5003t};
+  embedded_sensor_codecs::plantower::Parser parser{
+      embedded_sensor_codecs::plantower::Model::Pms5003t};
   bool parsed = false;
   for (const auto byte : pmsa003_bytes(1400, 1200))
-    parsed = parser.push(byte, wired.frame);
+    parsed = push_frame(parser, byte, wired.frame);
   assert(parsed && wired.frame.temperature_deci_c == 1400 &&
          wired.frame.humidity_deci_percent == 1200);
   Sample pmsa{};
@@ -690,7 +718,7 @@ void assert_silent_and_tail_gates() {
          !pmsa.valid[relative_humidity_percent]);
   // A negative word is a count above 32767 there, also out of range.
   for (const auto byte : pmsa003_bytes(40000, 1001))
-    parsed = parser.push(byte, wired.frame);
+    parsed = push_frame(parser, byte, wired.frame);
   Sample big{};
   pms_modules(big, wired, kPmsWarmupUs);
   assert(parsed && !big.valid[ambient_temperature_c] &&
@@ -698,7 +726,7 @@ void assert_silent_and_tail_gates() {
   // Small counts fit both ranges and cannot be told from a climate reading.
   // pms5003t.md records this limit.
   for (const auto byte : pmsa003_bytes(23, 4))
-    parsed = parser.push(byte, wired.frame);
+    parsed = push_frame(parser, byte, wired.frame);
   Sample small{};
   pms_modules(small, wired, kPmsWarmupUs);
   assert(parsed && small.valid[ambient_temperature_c] &&
@@ -762,9 +790,10 @@ void assert_gates() {
   pms_modules(stale, pms, kPmsWarmupUs);
   assert(stale.data[pms_status] == kPmsStale && !stale.valid[pm1_cf1_ug_m3]);
   pms.age_ms = 250;
-  plantower::Parser wrong{plantower::Model::Pmsa003};
+  embedded_sensor_codecs::plantower::Parser wrong{
+      embedded_sensor_codecs::plantower::Model::Pmsa003};
   for (const auto byte : sensor_bytes())
-    wrong.push(byte, pms.frame);
+    static_cast<void>(push_frame(wrong, byte, pms.frame));
   pms_modules(bad_model, pms, kPmsWarmupUs);
   assert(bad_model.data[pms_status] == kPmsModelMismatch);
   assert(!bad_model.valid[ambient_temperature_c]);
@@ -775,19 +804,20 @@ void assert_gates() {
                               .reading = {.millivolts = 4200, .percent = 100}});
   assert(bad_gauge.data[gauge_status] == 1 && !bad_gauge.valid[battery_mv] &&
          !bad_gauge.valid[battery_percent]);
-  const auto decoded = opensensor::Max17048::decode(0xd200, 0x6400);
+  const auto decoded = embedded_sensor_codecs::Max17048::decode(0xd200, 0x6400);
   assert(decoded.vcell_valid() && decoded.soc_valid() &&
          decoded.millivolts == 4200 && decoded.percent == 100);
   board_modules::write_gauge(installed,
                              {.battery_installed = true, .reading = decoded});
   assert(installed.data[gauge_status] == 2 && installed.valid[battery_mv] &&
          installed.valid[battery_percent]);
-  const auto no_volts = opensensor::Max17048::decode(0, 0x5000);
+  const auto no_volts = embedded_sensor_codecs::Max17048::decode(0, 0x5000);
   assert(!no_volts.vcell_valid() && no_volts.soc_valid());
-  const auto over_full = opensensor::Max17048::decode(0xd5c0, 0x6bc9);
+  const auto over_full =
+      embedded_sensor_codecs::Max17048::decode(0xd5c0, 0x6bc9);
   assert(over_full.vcell_valid() && over_full.soc_valid() &&
          over_full.millivolts == 4275 && over_full.percent == 100);
-  const auto wild = opensensor::Max17048::decode(0xd200, 0xffff);
+  const auto wild = embedded_sensor_codecs::Max17048::decode(0xd200, 0xffff);
   assert(wild.vcell_valid() && !wild.soc_valid());
   Sample volts_only{};
   board_modules::write_gauge(volts_only,
@@ -936,11 +966,13 @@ int main(int argc, char **argv) {
         // Both basic reads failed, a default reading has no ok flag.
       } else if (i == 2) {
         // VCELL read, SOC NACKed. Voltage is published without SOC.
-        health.reading = opensensor::Max17048::decode(0xc800, 0x4b80);
+        health.reading =
+            embedded_sensor_codecs::Max17048::decode(0xc800, 0x4b80);
         health.reading.soc_ok = false;
         health.extended = extended_ok();
       } else {
-        health.reading = opensensor::Max17048::decode(0xc800, 0x4b80);
+        health.reading =
+            embedded_sensor_codecs::Max17048::decode(0xc800, 0x4b80);
         health.extended = extended_ok();
       }
       health.assessment = monitor.update(

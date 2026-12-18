@@ -23,6 +23,8 @@ PINNED = re.search(r"-std=gnu\+\+\d+", (ROOT / "firmware/cmake/os_cxx_standard.c
 SDK_DEFAULT = "-std=gnu++" + "26"
 REPO_CPP = ROOT / "tools/fixtures/connectivity_compile/main.cpp"
 REPO_C = ROOT / "firmware/common/vendor/lz4/lz4.c"
+OWN_LIBRARY = ROOT / "firmware/esp-idf-cores3/managed_components/walkthru-earth__embedded-sensor-codecs/src/pms_frame.cpp"
+OTHER_MANAGED = ROOT / "firmware/esp-idf-cores3/managed_components/m5stack__m5gfx/src/M5GFX.cpp"
 # Every SDK fixture build must run the check on its own build directory.
 FIXTURE_ENTRY_POINTS = (
     ("tools/test_logger_build.sh", 'fixture="${repo_root}/firmware/common/logger/tests/compile"',
@@ -124,6 +126,15 @@ def main() -> None:
         "map to an absolute name": ([entry(REPO_CPP, PINNED, f"-ffile-prefix-map={ROOT}=/src",
                                            mapped=False)], False),
         "debug only map": ([entry(REPO_CPP, PINNED, f"-fdebug-prefix-map={ROOT}=.", mapped=False)], False),
+        # A walkthru-earth library a board manifest fetches pins its own
+        # dialect and keeps its own path map. Another managed component keeps
+        # the SDK default.
+        "own library pinned": ([entry(REPO_CPP, PINNED), entry(OWN_LIBRARY, SDK_DEFAULT, PINNED, mapped=False)],
+                               True),
+        "own library on the SDK default": ([entry(REPO_CPP, PINNED),
+                                            entry(OWN_LIBRARY, PINNED, SDK_DEFAULT, mapped=False)], False),
+        "other managed component": ([entry(REPO_CPP, PINNED), entry(OTHER_MANAGED, SDK_DEFAULT, mapped=False)],
+                                    True),
         "empty database": ([], False),
     }
     with tempfile.TemporaryDirectory() as raw:

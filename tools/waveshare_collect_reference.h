@@ -70,10 +70,10 @@ struct GaugeSnapshot {
   std::int32_t millivolts = 0;
   std::int32_t percent = 0; // whole percent, truncated and capped at 100
 };
-// Decoding and range checks live in the shared opensensor::Max17048 driver.
-// This board only adds the explicit battery-installed configuration.
+// Decoding and range checks live in the shared embedded_sensor_codecs::Max17048
+// driver. This board only adds the explicit battery-installed configuration.
 inline GaugeSnapshot
-gauge_snapshot(const opensensor::Max17048Reading &reading) {
+gauge_snapshot(const embedded_sensor_codecs::Max17048Reading &reading) {
   return {true, reading.vcell_valid(), reading.soc_valid(), reading.millivolts,
           reading.percent};
 }
@@ -100,9 +100,10 @@ inline void apply_battery_health(Sample &row, const BatteryHealth &health) {
     return;
   const auto &ext = health.extended;
   if (health.reading.soc_valid())
-    row.number(battery_soc_raw_percent,
-               static_cast<float>(opensensor::Max17048::raw_soc_percent(
-                   health.reading.raw_soc)));
+    row.number(
+        battery_soc_raw_percent,
+        static_cast<float>(embedded_sensor_codecs::Max17048::raw_soc_percent(
+            health.reading.raw_soc)));
   if (ext.crate.ok)
     row.number(battery_charge_rate_percent_per_h,
                static_cast<float>(ext.crate_milli_percent_per_hour()) /

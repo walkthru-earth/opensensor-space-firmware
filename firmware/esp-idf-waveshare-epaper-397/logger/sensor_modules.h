@@ -19,9 +19,9 @@
 #include "telemetry_contract.h"
 #include <array>
 #include <cstdint>
+#include <embedded_sensor_codecs/sen6x.h>
 #include <expected>
 #include <optional>
-#include <os_sen6x.h>
 #include <os_sensor_module.h>
 #include <sen63c/sen63c_module.h>
 #include <span>
@@ -43,7 +43,7 @@ struct Sen63cSnapshot {
   bool has_values = false;
   // Monotonic time of that read.
   std::int64_t received_mono_us = 0;
-  opensensor::Sen63cValues values{};
+  embedded_sensor_codecs::Sen63cValues values{};
   // A device status read succeeded since boot.
   bool has_device_status = false;
   // Every status bit read since the last row, ORed, so an error bit the
@@ -104,7 +104,8 @@ inline constexpr float kHumidityMaxPercent = 100.0F;
     return sen63c::kStatusWarming;
   if (!fresh(s, now))
     return sen63c::kStatusStale;
-  if (opensensor::Sen6xStatus{.raw = s.device_status}.sen63c_error())
+  if (embedded_sensor_codecs::Sen6xStatus{.raw = s.device_status}
+          .sen63c_error())
     return sen63c::kStatusSensorError;
   return sen63c::kStatusValid;
 }
@@ -127,7 +128,7 @@ in_range(std::optional<float> value, float low, float high) {
         static_cast<std::uint32_t>((now - s.start_mono_us) / 1000000);
   // RH and T settle in seconds and stay good through the PM warm-up and a
   // PM, CO2 or fan error. Their own error bit nulls them.
-  const opensensor::Sen6xStatus device{.raw = s.device_status};
+  const embedded_sensor_codecs::Sen6xStatus device{.raw = s.device_status};
   if (fresh(s, now) && !device.rht_error()) {
     r.temperature_c =
         in_range(s.values.temperature_c, kTemperatureMinC, kTemperatureMaxC);

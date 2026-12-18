@@ -1,11 +1,11 @@
 // Host test for the shared Plantower warm-up rule measured from wake (#39).
-// It drives firmware/common/sensors/src/pms_status.h the way both PMS boards
-// do, one accepted frame at a time, and checks the row status a board writes.
-// The board paths themselves (CoreS3 pms_status_of, Waveshare take_frame and
-// indicator_state) are checked in telemetry-contract-test and
+// It drives pms_status.h from walkthru-earth/embedded-sensor-codecs the way
+// both PMS boards do, one accepted frame at a time, and checks the row status
+// a board writes. The board paths themselves (CoreS3 pms_status_of, Waveshare
+// take_frame and indicator_state) are checked in telemetry-contract-test and
 // waveshare-contract-test. No UART, power rail or sensor is involved.
 
-#include "../firmware/common/sensors/src/pms_status.h"
+#include <embedded_sensor_codecs/pms_status.h>
 
 #include <cassert>
 #include <cstdint>
@@ -13,10 +13,11 @@
 #include <limits>
 
 namespace {
+namespace plantower = embedded_sensor_codecs::plantower;
 using plantower::Reading;
 using plantower::wake_after_frame;
 
-// The numbers both boards pass today.
+// The numbers the OpenSensor PMS boards pass.
 constexpr std::int64_t kWarmupUs = 30000000;
 constexpr std::uint32_t kStaleAfterMs = 5000;
 constexpr std::uint32_t kRewakeAfterMs = kStaleAfterMs;
@@ -56,6 +57,11 @@ static_assert(plantower::warming(kTop - 1, kTop - kWarmupUs, kWarmupUs));
 static_assert(!plantower::warming(kTop, kTop - kWarmupUs, kWarmupUs));
 // A wake stamped after the row time is warming, never valid.
 static_assert(plantower::warming(0, 1, kWarmupUs));
+// The clock check comes first, so a clock far below the wake never reaches
+// the subtraction, which would overflow. Constant evaluation refuses
+// overflow, so this fails to build without the check.
+static_assert(plantower::warming(std::numeric_limits<std::int64_t>::min(), 1,
+                                 kWarmupUs));
 
 // The PMS state a board keeps, fed the way poll_pms and poll_board feed it.
 struct Board {
@@ -168,6 +174,6 @@ int main() {
   silence_restarts_warmup();
   short_gap_keeps_wake();
   repeated_silences();
-  std::puts("PASS pms wake warm-up rule (#39)");
+  std::puts("PASS pms warm-up rule");
   return 0;
 }

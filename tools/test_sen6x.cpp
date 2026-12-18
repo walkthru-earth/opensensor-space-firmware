@@ -1,4 +1,8 @@
-#include "../firmware/common/sensors/src/os_sen6x.h"
+// SEN6x driver from walkthru-earth/embedded-sensor-codecs on a fake bus.
+// The library runs the same cases in its own CI. This copy builds the commit
+// the board locks name, through tools/sensor_codecs_library.py.
+
+#include <embedded_sensor_codecs/sen6x.h>
 
 #include <array>
 #include <cassert>
@@ -9,16 +13,17 @@
 #include <vector>
 
 namespace {
-using opensensor::Sen63cValues;
-using opensensor::Sen6x;
-using opensensor::Sen6xError;
-using opensensor::Sen6xIo;
+namespace codecs = embedded_sensor_codecs;
+using codecs::Sen63cValues;
+using codecs::Sen6x;
+using codecs::Sen6xError;
+using codecs::Sen6xIo;
 
 // Datasheet 4.6 example, CRC of 0xBEEF is 0x92.
 constexpr std::array<std::uint8_t, 2> kBeef{0xBE, 0xEF};
-static_assert(opensensor::sen6x_crc8(kBeef) == 0x92);
+static_assert(codecs::sen6x_crc8(kBeef) == 0x92);
 constexpr std::array<std::uint8_t, 2> kZero{0x00, 0x00};
-static_assert(opensensor::sen6x_crc8(kZero) == 0x81);
+static_assert(codecs::sen6x_crc8(kZero) == 0x81);
 
 constexpr std::array<std::uint8_t, 3> kGoodWord{0xBE, 0xEF, 0x92};
 static_assert(Sen6x::decode_word(kGoodWord).has_value());
@@ -56,7 +61,7 @@ void put_word(std::vector<std::uint8_t> &out, std::uint16_t word) {
                                          static_cast<std::uint8_t>(word)};
   out.push_back(data[0]);
   out.push_back(data[1]);
-  out.push_back(opensensor::sen6x_crc8(data));
+  out.push_back(codecs::sen6x_crc8(data));
 }
 
 struct FakeBus {
@@ -197,7 +202,7 @@ void status_bits() {
   assert(bus.commands.back() == 0xD206);
 
   // A warning or a SEN66-only bit is not a SEN63C error.
-  constexpr opensensor::Sen6xStatus kWarnOnly{.raw = (1u << 21) | (1u << 9)};
+  constexpr codecs::Sen6xStatus kWarnOnly{.raw = (1u << 21) | (1u << 9)};
   static_assert(!kWarnOnly.sen63c_error() && kWarnOnly.fan_speed_warning());
 }
 
@@ -270,8 +275,7 @@ void unset_io() {
   assert(bus.commands.empty());
   Sen6x empty(Sen6xIo{});
   assert(empty.data_ready().error() == Sen6xError::IoUnset);
-  assert(std::strcmp(opensensor::sen6x_error_name(Sen6xError::Crc), "crc") ==
-         0);
+  assert(std::strcmp(codecs::sen6x_error_name(Sen6xError::Crc), "crc") == 0);
 }
 // Datasheet 4.8.14, 4.8.35 and 4.8.39. Each data word goes MSB first with
 // its CRC, and an out of range argument never reaches the bus.
@@ -292,7 +296,7 @@ void configuration_writes() {
   const auto crc = [](std::uint16_t word) {
     const std::array<std::uint8_t, 2> data{static_cast<std::uint8_t>(word >> 8),
                                            static_cast<std::uint8_t>(word)};
-    return opensensor::sen6x_crc8(data);
+    return codecs::sen6x_crc8(data);
   };
   using Bytes = std::vector<std::uint8_t>;
   assert((bus.writes[0] == Bytes{0x60, 0xB2, 0xFE, 0xD4, crc(0xFED4), 0x00,
@@ -312,7 +316,7 @@ void configuration_writes() {
   const auto slot = sensor.set_temperature_offset({.slot = 5});
   assert(!slot && slot.error() == Sen6xError::OutOfRange);
   assert(bus.writes.size() == 5);
-  assert(std::strcmp(opensensor::sen6x_error_name(Sen6xError::OutOfRange),
+  assert(std::strcmp(codecs::sen6x_error_name(Sen6xError::OutOfRange),
                      "out-of-range") == 0);
   bus.nack_write = true;
   const auto nack = sensor.set_co2_auto_calibration(true, 0);
@@ -334,7 +338,7 @@ void conditioning_window() {
   const auto early = sensor.set_co2_auto_calibration(true, 24999);
   assert(!early && early.error() == Sen6xError::ConditioningWindow);
   assert(bus.commands.size() == commands);
-  assert(std::strcmp(opensensor::sen6x_error_name(early.error()),
+  assert(std::strcmp(codecs::sen6x_error_name(early.error()),
                      "conditioning-window") == 0);
   assert(sensor.set_sensor_altitude(100).has_value());
   assert(sensor.set_temperature_offset({.slot = 0}).has_value());

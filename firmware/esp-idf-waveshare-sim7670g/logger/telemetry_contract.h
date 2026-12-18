@@ -9,16 +9,16 @@
 #include <algorithm>
 #include <column_semantics.h>
 #include <cstring>
+#include <embedded_sensor_codecs/max17048.h>
+#include <embedded_sensor_codecs/pms_frame.h>
+#include <embedded_sensor_codecs/pms_status.h>
 #include <iterator>
 #include <max17048/max17048_module.h>
 #include <os_battery_health.h>
 #include <os_logger.h>
 #include <os_logger_live.h>
-#include <os_max17048.h>
 #include <pinned_uri.h>
 #include <pms5003t/pms5003t_module.h>
-#include <pms_frame.h>
-#include <pms_status.h>
 #include <span>
 #include <string_view>
 #include <utc_clock.h>
@@ -41,7 +41,7 @@ namespace contract {
 constexpr std::int32_t kSchemaVersion = 6;
 constexpr const char *kSchemaName = "waveshare-sim7670g-telemetry-v6";
 constexpr const char *kDictionaryVersion = "waveshare-sim7670g-telemetry-v9";
-constexpr const char *kFirmware = "idf-waveshare-parquet-v2.31";
+constexpr const char *kFirmware = "idf-waveshare-parquet-v2.32";
 constexpr const char *kCreatedBy = "opensensor-space-firmware version 0.3";
 // Footer thing.board, the board slug of the template path. The free text name
 // is the template title (stac-opensensor 83787768).
@@ -212,7 +212,7 @@ inline void apply_clock(Sample &row, std::int64_t now, std::int64_t mono_anchor,
 }
 
 struct PmsSnapshot {
-  plantower::Frame frame{};
+  embedded_sensor_codecs::plantower::Frame frame{};
   std::uint32_t age_ms = 0;
   std::int64_t received_mono_us = 0;
   std::uint32_t frames = 0;
@@ -230,17 +230,19 @@ struct PmsSnapshot {
 // time) counts as warming, so a row never reads valid before the window.
 [[nodiscard]] constexpr bool pms_warming(std::int64_t now,
                                          std::int64_t last_wake_mono_us) {
-  return plantower::warming(now, last_wake_mono_us, kPmsWarmupUs);
+  return embedded_sensor_codecs::plantower::warming(now, last_wake_mono_us,
+                                                    kPmsWarmupUs);
 }
 // One checksum-valid frame that arrived at `at` on the board UART. The wake
 // moves first, from the shared rule in pms_status.h, while the previous frame
 // time still describes the silence before this frame. A sensor that lost its
 // own power while the ESP32 kept running is then warming for kPmsWarmupUs.
-constexpr void take_frame(PmsSnapshot &pms, const plantower::Frame &frame,
+constexpr void take_frame(PmsSnapshot &pms,
+                          const embedded_sensor_codecs::plantower::Frame &frame,
                           std::int64_t at) {
-  pms.last_wake_mono_us =
-      plantower::wake_after_frame(pms.last_wake_mono_us, pms.present,
-                                  pms.received_mono_us, at, kPmsRewakeAfterMs);
+  pms.last_wake_mono_us = embedded_sensor_codecs::plantower::wake_after_frame(
+      pms.last_wake_mono_us, pms.present, pms.received_mono_us, at,
+      kPmsRewakeAfterMs);
   pms.frame = frame;
   pms.received_mono_us = at;
   ++pms.frames;
@@ -314,8 +316,9 @@ static_assert(kBatteryThresholds.external_power_mv == 4240 &&
 // SOC are each trusted only when their own read and range check passed, so
 // a bad SOC never hides a low cell voltage.
 inline opensensor::battery::Sample
-battery_sample(std::int64_t now_ms, const opensensor::Max17048Reading &reading,
-               const opensensor::Max17048Extended &ext) {
+battery_sample(std::int64_t now_ms,
+               const embedded_sensor_codecs::Max17048Reading &reading,
+               const embedded_sensor_codecs::Max17048Extended &ext) {
   opensensor::battery::Sample sample;
   sample.now_ms = now_ms;
   sample.vcell_ok = reading.vcell_valid();
@@ -326,14 +329,14 @@ battery_sample(std::int64_t now_ms, const opensensor::Max17048Reading &reading,
   sample.crate_milli_percent_per_hour = ext.crate_milli_percent_per_hour();
   sample.status_ok = ext.status.ok;
   sample.reset_indicator =
-      ext.status_bit(opensensor::Max17048Extended::kStatusRi);
+      ext.status_bit(embedded_sensor_codecs::Max17048Extended::kStatusRi);
   return sample;
 }
 
 struct BatteryHealth {
   bool battery_installed = false; // explicit owner configuration only
-  opensensor::Max17048Reading reading{};
-  opensensor::Max17048Extended extended{};
+  embedded_sensor_codecs::Max17048Reading reading{};
+  embedded_sensor_codecs::Max17048Extended extended{};
   opensensor::battery::Assessment assessment{};
 };
 

@@ -26,13 +26,13 @@ using namespace telemetry::contract;
 using telemetry::PmsSnapshot;
 
 struct FakeLight {
-  opensensor::Ltr553Reading read() const {
+  embedded_sensor_codecs::Ltr553Reading read() const {
     m5_fake::call("light.read");
     return reading;
   }
   bool available() const { return found; }
   bool found = false;
-  opensensor::Ltr553Reading reading{};
+  embedded_sensor_codecs::Ltr553Reading reading{};
 };
 
 PmsSnapshot fake_latest{};
@@ -185,7 +185,7 @@ void apply(const ImuCase &imu) {
 
 struct LightCase {
   bool found;
-  opensensor::Ltr553Reading reading;
+  embedded_sensor_codecs::Ltr553Reading reading;
 };
 
 std::vector<LightCase> light_cases() {
