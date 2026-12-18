@@ -54,7 +54,9 @@ Never borrow a sibling trial's settings.
   `crowpanel-contract-test` checks it. The Wi-Fi row is read-only, because
   `config::apply_lines` is safe only from the control worker.
 - Sensor collection is the module table in `logger/sensor_modules.h` from
-  the shared `sen63c` manifest. The screen and the stored row come from the
+  the shared `sen63c` manifest. The board ships its `core` segment only and
+  resolves slots with the segment form of `ossensor::resolve`, so the
+  `numbers` segment maps to `kNoSlot` and writes nothing. The screen and the stored row come from the
   same `reading_of` result. The checked-in `telemetry_*.inc` must equal the
   manifest expansion. `shipped.lock` is append only.
 - Field ids are the 1-based `telemetry_fields.inc` position, append only.

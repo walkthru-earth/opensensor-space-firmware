@@ -32,7 +32,7 @@ files of a new board once and never touches an existing one.
 | Schemas, v0.1.0 | [`v0.1.0/module.json`](v0.1.0/module.json), [`v0.1.0/board.json`](v0.1.0/board.json), [`v0.1.0/lock.json`](v0.1.0/lock.json) |
 | Examples | [`examples/bme280.module.json`](examples/bme280.module.json), [`examples/weather.board.json`](examples/weather.board.json) |
 | Logger segments | [`firmware/common/logger/system.module.json`](../../../firmware/common/logger/system.module.json) |
-| Shared sensor modules | `firmware/common/sensors/modules/<id>/module.json` for `pmsa003`, `pms5003t`, `ltr553`, `sht20`, `max17048`, `battery_health`, `sen63c` and `sps30`. `sen63c` has a `numbers` segment after `core`, and `sps30` is on no board yet (#292) |
+| Shared sensor modules | `firmware/common/sensors/modules/<id>/module.json` for `pmsa003`, `pms5003t`, `ltr553`, `sht20`, `max17048`, `battery_health`, `sen63c` and `sps30`. `sen63c` has a `numbers` segment after `core`. `sps30` has no driver in embedded-sensor-codecs and is on no board yet (#292) |
 | Segment overrides, 0.1.11 | A board renames or relabels a module column for itself, see [Segment overrides](#segment-overrides) (#292) |
 | Board local modules | CoreS3 `bringup/modules/` (`m5_imu`, `axp2101`, `bm8563`, `ft6336`), Waveshare `logger/modules/waveshare` |
 | Board manifests and locks | `board.json` and `shipped.lock` beside each board `telemetry_fields.inc` |

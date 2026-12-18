@@ -49,7 +49,9 @@ trial's settings or pins.
 - The PCF85063 is the RTC hook. UTC stays null until it holds a set time or a
   host or network anchor arrives. Location starts unset, H3 res 8 only.
 - Sensor collection is the module table in `logger/sensor_modules.h` from
-  the shared `sen63c` manifest. The checked-in `telemetry_*.inc` must equal
+  the shared `sen63c` manifest. The board ships its `core` segment only and
+  resolves slots with the segment form of `ossensor::resolve`, so the
+  `numbers` segment maps to `kNoSlot` and writes nothing. The checked-in `telemetry_*.inc` must equal
   the manifest expansion. `shipped.lock` is append only. Field ids are the
   1-based `telemetry_fields.inc` position, append only. Every `FIELD` row
   carries its LIVE key and decimals, so any change moves the dict digest and
