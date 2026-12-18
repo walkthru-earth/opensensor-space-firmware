@@ -72,7 +72,10 @@ def compiler(sanitize: bool, include: Path) -> list[str]:
 
 
 def board_unit(columns: list[gate.Column], modules: dict[str, gate.Module]) -> tuple[str, int]:
-    position = {c.name: index for index, c in enumerate(columns)}
+    # Keyed by the module column name, since a board segment override may
+    # rename a column on the board.
+    position = {(c.module, c.module_name): index for index, c in enumerate(columns)}
+    shipped_segments = {(c.module, c.segment) for c in columns}
     used = list(dict.fromkeys(c.module for c in columns if c.module != "system"))
     lines = ['#include "telemetry_contract.h"', "#include <os_sensor_module.h>", "#include <cstdio>",
              "#include <span>", "#include <string_view>", "#include <utility>"]
@@ -82,10 +85,18 @@ def board_unit(columns: list[gate.Column], modules: dict[str, gate.Module]) -> t
     for module_id in used:
         segments = modules[module_id].manifest["segments"]
         names = [c["name"] for cols in segments.values() for c in cols]
-        slots = ", ".join(str(position[n]) for n in names)
+        shipped = [s for s in segments if (module_id, s) in shipped_segments]
+        # A segment the board does not ship maps to kNoSlot.
+        slots = ", ".join(str(position[(module_id, c["name"])]) if (module_id, s) in shipped_segments else "ossensor::kNoSlot"
+                          for s, cols in segments.items() for c in cols)
         ns = f"ossensor::{module_id}"
-        lines += [f"constexpr auto k_{module_id} = ossensor::resolve({ns}::kColumns, kBoard);",
-                  f"static_assert(k_{module_id} == ossensor::Slots<{len(names)}>{{{slots}}},",
+        selected = ", ".join(f"{ns}::Segment::{s}" for s in shipped)
+        if len(shipped) == len(segments):
+            lines.append(f"constexpr auto k_{module_id} = ossensor::resolve({ns}::kColumns, kBoard);")
+        else:
+            lines += [f"constexpr auto k_{module_id} = ossensor::resolve({ns}::kColumns, {ns}::kColumnSegments,",
+                      f"                                                std::array{{{selected}}}, kBoard);"]
+        lines += [f"static_assert(k_{module_id} == ossensor::Slots<{len(names)}>{{{slots}}},",
                   f'              "{module_id} resolves to the positions the plugin gate expands");']
         for index, name in enumerate(names):
             lines.append(f"static_assert(std::to_underlying({ns}::Column::{name}) == {index});")
@@ -93,8 +104,6 @@ def board_unit(columns: list[gate.Column], modules: dict[str, gate.Module]) -> t
         # the board ships resolves the same slots.
         tags = ", ".join(f"{ns}::Segment::{s}" for s, cols in segments.items() for _ in cols)
         lines.append(f"static_assert({ns}::kColumnSegments == std::array{{{tags}}});")
-        shipped = [s for s, cols in segments.items() if all(c["name"] in position for c in cols)]
-        selected = ", ".join(f"{ns}::Segment::{s}" for s in shipped)
         lines += [f"static_assert(ossensor::resolve({ns}::kColumns, {ns}::kColumnSegments,",
                   f"                                std::array{{{selected}}}, kBoard) == k_{module_id});"]
         checks.append(f"  failures += check(k_{module_id}, {ns}::kColumns);")
@@ -103,7 +112,7 @@ def board_unit(columns: list[gate.Column], modules: dict[str, gate.Module]) -> t
         "int check(const ossensor::Slots<N> &slots, const std::array<std::string_view, N> &names) {",
         "  int failures = 0;",
         "  for (std::size_t i = 0; i < N; ++i) {",
-        "    if (std::string_view{kBoard[slots[i]].name} != names[i]) {",
+        "    if (slots[i] != ossensor::kNoSlot && std::string_view{kBoard[slots[i]].name} != names[i]) {",
         '      std::fprintf(stderr, "slot %zu does not name its column\\n", i);',
         "      ++failures;",
         "    }",

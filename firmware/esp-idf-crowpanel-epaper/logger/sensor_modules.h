@@ -147,8 +147,11 @@ in_range(std::optional<float> value, float low, float high) {
   return r;
 }
 
-inline constexpr auto kSlots =
-    ossensor::resolve(sen63c::kColumns, std::span{contract::kFields});
+// The board ships sen63c core only, so the numbers segment maps to kNoSlot
+// and its writes compile to nothing.
+inline constexpr auto kSlots = ossensor::resolve(
+    sen63c::kColumns, sen63c::kColumnSegments,
+    std::array{sen63c::Segment::core}, std::span{contract::kFields});
 
 // sen63c core. Apply only to a fresh, zeroed row.
 inline void write_sen63c(oslogger::Row &row, const Sen63cReading &r) {

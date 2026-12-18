@@ -20,8 +20,13 @@ enum class Column : std::uint8_t {
   ambient_temperature_c,
   relative_humidity_percent,
   co2_ppm,
+  sen6x_nc05_per_cm3,
+  sen6x_nc1_per_cm3,
+  sen6x_nc25_per_cm3,
+  sen6x_nc4_per_cm3,
+  sen6x_nc10_per_cm3,
 };
-inline constexpr std::array<std::string_view, 9> kColumns{
+inline constexpr std::array<std::string_view, 14> kColumns{
     "sen6x_status",
     "sen6x_device_status",
     "pm1_mass_ug_m3",
@@ -31,11 +36,17 @@ inline constexpr std::array<std::string_view, 9> kColumns{
     "ambient_temperature_c",
     "relative_humidity_percent",
     "co2_ppm",
+    "sen6x_nc05_per_cm3",
+    "sen6x_nc1_per_cm3",
+    "sen6x_nc25_per_cm3",
+    "sen6x_nc4_per_cm3",
+    "sen6x_nc10_per_cm3",
 };
 enum class Segment : std::uint8_t {
   core,
+  numbers,
 };
-inline constexpr std::array<Segment, 9> kColumnSegments{
+inline constexpr std::array<Segment, 14> kColumnSegments{
     Segment::core,
     Segment::core,
     Segment::core,
@@ -45,6 +56,11 @@ inline constexpr std::array<Segment, 9> kColumnSegments{
     Segment::core,
     Segment::core,
     Segment::core,
+    Segment::numbers,
+    Segment::numbers,
+    Segment::numbers,
+    Segment::numbers,
+    Segment::numbers,
 };
 inline constexpr Column kStatusColumn = Column::sen6x_status;
 inline constexpr std::int32_t kStatusMissing = 0;
