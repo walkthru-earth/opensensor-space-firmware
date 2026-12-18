@@ -109,6 +109,8 @@ Our proposed mapping:
 | Location / HistoricalLocation | Deployment geometry and when it applied; unknown until provisioned |
 | Feature of interest | What was observed: local air for PM, board for power health; not automatically the Thing location |
 
+One ObservedProperty may have several Datastreams on one Thing, one column per procedure. A co-location Thing can carry PM2.5 from a PMS5003T, a SEN63C and an SPS30 side by side, each its own column with the same property URI. The plugin gate lets a property repeat on a board only across procedures (#292).
+
 One physical Parquet row can supply several semantic observations. Keep the wide row efficient on SD, and project per-instrument results on the host. Group PMS fields into a structured particle result; IMU and power results retain separate provenance. Device health counters are not ambient environmental observations. A driver/procedure identifier is not a sensor serial number or evidence that an optional accessory was attached.
 
 ```mermaid
