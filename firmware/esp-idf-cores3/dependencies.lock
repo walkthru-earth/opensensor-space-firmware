@@ -42,7 +42,7 @@ dependencies:
       type: git
     version: 6adb86d026d369fb1808ca7b0bff53d7528589fe
   walkthru-earth/embedded-sensor-codecs:
-    component_hash: 416ccf5cca53b151fea1b73774da9c1c3f6d26cbcace47424b47d11e00b1dd68
+    component_hash: 255c81e9518247b177b875fa4877f80ca6b9903d3015e4b9fd4dc8a9e332213d
     dependencies:
     - name: idf
       version: '>=6.1'
@@ -50,7 +50,7 @@ dependencies:
       git: https://github.com/walkthru-earth/embedded-sensor-codecs.git
       path: .
       type: git
-    version: a850abb515e508a14a368503066810eaad2e5ab1
+    version: 5262fb66e87efcc46c9026a4bfead640ce61f46f
 direct_dependencies:
 - espressif/mdns
 - idf
@@ -58,6 +58,6 @@ direct_dependencies:
 - m5stack/m5unified
 - walkthru-earth/embedded-h3-location
 - walkthru-earth/embedded-sensor-codecs
-manifest_hash: 37d98418ad844b0d243f9750e204c15066d97704d6f1a2885feaacbe0be1fce3
+manifest_hash: a7b9459cc8049c0df71045cebacf8c347b34e82f037bbff3181a335ae8270d1a
 target: esp32s3
 version: 3.0.0
