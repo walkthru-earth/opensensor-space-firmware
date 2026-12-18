@@ -296,18 +296,15 @@ int base64_value(char c) {
   return -1;
 }
 
-// RFC 4648 base64 with '=' padding. `spaces` skips ASCII whitespace, the
-// PEM body form.
-std::expected<std::size_t, StoreError>
-decode64(std::string_view in, std::span<std::uint8_t> out, bool spaces) {
+// RFC 4648 base64 with '=' padding and no whitespace, the up.ca wire form.
+std::expected<std::size_t, StoreError> decode64(std::string_view in,
+                                                std::span<std::uint8_t> out) {
   std::uint32_t acc = 0;
   std::size_t bits = 0;
   std::size_t quads = 0;
   std::size_t used = 0;
   std::size_t pad = 0;
   for (const char c : in) {
-    if (spaces && (c == ' ' || c == '\n' || c == '\r' || c == '\t'))
-      continue;
     ++quads;
     if (c == '=') {
       ++pad;
@@ -636,7 +633,58 @@ bool secret_ok(std::string_view v) {
 
 std::expected<std::size_t, StoreError>
 base64_decode(std::string_view in, std::span<std::uint8_t> out) {
-  return decode64(in, out, false);
+  return decode64(in, out);
+}
+
+std::expected<std::size_t, StoreError>
+pem_body_decode(std::string_view in, std::span<std::uint8_t> out) {
+  // The first pass of mbedtls_base64_decode, with the bytes written as it
+  // goes. The second pass of mbedtls only repeats the first one's verdict.
+  std::uint32_t acc = 0;
+  std::size_t bits = 0;
+  std::size_t count = 0; // digits and '=', every other byte is skipped
+  std::size_t equals = 0;
+  std::size_t used = 0;
+  for (std::size_t i = 0; i < in.size(); ++i) {
+    bool spaces = false;
+    while (i < in.size() && in[i] == ' ') {
+      ++i;
+      spaces = true;
+    }
+    if (i == in.size())
+      break; // spaces at the end of the body
+    if (in[i] == '\r' && i + 1 < in.size() && in[i + 1] == '\n') {
+      ++i; // CRLF, the loop steps over the LF
+      continue;
+    }
+    if (in[i] == '\n')
+      continue;
+    // A space inside or at the start of a line, a tab or a bare CR.
+    if (spaces)
+      return std::unexpected(StoreError::Io);
+    ++count;
+    if (in[i] == '=') {
+      if (++equals > 2)
+        return std::unexpected(StoreError::Io);
+      continue;
+    }
+    const int v = base64_value(in[i]);
+    if (v < 0 || equals != 0)
+      return std::unexpected(StoreError::Io);
+    acc = (acc << 6) | static_cast<std::uint32_t>(v);
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      if (used == out.size())
+        return std::unexpected(StoreError::Io);
+      out[used++] = static_cast<std::uint8_t>((acc >> bits) & 0xffU);
+    }
+  }
+  // Whole quads. With at most two '=' this also refuses a lone digit in the
+  // last quad. Low bits below the last byte are ignored, as mbedtls does.
+  if (count % 4 != 0)
+    return std::unexpected(StoreError::Io);
+  return used;
 }
 
 bool known_detail(std::string_view detail) {
@@ -1010,10 +1058,12 @@ std::optional<std::string_view> Config::check_ca(const Draft &w) {
       rest.remove_prefix(1);
     if (!rest.starts_with('\n'))
       return bad;
+    rest.remove_prefix(1);
     const std::size_t end = rest.find(kEnd);
     if (end == std::string_view::npos)
       return bad;
-    const auto der = decode64(rest.substr(0, end), der_, true);
+    // The body as mbedtls_pem_read_buffer hands it to mbedtls_base64_decode.
+    const auto der = pem_body_decode(rest.substr(0, end), der_);
     const bool good =
         der && *der > 0 && host_.certificate_ok(std::span(der_).first(*der));
     opensensor::wipe_bytes(der_);

@@ -9,6 +9,41 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## CA body rule and resubscribe during an upload draft (fix/upload-review-285, #285)
+
+**Config rule and doc.** Needs a reflash of every board with the matched app
+build. No column, field id, LIVE key, STATUS key, decimals, dictionary,
+digest, schema string, template, footer, opcode, page layout, log line or
+frame layout changes, and no firmware identity string moves. `proto` stays 3.
+
+**What changed.**
+
+- `up.commit` now checks each `CERTIFICATE` body of `up.ca` exactly as the
+  pinned mbedtls `mbedtls_base64_decode` reads it for the TLS client
+  (`tf-psa-crypto/utilities/base64.c`, Mbed TLS 4.1.1 in ESP-IDF 6.1.1).
+  Lines end in LF or CRLF, and spaces may stand only right before a line end
+  or at the end of the body. A body with a tab, a bare CR or a space inside
+  or at the start of a line used to be stored and then failed in the TLS
+  client at upload. It now answers `ERROR` 12 `detail="up.ca"` and nothing
+  changes. A body whose last group has nonzero bits below the last byte used
+  to be refused and is now stored, as mbedtls reads it. See the `up.ca` row
+  of [Upload target](ble-sync-protocol.md#upload-target).
+- The doc now says that turning `response` notifications off and on again
+  on the same BLE link starts a new connection generation for the `up.`
+  keys too. This is how the board already behaved. A request in flight then
+  counts as not authenticated, so a secret in it is refused with `ERROR` 13
+  `detail="ble-auth"`, its reply never arrives, and the draft of the old
+  generation is dropped with its secrets.
+
+**What the app must do.**
+
+- Apply the same body rule in its CA check before it sends `up.ca`, so the
+  owner sees the problem on the phone and not as `ERROR` 12 after the last
+  `up.ca.add`.
+- After it subscribes to `response` again, read page 8 and send the draft
+  again from its first key, secrets included. Do not wait for the reply to a
+  request sent before the resubscribe.
+
 ## Upload target keys, pages 8 to 12 and upload on every board (feat/upload-config-144, #144)
 
 **Config keys, pages and log lines.** Needs a reflash of every board with the
