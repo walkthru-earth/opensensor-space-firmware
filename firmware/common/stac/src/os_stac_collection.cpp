@@ -2,6 +2,8 @@
 
 #include "os_stac_json_read.h"
 
+#include <os_js_text.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -112,85 +114,16 @@ using namespace json_read;
 
 // ---- text rules ----
 
-// One UTF-8 code point and its length. A byte that starts no valid sequence
-// is its own code point, which is never a space.
-struct CodePoint {
-  char32_t value;
-  std::size_t size;
-};
-CodePoint decode(std::string_view t, std::size_t i) {
-  const auto byte = [&](std::size_t k) {
-    return static_cast<unsigned char>(t[i + k]);
-  };
-  const unsigned lead = byte(0);
-  const auto tail = [&](std::size_t count, char32_t value) -> CodePoint {
-    if (t.size() - i <= count)
-      return {.value = 0xFFFD, .size = 1};
-    for (std::size_t k = 1; k <= count; ++k) {
-      if ((byte(k) & 0xC0U) != 0x80U)
-        return {.value = 0xFFFD, .size = 1};
-      value = (value << 6) | (byte(k) & 0x3FU);
-    }
-    return {.value = value, .size = count + 1};
-  };
-  if (lead < 0x80)
-    return {.value = lead, .size = 1};
-  if (lead >= 0xC2 && lead <= 0xDF)
-    return tail(1, lead & 0x1FU);
-  if (lead >= 0xE0 && lead <= 0xEF)
-    return tail(2, lead & 0x0FU);
-  if (lead >= 0xF0 && lead <= 0xF4)
-    return tail(3, lead & 0x07U);
-  return {.value = 0xFFFD, .size = 1};
-}
-
-// ECMAScript WhiteSpace and LineTerminator, what String.prototype.trim()
-// drops and what \s matches. Unicode 15 Zs plus TAB, VT, FF, ZWNBSP, LF, CR,
-// LS and PS. U+180E has been Cf since Unicode 6.3, so it is no space.
-bool js_space(char32_t c) {
-  switch (c) {
-  case 0x09:
-  case 0x0A:
-  case 0x0B:
-  case 0x0C:
-  case 0x0D:
-  case 0x20:
-  case 0xA0:
-  case 0x1680:
-  case 0x2028:
-  case 0x2029:
-  case 0x202F:
-  case 0x205F:
-  case 0x3000:
-  case 0xFEFF:
-    return true;
-  default:
-    return c >= 0x2000 && c <= 0x200A;
-  }
-}
-
-// text.trim() in JavaScript.
-std::string_view js_trim(std::string_view text) {
-  std::size_t first = text.size();
-  std::size_t last = 0;
-  for (std::size_t i = 0; i < text.size();) {
-    const auto point = decode(text, i);
-    if (!js_space(point.value)) {
-      first = std::min(first, i);
-      last = i + point.size;
-    }
-    i += point.size;
-  }
-  return first < last ? text.substr(first, last - first) : std::string_view{};
-}
+// The ECMAScript space and trim() rules are os_js_text.h, shared with the
+// upload gate so both decide a mirror alike (#287).
 
 // canonical.mjs `text?.trim()` is falsy.
-bool js_blank(std::string_view text) { return js_trim(text).empty(); }
+bool js_blank(std::string_view text) { return js::trim(text).empty(); }
 
 bool has_space(std::string_view text) {
   for (std::size_t i = 0; i < text.size();) {
-    const auto point = decode(text, i);
-    if (js_space(point.value))
+    const auto point = js::decode(text, i);
+    if (js::is_space(point.value))
       return true;
     i += point.size;
   }
@@ -455,26 +388,13 @@ std::expected<void, CollectionError> check_providers(const Owner &owner) {
   return {};
 }
 
-// canonical.mjs nameKey equality, both names trimmed as JavaScript trims
-// and ASCII letters case folded. Bytes past ASCII must match exactly, where
-// JavaScript toLowerCase() would also fold letters such as U+00C9 and
-// U+00E9. Such a host and producer pair is then a mirror here and not in
-// canonical.mjs, so a board asks for a source_url it does not strictly need.
-bool same_name(std::string_view a, std::string_view b) {
-  a = js_trim(a);
-  b = js_trim(b);
-  const auto fold = [](char c) {
-    return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
-  };
-  return a.size() == b.size() && std::ranges::equal(a, b, {}, fold, fold);
-}
-
 // canonical.mjs isMirror. Called after check_providers(), so one host.
 bool is_mirror(const Owner &owner) {
   const auto host = std::ranges::find_if(
       owner.providers, [](const Provider &p) { return has_role(p, "host"); });
   return !std::ranges::any_of(owner.providers, [&](const Provider &p) {
-    return has_role(p, "producer") && same_name(p.name, host->name);
+    return has_role(p, "producer") &&
+           js::same_provider_name(p.name, host->name);
   });
 }
 

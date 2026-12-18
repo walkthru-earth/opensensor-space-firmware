@@ -28,6 +28,17 @@ SOURCES = (
     "os_upload_config.cpp",
 )
 
+# The provider name rule the gate and up.commit used before #287.
+SPACE_TAB_RULE = (
+    "[](std::string_view a, std::string_view b) {"
+    " const auto t = [](std::string_view s) {"
+    " while (!s.empty() && (s.front() == ' ' || s.front() == '\\t')) s.remove_prefix(1);"
+    " while (!s.empty() && (s.back() == ' ' || s.back() == '\\t')) s.remove_suffix(1);"
+    " return s; };"
+    " const auto f = [](char c) { return text::is_upper(c) ? static_cast<char>(c - 'A' + 'a') : c; };"
+    " a = t(a); b = t(b);"
+    " return a.size() == b.size() && std::ranges::equal(a, b, {}, f, f); }")
+
 # Each load bearing guard, broken one at a time. The tests must fail on every
 # mutant (upload round decision 11). (name, file, text that occurs once, new).
 MUTATIONS = (
@@ -124,6 +135,11 @@ MUTATIONS = (
      "    if (false && !own_thing_file(c.name, in.own_thing))"),
     ("412 without a create only header counts as uploaded", "os_upload_status.cpp",
      "  if (create_only_sent &&", "  if ((create_only_sent || true) &&"),
+    # The mirror rule before #287, trim space and tab alone (os_js_text.h).
+    ("the gate trims space and tab alone", "os_upload_engine.cpp",
+     "js::same_provider_name(", f"({SPACE_TAB_RULE})("),
+    ("up.commit trims space and tab alone", "os_upload_config.cpp",
+     "js::same_provider_name(", f"({SPACE_TAB_RULE})("),
     ("a stop class backs off", "os_upload_engine.cpp",
      "  if (stops(err)) {", "  if (err == ErrClass::Auth) {"),
     ("wait for the clock before the network", "os_upload_engine.cpp",

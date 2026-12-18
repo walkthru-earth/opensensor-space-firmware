@@ -81,6 +81,10 @@ and the box are the union of every uploaded File Item.
   Collection that is no mirror never gets a `via` link. Names past ASCII
   compare as bytes, where `toLowerCase()` would fold them, so such a pair is
   a mirror here and asks for a `source_url` the script would not need.
+  The trim and the name rule are `firmware/common/src/os_js_text.h`
+  (`js::same_provider_name`), which the upload gate and `up.commit` call
+  too, so page 11 and the `via` link never disagree (#287). Keep the rule
+  there and never copy it.
 - A blank owner title or description, empty or only the spaces JavaScript
   `trim()` drops, falls back to the template title and to the sentence of
   `descriptionOf`. An owner title or description with a control byte is

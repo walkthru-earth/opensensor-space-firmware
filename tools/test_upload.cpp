@@ -3217,6 +3217,32 @@ void test_engine_render_unavailable() {
   CHECK(e.status().err == ErrClass::None);
 }
 
+// Host names against the owner "Walkthru Earth", and whether the host is the
+// owner. The rule is JavaScript trim() and an ASCII case fold, the Collection
+// builder's canonical.mjs rule, and tools/test_stac_collection.py holds the
+// same names (#287). Never a space and tab trim alone.
+struct MirrorName {
+  std::string_view host;
+  bool owner;
+};
+constexpr std::string_view kMirrorOwner = "Walkthru Earth";
+constexpr MirrorName kMirrorNames[] = {
+    {" walkthru EARTH ", true},
+    {"\tWalkthru Earth\t", true},
+    {"walkthru earth\u3000", true},
+    {"\u00a0Walkthru Earth", true},
+    {"Walkthru Earth\ufeff", true},
+    {"\u2028WALKTHRU earth\u2029", true},
+    {"\u2000\u200aWalkthru Earth\u202f\u205f\u1680", true},
+    {"\n\v\f\rWalkthru Earth", true},
+    // Not ECMAScript spaces, or a space inside the name.
+    {"Walkthru Earth\u200b", false},
+    {"Walkthru Earth\u0085", false},
+    {"Walkthru Earth\u180e", false},
+    {"Walkthru\u3000Earth", false},
+    {"Walkthru Earth Network", false},
+};
+
 void test_engine_collection_state() {
   RefSha256 hash;
   MemFs fs;
@@ -3265,6 +3291,27 @@ void test_engine_collection_state() {
             storage.host_url == c.host_url &&
             storage.source_url == c.source_url);
     }
+  }
+  // A host that is the owner needs no source_url, page 11 says ok. Any other
+  // host is a mirror, page 11 says no_source_url and no Collection goes.
+  for (const MirrorName &m : kMirrorNames) {
+    FakeTarget target = static_target(kAwsTarget);
+    target.host_name = m.host;
+    target.host_url = "https://walkthru.earth";
+    FakeStorage storage(fs);
+    Engine e(kRootConfig, target, hash, cloud, storage);
+    Environment env = running();
+    env.owner_provider = kMirrorOwner;
+    (void)e.step(env);
+    CHECK(e.status().collection ==
+          (m.owner ? CollectionState::Ok : CollectionState::NoSourceUrl));
+    std::array<char, kStatusJsonMax> json{};
+    const auto n = format_status_json(e.status(), json);
+    CHECK(n && std::string_view(json.data(), *n)
+                   .contains(m.owner ? "\"collection\":\"ok\""
+                                     : "\"collection\":\"no_source_url\""));
+    (void)put_step(e, env);
+    CHECK(storage.rendered.empty() != m.owner);
   }
 }
 
@@ -4720,6 +4767,25 @@ void test_config_generic_az_ca_and_mirror() {
   CHECK(ok(rig.set(kBle, "up.discard=1")));
   CHECK(rig.page(12) == "{\"up\":{\"host_name\":\" walkthru.earth \","
                         "\"host_url\":\"https://o.example\"}}");
+  // up.commit asks for source_url by the engine's rule (#287). A control byte
+  // never passes provider_ok, so those names go on the owner side.
+  rig.host.owner = kMirrorOwner;
+  for (const MirrorName &m : kMirrorNames) {
+    const bool control = std::ranges::any_of(
+        m.host, [](char c) { return static_cast<unsigned char>(c) < 0x20; });
+    std::string host(m.host);
+    if (control) {
+      rig.host.owner = m.host;
+      host = kMirrorOwner;
+    }
+    const auto r = rig.set(kBle, "up.host_name=" + host +
+                                     "\nup.host_url=https://o.example"
+                                     "\nup.commit=1");
+    CHECK(m.owner ? ok(r) : invalid(r, "up.source_url"));
+    CHECK(ok(rig.set(kBle, "up.discard=1")));
+    rig.host.owner = kMirrorOwner;
+  }
+  rig.host.owner = "Walkthru.Earth";
 }
 
 // GCS has no region or style of its own, page 8 still lists every s3 key.
