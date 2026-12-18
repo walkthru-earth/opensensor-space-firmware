@@ -672,7 +672,8 @@ manifest or a header reached through a symlink at any part of its path
 below the repo root. It opens each header without following a link and
 refuses one with a second hard link. The check alone reads through links as before. A module id may not be a name that
 `os_sensor_module.h` declares in `ossensor`, such as `detail`, `resolve` or
-`init_error`, nor `ossensor`, `std`, `telemetry` or `oslogger`, because
+`init_error` (the last two through `using` declarations), nor `ossensor`,
+`std`, `telemetry` or `oslogger`, because
 `ossensor::<id>` would collide with it. The gate reads that list from the
 header, so a name added there is reserved at once. It follows the root
 [AGENTS.md](../../../AGENTS.md) rules. Columns resolve at build time, tables are
@@ -715,7 +716,12 @@ Four details came out of step 4.
 - `os_sensor_module.h` lives in `firmware/common/logger/src/`, not in the
   sensors component, because `Module::collect` takes `oslogger::Row`. The
   sensor drivers stay free of the logger, and no component gains a
-  dependency.
+  dependency. Since #17 the board-neutral half, `Slot`, `Slots`, `kNoSlot`,
+  `InitErrorCode`, `init_error` and both `resolve` forms, lives in
+  `embedded_sensor_codecs/module.h` of
+  [embedded-sensor-codecs](https://github.com/walkthru-earth/embedded-sensor-codecs),
+  and `os_sensor_module.h` re-exports it into `ossensor` with `using`
+  declarations. The logger component requires the sensors component for it.
 
 The hand written module code uses that header. `ossensor::resolve` is a
 `consteval` lookup that maps `kColumns` to board column indices and stops the

@@ -8,9 +8,10 @@ own peripheral initialization and consume only the required components.
 
 | Module | Shared responsibility | Consumer supplies |
 | --- | --- | --- |
-| `sensors/src/pms_frame.*` | Plantower byte framing, checksum, model-specific decoding | UART, selected sensor model, freshness/warm-up policy |
-| `sensors/src/os_ltr553.h` | LTR553 register setup and raw validity | Existing bus read/write and timing callbacks |
-| `sensors/src/os_max17048.h` | MAX17048 VCELL/SOC and diagnostic register reads, decoding, range checks and a verified reset-indicator clear | Existing bus read callback, optional write callback, battery-installed policy |
+| `embedded_sensor_codecs/pms_frame.h`, `pms_status.h` (library) | Plantower byte framing, checksum, model-specific decoding and the warm-up rule | UART, selected sensor model, freshness policy |
+| `embedded_sensor_codecs/sen6x.h` (library) | SEN6x I2C framing, CRC-8, decoding and command timing | Existing bus read/write and timing callbacks |
+| `embedded_sensor_codecs/ltr553.h` (library) | LTR553 register setup and raw validity | Existing bus read/write and timing callbacks |
+| `embedded_sensor_codecs/max17048.h` (library) | MAX17048 VCELL/SOC and diagnostic register reads, decoding, range checks and a verified reset-indicator clear | Existing bus read callback, optional write callback, battery-installed policy |
 | `power/src/os_battery_health.*` | Pure battery state classifier with debounce, hysteresis and post-reset settling | Validated thresholds, monotonic time, gauge samples and any load shedding |
 | `stac/src/os_stac_item.*` | STAC File Item builder for the `<file>.json` sidecar the logger writes at finalize. Per file statistics and the resolution 8 cell outline | `Config::stac_columns` table built from the board FIELD and SEM tables. The logger owns every file operation |
 | `gnss/src/os_gnss.*` | GNSS fix type, receiver dialects, fix to H3 resolution 8 cell, freshness and the per row location source rule | `Hooks::gnss_fix` on a board with a receiver |
