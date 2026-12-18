@@ -27,7 +27,11 @@ log line or frame layout changes, and no firmware identity string moves.
   LineTerminator (TAB, LF, VT, FF, CR, space, U+00A0, U+1680, U+2000 to
   U+200A, U+2028, U+2029, U+202F, U+205F, U+3000 and U+FEFF), then compared
   with only ASCII letters case folded. Bytes past ASCII must match exactly.
-  This is the stac-opensensor `canonical.mjs` rule the builder already used.
+  This is the rule the builder already used. The trim is the stac-opensensor
+  `canonical.mjs` trim. Its `toLowerCase()` also folds letters past ASCII,
+  so an owner `É` and a host `é` are a mirror on the board and not in the
+  script, and the board asks for an `up.source_url` the script would not
+  need.
 - Page 11 and `up.commit` used to trim only space and tab. A host name that
   equals the owner name but for a leading or trailing U+3000, U+00A0,
   U+FEFF, U+2028 or another such space, with no `up.source_url`, used to get
