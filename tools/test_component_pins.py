@@ -14,6 +14,10 @@ line must be blank, a `#` comment or a plain `NAME=value`, so no pin hides
 behind an `export` prefix or a trailing comment. Every component row in
 THIRD_PARTY_NOTICES.md must name a component some lock still holds.
 
+The codecs host clone is tested too, against a local repository. A cache
+folder made while the manifest named a commit must still verify once the
+manifest names a tag at that commit, and a tag at another commit must fail.
+
 The check runs on a dict of file texts, so the self test can mutate one value
 at a time and prove each mutation fails. Run with `pixi run
 component-pins-test`.
@@ -23,7 +27,9 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 
 import h3_library
 import sensor_codecs_library
@@ -47,13 +53,13 @@ ENV_NAMES = {
 }
 # Components every app must lock, whatever its board.
 EVERY_LOCK = ("espressif/mdns", H3, CODECS)
-# The only dependencies.env line shape besides blanks and `#` comments. The
-# shell sources the file, so an `export` prefix, quotes, spaces or a trailing
-# comment would still set the variable while this check skipped it.
 # A manifest git ref that is a commit, not a tag.
 COMMIT_REF = re.compile(r"[0-9a-f]{40}")
 # The notices version of a component pinned to a commit.
 UNRELEASED = "unreleased"
+# The only dependencies.env line shape besides blanks and `#` comments. The
+# shell sources the file, so an `export` prefix, quotes, spaces or a trailing
+# comment would still set the variable while this check skipped it.
 ENV_LINE = re.compile(r"([A-Z][A-Z0-9_]*)=([^\s'\"#$`\\]+)")
 
 
@@ -287,6 +293,46 @@ def self_test(texts: dict[str, str], locks: list[str], mans: list[str], envs: li
     return missed
 
 
+def cache_reuse_test() -> int:
+    """1 when a commit clone cannot verify a later tag at the same commit."""
+    with tempfile.TemporaryDirectory() as scratch:
+        base = Path(scratch)
+        upstream = base / "upstream"
+
+        def git(*args: str) -> str:
+            return subprocess.run(["git", "-C", str(upstream), *args], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+
+        subprocess.run(["git", "init", "--quiet", str(upstream)], check=True)
+        git("config", "uploadpack.allowAnySHA1InWant", "true")
+        for step in ("one", "two"):
+            (upstream / "f").write_text(step)
+            git("add", "f")
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", step)
+            if step == "one":
+                first = git("rev-parse", "HEAD")
+        release = git("rev-parse", "HEAD")
+        url = upstream.as_uri()
+        cache = base / "cache"
+        sensor_codecs_library.fetch(release, release, cache, url)
+        git("tag", "v9.9.9", release)
+        git("tag", "v9.9.8", first)
+        try:
+            sensor_codecs_library.fetch("v9.9.9", release, cache, url)
+        except (ValueError, subprocess.CalledProcessError) as error:
+            print(f"FAIL a tag at the cached commit does not verify: {error}")
+            return 1
+        try:
+            sensor_codecs_library.fetch("v9.9.8", release, cache, url)
+        except ValueError:
+            print("component pin mutation caught: codecs cached tag at another commit")
+        else:
+            print("FAIL a tag at another commit verified against the cached clone")
+            return 1
+    print("codecs cache reuse: a commit clone verifies a later tag at that commit")
+    return 0
+
+
 def main() -> int:
     texts, locks, mans, envs = load(ROOT)
     errors = check(texts, locks, mans, envs)
@@ -295,6 +341,8 @@ def main() -> int:
     if errors:
         return 1
     if self_test(texts, locks, mans, envs):
+        return 1
+    if cache_reuse_test():
         return 1
     print(f"PASS component pins agree across {len(mans)} manifests, {len(locks)} locks, "
           f"{len(envs)} dependencies.env files and {NOTICES}")
