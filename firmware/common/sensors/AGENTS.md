@@ -39,8 +39,14 @@
   and write nothing. The two argument form needs every module column on the
   board and fails to compile otherwise.
 - A board may rename a module column with a segment `overrides` entry in
-  `board.json`. The generated header keeps the module name, so a renamed
-  column needs a board side name mapping before `resolve` finds it. See
+  `board.json`, never on a `system` segment. The generated header keeps the
+  module name, and `ossensor::resolve` on codecs v1.0.0 matches by name
+  only. A clashing column, such as the PMS5003T `ambient_temperature_c`
+  next to the SEN63C one, would silently resolve to the other module's
+  slot. `sensor-module-test` fails any board that renames, which is the real
+  safety net today. A board that renames must pass the codecs `Rename` list
+  (embedded-sensor-codecs 1.1.0, resolve with renames) in its
+  `sensor_modules.h`, which the Waveshare wiring PR does (#292). See
   `docs/shared/plugins/README.md#segment-overrides`.
 - A board-only part keeps its manifest under the board's own `modules/`
   folder, not here, and lists it in that board's `board.json`

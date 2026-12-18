@@ -403,6 +403,10 @@
         "opensensor:title_i18n": {
           "ar": "تركيز عدد الجسيمات PM0.5"
         },
+        "description": "Particles up to 0.5 um per cubic centimetre. The SEN6x datasheet D1 V1.0 gives no number concentration range, so the plausible range ends at the wire maximum, 65534 tenths.",
+        "opensensor:description_i18n": {
+          "ar": "عدد الجسيمات حتى 0.5 ميكرومتر في السنتيمتر المكعب. لا تحدد ورقة البيانات نطاقا لتركيز العدد، لذلك ينتهي النطاق المعقول عند أقصى قيمة يرسلها الحساس."
+        },
         "unit": "{particles}/cm3",
         "roles": [
           "physicalMeasurement"
@@ -432,6 +436,10 @@
         "title": "PM1 number concentration",
         "opensensor:title_i18n": {
           "ar": "تركيز عدد الجسيمات PM1"
+        },
+        "description": "Particles up to 1.0 um per cubic centimetre. The SEN6x datasheet D1 V1.0 gives no number concentration range, so the plausible range ends at the wire maximum, 65534 tenths.",
+        "opensensor:description_i18n": {
+          "ar": "عدد الجسيمات حتى 1.0 ميكرومتر في السنتيمتر المكعب. لا تحدد ورقة البيانات نطاقا لتركيز العدد، لذلك ينتهي النطاق المعقول عند أقصى قيمة يرسلها الحساس."
         },
         "unit": "{particles}/cm3",
         "roles": [
@@ -463,6 +471,10 @@
         "opensensor:title_i18n": {
           "ar": "تركيز عدد الجسيمات PM2.5"
         },
+        "description": "Particles up to 2.5 um per cubic centimetre. The SEN6x datasheet D1 V1.0 gives no number concentration range, so the plausible range ends at the wire maximum, 65534 tenths.",
+        "opensensor:description_i18n": {
+          "ar": "عدد الجسيمات حتى 2.5 ميكرومتر في السنتيمتر المكعب. لا تحدد ورقة البيانات نطاقا لتركيز العدد، لذلك ينتهي النطاق المعقول عند أقصى قيمة يرسلها الحساس."
+        },
         "unit": "{particles}/cm3",
         "roles": [
           "physicalMeasurement"
@@ -493,6 +505,10 @@
         "opensensor:title_i18n": {
           "ar": "تركيز عدد الجسيمات PM4"
         },
+        "description": "Particles up to 4.0 um per cubic centimetre. The SEN6x datasheet D1 V1.0 gives no number concentration range, so the plausible range ends at the wire maximum, 65534 tenths.",
+        "opensensor:description_i18n": {
+          "ar": "عدد الجسيمات حتى 4.0 ميكرومتر في السنتيمتر المكعب. لا تحدد ورقة البيانات نطاقا لتركيز العدد، لذلك ينتهي النطاق المعقول عند أقصى قيمة يرسلها الحساس."
+        },
         "unit": "{particles}/cm3",
         "roles": [
           "physicalMeasurement"
@@ -522,6 +538,10 @@
         "title": "PM10 number concentration",
         "opensensor:title_i18n": {
           "ar": "تركيز عدد الجسيمات PM10"
+        },
+        "description": "Particles up to 10 um per cubic centimetre. The SEN6x datasheet D1 V1.0 gives no number concentration range, so the plausible range ends at the wire maximum, 65534 tenths.",
+        "opensensor:description_i18n": {
+          "ar": "عدد الجسيمات حتى 10 ميكرومتر في السنتيمتر المكعب. لا تحدد ورقة البيانات نطاقا لتركيز العدد، لذلك ينتهي النطاق المعقول عند أقصى قيمة يرسلها الحساس."
         },
         "unit": "{particles}/cm3",
         "roles": [

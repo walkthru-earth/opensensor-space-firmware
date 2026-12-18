@@ -299,6 +299,19 @@ def overrides_test(scratch: Path) -> None:
     refused(lambda d: segment(d, "sps30", "core").update(overrides={}), "schema", "an empty overrides object")
     refused(lambda d: segment(d, "sps30", "core").update(overrides={"sps30_status": {"title": ""}}), "schema",
             "an override with an empty title")
+    refused(lambda d: segment(d, "system", "runtime").update(overrides={"heap_free_bytes": {"title": "Free heap"}}), "schema",
+            "an override on a system segment at the schema")
+
+    # The gate refuses a system override on its own too, past the schema.
+    root = scratch_copy(scratch)
+    colocation(root)
+    board, _ = gate.board_for_app(root.resolve(), (root / COLOCATION).resolve())
+    common = gate.common_modules(root.resolve(), gate.validators(root.resolve()))
+    segment(board.manifest, "system", "head")["overrides"] = {"device_id": {"name": "board_device_id"}}
+    rejects(lambda: gate.expand(board, common), "system.head: a system segment takes no overrides",
+            "an override on a system segment at the gate")
+    shutil.rmtree(root)
+    print("PASS rejects an override on a system segment at the gate", flush=True)
 
 
 def main() -> None:

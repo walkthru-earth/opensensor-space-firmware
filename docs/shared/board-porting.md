@@ -113,7 +113,9 @@ example.
    `sht20`, `max17048`, `battery_health`, `sen63c` and `sps30`) or of a
    board local module. When two modules define the same column name, give
    the second one a segment
-   [override](plugins/README.md#segment-overrides) that renames it. A sensor
+   [override](plugins/README.md#segment-overrides) that renames it. A
+   `system` segment takes no overrides. A board that renames passes the
+   codecs `Rename` list to `resolve` in its `sensor_modules.h`. A sensor
    of a different model may share an `opensensor:property` with another, one
    column per procedure. `tools/boards.py` reads every
    `firmware/esp-idf-*/*/board.json`, so the build, flash, backup, restore,

@@ -90,7 +90,9 @@
             "additionalProperties": {"$ref": "#/definitions/columnOverride"}
           }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "if": {"properties": {"module": {"const": "system"}}},
+        "then": {"not": {"required": ["overrides"]}, "description": "The logger finds system columns by name, so a system segment takes no overrides."}
       }
     }
   },

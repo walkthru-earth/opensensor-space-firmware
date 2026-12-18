@@ -12,7 +12,9 @@ Newest first. Versions follow section 7 of the [README](README.md).
   unless the override gives one. A new name is unique on the board and no
   column name of its own module. Every `valid_when` and `derived` reference
   from the module follows the rename, and a reference left on the module
-  name fails. The example weather board relabels its BME280 temperature.
+  name fails. A `system` segment takes no overrides, since the logger finds
+  system columns by name. The schema and the gate both refuse one. The
+  example weather board relabels its BME280 temperature.
 - An `opensensor:property` may repeat on a board across procedures, so
   sensors of different models can measure one quantity side by side. Two
   columns of one procedure still never share a property.

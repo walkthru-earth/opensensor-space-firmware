@@ -72,8 +72,11 @@ def compiler(sanitize: bool, include: Path) -> list[str]:
 
 
 def board_unit(columns: list[gate.Column], modules: dict[str, gate.Module]) -> tuple[str, int]:
-    # Keyed by the module column name, since a board segment override may
-    # rename a column on the board.
+    # Keyed by the module column name. A board that renames a column fails
+    # here today. ossensor::resolve on codecs v1.0.0 matches by name only, so
+    # the static_assert and check() below refuse the slot of a renamed column.
+    # That is the safety net until the rename aware harness lands with the
+    # first board that renames (#292).
     position = {(c.module, c.module_name): index for index, c in enumerate(columns)}
     shipped_segments = {(c.module, c.segment) for c in columns}
     used = list(dict.fromkeys(c.module for c in columns if c.module != "system"))

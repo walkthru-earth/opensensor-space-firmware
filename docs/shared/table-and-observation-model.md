@@ -159,7 +159,7 @@ pixi run waveshare-contract-test --dictionary-out firmware/esp-idf-waveshare-sim
 pixi run parquet-device command --port <checked-port> 'parquet schema'
 ```
 
-`parquet schema` emits a BEGIN line (schema, columns, the dictionary `sha256`, the board template `desc` and its `desc_bytes`), one FIELD line per leaf of the running schema and END; it is a bounded diagnostic, not a SensorThings endpoint. Physical type codes match the writer: 1 = INT32, 2 = INT64, 4 = FLOAT. Property URIs include the exact column name, so CF=1/atmospheric PM and raw/physical quantities cannot be silently conflated. Procedure IDs describe logical code paths; append Thing/deployment/instrument identity in the later service mapping.
+`parquet schema` emits a BEGIN line (schema, columns, the dictionary `sha256`, the board template `desc` and its `desc_bytes`), one FIELD line per leaf of the running schema and END; it is a bounded diagnostic, not a SensorThings endpoint. Physical type codes match the writer: 1 = INT32, 2 = INT64, 4 = FLOAT. Property URIs name the exact quantity and processing variant, so CF=1/atmospheric PM and raw/physical quantities cannot be silently conflated. One property may repeat on a board only across procedures, one column per sensor. Procedure IDs describe logical code paths; append Thing/deployment/instrument identity in the later service mapping.
 
 ### Timing and validity dictionary
 

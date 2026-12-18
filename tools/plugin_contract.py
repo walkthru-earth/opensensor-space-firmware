@@ -500,6 +500,10 @@ def segment_overrides(board: Board, common: dict[str, Module]) -> dict[str, dict
     label = board.manifest["board"]
     renames: dict[str, dict[str, str]] = {}
     for entry in board.manifest["segments"]:
+        # The logger finds system columns by name (os_logger.cpp), so a
+        # renamed one would stay null or stop logging. No system overrides.
+        require(entry["module"] != "system" or "overrides" not in entry,
+                f"{label} system.{entry['segment']}: a system segment takes no overrides")
         module = board.modules.get(entry["module"]) or common.get(entry["module"])
         if module is None:
             continue  # expand() names the unknown module

@@ -287,8 +287,11 @@ of that segment. Each value may set only these four members.
 | opensensor:title_i18n | object | The template column titles by BCP 47 tag, it replaces the module map |
 
 Unit, type, validity, decimals, procedure and semantics stay the module's.
+A `system` segment takes no overrides. The logger finds system columns by
+name, so a renamed one would stay null or stop logging. The schema and the
+gate both refuse it.
 The FIELD, SEM and CLASS rows, the lock and the template all use the board
-values. The gate enforces six rules, each proved by mutation in
+values. Beyond that, the gate enforces six rules, each proved by mutation in
 `pixi run plugin-contract-test`.
 
 - An override names a column of its own segment.
@@ -311,10 +314,14 @@ values. The gate enforces six rules, each proved by mutation in
 ```
 
 The generated module header keeps the module names, so module code still
-writes by its own `Column`. `ossensor::resolve` looks a module name up in
-the board table, so a board that renames a column needs a board side
-mapping from module name to board name. It comes with the first board that
-uses a rename (#292). A `name` or `live_key` override changes FIELD rows,
+writes by its own `Column`. `ossensor::resolve` on the firmware's codecs
+v1.0.0 looks a module name up in the board table by name only. A renamed
+column that clashes, such as the PMS5003T `ambient_temperature_c` next to
+the SEN63C one, would silently resolve to the SEN63C slot.
+`pixi run sensor-module-test` fails any board that renames, and that is
+the real safety net today. A board that renames must pass the codecs
+`Rename` list (embedded-sensor-codecs 1.1.0, resolve with renames) in its
+`sensor_modules.h`. The Waveshare wiring PR does that (#292). A `name` or `live_key` override changes FIELD rows,
 so on a segment a board already shipped the lock refuses it unless an owner
 approved `baseline` lists that segment. Give the override when the board
 first adds the segment. A `title` override moves only `desc`.
