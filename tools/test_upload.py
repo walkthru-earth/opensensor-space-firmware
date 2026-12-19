@@ -344,6 +344,15 @@ GLUE_RENDER_FOLD = re.compile(
     r"const up::ItemExtent acc = \*held;\s*"
     r"held\.reset\(\);\s*"
     r"adopt\(acc, context\.ledger\);\s*\}")
+# ESP-IDF FatFs vfs_fat_lseek passes a negative SEEK_END offset on a 0-byte
+# file to f_lseek as unsigned 0xFFFFFFFF, expanding the ledger to 4 GiB (#297).
+GLUE_APPEND_SIZE = re.compile(
+    r"bool ok = std::fseek\(file, 0, SEEK_END\) == 0;\s*"
+    r"const long size = ok \? std::ftell\(file\) : -1L;\s*"
+    r"if \(size < 0\)\s*ok = false;\s*"
+    r"if \(ok && size > 0\) \{\s*"
+    r"ok = std::fseek\(file, size - 1, SEEK_SET\) == 0;")
+GLUE_NEG_SEEK_END = re.compile(r"fseek\s*\([^,]+,\s*-\s*\d+\s*,\s*SEEK_END\s*\)")
 
 
 def check_glue(root: Path) -> None:
@@ -361,11 +370,18 @@ def check_glue(root: Path) -> None:
     text = (root / render).read_text(encoding="utf-8")
     if len(GLUE_RENDER_FOLD.findall(text)) != 1:
         raise SystemExit(f"FAIL {render}: render() must fold a held census union")
+    upload = "firmware/common/logger/src/os_logger_upload.cpp"
+    upload_text = (root / upload).read_text(encoding="utf-8")
+    if GLUE_NEG_SEEK_END.search(upload_text):
+        raise SystemExit(f"FAIL {upload}: negative SEEK_END expands a 0-byte FatFs file to 4 GiB (#297)")
+    if len(GLUE_APPEND_SIZE.findall(upload_text)) != 1:
+        raise SystemExit(f"FAIL {upload}: append() must check ftell() > 0 before seeking with SEEK_SET (#297)")
 
 
 GLUE_SOURCES = ("firmware/common/logger/src/os_logger_upload_config.cpp",
-                "firmware/common/logger/src/os_logger_upload_render.cpp")
-# Each glue guard is load bearing, check_glue fails without it (#285).
+                "firmware/common/logger/src/os_logger_upload_render.cpp",
+                "firmware/common/logger/src/os_logger_upload.cpp")
+# Each glue guard is load bearing, check_glue fails without it (#285, #297).
 GLUE_MUTATIONS = (
     ("render() checks a held census and never folds it",
      "os_logger_upload_render.cpp", "    adopt(acc, context.ledger);\n  }\n", "  }\n"),
@@ -373,6 +389,11 @@ GLUE_MUTATIONS = (
      "os_logger_upload_config.cpp", "return !kFlashVolume;", "return true;"),
     ("a BLE request is judged by the open link",
      "os_logger_upload_config.cpp", "conf::ble_link_authenticated(", "conf::ble_link_trusted("),
+    ("append() uses negative SEEK_END on a new FatFs ledger file",
+     "os_logger_upload.cpp", "ok = std::fseek(file, size - 1, SEEK_SET) == 0;",
+     "ok = std::fseek(file, -1, SEEK_END) == 0;"),
+    ("append() skips size > 0 guard before seeking to size - 1",
+     "os_logger_upload.cpp", "if (ok && size > 0) {", "if (ok) {"),
 )
 
 
