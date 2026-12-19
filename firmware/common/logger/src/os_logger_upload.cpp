@@ -249,12 +249,19 @@ std::expected<void, up::StorageError> append(const up::LedgerEntry &entry,
   FILE *file = std::fopen(path.data(), "a+b");
   if (!file)
     return std::unexpected(up::StorageError::Io);
-  bool ok = true;
-  if (std::fseek(file, -1, SEEK_END) == 0) {
-    const int last = std::fgetc(file);
+  // Check size before seeking back one byte: ESP-IDF vfs_fat_lseek passes a
+  // negative SEEK_END position on a 0-byte file straight to FatFs f_lseek as
+  // unsigned 0xFFFFFFFF, expanding a new ledger file toward 4 GiB.
+  bool ok = std::fseek(file, 0, SEEK_END) == 0;
+  const long size = ok ? std::ftell(file) : -1L;
+  if (size < 0)
+    ok = false;
+  if (ok && size > 0) {
+    ok = std::fseek(file, size - 1, SEEK_SET) == 0;
+    const int last = ok ? std::fgetc(file) : EOF;
     // C requires a positioning call between a read and a write on one
     // stream. Append mode writes at the end whatever the position is.
-    ok = std::fseek(file, 0, SEEK_END) == 0;
+    ok = ok && std::fseek(file, 0, SEEK_END) == 0;
     if (ok && last != EOF && last != '\n')
       ok = std::fputc('\n', file) != EOF;
   }

@@ -29,6 +29,14 @@ CONFIG_BT_NIMBLE_ENABLED=y
 # Host pools and buffers in PSRAM. Needs SPIRAM_USE_MALLOC, so a board
 # without PSRAM keeps the internal default.
 CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
+# TLS I/O buffers (~20 KiB) also live in PSRAM; internal DRAM after Wi-Fi,
+# NimBLE and the SD DMA reservation cannot fit a 16 KiB TLS input buffer
+# (bench 2026-12-19, CoreS3 mbedtls_ssl_setup returned -0x008D).
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+# Keep medium plain malloc() buffers (esp_http_client, esp_tls, FatFs) in
+# PSRAM so internal DMA heap stays free for hardware SHA/AES and SD transfers
+# (with the 16384 default, dma_min fell to 36 B and esp_sha_hash_setup failed).
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024
 CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
 CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y
 CONFIG_BT_NIMBLE_ROLE_BROADCASTER=y
