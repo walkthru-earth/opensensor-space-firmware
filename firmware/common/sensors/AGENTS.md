@@ -29,9 +29,9 @@
   it by hand, change the manifest and run `pixi run plugin-headers`.
   `plugin-contract-test` and `sensor-module-test` fail on a stale header.
 - Shared manifests are `pmsa003`, `pms5003t`, `ltr553`, `sht20`,
-  `max17048`, `battery_health`, `sen63c` and `sps30`. `sps30` has no driver
-  in embedded-sensor-codecs and no board yet (#292), so the board that wires
-  it brings the driver release first.
+  `max17048`, `battery_health`, `sen63c` and `sps30`. The SPS30 driver is
+  `embedded_sensor_codecs/sps30.h` (codecs 1.1.0 and later). No board wires
+  an SPS30 yet (#292).
 - A board that ships only some segments of a module, such as the CrowPanel
   and ePaper-3.97 with `sen63c` `core` but not `numbers`, resolves its slots
   with the segment form `ossensor::resolve(kColumns, kColumnSegments,
@@ -40,13 +40,14 @@
   board and fails to compile otherwise.
 - A board may rename a module column with a segment `overrides` entry in
   `board.json`, never on a `system` segment. The generated header keeps the
-  module name, and `ossensor::resolve` on codecs v1.0.0 matches by name
-  only. A clashing column, such as the PMS5003T `ambient_temperature_c`
+  module name, and the `ossensor::resolve` forms that `os_sensor_module.h`
+  uses match by name only. A clashing column, such as the PMS5003T `ambient_temperature_c`
   next to the SEN63C one, would silently resolve to the other module's
   slot. `sensor-module-test` fails any board that renames, which is the real
   safety net today. A board that renames must pass the codecs `Rename` list
-  (embedded-sensor-codecs 1.1.0, resolve with renames) in its
-  `sensor_modules.h`, which the Waveshare wiring PR does (#292). See
+  (`embedded_sensor_codecs/module.h`, in the pinned library since 1.1.0) to
+  the resolve overload that takes it in its `sensor_modules.h`, which the
+  Waveshare wiring PR does (#292). See
   `docs/shared/plugins/README.md#segment-overrides`.
 - A board-only part keeps its manifest under the board's own `modules/`
   folder, not here, and lists it in that board's `board.json`

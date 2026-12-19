@@ -56,9 +56,11 @@ through `tools/h3_library.py`, which clones it once per locked commit into
 and fails when the board locks disagree. It reads the locks of every app in
 the board registry. The sensors component pins
 [embedded-sensor-codecs](https://github.com/walkthru-earth/embedded-sensor-codecs)
-**v1.0.0** (commit `a850abb515e508a14a368503066810eaad2e5ab1`) the same way.
-It holds the SEN6x, LTR-553 and MAX17048 drivers, the Plantower parser and
-warm-up rule and the sensor module contract. `tools/sensor_codecs_library.py`
+at commit `bf0d67b2d638536166769b7f1b5646b7182cf6c3` on its main branch, the release candidate for **v1.2.0**, the
+same way. Before a release the manifest names that full commit in place of a
+tag. It holds the SEN6x, SPS30, LTR-553 and MAX17048 drivers, the Plantower
+parser and warm-up rule and the sensor module contract with board renames,
+plus an I2C scan planner and drivers no board uses yet. `tools/sensor_codecs_library.py`
 clones it once per locked commit into
 `${XDG_CACHE_HOME:-~/.cache}/opensensor-space-firmware/embedded-sensor-codecs/<commit>/`
 and fails when the board locks disagree. `tools/test_sensor_codecs.py` builds
