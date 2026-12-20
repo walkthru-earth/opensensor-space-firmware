@@ -987,3 +987,46 @@ page and is left out when `battery_mv` or `battery_percent` is null.
 `bringup/screen_header.h`. The image was not flashed and no board ran it, so
 nothing about the icon, its colours, its update rate or the charging mark is
 claimed on hardware. The owner bench test is in the pull request.
+
+## 2026-12-20, main 2778254 USB reflash with the upload memory fixes
+
+Board 1 was reflashed with `main` at `2778254`, which carries #298 (mbedTLS
+external memory allocation, `SPIRAM_MALLOC_ALWAYSINTERNAL=1024`, and the
+FatFs ledger append size guard) and #299. Purpose, put the merged upload
+fixes on hardware and confirm the first boot after them.
+
+The full pre-flash sequence ran in order. `pixi run ports`, `chip` (MAC
+44:1b:f6:e2:6b:40), `flash-id` (16 MB, quad, 3.3 V), `efuse`, then `pixi run
+backup --board cores3 --port /dev/cu.usbmodem1132401`, verified at exactly
+16,777,216 bytes, `backup/m5stack-cores3-flash-20261220T141852Z.bin`, SHA-256
+`339b1c6ee60756bf45646b440413bb2aee5734cfd242ba9760266afd2e237952`. The
+image is `opensensor_cores3.bin` SHA-256
+`82243d51749e0b663b232cdad08069a7b38eb916498945b4823beeb47b6e6cfb`, app
+version `v0.0.1-rc.1-33-g2778254`. `pixi run cores3-flash` re-verified the
+build manifest against the backup and wrote only the verified regions, and
+esptool verified the written hash.
+
+A 110 s boot capture followed the reset, in
+`firmware/esp-idf-cores3/artifacts/2026-12-20-flash-2778254/boot.log`.
+
+| Check | Result |
+| :--- | :--- |
+| Self test | `SELFTEST result=healthy reason=ok sd=pass sensor=pass radio=pass elapsed_ms=30083 ota_state=valid` |
+| Writer | `PARQUET BEGIN ... boot=74b1f77f9ca4112bc4f47ea349bd7476 thing=6875c9dc-b5ba-4461-9154-ea2770be9879 codec=LZ4_RAW crc32_check=ok integers=PLAIN` |
+| Storage | `PARQUET STORAGE mount cluster_bytes=16384 total_kib=30704848 free_kib=26500096`, then `PARQUET STORAGE state=ready previous=retry free_kib=26500096 retry_attempts=0` |
+| Heap | `DIAG heap internal_min=15240 dma_min=7452 dma_largest=11264 psram_min=7354752`. DMA minimum is 7452 B, against 36 B before #298 on the same board |
+| Upload | `UPLOAD state=uploading err= http=200 queued=1 done=1`, then `state=idle http=200 queued=0 done=2` inside the capture, no backoff and no io error |
+| Remote | The first file finalized after the flash is on Source Cooperative as `dev/test2/.../day=20/data_1415_74b1f77f9ca4112bc4f47ea349bd7476_0-6-0.parquet`, named with this boot id. Day 20 held 58 Parquet objects at the time of writing |
+
+The mount line arithmetic puts card use at 4,204,752 KiB, about 10 MB over
+the 4 GiB the corrupted `day=18` ledger claimed during the pre fix bench of
+#297. That file belongs to the retired `dev/test` destination ledger folder,
+which stays on the card by the never deleted rule, so its removal stays an
+owner decision and no code path deleted it.
+
+Limits. This is one board and one 110 s window, no endurance, power cut or
+long run claim. CrowPanel, Waveshare ePaper-3.97 and Waveshare V2 were not
+flashed here and still owe their own upload bench runs, and Waveshare V2
+also waits on #294 for its data path. The `parquet mem` and `parquet status`
+commands ran over USB with no secret command, and the capture holds no
+credential output.
