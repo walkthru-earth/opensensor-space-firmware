@@ -36,11 +36,12 @@ The LAN token is a bearer secret. It is read only from --token-file, never
 from the command line where `ps` shows it, `token` prints it masked, and
 `token --save` writes it to a new or existing file with mode 0600.
 
-The secret `set` values (wifi.psk and the up. secret keys) also never sit in
-argv, where `ps` and the pixi task banner show them. Give @prompt to type one
-hidden, @env to read OS_<KEY upper, dots as underscores>, or @env:NAME for a
-named variable, so `up.sc.key=@env` reads OS_UP_SC_KEY. Any other value
-passes through unchanged.
+The secret `set` values (wifi.psk and the up. secret keys) can stay out of
+argv, where `ps` and the pixi task banner would show them. Give @prompt to
+type one hidden, @env to read OS_<KEY upper, dots as underscores>, or
+@env:NAME for a named variable, so `up.sc.key=@env` reads OS_UP_SC_KEY. A
+literal value is still accepted, but it then sits on the command line with
+no protection, so prefer the directives for anything secret.
 
 macOS pairs through a system passkey dialog on first encrypted access; type the
 six digits shown on the CoreS3 screen (or the fixed PIN on a screenless
@@ -62,6 +63,7 @@ import stat
 import struct
 import sys
 import time
+import warnings
 
 from bleak import BleakClient, BleakScanner
 
@@ -1217,10 +1219,11 @@ async def cmd_config(args):
 
 
 # The `set` keys whose value is a secret, per docs/shared/ble-sync-protocol.md.
-# The value is never taken from argv, where `ps` and the pixi task banner show
-# it. @prompt reads a hidden line, @env reads OS_<KEY upper, dots as
-# underscores>, @env:NAME reads that variable, and any other value passes
-# through unchanged, so a literal value that happens to start with @ is safe.
+# A value of @prompt reads a hidden line, @env reads OS_<KEY upper, dots as
+# underscores>, and @env:NAME reads that variable, which keeps the value off
+# argv where `ps` and the pixi task banner show it. A literal value passes
+# through unchanged and gets no such protection, and a literal that happens
+# to start with @ is still safe, because only the exact directives expand.
 SECRET_KEYS = frozenset({"wifi.psk", "up.s3.key_id", "up.s3.secret",
                          "up.sc.key", "up.az.sas", "up.az.sas.add"})
 
@@ -1232,8 +1235,9 @@ def secret_env_name(key: str) -> str:
 
 def expand_secret_values(pairs: list[str]) -> list[str]:
     """Rewrite @prompt, @env and @env:NAME values on secret keys into the
-    secret itself, so no command line ever holds one. The pair keeps the wire
-    form, first = splits the key from the rest, so a SAS value with its own =
+    secret itself, which keeps the value off the command line. A literal
+    value is passed through and stays on it. The pair keeps the wire form,
+    first = splits the key from the rest, so a SAS value with its own =
     signs survives."""
     out = []
     for pair in pairs:
@@ -1243,7 +1247,16 @@ def expand_secret_values(pairs: list[str]) -> list[str]:
             continue
         if value == "@prompt":
             import getpass
-            secret = getpass.getpass(f"{key} (hidden, not echoed): ")
+            # getpass warns and falls back to an echoed read when the
+            # terminal cannot turn echo off, so refuse instead of taking a
+            # visible secret.
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error", getpass.GetPassWarning)
+                    secret = getpass.getpass(f"{key} (hidden, not echoed): ")
+            except getpass.GetPassWarning:
+                raise SystemExit(f"FAIL {key} cannot be typed hidden on this "
+                                 "terminal, use @env or @env:NAME instead") from None
         elif value == "@env" or value.startswith("@env:"):
             name = value[len("@env:"):] if value.startswith("@env:") else secret_env_name(key)
             if name not in os.environ:
