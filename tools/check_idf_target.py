@@ -353,6 +353,8 @@ def check_target(build: Path, board: boards.Board, variant: str) -> tuple[str, d
                      # 2026-12-17, #144), with the common CA bundle plus the
                      # two Microsoft roots. Bench diagnostics have no network.
                      "CONFIG_OS_UPLOAD_ENABLE=y",
+                     "CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y",
+                     "CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024",
                      "CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y",
                      "CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE=y"]
     # Every image saves a panic core dump to the coredump partition below.
