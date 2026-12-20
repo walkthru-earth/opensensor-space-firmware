@@ -7,6 +7,7 @@ the firmware.
 """
 import asyncio
 import contextlib
+import getpass
 import hashlib
 import io
 import json
@@ -714,14 +715,29 @@ def run_secret_values():
         assert ble.expand_secret_values(["up.s3.key_id=literal@env"]) == ["up.s3.key_id=literal@env"]
     with patch("getpass.getpass", return_value="typed-secret"):
         assert ble.expand_secret_values(["up.sc.key=@prompt"]) == ["up.sc.key=typed-secret"]
-    for argv, needle in ((["up.sc.key=@env"], "OS_UP_SC_KEY"),
-                         (["up.az.sas=@env:OS_MISSING"], "OS_MISSING")):
+    # A terminal that cannot hide input makes getpass warn and fall back to
+    # an echoed read, so @prompt refuses instead of taking a visible secret.
+    with patch("getpass.getpass", side_effect=getpass.GetPassWarning("echo cannot be disabled")):
         try:
-            ble.expand_secret_values(argv)
+            ble.expand_secret_values(["up.sc.key=@prompt"])
         except SystemExit as error:
-            assert needle in str(error) and "secret-from-env" not in str(error), error
+            assert "up.sc.key" in str(error) and "@env" in str(error), error
         else:
-            raise AssertionError("a missing secret variable must fail")
+            raise AssertionError("a terminal that cannot hide input must refuse @prompt")
+    # The missing variable cases must hold with or without the operator's
+    # own exports, so the names are removed here and patch.dict restores
+    # them after.
+    with patch.dict(os.environ):
+        os.environ.pop("OS_UP_SC_KEY", None)
+        os.environ.pop("OS_MISSING", None)
+        for argv, needle in ((["up.sc.key=@env"], "OS_UP_SC_KEY"),
+                             (["up.az.sas=@env:OS_MISSING"], "OS_MISSING")):
+            try:
+                ble.expand_secret_values(argv)
+            except SystemExit as error:
+                assert needle in str(error) and "secret-from-env" not in str(error), error
+            else:
+                raise AssertionError("a missing secret variable must fail")
     with patch.dict(os.environ, {"OS_UP_SC_KEY": "two\nlines"}):
         try:
             ble.expand_secret_values(["up.sc.key=@env"])
@@ -730,7 +746,8 @@ def run_secret_values():
         else:
             raise AssertionError("a secret with a line break must fail")
     print("PASS ble_sync secret set values: @prompt, @env and @env:NAME expanded off argv, "
-          "pass-through for other keys and values, missing variable and line break refused")
+          "pass-through for other keys and values, missing variable, line break and "
+          "an echoing terminal refused")
 
 
 def descriptor_offsets(client):

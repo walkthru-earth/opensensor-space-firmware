@@ -85,8 +85,10 @@ C++ contract tests and cannot prove behavior on a physical board.
   without following a link (a root owned system link such as `/tmp` on macOS
   excepted), and parser errors redact a leftover `--token` value. `set`
   reads the secret values (`wifi.psk`, the `up.` secret keys) from `@prompt`,
-  `@env` or `@env:NAME`, never argv, so `ps` and the pixi task banner never
-  hold them. `test_ble_sync.py` proves
+  `@env` or `@env:NAME` to keep them off argv, where `ps` and the pixi task
+  banner would show them. A literal value is accepted but gets no such
+  protection, so direct anything secret through the directives.
+  `test_ble_sync.py` proves
   each rule, and that `fetch` refuses a device declared size over the 32 MiB
   serial cap and any CHUNK past the asked window.
 - Write paths refuse symlinks before they write and protect the leaf with
