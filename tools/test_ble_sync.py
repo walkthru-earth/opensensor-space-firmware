@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import binascii
+import os
 from pathlib import Path
 import struct
 import sys
@@ -532,18 +533,23 @@ async def run():
     assert location["location"]["cell"] == "" and location["location"]["lat"] is None
     owner = await session.get_config(5)
     assert owner["thing"]["deployment_id"] == "cairo-07", owner
-    assert ble.LAST_CONFIG_PAGE == 7
+    assert ble.LAST_CONFIG_PAGE == 12
     description = await session.get_config(6)
     assert description == json.loads(PAGE6) | {"reboot_required": False}, description
     writes = client.writes
-    for page in (8, -1):
+    # The upload pages (#144) read through the same frame path as 0..7.
+    for page in range(8, ble.LAST_CONFIG_PAGE + 1):
+        assert await session.get_config(page), page
+    assert client.writes == writes + 5, "each upload page is one request"
+    assert client.config_pages[-5:] == [8, 9, 10, 11, 12], client.config_pages
+    for page in (13, -1):
         try:
             await session.get_config(page)
         except ValueError:
             pass
         else:
             raise AssertionError(f"configuration page {page} must fail before transmission")
-    assert client.writes == writes, "an invalid page is never sent"
+    assert client.writes == writes + 5, "an invalid page is never sent"
     changed = await session.set_config(["ble.pair=fixed", "ble.pin=654321"])
     assert changed["ble"]["pair"] == "fixed" and changed["reboot_required"] is True, changed
     try:
@@ -567,6 +573,7 @@ async def run():
     await run_lan_bye()
     await run_descriptor()
     await run_config_chunks()
+    run_secret_values()
     await run_ota()
 
 
@@ -647,18 +654,18 @@ async def run_config_chunks():
         seen.append(args.page)
 
     for argv in (["ble_sync.py", "config", "--page", "6"], ["ble_sync.py", "config", "--page", "7"],
-                 ["ble_sync.py", "config"]):
+                 ["ble_sync.py", "config", "--page", "11"], ["ble_sync.py", "config"]):
         with patch.object(ble, "cmd_config", record), patch.object(sys, "argv", argv):
             await asyncio.to_thread(ble.main)
-    assert seen == [6, 7, 0], seen
-    with patch.object(sys, "argv", ["ble_sync.py", "config", "--page", "8"]), \
+    assert seen == [6, 7, 11, 0], seen
+    with patch.object(sys, "argv", ["ble_sync.py", "config", "--page", "13"]), \
             contextlib.redirect_stderr(io.StringIO()):
         try:
             await asyncio.to_thread(ble.main)
         except SystemExit as error:
             assert error.code == 2, error
         else:
-            raise AssertionError("--page 8 must be refused")
+            raise AssertionError("--page 13 must be refused")
     client = FakeClient()
     client.config_chunk = slice_bytes
     client.disconnect = AsyncMock()
@@ -683,7 +690,47 @@ async def run_config_chunks():
     assert json.loads(out.getvalue()) == json.loads(PAGE7) | {"reboot_required": False}, out.getvalue()
     assert client.disconnect.await_count == 1
     print("PASS ble_sync CONFIG_CHUNK: page 6 and legacy replies assembled, UTF-8 split across chunks, "
-          "gap, changed total, slice past total, missing last chunk and malformed JSON refused, CLI --page 6 and 7 accepted, 8 refused, page 7 sent and printed, bad JSON prints FAIL")
+          "gap, changed total, slice past total, missing last chunk and malformed JSON refused, "
+          "CLI --page 6, 7 and 11 accepted, 13 refused, page 7 sent and printed, bad JSON prints FAIL")
+
+
+def run_secret_values():
+    """Secret `set` values (#297 finding 4): @prompt, @env and @env:NAME are
+    expanded off argv for the secret keys, a missing variable or a line break
+    fails naming it without the value, and any other key or value passes
+    through unchanged."""
+    env = {"OS_UP_SC_KEY": "secret-from-env", "OS_UP_AZ_SAS_ADD": "tail-part",
+           "OS_AZ_KEY": "named-secret", "OS_SAS": "sr=c&sig=EXAMPLEsig"}
+    with patch.dict(os.environ, env):
+        assert ble.expand_secret_values(["up.sc.key=@env", "up.on=1"]) == \
+            ["up.sc.key=secret-from-env", "up.on=1"]
+        assert ble.expand_secret_values(["up.az.sas.add=@env"]) == ["up.az.sas.add=tail-part"]
+        assert ble.expand_secret_values(["up.az.sas=@env:OS_AZ_KEY"]) == ["up.az.sas=named-secret"]
+        # A SAS value keeps its own = signs behind the first one.
+        assert ble.expand_secret_values(["up.az.sas=@env:OS_SAS"]) == ["up.az.sas=sr=c&sig=EXAMPLEsig"]
+        # Any other key, or a value that is not a directive, passes through.
+        assert ble.expand_secret_values(["wifi.ssid=@env", "up.prefix=dev/x"]) == \
+            ["wifi.ssid=@env", "up.prefix=dev/x"]
+        assert ble.expand_secret_values(["up.s3.key_id=literal@env"]) == ["up.s3.key_id=literal@env"]
+    with patch("getpass.getpass", return_value="typed-secret"):
+        assert ble.expand_secret_values(["up.sc.key=@prompt"]) == ["up.sc.key=typed-secret"]
+    for argv, needle in ((["up.sc.key=@env"], "OS_UP_SC_KEY"),
+                         (["up.az.sas=@env:OS_MISSING"], "OS_MISSING")):
+        try:
+            ble.expand_secret_values(argv)
+        except SystemExit as error:
+            assert needle in str(error) and "secret-from-env" not in str(error), error
+        else:
+            raise AssertionError("a missing secret variable must fail")
+    with patch.dict(os.environ, {"OS_UP_SC_KEY": "two\nlines"}):
+        try:
+            ble.expand_secret_values(["up.sc.key=@env"])
+        except SystemExit as error:
+            assert "up.sc.key" in str(error) and "two" not in str(error), error
+        else:
+            raise AssertionError("a secret with a line break must fail")
+    print("PASS ble_sync secret set values: @prompt, @env and @env:NAME expanded off argv, "
+          "pass-through for other keys and values, missing variable and line break refused")
 
 
 def descriptor_offsets(client):
