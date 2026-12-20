@@ -15,7 +15,9 @@ the device except for the explicitly named write operations (`time`, `flush`,
   pixi run ble-sync time                       # send host UTC (explicit)
   pixi run ble-sync flush                      # finalize RAM rows (explicit)
   pixi run ble-sync config                     # GET_CONFIG as JSON
-  pixi run ble-sync set wifi.ssid=home wifi.psk=... wifi.on=1   # SET_CONFIG
+  pixi run ble-sync config --page 11           # GET_CONFIG upload status
+  pixi run ble-sync set wifi.ssid=home wifi.psk=@prompt wifi.on=1   # SET_CONFIG
+  pixi run ble-sync set up.sc.key=@env up.prefix=dev/x up.commit=1 up.on=1
   pixi run ble-sync wifi-scan                  # WIFI_AP list
   pixi run ble-sync token --save artifacts/lan-token.txt        # BLE only, file mode 0600
   pixi run ble-sync log [--bytes 8192]         # LOG_TAIL
@@ -33,6 +35,12 @@ Every command also runs over the LAN transport once a token is held:
 The LAN token is a bearer secret. It is read only from --token-file, never
 from the command line where `ps` shows it, `token` prints it masked, and
 `token --save` writes it to a new or existing file with mode 0600.
+
+The secret `set` values (wifi.psk and the up. secret keys) also never sit in
+argv, where `ps` and the pixi task banner show them. Give @prompt to type one
+hidden, @env to read OS_<KEY upper, dots as underscores>, or @env:NAME for a
+named variable, so `up.sc.key=@env` reads OS_UP_SC_KEY. Any other value
+passes through unchanged.
 
 macOS pairs through a system passkey dialog on first encrypted access; type the
 six digits shown on the CoreS3 screen (or the fixed PIN on a screenless
@@ -65,9 +73,10 @@ INFO, STATUS, LIVE, CONTROL, RESPONSE = (BASE.format(i) for i in range(2, 7))
 
 OP_LIST, OP_OPEN, OP_READ, OP_CLOSE, OP_SET_TIME, OP_FLUSH, OP_STATUS = range(1, 8)
 OP_GET_CONFIG, OP_SET_CONFIG, OP_WIFI_SCAN, OP_REBOOT, OP_LOG_TAIL, OP_GET_TOKEN = range(8, 14)
-# GET_CONFIG pages 0..7. Pages 5 and 6 hold the owner keys (#148), page 7 the
-# board keys (#184).
-LAST_CONFIG_PAGE = 7
+# GET_CONFIG pages 0..12. Pages 5 and 6 hold the owner keys (#148), page 7
+# the board keys (#184), and 8 to 12 the upload target, endpoint, prefix and
+# source url, status and mirror host keys (#144).
+LAST_CONFIG_PAGE = 12
 OP_GET_DIAG, OP_ABORT = 0x0E, 0x0F
 # Opcodes and frame types are separate number spaces, so OP_LIST_SINCE and
 # F_FILE share the value 0x10.
@@ -1207,10 +1216,53 @@ async def cmd_config(args):
         await client.disconnect()
 
 
+# The `set` keys whose value is a secret, per docs/shared/ble-sync-protocol.md.
+# The value is never taken from argv, where `ps` and the pixi task banner show
+# it. @prompt reads a hidden line, @env reads OS_<KEY upper, dots as
+# underscores>, @env:NAME reads that variable, and any other value passes
+# through unchanged, so a literal value that happens to start with @ is safe.
+SECRET_KEYS = frozenset({"wifi.psk", "up.s3.key_id", "up.s3.secret",
+                         "up.sc.key", "up.az.sas", "up.az.sas.add"})
+
+
+def secret_env_name(key: str) -> str:
+    """The environment variable that holds a secret key's value by default."""
+    return "OS_" + key.upper().replace(".", "_")
+
+
+def expand_secret_values(pairs: list[str]) -> list[str]:
+    """Rewrite @prompt, @env and @env:NAME values on secret keys into the
+    secret itself, so no command line ever holds one. The pair keeps the wire
+    form, first = splits the key from the rest, so a SAS value with its own =
+    signs survives."""
+    out = []
+    for pair in pairs:
+        key, sep, value = pair.partition("=")
+        if not sep or key not in SECRET_KEYS:
+            out.append(pair)
+            continue
+        if value == "@prompt":
+            import getpass
+            secret = getpass.getpass(f"{key} (hidden, not echoed): ")
+        elif value == "@env" or value.startswith("@env:"):
+            name = value[len("@env:"):] if value.startswith("@env:") else secret_env_name(key)
+            if name not in os.environ:
+                raise SystemExit(f"FAIL environment variable {name} for {key} is not set")
+            secret = os.environ[name]
+        else:
+            out.append(pair)
+            continue
+        if "\n" in secret or "\r" in secret:
+            raise SystemExit(f"FAIL the {key} value holds a line break")
+        out.append(f"{key}={secret}")
+    return out
+
+
 async def cmd_set(args):
+    pairs = expand_secret_values(args.pairs)
     client, session = await connect(args)
     try:
-        print(json.dumps(await session.set_config(args.pairs), indent=2))
+        print(json.dumps(await session.set_config(pairs), indent=2))
     finally:
         await client.disconnect()
 
@@ -1398,10 +1450,14 @@ def main():
     config_parser = sub.add_parser("config", help="GET_CONFIG")
     config_parser.add_argument("--page", type=int, choices=range(LAST_CONFIG_PAGE + 1), default=0,
                                help="0 legacy, 1 location, 2 NTP policy, 3/4 NTP server, "
-                                    "5 owner and deployment id, 6 owner description, 7 board keys")
+                                    "5 owner and deployment id, 6 owner description, 7 board keys, "
+                                    "8 upload target, 9 endpoint, 10 prefix and source url, "
+                                    "11 upload status, 12 mirror host (#144)")
     config_parser.set_defaults(run=cmd_config)
     setter = sub.add_parser("set", help="SET_CONFIG key=value ... (explicit write)")
-    setter.add_argument("pairs", nargs="+", metavar="key=value")
+    setter.add_argument("pairs", nargs="+", metavar="key=value",
+                        help="a secret value (wifi.psk, the up. secret keys) may be @prompt, "
+                             "@env or @env:NAME instead of the secret itself")
     setter.set_defaults(run=cmd_set)
     sub.add_parser("wifi-scan", help="list Wi-Fi networks the device can see").set_defaults(run=cmd_wifi_scan)
     token = sub.add_parser("token", help="fetch the LAN token (BLE only)")
