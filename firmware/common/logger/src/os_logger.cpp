@@ -504,6 +504,7 @@ bool check_file(const char *path, FILE *file, ossync::FileCheck &check,
       check.io_error = length < 0;
       if (length >= 12 && length <= 1048576) {
         check.size = static_cast<std::uint32_t>(length);
+        // seek-size-checked: length >= 12 above, and the file is rb
         const bool read = std::fseek(file, 0, SEEK_SET) == 0 &&
                           std::fread(magic, 1, 4, file) == 4 &&
                           std::fseek(file, -8, SEEK_END) == 0 &&
@@ -2011,6 +2012,7 @@ bool check_sidecar(const char *path, FILE *file, ossync::FileCheck &check) {
       if (length >= long{opensensor::sync::kMinSidecarBytes} &&
           length <= long{opensensor::sync::kMaxSidecarBytes}) {
         check.size = static_cast<std::uint32_t>(length);
+        // seek-size-checked: length >= kMinSidecarBytes above, and the file is rb
         const bool read = std::fseek(file, 0, SEEK_SET) == 0 &&
                           std::fread(&first, 1, 1, file) == 1 &&
                           std::fseek(file, -1, SEEK_END) == 0 &&

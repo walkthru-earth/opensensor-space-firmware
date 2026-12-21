@@ -352,7 +352,130 @@ GLUE_APPEND_SIZE = re.compile(
     r"if \(size < 0\)\s*ok = false;\s*"
     r"if \(ok && size > 0\) \{\s*"
     r"ok = std::fseek\(file, size - 1, SEEK_SET\) == 0;")
-GLUE_NEG_SEEK_END = re.compile(r"fseek\s*\([^,]+,\s*-\s*\d+\s*,\s*SEEK_END\s*\)")
+# A relative seek (SEEK_END or SEEK_CUR) with any offset other than a zero
+# literal, in any C or C++ file under firmware/common. vfs_fat_lseek adds the
+# offset to the size or position and hands f_lseek an unsigned result, and
+# f_lseek on a file opened with FA_WRITE grows the FAT chain to reach it, so
+# a negative offset on a 0-byte file grows it to 4 GiB on FAT32 (#297). A
+# call whose file size is checked first carries SEEK_ALLOW in a comment on
+# its line or one of the SEEK_ALLOW_LINES lines before it.
+SEEK_CALL = re.compile(r"\b(?:std::)?(?:fseeko?|lseek)\s*\(")
+SEEK_ZERO = re.compile(r"0[lLuU]*")
+SEEK_ALLOW = "seek-size-checked"
+SEEK_ALLOW_LINES = 4
+SEEK_SUFFIXES = (".c", ".cc", ".cpp", ".h", ".hpp")
+
+
+def blank_comments_and_strings(text: str) -> str:
+    """The text with comments and string or character literals turned into
+    spaces, newlines kept, so a seek named in a comment is not a call and
+    every offset still maps to its line."""
+    out = []
+    i = 0
+    while i < len(text):
+        two = text[i:i + 2]
+        if two == "//":
+            end = text.find("\n", i)
+            end = len(text) if end < 0 else end
+        elif two == "/*":
+            end = text.find("*/", i + 2)
+            end = len(text) if end < 0 else end + 2
+        elif text[i] in "\"'":
+            quote = text[i]
+            end = i + 1
+            while end < len(text) and text[end] != quote and text[end] != "\n":
+                end += 2 if text[end] == "\\" else 1
+            end = min(end + 1, len(text))
+        else:
+            out.append(text[i])
+            i += 1
+            continue
+        out.append("".join(c if c == "\n" else " " for c in text[i:end]))
+        i = end
+    return "".join(out)
+
+
+def call_arguments(code: str, start: int) -> list[str] | None:
+    """The top level arguments of the call whose ( is at start."""
+    depth = 0
+    arguments = []
+    current = start + 1
+    for index in range(start, len(code)):
+        char = code[index]
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+            if depth == 0:
+                arguments.append(code[current:index].strip())
+                return arguments
+        elif char == "," and depth == 1:
+            arguments.append(code[current:index].strip())
+            current = index + 1
+    return None
+
+
+def unchecked_relative_seeks(text: str) -> list[int]:
+    """Line numbers of SEEK_END or SEEK_CUR calls with a non zero offset
+    that carry no SEEK_ALLOW comment."""
+    code = blank_comments_and_strings(text)
+    lines = text.splitlines()
+    found = []
+    for match in SEEK_CALL.finditer(code):
+        arguments = call_arguments(code, match.end() - 1)
+        if arguments is None or len(arguments) != 3:
+            continue
+        if arguments[2] not in ("SEEK_END", "SEEK_CUR"):
+            continue
+        if SEEK_ZERO.fullmatch(arguments[1]):
+            continue
+        line = code.count("\n", 0, match.start())
+        window = lines[max(0, line - SEEK_ALLOW_LINES):line + 1]
+        if not any(SEEK_ALLOW in each for each in window):
+            found.append(line + 1)
+    return found
+
+
+def check_relative_seeks(root: Path) -> None:
+    common = root / "firmware/common"
+    for path in sorted(common.rglob("*")):
+        if path.suffix not in SEEK_SUFFIXES or not path.is_file():
+            continue
+        for line in unchecked_relative_seeks(path.read_text(encoding="utf-8", errors="replace")):
+            raise SystemExit(f"FAIL {path.relative_to(root)}:{line}: a relative seek with a "
+                             "non zero offset can grow a FatFs file opened for writing to "
+                             f"4 GiB, check the size first and mark it {SEEK_ALLOW} (#297)")
+
+
+# The scanner flags every shape below and lets the zero, absolute and
+# checked ones through.
+SEEK_SAMPLES_FLAGGED = (
+    "std::fseek(file, -1, SEEK_END);",
+    "std::fseek(file, -static_cast<long>(1), SEEK_END);",
+    "fseek(file, -back, SEEK_CUR);",
+    "fseeko(file, (off_t)-8, SEEK_END);",
+    "lseek(fd, -(n + 1), SEEK_END);",
+    "std::fseek(file,\n           -8,\n           SEEK_END);",
+    "std::fseek(file, back, SEEK_END);",
+)
+SEEK_SAMPLES_ALLOWED = (
+    "std::fseek(file, 0, SEEK_END);",
+    "std::fseek(file, 0L, SEEK_CUR);",
+    "std::fseek(file, size - 1, SEEK_SET);",
+    "// std::fseek(file, -1, SEEK_END);",
+    "/* lseek(fd, -1, SEEK_END) */",
+    "log(\"fseek(file, -1, SEEK_END)\");",
+    "// seek-size-checked: length >= 12 above\nstd::fseek(file, -8, SEEK_END);",
+)
+
+
+def seek_scanner_proofs() -> None:
+    for sample in SEEK_SAMPLES_FLAGGED:
+        if not unchecked_relative_seeks(sample):
+            raise SystemExit(f"relative seek sample not flagged: {sample!r}")
+    for sample in SEEK_SAMPLES_ALLOWED:
+        if unchecked_relative_seeks(sample):
+            raise SystemExit(f"relative seek sample flagged: {sample!r}")
 
 
 def check_glue(root: Path) -> None:
@@ -372,15 +495,15 @@ def check_glue(root: Path) -> None:
         raise SystemExit(f"FAIL {render}: render() must fold a held census union")
     upload = "firmware/common/logger/src/os_logger_upload.cpp"
     upload_text = (root / upload).read_text(encoding="utf-8")
-    if GLUE_NEG_SEEK_END.search(upload_text):
-        raise SystemExit(f"FAIL {upload}: negative SEEK_END expands a 0-byte FatFs file to 4 GiB (#297)")
     if len(GLUE_APPEND_SIZE.findall(upload_text)) != 1:
         raise SystemExit(f"FAIL {upload}: append() must check ftell() > 0 before seeking with SEEK_SET (#297)")
+    check_relative_seeks(root)
 
 
 GLUE_SOURCES = ("firmware/common/logger/src/os_logger_upload_config.cpp",
                 "firmware/common/logger/src/os_logger_upload_render.cpp",
-                "firmware/common/logger/src/os_logger_upload.cpp")
+                "firmware/common/logger/src/os_logger_upload.cpp",
+                "firmware/common/logger/src/os_logger.cpp")
 # Each glue guard is load bearing, check_glue fails without it (#285, #297).
 GLUE_MUTATIONS = (
     ("render() checks a held census and never folds it",
@@ -394,6 +517,15 @@ GLUE_MUTATIONS = (
      "ok = std::fseek(file, -1, SEEK_END) == 0;"),
     ("append() skips size > 0 guard before seeking to size - 1",
      "os_logger_upload.cpp", "if (ok && size > 0) {", "if (ok) {"),
+    # Leaves the append() size pattern intact, so only the seek scan sees it.
+    ("append() seeks back with a cast negative SEEK_END",
+     "os_logger_upload.cpp", "ok = ok && std::fseek(file, 0, SEEK_END) == 0;",
+     "ok = ok && std::fseek(file, -static_cast<long>(1), SEEK_END) == 0;"),
+    ("check_file() seeks back from the end with no size check mark",
+     "os_logger.cpp", "// seek-size-checked: length >= 12 above, and the file is rb", "//"),
+    ("check_sidecar() seeks back from the end with no size check mark",
+     "os_logger.cpp", "// seek-size-checked: length >= kMinSidecarBytes above, and the file is rb",
+     "//"),
 )
 
 
@@ -489,6 +621,7 @@ def main() -> None:
     check_header_guard(root)
     check_no_url(root)
     check_glob_fits_stac(root)
+    seek_scanner_proofs()
     check_glue(root)
     with tempfile.TemporaryDirectory(prefix="os-upload-") as directory:
         executable = Path(directory) / "upload-test"
