@@ -3,8 +3,9 @@
 The current [V2.0 application](../../../firmware/esp-idf-waveshare-sim7670g/README.md)
 is native **ESP-IDF 6.1.1**, with logger and UART/read-only TF diagnostic variants.
 The logger retains UART1 PMS5003T, one-bit SDMMC, OPI PSRAM, UART0 console,
-MAX17048 and the 62-column v6 schema with dictionary v8, including battery
-health state, gauge diagnostics and the location columns.
+MAX17048 and the 88-column v7 schema with dictionary v10, including battery
+health state, gauge diagnostics, the location columns and an optional SEN63C
+and SPS30 on the gauge bus (#292, no bench evidence yet).
 The newest dated native readback is the
 [2026-10-26 reflash of main 689bb61](bench-verified.md#main-689bb61-usb-reflash-thing-id-and-first-geo-footer-2026-10-26),
 with the Thing id, a null `geometry` column and the `geo` footer key on the
@@ -17,6 +18,7 @@ On 2026-09-28, identification, full backup, diagnostic/full logger boot, TF moun
 
 - [Hardware and pin ownership](hardware.md)
 - [PMS5003T wiring and UART contract](pms5003t.md)
+- [SEN63C and SPS30 wiring, 5 V limits on battery and bench steps](i2c-sensors.md)
 - [Cairo PM2.5 publication and field-quality contract](cairo-pm25-publication.md)
 - [Logger storage, measurement contract and local sync](storage.md)
 - [Hardware evidence and limitations](bench-verified.md)
@@ -25,6 +27,14 @@ On 2026-09-28, identification, full backup, diagnostic/full logger boot, TF moun
 - [Arduino era app history](../../history/waveshare-sim7670g-arduino-app.md)
 
 The board's product name includes a modem, but local sampling and SD copies must continue to work without a SIM or internet. A later cellular upload path cannot replace the card or local archive.
+
+## Power
+
+The 5 V header pin is USB VBUS only. The board makes no 5 V from the battery or
+the solar input, so the PMS5003T and the SPS30 have no power without USB. The
+SEN63C runs from 3V3 and keeps working on battery. A field Thing with a 5 V
+sensor needs a boost converter from VBAT, see
+[power on battery and solar](i2c-sensors.md#power-on-battery-and-solar).
 
 ## Internal flash archive
 

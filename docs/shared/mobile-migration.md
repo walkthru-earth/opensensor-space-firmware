@@ -9,6 +9,64 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## SEN63C and SPS30 on the Waveshare V2 (yharby/cli-292, #292)
+
+**Waveshare V2 only. Needs a matched reflash of that board and the matching
+app build.** Dictionary `waveshare-sim7670g-telemetry-v10`, digest
+`b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8`, template
+desc `710386c21637d0242089db628faae2510e233c28ffbb5f14872351355c2274fa`,
+schema `waveshare-sim7670g-telemetry-v7`, `schema_version` 7, 88 columns,
+`configuration_id` `waveshare-sim7670g-acquisition-v5`, firmware
+`idf-waveshare-parquet-v2.34`. The first 62 columns keep their name, type,
+field id, LIVE key and decimals. The other boards change nothing. `proto`
+stays 3. No opcode, STATUS key, config key or frame layout changes.
+
+**What changed.**
+
+- Field ids 63 to 71 are the SEN63C, `sen6x_status`, `sen6x_device_status`,
+  `pm1_mass_ug_m3`, `pm25_mass_ug_m3`, `pm4_mass_ug_m3`, `pm10_mass_ug_m3`,
+  `sen6x_temperature_c`, `sen6x_humidity_percent` and `co2_ppm`.
+- Field ids 72 to 76 are its number concentrations, `sen6x_nc05_per_cm3`,
+  `sen6x_nc1_per_cm3`, `sen6x_nc25_per_cm3`, `sen6x_nc4_per_cm3` and
+  `sen6x_nc10_per_cm3`.
+- Field ids 77 to 88 are the SPS30, `sps30_status`, `sps30_device_status`,
+  four mass columns, five number columns and
+  `sps30_typical_particle_size_um`.
+- `sen6x_temperature_c` and `sen6x_humidity_percent` are the columns the
+  e-paper boards call `ambient_temperature_c` and
+  `relative_humidity_percent`. The PMS5003T already has those two names on
+  this board and keeps them. The renamed columns carry the same
+  `opensensor:property` as before and no LIVE key.
+- LIVE gains `sen`, `m1`, `m25`, `m4`, `m10` and `co2`, with the meaning they
+  have on the e-paper boards, and two keys no board sent before. `sps` is
+  `sps30_status` and `s25` is `sps30_pm25_mass_ug_m3` with one decimal. LIVE
+  `t` and `rh` stay the PMS5003T. The widest object grows from 268 to 367
+  bytes, under the 480 limit.
+- Three columns now share the PM2.5 property, `pm25_atmospheric_ug_m3`,
+  `pm25_mass_ug_m3` and `sps30_pm25_mass_ug_m3`, each with its own
+  `opensensor:procedure`. PM1, PM10, temperature and humidity repeat the same
+  way.
+- Both new sensors are optional. An absent one writes status 0 and nulls in
+  every other column of its own. `sps30_device_status` is also null on SPS30
+  firmware before 2.2, which has no status register.
+- The boot lines name the new parts. `OS BOARD` ends its sensor list with
+  `optional=SEN63C,SPS30`, `OS GAUGE bus_ready` adds `sen63c`, `sps30` and
+  `hz`, and there are new `OS SEN6X` and `OS SPS30` lines.
+
+**Why.** #292 puts three particle sensors side by side on one Thing for
+co-location.
+
+**What the app must do.**
+
+- Accept the new dict, desc, schema and firmware strings and bundle the new
+  template.
+- Accept the LIVE keys `sps` and `s25`. The codes of `sps` are those of `sen`,
+  0 missing, 1 warming, 2 stale, 3 sensor-error and 4 valid.
+- Never assume one column per property. Tell columns of one property apart by
+  `opensensor:procedure` or by title. Taking the first column of a property in
+  template order keeps the PMS5003T as the headline reading.
+- Show a missing sensor from its status 0, not as an error.
+
 ## Sensor drivers from embedded-sensor-codecs v1.2.0 (feat/codecs-1.2.0, #292)
 
 **Needs a matched reflash of every board. The app needs no code change beyond

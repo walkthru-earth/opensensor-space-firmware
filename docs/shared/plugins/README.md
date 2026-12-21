@@ -32,7 +32,7 @@ files of a new board once and never touches an existing one.
 | Schemas, v0.1.0 | [`v0.1.0/module.json`](v0.1.0/module.json), [`v0.1.0/board.json`](v0.1.0/board.json), [`v0.1.0/lock.json`](v0.1.0/lock.json) |
 | Examples | [`examples/bme280.module.json`](examples/bme280.module.json), [`examples/weather.board.json`](examples/weather.board.json) |
 | Logger segments | [`firmware/common/logger/system.module.json`](../../../firmware/common/logger/system.module.json) |
-| Shared sensor modules | `firmware/common/sensors/modules/<id>/module.json` for `pmsa003`, `pms5003t`, `ltr553`, `sht20`, `max17048`, `battery_health`, `sen63c` and `sps30`. `sen63c` has a `numbers` segment after `core`. `sps30` has its driver in embedded-sensor-codecs (`sps30.h`, 1.2.0 and later) and is on no board yet (#292) |
+| Shared sensor modules | `firmware/common/sensors/modules/<id>/module.json` for `pmsa003`, `pms5003t`, `ltr553`, `sht20`, `max17048`, `battery_health`, `sen63c` and `sps30`. `sen63c` has a `numbers` segment after `core`. `sps30` has its driver in embedded-sensor-codecs (`sps30.h`, 1.2.0 and later) and is on the Waveshare V2, with both `sen63c` segments (#292) |
 | Segment overrides, 0.1.11 | A board renames or relabels a module column for itself, see [Segment overrides](#segment-overrides) (#292) |
 | Board local modules | CoreS3 `bringup/modules/` (`m5_imu`, `axp2101`, `bm8563`, `ft6336`), Waveshare `logger/modules/waveshare` |
 | Board manifests and locks | `board.json` and `shipped.lock` beside each board `telemetry_fields.inc` |
@@ -260,6 +260,8 @@ decompose this way.
 | 75 | `pmsa003.received` | 50 | `pms5003t.received` |
 | 76 to 77 | `system.clock_anchor` | 51 to 56 | `system.clock_anchor`, `system.location` |
 | 78 to 81 | `system.location` | 57 to 62 | `max17048.v5`, `battery_health.core` |
+| | | 63 to 76 | `sen63c.core` with two renames, `sen63c.numbers` |
+| | | 77 to 88 | `sps30.core` |
 
 The `system` segments belong to the logger, which fills those columns by name,
 so their manifest lives at `firmware/common/logger/system.module.json`.
@@ -343,15 +345,18 @@ values. Beyond that, the gate enforces seven rules, each proved by mutation in
 ```
 
 The generated module header keeps the module names, so module code still
-writes by its own `Column`. The `ossensor::resolve` forms the boards call
-today look a module name up in the board table by name only. A renamed
-column that clashes, such as the PMS5003T `ambient_temperature_c` next to
-the SEN63C one, would silently resolve to the SEN63C slot.
-`pixi run sensor-module-test` fails any board that renames, and that is
-the real safety net today. A board that renames must pass the codecs
-`Rename` list (`embedded_sensor_codecs/module.h`, in the pinned library
-since 1.2.0) to the resolve overload that takes it, in its
-`sensor_modules.h`. The Waveshare wiring PR does that (#292). A `name` or `live_key` override changes FIELD rows,
+writes by its own `Column`. `ossensor::resolve` without a rename list looks a
+module name up in the board table by name only. A renamed column that
+clashes, such as the SEN63C `ambient_temperature_c` next to the PMS5003T
+one, would then silently resolve to the PMS5003T slot. So a board that
+renames passes the codecs `Rename` list (`embedded_sensor_codecs/module.h`)
+to the resolve overload that takes it, in its `sensor_modules.h`, and
+asserts `slots_disjoint` over all its modules. The Waveshare V2 is the first
+board to do so (#292). It renames the SEN63C climate to `sen6x_temperature_c`
+and `sen6x_humidity_percent`, because the PMS5003T columns had shipped.
+`pixi run sensor-module-test` resolves every board with the renames of its
+`board.json`, refuses two modules on one slot and checks that the Waveshare
+list equals `board.json`. A `name` or `live_key` override changes FIELD rows,
 so on a segment a board already shipped the lock refuses it unless an owner
 approved `baseline` lists that segment. Give the override when the board
 first adds the segment. A `title` override moves only `desc`.
@@ -904,7 +909,7 @@ order of bring-up, and every board keeps its pins, timings and log lines.
 
 | Board | Init entries | The board keeps |
 | --- | --- | --- |
-| Waveshare V2 | max17048 reads and clears the reset indicator, battery_health checks the thresholds | The gauge I2C bus and its `OS GAUGE` line, the PMS UART after the inits |
+| Waveshare V2 | max17048 reads and clears the reset indicator, battery_health checks the thresholds, sen63c and sps30 each probe their sensor once | The gauge I2C bus and its `OS GAUGE` line, the PMS UART after the inits |
 | CoreS3 | pmsa003 waits up to 5 s for the first frame and fails with `no_valid_frame` when none arrives or `sensor_error` when that frame reports a sensor error, ltr553 starts the light sensor | `M5.begin`, which starts the internal I2C bus with the IMU, PMIC, RTC and touch on it, and the PMS UART install |
 | CrowPanel, ePaper-3.97 | sen63c probes the sensor and starts its measurement | The sensor I2C bus and its `OS SEN6X bus` line |
 

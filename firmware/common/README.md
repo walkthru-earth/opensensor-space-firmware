@@ -130,7 +130,7 @@ requires board measurements.
 
 Both current board logger adapters consume OSLogger. CoreS3 retains M5Unified,
 its 81-column `cores3-telemetry-v6` schema with dictionary v9, SPI/display arbitration and optional BM8563 hooks.
-Waveshare supplies its 62-column PMS5003T `waveshare-sim7670g-telemetry-v6` schema with dictionary v9 and one-bit SDMMC adapter,
+Waveshare supplies its 88-column PMS5003T, SEN63C and SPS30 `waveshare-sim7670g-telemetry-v7` schema with dictionary v10 and one-bit SDMMC adapter,
 with no RTC hook in this image. Its retained diagnostic consumes common/runtime for the parser and physical
 console, without starting the logger or radio services. Source integration does not transfer hardware measurements between
 boards; use each board's bench record for the deployed image and tested scope.

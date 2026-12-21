@@ -3,7 +3,7 @@
 
 > **Board scope:** OSCommon/OSLogger implement the shared pipeline for both native
 > ESP-IDF 6.1.1 board adapters. CoreS3 uses the 81-column `cores3-telemetry-v6`
-> schema and Waveshare V2 the 62-column PMS5003T `waveshare-sim7670g-telemetry-v6`
+> schema and Waveshare V2 the 88-column PMS5003T, SEN63C and SPS30 `waveshare-sim7670g-telemetry-v7`
 > schema. Firmware and dictionary versions are in the [status table](../../README.md#status). Schema identities and hardware
 > acquisition remain board-owned. Dated SD/throughput results below are historical
 > Arduino image evidence. A [short native CoreS3 readback](../boards/m5stack-cores3/bench-verified.md#board-1-first-native-esp-idf-flash-and-readback)
