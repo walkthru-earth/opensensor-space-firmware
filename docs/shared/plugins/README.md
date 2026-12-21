@@ -300,18 +300,34 @@ values. Beyond that, the gate enforces seven rules, each proved by mutation in
 - A new name is unique on the board and is no column name of its own module,
   so two columns never swap names. A rename to the same name is refused.
 - Every board column name, renamed or not, is an enumerator of the unscoped
-  `enum Field` in `telemetry::contract`, and each board `main.cpp` pulls
-  that namespace in. The schema pattern lets through names that break the
-  board build, so the gate refuses a C++ keyword such as `for`, a name with
-  `__` and a reserved name. Reserved are `field_count`, the functions every
-  `telemetry_contract.h` declares or calls (`live_or_null`, `decimals_fit`,
-  `logical_type`, `logical_for`, `prepare_columns`, `apply_clock`), the
-  newlib macros `errno`, `stdin`, `stdout` and `stderr`, and every lower
-  case name the board's own C and C++ files beside `board.json` declare as
-  a function or call unqualified. That scan is by token, not a C++ parser.
-  It fails closed when a `telemetry_contract.h` no longer names the listed
-  functions or `field_count`. It does not find lower case variables or SDK
-  macros, and the board build stays the last check for those.
+  `enum Field` in `telemetry::contract`. The CrowPanel, ePaper-3.97 and
+  SIM7670G `main.cpp` and the host contract tests pull that namespace in
+  with a using-directive, and the CoreS3 `telemetry_logger.cpp` with
+  `using namespace contract`. The schema pattern lets through names that
+  break the build, so the gate refuses a C++ keyword such as `for`, a name
+  with `__` and a reserved name. Reserved are
+  - `field_count` and the functions every `telemetry_contract.h` declares
+    or calls (`live_or_null`, `decimals_fit`, `logical_type`,
+    `logical_for`, `prepare_columns`, `apply_clock`),
+  - every lower case macro a board build defines, listed per board in
+    `tools/fixtures/reserved_macros/<board>.txt`, such as `errno`,
+    `math_errhandling`, `st_mtime` and `quad`,
+  - every lower case name that the board's own C and C++ files beside
+    `board.json`, or the host C++ in `tools/` that opens the namespace,
+    declare as a function or call unqualified.
+
+  The macro files come from the board builds. `pixi run
+  plugin-reserved-macros write <app> <build>` runs each translation unit of
+  the app folder again with its own compiler and flags plus `-dM -E`, so the
+  list is what the board really sees (picolibc, libstdc++, ESP-IDF and the
+  board's own defines), not a hand list. Every shipped board build runs the
+  `check` mode and fails when its file is stale, and the gate fails when a
+  board has no file. The union of all files applies
+  to every board, a new one and the examples included. The code scan is by
+  token, not a C++ parser. It fails closed when a `telemetry_contract.h`
+  itself no longer names the listed functions or `field_count`. It does not
+  find lower case variables, and host libc macros are not listed, so the
+  board and host builds stay the last check for those.
 - Every `opensensor:valid_when` and `opensensor:derived` reference to a
   renamed column from its own module, in any segment, is rewritten to the
   board name. A reference left on the module name fails.
