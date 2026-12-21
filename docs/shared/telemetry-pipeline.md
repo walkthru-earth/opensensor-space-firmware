@@ -174,17 +174,20 @@ Record sample jitter, queue high-water mark, drops, internal and PSRAM minimum f
 
 > **Implemented transport (2026-09-16):** finalized files can be pulled over Bluetooth LE by a paired phone or laptop, whole-file and verified, see the [BLE sync protocol](ble-sync-protocol.md). It is a pull of immutable files, not the upload described below; nothing is deleted or marked on the card. Offline-first ordering: device → local archive (phone/laptop/hub) first, then optionally archive → cloud when the owner turns that on; a device or phone with Wi-Fi or a SIM may shortcut, but must not skip the local copy.
 
-The SD layout already uses the requested Hive partition directories, and the uploader keeps them as object keys. UTC-dated files use:
+The SD layout already uses the requested Hive partition directories, and the uploader keeps them in the object key. On the card UTC-dated files use:
 
 ```text
 output/thing=<UUID>/year=YYYY/month=MM/day=DD/data_HHMM_<boot>_<first>-<last>-<attempt>.parquet
 ```
 
+The object key has no `output/`. It is the target's prefix and then the same
+name from `thing=<UUID>/` on, see [uploader software](#uploader-software-129).
+
 Only these dated `data_HHMM_` files are meant for publication. Unsynced files,
 quarantine and bench copies stay in the local archive (stac-opensensor
 PROFILE at 83787768cc8451109d48a03d4ef5493ffcd403dd).
 
-`HHMM` identifies the UTC start of the 10-, 15-, 30- or 60-minute rotation window that holds the first row, floor(first row seconds ÷ rotation) × rotation. It is not the upload time. The boot, sequence-range and attempt suffix prevents distinct files in the same window from overwriting each other after reboot, manual flush or a clock correction. The extension remains `.parquet`; the interval is configuration, not an extension suffix. New windows, midnight and clock-epoch changes split batches. Startup mid-window produces a short first file. Firmware paths include the `/sd` mount prefix; the card/object path starts at `output/`.
+`HHMM` identifies the UTC start of the 10-, 15-, 30- or 60-minute rotation window that holds the first row, floor(first row seconds ÷ rotation) × rotation. It is not the upload time. The boot, sequence-range and attempt suffix prevents distinct files in the same window from overwriting each other after reboot, manual flush or a clock correction. The extension remains `.parquet`; the interval is configuration, not an extension suffix. New windows, midnight and clock-epoch changes split batches. Startup mid-window produces a short first file. Firmware paths include the `/sd` mount prefix; the path on the card starts at `output/`.
 
 The worker detects window/epoch changes on arrival of the next sample; there is no independent wall-clock finalization alarm. Since CoreS3 v6.10 / Waveshare v2.4, accepted external anchors do not independently finalize files: a genuine epoch/window transition closes the old file on the next sample, while the first newly timed sample starts the normal interval. Since #5, unanchored rows rotate on the same configured window measured on this boot's monotonic clock, so a day without UTC yields about 96 files at 900 s instead of about 1,440 one-minute files. A `READY` line proves that one file finalized, not that a full configured window was collected. In particular, `bench --sync-time --until-ready` may retrieve the old unsynced or shortened batch closed by the new anchor. Check row count, sequence range and timestamps before labeling a run a full 10/15-minute test.
 
@@ -215,15 +218,19 @@ rules in `firmware/common/upload/AGENTS.md`.
 
 - It sends finalized dated `data_HHMM_` files of the board's own Thing, oldest
   first, one at a time, and only after UTC comes from a phone or the network.
-- Each Parquet goes first, then its `<file>.json` File Item. The Thing
+- Each Parquet goes first, then its `<file>.json` File Item when the logger
+  wrote one. A Parquet without an Item still uploads. The Thing
   Collection, its `README.md` and its `AGENTS.md` go last and are rewritten as
   files arrive. They are written only when the owner fields are complete, and
   [page 11](ble-sync-protocol.md#upload-status-page-11) says why when not.
-- Parquet and Item puts are create only where the provider allows it. A ledger
+- Parquet and Item puts are create only by default (`up.create_only=auto`)
+  where the provider allows it. With `off` they carry no such condition, see
+  [create only](ble-sync-protocol.md#create-only). A ledger
   on the card, append only, records what was sent. The board never lists or
   reads the bucket.
 - The object key is the owner's `up.prefix`, then the archive name verbatim,
-  which starts at `thing=<uuid>/`. `dev/...` is only a convention for bench
+  which starts at `thing=<uuid>/`. On source.coop the product comes before the
+  prefix. `dev/...` is only a convention for bench
   uploads.
 - A board with no usable card does not upload, because the ledger lives there.
 - The month, year and root Catalogs are the job of a catalog host. That tool
@@ -236,7 +243,7 @@ MQTT QoS 1 can carry live gauges, alarms and device health. It is not the durabl
 
 The ingestion service can accept the device's finalized Parquet directly. Uninterrupted 10/15/30/60-minute rotation produces 144/96/48/24 files per Thing per UTC day (the longer windows hold 2 or 4 row groups each); extra splits produce more. Cloud compaction can follow as fleet size and query costs warrant. Apache Iceberg catalog and snapshot management remain later work.
 
-For later deployment, OpenTelemetry belongs at the gateway and ingestion services. The current device emits acquisition/storage counters, heap/queue health and a startup reset report. The new source adds an acquisition configuration identifier and dictionary digest; actual calibration/deployment history, and RSSI remain future work. Upload state is on `GET_CONFIG` page 11. Translate device health into cloud metrics, logs and traces when networking is added.
+For later deployment, OpenTelemetry belongs at the gateway and ingestion services. The current device emits acquisition/storage counters, heap/queue health and a startup reset report. The new source adds an acquisition configuration identifier and dictionary digest; actual calibration/deployment history and RSSI remain future work. Upload state is on `GET_CONFIG` page 11. Translate device health into cloud metrics, logs and traces when networking is added.
 
 ## Offline capacity and reconnection
 
@@ -342,6 +349,6 @@ Do not use Parquet's deprecated `LZ4` enum, LZ4 Frame payloads, dictionaries, ne
 4. Measure actual memory, bytes/row, encoding time, SD latency and sampling jitter across longer runs and failure cases.
 5. Compare configured LZ4_RAW and UNCOMPRESSED against identical buffered rows, retaining diagnostic copies outside Thing trees. Continue with on-device Snappy/Zstd and longer-run memory/latency qualification; see [compression](../boards/m5stack-cores3/compression-benchmark.md).
 6. Implement the chosen reset-loss policy, adding a recovery spool if needed, and verify controlled reset/power-cut behavior.
-7. **Implemented, bench evidence on CoreS3 only:** create only HTTPS upload with a ledger on the card. Cloud compaction and Apache Iceberg remain later milestones.
+7. **Implemented, bench evidence on CoreS3 only:** HTTPS upload, create only by default, with a ledger on the card. Cloud compaction and Apache Iceberg remain later milestones.
 
 Useful primary references: [Parquet file layout and recovery](https://github.com/apache/parquet-format/blob/master/README.md), [Parquet compression rules](https://github.com/apache/parquet-format/blob/master/Compression.md), [ESP-IDF FatFS behavior](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/storage/fatfs.html), [ESP-IDF filesystem resilience guidance](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-guides/file-system-considerations.html), [ESP32-S3 heap capabilities](https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/api-reference/system/mem_alloc.html), and [Apache Iceberg specification](https://iceberg.apache.org/spec/).

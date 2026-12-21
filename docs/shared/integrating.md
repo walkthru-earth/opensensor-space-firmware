@@ -21,11 +21,12 @@ network, and can upload them to one bucket its owner picks.
 | Part | State |
 | --- | --- |
 | Local sync over BLE and LAN | Built on all four boards |
-| Upload from the board to the owner's bucket | Built on all four boards, off until the owner sets a target. Bench evidence exists for CoreS3 and source.coop only (#297) |
-| File Item beside each Parquet, Thing Collection, `README.md` and `AGENTS.md` | Built. The last three need the owner fields in [step 5](#join-with-a-supported-board) |
+| Upload from the board to the owner's bucket | Built on all four boards, off until the owner sets a target. Bench evidence exists for CoreS3 and source.coop only ([#297](https://github.com/walkthru-earth/opensensor-space-firmware/issues/297)) |
+| STAC File Item beside a Parquet file | Built. A file with no valid location cell, among other [cases](telemetry-pipeline.md#parquet-file-lifecycle-and-optional-recovery-spool), gets no Item and still uploads |
+| Thing Collection, `README.md` and `AGENTS.md` | Built. They need the owner fields in [step 5](#join-with-a-supported-board) |
 | Year, month and root Catalogs | Planned. They need a host job that does not exist yet ([stac-opensensor #14](https://github.com/walkthru-earth/stac-opensensor/issues/14)) |
 | A public network catalog that lists every Thing | Planned, same issue. Today you need the bucket address from the owner |
-| Published firmware images and a flashing tool | Planned (#45). Today you build from source |
+| Published firmware images, and an image for a first flash | Planned ([#45](https://github.com/walkthru-earth/opensensor-space-firmware/issues/45)). Today you build from source, and only one board has a [first flash path](#which-board-can-start-today) |
 | Home Assistant, MQTT, SensorThings service, OpenAQ or Sensor.Community export | None exists |
 
 ## Use the data
@@ -40,10 +41,7 @@ thing=<uuid>/year=YYYY/month=MM/day=DD/<file>.parquet
 thing=<uuid>/year=YYYY/month=MM/day=DD/<file>.json   STAC Item of that file
 ```
 
-This query runs as it is in DuckDB 2.0 on a public sample file. For a real
-Thing, replace the URL with the bucket glob, for example
-`s3://<bucket>/<prefix>/thing=*/year=*/month=*/day=*/*.parquet`, and add
-`hive_partitioning = true, union_by_name = true`.
+This query runs as it is in DuckDB 2.0 on a public CoreS3 sample file.
 
 ```sql
 SET TimeZone = 'UTC';
@@ -52,6 +50,29 @@ SELECT date_trunc('hour', event_time_utc_us) AS hour,
        avg(pm25_atmospheric_ug_m3) FILTER (WHERE pms_status = 4) AS pm25_ug_m3
 FROM read_parquet('https://raw.githubusercontent.com/walkthru-earth/stac-opensensor/dbcc4a41050c13460b0f7c129f6e66f6e74c52be/fixtures/golden/m5stack-cores3/data_1300_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_2881-2970-0.parquet')
 GROUP BY hour ORDER BY hour;
+```
+
+A real bucket needs two changes. First tell DuckDB where the store is. AWS S3
+needs only its region. Any other store needs its own endpoint, and this is the
+one for source.coop. A private bucket also needs a read key.
+
+```sql
+CREATE SECRET (TYPE s3, ENDPOINT 'data.source.coop', URL_STYLE 'path', REGION 'us-west-2');
+```
+
+Then read all files with a glob. The two particle sensor families use
+different column names, so this form covers all four boards. It needs files
+from both families under the glob. For one Thing, keep only the line of its
+board.
+
+```sql
+SELECT thing, date_trunc('hour', event_time_utc_us) AS hour,
+       avg(CASE WHEN pms_status = 4 THEN pm25_atmospheric_ug_m3   -- CoreS3, Waveshare V2
+                WHEN sen6x_status = 4 THEN pm25_mass_ug_m3        -- CrowPanel, ePaper-3.97
+           END) AS pm25_ug_m3
+FROM read_parquet('s3://<bucket>/<prefix>/thing=*/year=*/month=*/day=*/*.parquet',
+                  hive_partitioning = true, union_by_name = true)
+GROUP BY ALL ORDER BY ALL;
 ```
 
 Know these six things before you compare Things.
@@ -76,8 +97,8 @@ Know these six things before you compare Things.
    provider the Collection names. With no Collection in the bucket, ask the
    owner. These are low cost sensors with no reference calibration on record.
 
-To feed a network that takes averages, aggregate first. OpenAQ asks for
-values averaged over 10 minutes to 24 hours from fixed ground stations
+Aggregate before you feed another network. OpenAQ accepts data every 10
+minutes to 24 hours, from stationary ground level sensors
 ([criteria](https://docs.openaq.org/about/faq)), and rows here are 10 seconds
 apart. A moving Thing does not fit it.
 
@@ -90,24 +111,50 @@ upload ledger lives on it.
 
 1. Wire the sensor from the board page in the [router](../README.md#boards).
 2. Build from source with the [quick start](../../README.md#quick-start).
-3. Flash with the [flash checklist](../../AGENTS.md#before-any-physical-flash-write).
-   It backs up the board first. Do not skip it.
+3. Check [which board can start today](#which-board-can-start-today). Then run
+   the [flash checklist](../../AGENTS.md#before-any-physical-flash-write), which
+   ends with a full backup, and the
+   [flash command](development.md#host-and-toolchain) of your board with that
+   backup.
 4. Install the app from
    [opensensor-space-mobile](https://github.com/walkthru-earth/opensensor-space-mobile#readme)
    and let its setup wizard find the board. The board stores nothing
-   until the wizard is finished and it has a real UTC time. You can stop here and keep all data local.
-5. To publish, make a bucket and a write only key with
-   [Upload providers](upload-providers.md). In the app's Cloud upload screen
-   set the target, the owner name and the owner web address, then run the test
-   and turn upload on. Without the owner name, or without the web address when
-   you host the bucket yourself, Parquet and Items upload but the Collection
-   does not, and each Item then points to a Collection that is not there.
-6. Check the result. [Page 11](ble-sync-protocol.md#upload-status-page-11)
-   must say `collection` is `ok`, and `thing=<uuid>/collection.json` must open
-   from the bucket. Public read is a setting at your provider. A key that lets
+   until the wizard is finished and it has a real UTC time. You can stop here
+   and keep all data local.
+5. To publish, make a bucket and a key with the least access your provider
+   offers, see [Upload providers](upload-providers.md). Some providers have no
+   write only key. In the app fill Organisation and Link in the Site card, set
+   the target in the Cloud upload screen, run the test and start uploading.
+   Without Organisation, or without Link when you host the bucket yourself,
+   Parquet and Items upload but the Collection does not, and each Item then
+   points to a Collection that is not there.
+6. Check the result. The app card "What the sensor will publish" must not say
+   that the sensor will not publish a summary. From a paired laptop,
+   `pixi run ble-sync config --page 11` must show `collection` as `ok`
+   ([all values](ble-sync-protocol.md#upload-status-page-11)). Then `thing=<uuid>/collection.json` must open from the bucket. Public read is a setting at your provider. A key that lets
    the board write does not make the files public. On source.coop the guide
    uses a private intake product, and copying to a public one is your own job
    today.
+
+### Which board can start today
+
+The repo flash tasks refuse a board whose backup has another NVS partition
+than OpenSensor uses, 0x5000 bytes at 0x9000. That protects saved settings,
+and it also stops three of our four boards in the state they arrived in. An image made for a first
+flash is tracked in [#45](https://github.com/walkthru-earth/opensensor-space-firmware/issues/45).
+
+| Board | First flash from its original image |
+| --- | --- |
+| Waveshare ESP32-S3-SIM7670G-4G V2 | Works by the record. The one unit we have carried a matching partition when it arrived and was flashed with `waveshare-flash` |
+| M5Stack CoreS3 | Refused. The UIFlow image it shipped with has a 0x6000 byte NVS |
+| Waveshare ESP32-S3-ePaper-3.97 | Refused, its factory image has a 0x6000 byte NVS |
+| ELECROW CrowPanel 4.2" | Refused on our unit, for the same reason |
+
+Any of the four that already runs OpenSensor passes. The check runs when you
+flash, before anything is written. To look earlier, run
+`pixi run backup-partitions backup/<file>.bin` and read the `nvs` row. The
+erase and backup waivers on the two e-paper board pages were given by the
+project owner for the project's own units. They are not instructions for yours.
 
 The join page and the station form on opensensor.space are for the older
 Raspberry Pi Enviro+ stations. They do not register an ESP32 Thing.
@@ -124,14 +171,20 @@ Raspberry Pi Enviro+ stations. They do not register an ESP32 Thing.
 Start with the working example in
 [`plugins/examples/`](plugins/examples/), a weather board with a BME280.
 
-- Copy `bme280.module.json` to
-  `firmware/common/sensors/modules/bme280/module.json` before you run
-  `plugin-new-board` on the board file, or it stops with
-  `unknown module bme280`.
-- After that command `pixi run plugin-contract` and
-  `pixi run boards-test` fail until the steps in
-  [Contract and publish](board-porting.md#contract-and-publish) are done. That
-  is expected, and each message names the missing piece.
+- Copy `weather.board.json` to
+  `firmware/esp-idf-example-weather-s3/app/board.json`, and
+  `bme280.module.json` to
+  `firmware/common/sensors/modules/bme280/module.json`. Then run
+  `pixi run plugin-new-board firmware/esp-idf-example-weather-s3/app/board.json`.
+  It takes a board file only at `firmware/esp-idf-*/*/board.json`, and it stops
+  with `unknown module bme280` when the module is not in place.
+- After that command two checks fail, which is expected.
+  `pixi run plugin-contract` needs the steps in
+  [Contract and publish](board-porting.md#contract-and-publish).
+  `pixi run boards-test` needs the LIVE fixture from there and the
+  registration files in step 3 of the
+  [porting sequence](board-porting.md#porting-sequence). Each message names the
+  missing piece.
 - A shipped column never changes. A new sensor on a shipped board appends a
   segment, see [the append only baseline](plugins/README.md#the-append-only-baseline-shippedlock).
 - Only ESP32-S3 is verified. The repo has no board simulator, so pins, buses
@@ -155,13 +208,16 @@ A gateway takes this path.
 1. Pair once over BLE and save the LAN token with
    `pixi run ble-sync token --save <file>`. The token is a secret, and only an
    authenticated BLE link gives it out.
-2. Find the Thing with mDNS, service `_ossync._tcp`. The record shows a short
+2. Put the Thing on Wi-Fi, in the app or with `ble-sync set`. Wi-Fi is off by
+   default. LAN sync (`lan.on`) is on by default and runs only while Wi-Fi is
+   connected.
+3. Find the Thing with mDNS, service `_ossync._tcp`. The record shows a short
    hash, not the Thing id.
-3. Open the LAN session with the token. Read `LIVE` for current values, or
+4. Open the LAN session with the token. Read `LIVE` for current values, or
    list and fetch finalized files and check each one. A LIVE key means the
    same thing on every board, and the board template maps it to a column and
    unit.
-4. Keep the files unchanged. The Thing id, boot id and sequence number
+5. Keep the files unchanged. The Thing id, boot id and sequence number
    identify a row, so a second copy is easy to drop.
 
 LAN sync is plain TCP. The token proves who you are and hides nothing, so use
