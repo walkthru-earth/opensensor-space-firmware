@@ -88,6 +88,23 @@ Every wipe goes through the one helper
 stores the compiler cannot drop. `pixi run privacy-test` fails when another
 file defines its own wipe loop.
 
+**TLS session material in PSRAM.** Every telemetry image sets
+`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y` (#297), because internal DRAM next to
+Wi-Fi, NimBLE and the SD DMA reservation cannot hold the TLS buffers. mbedTLS
+then allocates its contexts and record buffers in PSRAM
+(`heap_caps_calloc` with `MALLOC_CAP_SPIRAM` in `components/mbedtls/port/esp_mem.c`),
+so the TLS session keys and the plaintext of each upload request, its
+authorization header or SAS query included, sit there while a session runs. The `MBEDTLS_MEM_ALLOC_MODE`
+Kconfig help in ESP-IDF 6.1.1 (`components/mbedtls/Kconfig`) recommends
+internal memory from a security view, and calls external PSRAM a safe choice
+on the ESP32-S3 only when hardware flash encryption is on, which also
+encrypts PSRAM (`docs/en/security/flash-encryption.rst`, External RAM).
+Flash encryption is off on every board here, so PSRAM is not encrypted and a
+person with a probe on the PSRAM bus could read that material. This adds
+little to the exposure above, because NVS already holds the PSK, the PIN, the
+LAN token and the upload secrets in plain bytes that `esptool read_flash`
+reads with no probe at all. Treat physical access as owner access here too.
+
 ## Factory reset
 
 `parquet factory-reset <pin>`, on the physical serial port only, returns a

@@ -506,6 +506,7 @@ bool check_file(const char *path, FILE *file, ossync::FileCheck &check,
         check.size = static_cast<std::uint32_t>(length);
         const bool read = std::fseek(file, 0, SEEK_SET) == 0 &&
                           std::fread(magic, 1, 4, file) == 4 &&
+                          // seek-size-checked: length >= 12, file is rb
                           std::fseek(file, -8, SEEK_END) == 0 &&
                           std::fread(tail, 1, 8, file) == 8;
         ok =
@@ -2013,6 +2014,7 @@ bool check_sidecar(const char *path, FILE *file, ossync::FileCheck &check) {
         check.size = static_cast<std::uint32_t>(length);
         const bool read = std::fseek(file, 0, SEEK_SET) == 0 &&
                           std::fread(&first, 1, 1, file) == 1 &&
+                          // seek-size-checked: length >= kMinSidecarBytes
                           std::fseek(file, -1, SEEK_END) == 0 &&
                           std::fread(&last, 1, 1, file) == 1;
         ok =

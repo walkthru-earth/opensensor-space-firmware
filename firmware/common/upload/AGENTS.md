@@ -284,6 +284,17 @@ from the source and `GLUE_MUTATIONS` breaks each one and requires
   nothing is pending, so the first one on a new destination follows its
   backfill.
 
+## A day ledger past `kDayLedgerBytes`
+
+- A day ledger longer than `kDayLedgerBytes` (512 lines of `kLedgerLineMax`,
+  about 316 KiB) reads as `io`, and the census stops at that day, so the
+  whole destination stays in `backoff` with `err` `io` on page 11. #297 left
+  such files behind, a negative seek grew a new ledger to 4 GiB. The
+  firmware never repairs, truncates or rewrites a ledger, it stays append
+  only. The owner fix is in
+  [upload providers](../../../docs/shared/upload-providers.md#a-day-ledger-that-stalls-uploads).
+  Do not add repair logic.
+
 ## Not built yet
 
 - A ledger on the flash volume, so a Thing with no card can upload. Today

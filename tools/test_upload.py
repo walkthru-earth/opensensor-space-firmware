@@ -352,7 +352,273 @@ GLUE_APPEND_SIZE = re.compile(
     r"if \(size < 0\)\s*ok = false;\s*"
     r"if \(ok && size > 0\) \{\s*"
     r"ok = std::fseek\(file, size - 1, SEEK_SET\) == 0;")
-GLUE_NEG_SEEK_END = re.compile(r"fseek\s*\([^,]+,\s*-\s*\d+\s*,\s*SEEK_END\s*\)")
+# The file has a byte, so any EOF from fgetc on it is a read error, and
+# append() writes nothing rather than skip the torn tail newline.
+GLUE_APPEND_READ_ERROR = re.compile(
+    r"const int last = ok \? std::fgetc\(file\) : EOF;\s*(?://[^\n]*\n\s*)*"
+    r"if \(last == EOF\)\s*ok = false;")
+# A seek that can grow a FatFs file, in any C or C++ file under
+# firmware/common or a board tree firmware/esp-idf-*. vfs_fat_lseek adds the
+# offset to the size or position and hands f_lseek an unsigned result, and
+# f_lseek on a file opened with FA_WRITE grows the FAT chain to reach it, so
+# a negative offset on a 0-byte file grows it to 4 GiB on FAT32 (#297). Two
+# shapes count. An fseek, fseeko or lseek from the end or the current
+# position (SEEK_END or SEEK_CUR, or the numbers 2 or 1) with an offset that
+# is not a zero literal, and a direct f_lseek to anything but 0 or the
+# file's own f_size. A call whose file size is checked first carries
+# SEEK_ALLOW in a comment that ends at most SEEK_ALLOW_LINES lines before
+# it, and a mark covers only the next seek call of any kind.
+SEEK_CALL = re.compile(r"\b(?:std::)?(fseeko?|lseek|f_lseek)\s*\(")
+SEEK_ZERO = re.compile(r"0[lLuU]*")
+SEEK_RELATIVE = ("SEEK_END", "SEEK_CUR", "2", "1")
+SEEK_ALLOW = "seek-size-checked"
+SEEK_ALLOW_LINES = 2
+SEEK_SUFFIXES = (".c", ".cc", ".cpp", ".h", ".hpp")
+# Generated or downloaded trees inside a board folder, not our code.
+SEEK_SKIP_DIRS = ("build", "managed_components")
+
+
+def digit_separator(text: str, i: int) -> bool:
+    """Whether the ' at i is a C++14 digit separator, as in 1'000 or
+    0x1'FF, and not the start of a character literal such as L'a'."""
+    if i == 0 or i + 1 >= len(text):
+        return False
+    if not (text[i - 1].isalnum() and text[i + 1].isalnum()):
+        return False
+    start = i
+    while start > 0 and (text[start - 1].isalnum() or text[start - 1] in "_'"):
+        start -= 1
+    return text[start].isdigit()
+
+
+def split_source(text: str) -> tuple[str, list[tuple[int, int]]]:
+    """The text with comments and string or character literals turned into
+    spaces, newlines kept, so a seek named in a comment is not a call and
+    every offset still maps to its line, and the [start, end) spans of the
+    comments alone."""
+    out = []
+    comments = []
+    i = 0
+    while i < len(text):
+        two = text[i:i + 2]
+        if two == "//":
+            end = text.find("\n", i)
+            end = len(text) if end < 0 else end
+            comments.append((i, end))
+        elif two == "/*":
+            end = text.find("*/", i + 2)
+            end = len(text) if end < 0 else end + 2
+            comments.append((i, end))
+        elif text[i] in "\"'" and not (text[i] == "'" and digit_separator(text, i)):
+            quote = text[i]
+            end = i + 1
+            while end < len(text) and text[end] != quote and text[end] != "\n":
+                end += 2 if text[end] == "\\" else 1
+            end = min(end + 1, len(text))
+        else:
+            out.append(text[i])
+            i += 1
+            continue
+        out.append("".join(c if c == "\n" else " " for c in text[i:end]))
+        i = end
+    return "".join(out), comments
+
+
+def strip_parens(expression: str) -> str:
+    """The expression without parentheses that enclose all of it."""
+    expression = expression.strip()
+    while expression.startswith("(") and expression.endswith(")"):
+        depth = 0
+        for index, char in enumerate(expression):
+            depth += char == "("
+            depth -= char == ")"
+            if depth == 0 and index < len(expression) - 1:
+                return expression
+        expression = expression[1:-1].strip()
+    return expression
+
+
+def call_arguments(code: str, start: int) -> list[str] | None:
+    """The top level arguments of the call whose ( is at start."""
+    depth = 0
+    arguments = []
+    current = start + 1
+    for index in range(start, len(code)):
+        char = code[index]
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+            if depth == 0:
+                arguments.append(code[current:index].strip())
+                return arguments
+        elif char == "," and depth == 1:
+            arguments.append(code[current:index].strip())
+            current = index + 1
+    return None
+
+
+def growing_seek(name: str, arguments: list[str]) -> bool:
+    """Whether a seek call can move a file opened for writing past its end."""
+    arguments = [strip_parens(argument) for argument in arguments]
+    if name == "f_lseek":
+        if len(arguments) != 2:
+            return False
+        offset = arguments[1]
+        own_size = r"f_size\(\s*" + re.escape(arguments[0]) + r"\s*\)"
+        return not (SEEK_ZERO.fullmatch(offset) or re.fullmatch(own_size, offset))
+    if len(arguments) != 3:
+        return False
+    # A whence that names SEEK_END or SEEK_CUR anywhere, a cast included.
+    whence = arguments[2]
+    relative = whence in SEEK_RELATIVE or re.search(r"\bSEEK_(?:END|CUR)\b", whence)
+    return bool(relative) and not SEEK_ZERO.fullmatch(arguments[1])
+
+
+def unchecked_relative_seeks(text: str) -> list[int]:
+    """Line numbers of growing seek calls that no SEEK_ALLOW mark covers. A
+    mark covers the first seek call after it, when that call starts at most
+    SEEK_ALLOW_LINES lines below the line the mark is on."""
+    code, comments = split_source(text)
+    # A mark counts only inside a comment span, so the same words in a
+    # string or in code do not.
+    marks = [start + m.start() for start, end in comments
+             for m in re.finditer(re.escape(SEEK_ALLOW), text[start:end])]
+    calls = list(SEEK_CALL.finditer(code))
+    covered = set()
+    for mark in marks:
+        after = next((c for c in calls if c.start() > mark), None)
+        if after is not None and \
+                code.count("\n", mark, after.start()) <= SEEK_ALLOW_LINES:
+            covered.add(after.start())
+    found = []
+    for match in calls:
+        arguments = call_arguments(code, match.end() - 1)
+        if arguments is None or not growing_seek(match.group(1), arguments):
+            continue
+        if match.start() not in covered:
+            found.append(code.count("\n", 0, match.start()) + 1)
+    return found
+
+
+def seek_sources(root: Path):
+    """Our C and C++ files in firmware/common and each board tree. Skipped
+    folders are pruned during the walk, so a build tree is never read."""
+    trees = [root / "firmware/common", *sorted((root / "firmware").glob("esp-idf-*"))]
+    for tree in trees:
+        if not tree.is_dir():
+            continue
+        for folder, subfolders, files in os.walk(tree):
+            subfolders[:] = sorted(d for d in subfolders
+                                   if d not in SEEK_SKIP_DIRS and not d.startswith("build"))
+            for name in sorted(files):
+                if name.endswith(SEEK_SUFFIXES):
+                    yield Path(folder) / name
+
+
+def check_relative_seeks(root: Path) -> None:
+    for path in seek_sources(root):
+        for line in unchecked_relative_seeks(path.read_text(encoding="utf-8", errors="replace")):
+            raise SystemExit(f"FAIL {path.relative_to(root)}:{line}: a seek that can move a "
+                             "FatFs file opened for writing past its end grows it, to 4 GiB "
+                             "for a negative offset, check the size first and mark it "
+                             f"{SEEK_ALLOW} (#297)")
+
+
+# The scanner flags every shape below and lets the zero, absolute and
+# checked ones through.
+SEEK_SAMPLES_FLAGGED = (
+    "std::fseek(file, -1, SEEK_END);",
+    "std::fseek(file, -static_cast<long>(1), SEEK_END);",
+    "fseek(file, -back, SEEK_CUR);",
+    "fseeko(file, (off_t)-8, SEEK_END);",
+    "lseek(fd, -(n + 1), SEEK_END);",
+    "std::fseek(file,\n           -8,\n           SEEK_END);",
+    "std::fseek(file, back, SEEK_END);",
+    # A numeric whence, 2 is SEEK_END and 1 is SEEK_CUR.
+    "std::fseek(file, -1, 2);",
+    "lseek(fd, -4, 1);",
+    # A direct FatFs seek.
+    "f_lseek(&fil, 0xFFFFFFFF);",
+    "f_lseek(&fil, f_size(&fil) - 1);",
+    "f_lseek(&fil, f_size(&other));",
+    # A mark covers only the next seek call, here the SEEK_SET one.
+    "// seek-size-checked: length >= 12 above\nstd::fseek(file, 0, SEEK_SET);\n"
+    "std::fseek(file, -8, SEEK_END);",
+    # One mark, two growing seeks, the second is not covered.
+    "// seek-size-checked: length >= 12 above\nstd::fseek(file, -8, SEEK_END);\n"
+    "std::fseek(file, -4, SEEK_END);",
+    # A mark too far above the call.
+    "// seek-size-checked: length >= 12 above\n\n\n\nstd::fseek(file, -8, SEEK_END);",
+    # A mark after the call covers nothing.
+    "std::fseek(file, -8, SEEK_END);  // seek-size-checked",
+    # The mark text in a string is not a mark, even after a // in a string.
+    "log(\"seek-size-checked\");\nstd::fseek(file, -8, SEEK_END);",
+    "const char *label = \"// seek-size-checked\";\nfseek(file, -1, SEEK_END);",
+    # A digit separator is not a character literal, both forms are flagged.
+    "fseek(file, -1'000, SEEK_END);",
+    "fseek(file, -1000, SEEK_END);",
+    "std::fseek(file, -0x1'00, SEEK_CUR);",
+    # Enclosing parentheses and casts around the whence or the offset.
+    "fseek(file, -1, (SEEK_END));",
+    "fseek(file, -1, ((SEEK_CUR)));",
+    "fseek(file, (-1), SEEK_END);",
+    "fseek(file, -1, (2));",
+    "fseek(file, -1, static_cast<int>(SEEK_END));",
+    "f_lseek((&fil), (0xFFFFFFFF));",
+)
+SEEK_SAMPLES_ALLOWED = (
+    "std::fseek(file, 0, SEEK_END);",
+    "std::fseek(file, 0L, SEEK_CUR);",
+    "std::fseek(file, 0, 2);",
+    "std::fseek(file, size - 1, SEEK_SET);",
+    "std::fseek(file, size - 1, 0);",
+    "f_lseek(&fil, 0);",
+    "f_lseek(&fil, f_size(&fil));",
+    "lseek(fd, static_cast<off_t>(offset), SEEK_SET);",
+    "fseek(file, (0), (SEEK_END));",
+    "f_lseek((&fil), (f_size(&fil)));",
+    "fseek(file, 1'000, SEEK_SET);",
+    "char c = L'a'; fseek(file, 0, SEEK_END);",
+    "// std::fseek(file, -1, SEEK_END);",
+    "/* lseek(fd, -1, SEEK_END) */",
+    "/* f_lseek(&fil, 0xFFFFFFFF) */",
+    "log(\"fseek(file, -1, SEEK_END)\");",
+    "// seek-size-checked: length >= 12 above\nstd::fseek(file, -8, SEEK_END);",
+    "ok = a &&\n     // seek-size-checked: length >= 12 above\n     std::fseek(file, -8, SEEK_END) == 0;",
+)
+
+
+def seek_tree_proofs(directory: Path) -> None:
+    """A growing seek in a board tree fails, the same in a build or managed
+    components folder does not."""
+    bad = "void f(FILE *file) { std::fseek(file, -1, SEEK_END); }\n"
+    for index, (relative, flagged) in enumerate((("firmware/esp-idf-x/main/a.cpp", True),
+                              ("firmware/common/x/a.c", True),
+                              ("firmware/esp-idf-x/build/x/a.cpp", False),
+                              ("firmware/esp-idf-x/build-logger/a.cpp", False),
+                              ("firmware/esp-idf-x/managed_components/m/a.hpp", False))):
+        tree = directory / f"seek-tree-{index}"
+        path = tree / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(bad, encoding="utf-8")
+        try:
+            check_relative_seeks(tree)
+        except SystemExit:
+            caught = True
+        else:
+            caught = False
+        if caught != flagged:
+            raise SystemExit(f"seek tree scan of {relative} gave {caught}, want {flagged}")
+
+
+def seek_scanner_proofs() -> None:
+    for sample in SEEK_SAMPLES_FLAGGED:
+        if not unchecked_relative_seeks(sample):
+            raise SystemExit(f"relative seek sample not flagged: {sample!r}")
+    for sample in SEEK_SAMPLES_ALLOWED:
+        if unchecked_relative_seeks(sample):
+            raise SystemExit(f"relative seek sample flagged: {sample!r}")
 
 
 def check_glue(root: Path) -> None:
@@ -372,15 +638,17 @@ def check_glue(root: Path) -> None:
         raise SystemExit(f"FAIL {render}: render() must fold a held census union")
     upload = "firmware/common/logger/src/os_logger_upload.cpp"
     upload_text = (root / upload).read_text(encoding="utf-8")
-    if GLUE_NEG_SEEK_END.search(upload_text):
-        raise SystemExit(f"FAIL {upload}: negative SEEK_END expands a 0-byte FatFs file to 4 GiB (#297)")
     if len(GLUE_APPEND_SIZE.findall(upload_text)) != 1:
         raise SystemExit(f"FAIL {upload}: append() must check ftell() > 0 before seeking with SEEK_SET (#297)")
+    if len(GLUE_APPEND_READ_ERROR.findall(upload_text)) != 1:
+        raise SystemExit(f"FAIL {upload}: append() must fail on a read error of the last byte (#297)")
+    check_relative_seeks(root)
 
 
 GLUE_SOURCES = ("firmware/common/logger/src/os_logger_upload_config.cpp",
                 "firmware/common/logger/src/os_logger_upload_render.cpp",
-                "firmware/common/logger/src/os_logger_upload.cpp")
+                "firmware/common/logger/src/os_logger_upload.cpp",
+                "firmware/common/logger/src/os_logger.cpp")
 # Each glue guard is load bearing, check_glue fails without it (#285, #297).
 GLUE_MUTATIONS = (
     ("render() checks a held census and never folds it",
@@ -394,6 +662,25 @@ GLUE_MUTATIONS = (
      "ok = std::fseek(file, -1, SEEK_END) == 0;"),
     ("append() skips size > 0 guard before seeking to size - 1",
      "os_logger_upload.cpp", "if (ok && size > 0) {", "if (ok) {"),
+    ("append() treats EOF on the last byte as a clean end",
+     "os_logger_upload.cpp", "if (last == EOF)\n      ok = false;\n", ""),
+    # Leaves the append() size pattern intact, so only the seek scan sees it.
+    ("append() seeks back with a cast negative SEEK_END",
+     "os_logger_upload.cpp", "ok = ok && std::fseek(file, 0, SEEK_END) == 0;",
+     "ok = ok && std::fseek(file, -static_cast<long>(1), SEEK_END) == 0;"),
+    ("check_file() seeks back from the end with no size check mark",
+     "os_logger.cpp", "// seek-size-checked: length >= 12, file is rb", "//"),
+    ("check_sidecar() seeks back from the end with no size check mark",
+     "os_logger.cpp", "// seek-size-checked: length >= kMinSidecarBytes", "//"),
+    # The mark above the statement covers its first seek, the SEEK_SET one.
+    ("check_file() marks the statement instead of the seek from the end",
+     "os_logger.cpp",
+     "        const bool read = std::fseek(file, 0, SEEK_SET) == 0 &&\n"
+     "                          std::fread(magic, 1, 4, file) == 4 &&\n"
+     "                          // seek-size-checked: length >= 12, file is rb\n",
+     "        // seek-size-checked: length >= 12, file is rb\n"
+     "        const bool read = std::fseek(file, 0, SEEK_SET) == 0 &&\n"
+     "                          std::fread(magic, 1, 4, file) == 4 &&\n"),
 )
 
 
@@ -489,8 +776,10 @@ def main() -> None:
     check_header_guard(root)
     check_no_url(root)
     check_glob_fits_stac(root)
+    seek_scanner_proofs()
     check_glue(root)
     with tempfile.TemporaryDirectory(prefix="os-upload-") as directory:
+        seek_tree_proofs(Path(directory))
         executable = Path(directory) / "upload-test"
         build(root, root / "tools/test_upload.cpp", upload, executable, args.sanitize)
         subprocess.run([str(executable), *slugs], check=True)
