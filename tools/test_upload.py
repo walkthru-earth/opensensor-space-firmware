@@ -352,23 +352,30 @@ GLUE_APPEND_SIZE = re.compile(
     r"if \(size < 0\)\s*ok = false;\s*"
     r"if \(ok && size > 0\) \{\s*"
     r"ok = std::fseek\(file, size - 1, SEEK_SET\) == 0;")
-# A read error on the last byte makes fgetc return EOF too, so append()
-# checks ferror and writes nothing rather than skip the torn tail newline.
+# The file has a byte, so any EOF from fgetc on it is a read error, and
+# append() writes nothing rather than skip the torn tail newline.
 GLUE_APPEND_READ_ERROR = re.compile(
     r"const int last = ok \? std::fgetc\(file\) : EOF;\s*(?://[^\n]*\n\s*)*"
-    r"if \(last == EOF && std::ferror\(file\) != 0\)\s*ok = false;")
-# A relative seek (SEEK_END or SEEK_CUR) with any offset other than a zero
-# literal, in any C or C++ file under firmware/common. vfs_fat_lseek adds the
+    r"if \(last == EOF\)\s*ok = false;")
+# A seek that can grow a FatFs file, in any C or C++ file under
+# firmware/common or a board tree firmware/esp-idf-*. vfs_fat_lseek adds the
 # offset to the size or position and hands f_lseek an unsigned result, and
 # f_lseek on a file opened with FA_WRITE grows the FAT chain to reach it, so
-# a negative offset on a 0-byte file grows it to 4 GiB on FAT32 (#297). A
-# call whose file size is checked first carries SEEK_ALLOW in a comment on
-# its line or one of the SEEK_ALLOW_LINES lines before it.
-SEEK_CALL = re.compile(r"\b(?:std::)?(?:fseeko?|lseek)\s*\(")
+# a negative offset on a 0-byte file grows it to 4 GiB on FAT32 (#297). Two
+# shapes count. An fseek, fseeko or lseek from the end or the current
+# position (SEEK_END or SEEK_CUR, or the numbers 2 or 1) with an offset that
+# is not a zero literal, and a direct f_lseek to anything but 0 or the
+# file's own f_size. A call whose file size is checked first carries
+# SEEK_ALLOW in a comment that ends at most SEEK_ALLOW_LINES lines before
+# it, and a mark covers only the next seek call of any kind.
+SEEK_CALL = re.compile(r"\b(?:std::)?(fseeko?|lseek|f_lseek)\s*\(")
 SEEK_ZERO = re.compile(r"0[lLuU]*")
+SEEK_RELATIVE = ("SEEK_END", "SEEK_CUR", "2", "1")
 SEEK_ALLOW = "seek-size-checked"
-SEEK_ALLOW_LINES = 4
+SEEK_ALLOW_LINES = 2
 SEEK_SUFFIXES = (".c", ".cc", ".cpp", ".h", ".hpp")
+# Generated or downloaded trees inside a board folder, not our code.
+SEEK_SKIP_DIRS = ("build", "managed_components")
 
 
 def blank_comments_and_strings(text: str) -> str:
@@ -420,36 +427,67 @@ def call_arguments(code: str, start: int) -> list[str] | None:
     return None
 
 
+def growing_seek(name: str, arguments: list[str]) -> bool:
+    """Whether a seek call can move a file opened for writing past its end."""
+    if name == "f_lseek":
+        if len(arguments) != 2:
+            return False
+        offset = arguments[1]
+        return not (SEEK_ZERO.fullmatch(offset)
+                    or re.fullmatch(r"f_size\(\s*" + re.escape(arguments[0]) + r"\s*\)", offset))
+    if len(arguments) != 3:
+        return False
+    return arguments[2] in SEEK_RELATIVE and not SEEK_ZERO.fullmatch(arguments[1])
+
+
 def unchecked_relative_seeks(text: str) -> list[int]:
-    """Line numbers of SEEK_END or SEEK_CUR calls with a non zero offset
-    that carry no SEEK_ALLOW comment."""
+    """Line numbers of growing seek calls that no SEEK_ALLOW mark covers. A
+    mark covers the first seek call after it, when that call starts at most
+    SEEK_ALLOW_LINES lines below the line the mark is on."""
     code = blank_comments_and_strings(text)
-    lines = text.splitlines()
+    # A mark is the text in a comment, blanked in code and after // or /*
+    # on its line, so the same words in a string do not count.
+    marks = [m.start() for m in re.finditer(re.escape(SEEK_ALLOW), text)
+             if code[m.start()] == " " and re.search(
+                 r"(?://|/\*)", text[text.rfind("\n", 0, m.start()) + 1:m.start()])]
+    calls = list(SEEK_CALL.finditer(code))
+    covered = set()
+    for mark in marks:
+        after = next((c for c in calls if c.start() > mark), None)
+        if after is not None and \
+                code.count("\n", mark, after.start()) <= SEEK_ALLOW_LINES:
+            covered.add(after.start())
     found = []
-    for match in SEEK_CALL.finditer(code):
+    for match in calls:
         arguments = call_arguments(code, match.end() - 1)
-        if arguments is None or len(arguments) != 3:
+        if arguments is None or not growing_seek(match.group(1), arguments):
             continue
-        if arguments[2] not in ("SEEK_END", "SEEK_CUR"):
-            continue
-        if SEEK_ZERO.fullmatch(arguments[1]):
-            continue
-        line = code.count("\n", 0, match.start())
-        window = lines[max(0, line - SEEK_ALLOW_LINES):line + 1]
-        if not any(SEEK_ALLOW in each for each in window):
-            found.append(line + 1)
+        if match.start() not in covered:
+            found.append(code.count("\n", 0, match.start()) + 1)
     return found
 
 
-def check_relative_seeks(root: Path) -> None:
-    common = root / "firmware/common"
-    for path in sorted(common.rglob("*")):
-        if path.suffix not in SEEK_SUFFIXES or not path.is_file():
+def seek_sources(root: Path):
+    """Our C and C++ files in firmware/common and each board tree."""
+    trees = [root / "firmware/common", *sorted((root / "firmware").glob("esp-idf-*"))]
+    for tree in trees:
+        if not tree.is_dir():
             continue
+        for path in sorted(tree.rglob("*")):
+            parts = path.relative_to(tree).parts
+            if any(part in SEEK_SKIP_DIRS or part.startswith("build") for part in parts[:-1]):
+                continue
+            if path.suffix in SEEK_SUFFIXES and path.is_file():
+                yield path
+
+
+def check_relative_seeks(root: Path) -> None:
+    for path in seek_sources(root):
         for line in unchecked_relative_seeks(path.read_text(encoding="utf-8", errors="replace")):
-            raise SystemExit(f"FAIL {path.relative_to(root)}:{line}: a relative seek with a "
-                             "non zero offset can grow a FatFs file opened for writing to "
-                             f"4 GiB, check the size first and mark it {SEEK_ALLOW} (#297)")
+            raise SystemExit(f"FAIL {path.relative_to(root)}:{line}: a seek that can move a "
+                             "FatFs file opened for writing past its end grows it, to 4 GiB "
+                             "for a negative offset, check the size first and mark it "
+                             f"{SEEK_ALLOW} (#297)")
 
 
 # The scanner flags every shape below and lets the zero, absolute and
@@ -462,16 +500,65 @@ SEEK_SAMPLES_FLAGGED = (
     "lseek(fd, -(n + 1), SEEK_END);",
     "std::fseek(file,\n           -8,\n           SEEK_END);",
     "std::fseek(file, back, SEEK_END);",
+    # A numeric whence, 2 is SEEK_END and 1 is SEEK_CUR.
+    "std::fseek(file, -1, 2);",
+    "lseek(fd, -4, 1);",
+    # A direct FatFs seek.
+    "f_lseek(&fil, 0xFFFFFFFF);",
+    "f_lseek(&fil, f_size(&fil) - 1);",
+    "f_lseek(&fil, f_size(&other));",
+    # A mark covers only the next seek call, here the SEEK_SET one.
+    "// seek-size-checked: length >= 12 above\nstd::fseek(file, 0, SEEK_SET);\n"
+    "std::fseek(file, -8, SEEK_END);",
+    # One mark, two growing seeks, the second is not covered.
+    "// seek-size-checked: length >= 12 above\nstd::fseek(file, -8, SEEK_END);\n"
+    "std::fseek(file, -4, SEEK_END);",
+    # A mark too far above the call.
+    "// seek-size-checked: length >= 12 above\n\n\n\nstd::fseek(file, -8, SEEK_END);",
+    # A mark after the call covers nothing.
+    "std::fseek(file, -8, SEEK_END);  // seek-size-checked",
+    # The mark text in a string is not a mark.
+    "log(\"seek-size-checked\");\nstd::fseek(file, -8, SEEK_END);",
 )
 SEEK_SAMPLES_ALLOWED = (
     "std::fseek(file, 0, SEEK_END);",
     "std::fseek(file, 0L, SEEK_CUR);",
+    "std::fseek(file, 0, 2);",
     "std::fseek(file, size - 1, SEEK_SET);",
+    "std::fseek(file, size - 1, 0);",
+    "f_lseek(&fil, 0);",
+    "f_lseek(&fil, f_size(&fil));",
+    "lseek(fd, static_cast<off_t>(offset), SEEK_SET);",
     "// std::fseek(file, -1, SEEK_END);",
     "/* lseek(fd, -1, SEEK_END) */",
+    "/* f_lseek(&fil, 0xFFFFFFFF) */",
     "log(\"fseek(file, -1, SEEK_END)\");",
     "// seek-size-checked: length >= 12 above\nstd::fseek(file, -8, SEEK_END);",
+    "ok = a &&\n     // seek-size-checked: length >= 12 above\n     std::fseek(file, -8, SEEK_END) == 0;",
 )
+
+
+def seek_tree_proofs(directory: Path) -> None:
+    """A growing seek in a board tree fails, the same in a build or managed
+    components folder does not."""
+    bad = "void f(FILE *file) { std::fseek(file, -1, SEEK_END); }\n"
+    for index, (relative, flagged) in enumerate((("firmware/esp-idf-x/main/a.cpp", True),
+                              ("firmware/common/x/a.c", True),
+                              ("firmware/esp-idf-x/build/x/a.cpp", False),
+                              ("firmware/esp-idf-x/build-logger/a.cpp", False),
+                              ("firmware/esp-idf-x/managed_components/m/a.hpp", False))):
+        tree = directory / f"seek-tree-{index}"
+        path = tree / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(bad, encoding="utf-8")
+        try:
+            check_relative_seeks(tree)
+        except SystemExit:
+            caught = True
+        else:
+            caught = False
+        if caught != flagged:
+            raise SystemExit(f"seek tree scan of {relative} gave {caught}, want {flagged}")
 
 
 def seek_scanner_proofs() -> None:
@@ -524,17 +611,25 @@ GLUE_MUTATIONS = (
      "ok = std::fseek(file, -1, SEEK_END) == 0;"),
     ("append() skips size > 0 guard before seeking to size - 1",
      "os_logger_upload.cpp", "if (ok && size > 0) {", "if (ok) {"),
-    ("append() treats a read error on the last byte as a clean EOF",
-     "os_logger_upload.cpp", "if (last == EOF && std::ferror(file) != 0)\n      ok = false;\n", ""),
+    ("append() treats EOF on the last byte as a clean end",
+     "os_logger_upload.cpp", "if (last == EOF)\n      ok = false;\n", ""),
     # Leaves the append() size pattern intact, so only the seek scan sees it.
     ("append() seeks back with a cast negative SEEK_END",
      "os_logger_upload.cpp", "ok = ok && std::fseek(file, 0, SEEK_END) == 0;",
      "ok = ok && std::fseek(file, -static_cast<long>(1), SEEK_END) == 0;"),
     ("check_file() seeks back from the end with no size check mark",
-     "os_logger.cpp", "// seek-size-checked: length >= 12 above, and the file is rb", "//"),
+     "os_logger.cpp", "// seek-size-checked: length >= 12, file is rb", "//"),
     ("check_sidecar() seeks back from the end with no size check mark",
-     "os_logger.cpp", "// seek-size-checked: length >= kMinSidecarBytes above, file is rb",
-     "//"),
+     "os_logger.cpp", "// seek-size-checked: length >= kMinSidecarBytes", "//"),
+    # The mark above the statement covers its first seek, the SEEK_SET one.
+    ("check_file() marks the statement instead of the seek from the end",
+     "os_logger.cpp",
+     "        const bool read = std::fseek(file, 0, SEEK_SET) == 0 &&\n"
+     "                          std::fread(magic, 1, 4, file) == 4 &&\n"
+     "                          // seek-size-checked: length >= 12, file is rb\n",
+     "        // seek-size-checked: length >= 12, file is rb\n"
+     "        const bool read = std::fseek(file, 0, SEEK_SET) == 0 &&\n"
+     "                          std::fread(magic, 1, 4, file) == 4 &&\n"),
 )
 
 
@@ -633,6 +728,7 @@ def main() -> None:
     seek_scanner_proofs()
     check_glue(root)
     with tempfile.TemporaryDirectory(prefix="os-upload-") as directory:
+        seek_tree_proofs(Path(directory))
         executable = Path(directory) / "upload-test"
         build(root, root / "tools/test_upload.cpp", upload, executable, args.sanitize)
         subprocess.run([str(executable), *slugs], check=True)

@@ -93,9 +93,13 @@ initialization and each board's schema/provenance remain in its own trial.
   A read only file is clipped at its size instead. Read the size with
   `fseek(file, 0, SEEK_END)` and `ftell`, then seek with `SEEK_SET`.
   `pixi run upload-test` scans every C and C++ file under `firmware/common`
-  and fails on a relative seek with a non zero offset unless a
-  `seek-size-checked` comment on its line or one of the four lines before it
-  says why the size is safe.
+  and the board trees `firmware/esp-idf-*`, skipping their `build*` and
+  `managed_components` folders. It fails on an `fseek`, `fseeko` or `lseek`
+  from `SEEK_END` or `SEEK_CUR` (or the numbers 2 and 1) with an offset that
+  is not a zero literal, and on a direct `f_lseek` to anything but 0 or the
+  file's own `f_size`. A `seek-size-checked` comment that says why the size
+  is safe allows one such call. It covers only the next seek call and must
+  sit at most two lines above it, so put it right before the call.
 - The Thing id loads through `thing_id::load_or_create()` in
   `os_logger_thing_id.h` (#225). It writes only when the key is not found and
   never rewrites a value that failed to read or to match the format. A fault
