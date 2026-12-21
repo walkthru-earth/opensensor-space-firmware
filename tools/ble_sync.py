@@ -36,12 +36,13 @@ The LAN token is a bearer secret. It is read only from --token-file, never
 from the command line where `ps` shows it, `token` prints it masked, and
 `token --save` writes it to a new or existing file with mode 0600.
 
-The secret `set` values (wifi.psk and the up. secret keys) can stay out of
-argv, where `ps` and the pixi task banner would show them. Give @prompt to
-type one hidden, @env to read OS_<KEY upper, dots as underscores>, or
-@env:NAME for a named variable, so `up.sc.key=@env` reads OS_UP_SC_KEY. A
-literal value is still accepted, but it then sits on the command line with
-no protection, so prefer the directives for anything secret.
+The secret `set` values (wifi.psk, ble.pin and the up. secret keys) can
+stay out of argv, where `ps` and the pixi task banner would show them. Give
+@prompt to type one hidden, @env to read OS_<KEY upper, dots as
+underscores>, or @env:NAME for a named variable, so `up.sc.key=@env` reads
+OS_UP_SC_KEY and `ble.pin=@env` reads OS_BLE_PIN. An empty value is
+refused. A literal value is still accepted, but it then sits on the command
+line with no protection, so prefer the directives for anything secret.
 
 macOS pairs through a system passkey dialog on first encrypted access; type the
 six digits shown on the CoreS3 screen (or the fixed PIN on a screenless
@@ -1218,14 +1219,19 @@ async def cmd_config(args):
         await client.disconnect()
 
 
-# The `set` keys whose value is a secret, per docs/shared/ble-sync-protocol.md.
-# A value of @prompt reads a hidden line, @env reads OS_<KEY upper, dots as
-# underscores>, and @env:NAME reads that variable, which keeps the value off
-# argv where `ps` and the pixi task banner show it. A literal value passes
-# through unchanged and gets no such protection, and a literal that happens
-# to start with @ is still safe, because only the exact directives expand.
-SECRET_KEYS = frozenset({"wifi.psk", "up.s3.key_id", "up.s3.secret",
+# The `set` keys whose value is a secret, per docs/shared/ble-sync-protocol.md
+# and the device PIN rule in AGENTS.md. A value of @prompt reads a hidden
+# line, @env reads OS_<KEY upper, dots as underscores>, and @env:NAME reads
+# that variable, which keeps the value off argv where `ps` and the pixi task
+# banner show it. A literal value passes through unchanged and gets no such
+# protection, and a literal that happens to start with @ is still safe,
+# because only the exact directives expand.
+SECRET_KEYS = frozenset({"wifi.psk", "ble.pin", "up.s3.key_id", "up.s3.secret",
                          "up.sc.key", "up.az.sas", "up.az.sas.add"})
+
+# The shape of an environment variable name that @env:NAME accepts. Anything
+# else may be the secret pasted in by mistake, so it is refused unechoed.
+ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def secret_env_name(key: str) -> str:
@@ -1258,13 +1264,23 @@ def expand_secret_values(pairs: list[str]) -> list[str]:
                 raise SystemExit(f"FAIL {key} cannot be typed hidden on this "
                                  "terminal, use @env or @env:NAME instead") from None
         elif value == "@env" or value.startswith("@env:"):
-            name = value[len("@env:"):] if value.startswith("@env:") else secret_env_name(key)
+            # The text after @env: may be the secret pasted by mistake, and
+            # a base62 key even looks like a variable name, so no message
+            # repeats it. Only the default name, built from the key, is shown.
+            named = value.startswith("@env:")
+            name = value[len("@env:"):] if named else secret_env_name(key)
+            if not ENV_NAME_RE.fullmatch(name):
+                raise SystemExit(f"FAIL the @env: name for {key} is not an environment "
+                                 "variable name, give the variable name, not the value")
             if name not in os.environ:
-                raise SystemExit(f"FAIL environment variable {name} for {key} is not set")
+                shown = "named after @env:" if named else name
+                raise SystemExit(f"FAIL environment variable {shown} for {key} is not set")
             secret = os.environ[name]
         else:
             out.append(pair)
             continue
+        if not secret:
+            raise SystemExit(f"FAIL the {key} value is empty")
         if "\n" in secret or "\r" in secret:
             raise SystemExit(f"FAIL the {key} value holds a line break")
         out.append(f"{key}={secret}")
@@ -1469,7 +1485,7 @@ def main():
     config_parser.set_defaults(run=cmd_config)
     setter = sub.add_parser("set", help="SET_CONFIG key=value ... (explicit write)")
     setter.add_argument("pairs", nargs="+", metavar="key=value",
-                        help="a secret value (wifi.psk, the up. secret keys) may be @prompt, "
+                        help="a secret value (wifi.psk, ble.pin, the up. secret keys) may be @prompt, "
                              "@env or @env:NAME instead of the secret itself")
     setter.set_defaults(run=cmd_set)
     sub.add_parser("wifi-scan", help="list Wi-Fi networks the device can see").set_defaults(run=cmd_wifi_scan)

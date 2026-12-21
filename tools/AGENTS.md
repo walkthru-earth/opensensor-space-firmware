@@ -84,10 +84,14 @@ C++ contract tests and cannot prove behavior on a physical board.
   `token --save` writes the file with mode 0600. The save walks each folder
   without following a link (a root owned system link such as `/tmp` on macOS
   excepted), and parser errors redact a leftover `--token` value. `set`
-  reads the secret values (`wifi.psk`, the `up.` secret keys) from `@prompt`,
-  `@env` or `@env:NAME` to keep them off argv, where `ps` and the pixi task
-  banner would show them. A literal value is accepted but gets no such
-  protection, so direct anything secret through the directives.
+  reads the secret values (`wifi.psk`, `ble.pin`, the `up.` secret keys) from
+  `@prompt`, `@env` or `@env:NAME` to keep them off argv, where `ps` and the
+  pixi task banner would show them. `@prompt` refuses a terminal that cannot
+  hide input. An empty value is refused naming the key. A name after `@env:`
+  that is not a variable name is refused, and no message repeats that name,
+  since it may be the secret pasted by mistake. A literal value is accepted
+  but gets no such protection, so direct anything secret through the
+  directives.
   `test_ble_sync.py` proves
   each rule, and that `fetch` refuses a device declared size over the 32 MiB
   serial cap and any CHUNK past the asked window.

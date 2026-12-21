@@ -17,6 +17,7 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
+import warnings
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -695,6 +696,11 @@ async def run_config_chunks():
           "CLI --page 6, 7 and 11 accepted, 13 refused, page 7 sent and printed, bad JSON prints FAIL")
 
 
+# A made up source.coop shaped key, base62 like a real one, so it also
+# matches the shape of a variable name.
+FAKE_SC_KEY = "sck_FAKEfake0123456789abcdefghij0A1b2C"
+
+
 def run_secret_values():
     """Secret `set` values (#297 finding 4): @prompt, @env and @env:NAME are
     expanded off argv for the secret keys, a missing variable or a line break
@@ -715,27 +721,80 @@ def run_secret_values():
         assert ble.expand_secret_values(["up.s3.key_id=literal@env"]) == ["up.s3.key_id=literal@env"]
     with patch("getpass.getpass", return_value="typed-secret"):
         assert ble.expand_secret_values(["up.sc.key=@prompt"]) == ["up.sc.key=typed-secret"]
-    # A terminal that cannot hide input makes getpass warn and fall back to
-    # an echoed read, so @prompt refuses instead of taking a visible secret.
-    with patch("getpass.getpass", side_effect=getpass.GetPassWarning("echo cannot be disabled")):
+    # A terminal that cannot hide input makes the real getpass warn with
+    # GetPassWarning and then return the line it read with echo on. The fake
+    # does the same, warn and then return, so only the guard that turns the
+    # warning into an error makes @prompt refuse the visible secret.
+    def echoing_getpass(prompt=""):
+        warnings.warn("Can not control echo on the terminal.", getpass.GetPassWarning,
+                      stacklevel=2)
+        return "echoed-secret"
+    with patch("getpass.getpass", side_effect=echoing_getpass):
         try:
-            ble.expand_secret_values(["up.sc.key=@prompt"])
+            result = ble.expand_secret_values(["up.sc.key=@prompt"])
         except SystemExit as error:
             assert "up.sc.key" in str(error) and "@env" in str(error), error
+            assert "echoed-secret" not in str(error), error
         else:
-            raise AssertionError("a terminal that cannot hide input must refuse @prompt")
+            raise AssertionError(f"a terminal that cannot hide input must refuse @prompt, got {result}")
+    # The device PIN is a secret too (AGENTS.md), so ble.pin takes the same
+    # directives, @env reads OS_BLE_PIN, and a literal PIN still passes.
+    with patch.dict(os.environ, {"OS_BLE_PIN": "<dev pin>", "OS_PIN_NAMED": "<dev pin 2>"}):
+        assert ble.expand_secret_values(["ble.pair=fixed", "ble.pin=@env"]) == \
+            ["ble.pair=fixed", "ble.pin=<dev pin>"]
+        assert ble.expand_secret_values(["ble.pin=@env:OS_PIN_NAMED"]) == ["ble.pin=<dev pin 2>"]
+        assert ble.expand_secret_values(["ble.pin=654321"]) == ["ble.pin=654321"]
+    with patch("getpass.getpass", return_value="<dev pin>"):
+        assert ble.expand_secret_values(["ble.pin=@prompt"]) == ["ble.pin=<dev pin>"]
+    # An empty secret, an empty variable or Enter at the prompt, is refused
+    # naming the key.
+    with patch.dict(os.environ, {"OS_UP_SC_KEY": "", "OS_BLE_PIN": ""}):
+        for argv, key in ((["up.sc.key=@env"], "up.sc.key"), (["ble.pin=@env"], "ble.pin")):
+            try:
+                ble.expand_secret_values(argv)
+            except SystemExit as error:
+                assert key in str(error) and "empty" in str(error), error
+            else:
+                raise AssertionError(f"an empty {key} must fail")
+    with patch("getpass.getpass", return_value=""):
+        try:
+            ble.expand_secret_values(["wifi.psk=@prompt"])
+        except SystemExit as error:
+            assert "wifi.psk" in str(error) and "empty" in str(error), error
+        else:
+            raise AssertionError("Enter at the prompt must not set an empty secret")
+    # A name after @env: that is not a variable name may be the secret pasted
+    # by mistake, so it is refused and never repeated in the message.
+    for bad in ("sr=c&sig=EXAMPLEsig", "FAKEsecretFAKE/K7fake+FAKEsecretFAKE00",
+                "123456", "", "OS-KEY"):
+        try:
+            ble.expand_secret_values([f"up.sc.key=@env:{bad}"])
+        except SystemExit as error:
+            assert "up.sc.key" in str(error) and "not an environment variable name" in str(error), error
+            assert not bad or bad not in str(error), error
+        else:
+            raise AssertionError(f"@env: with a non variable name must fail ({len(bad)} chars)")
     # The missing variable cases must hold with or without the operator's
     # own exports, so the names are removed here and patch.dict restores
     # them after.
     with patch.dict(os.environ):
         os.environ.pop("OS_UP_SC_KEY", None)
         os.environ.pop("OS_MISSING", None)
-        for argv, needle in ((["up.sc.key=@env"], "OS_UP_SC_KEY"),
-                             (["up.az.sas=@env:OS_MISSING"], "OS_MISSING")):
+        # The default name is built from the key and is shown. A name given
+        # after @env: is never repeated, it may be a pasted secret.
+        try:
+            ble.expand_secret_values(["up.sc.key=@env"])
+        except SystemExit as error:
+            assert "OS_UP_SC_KEY" in str(error) and "secret-from-env" not in str(error), error
+        else:
+            raise AssertionError("a missing secret variable must fail")
+        for argv, hidden in ((["up.az.sas=@env:OS_MISSING"], "OS_MISSING"),
+                             ([f"up.sc.key=@env:{FAKE_SC_KEY}"], FAKE_SC_KEY)):
+            os.environ.pop(hidden, None)
             try:
                 ble.expand_secret_values(argv)
             except SystemExit as error:
-                assert needle in str(error) and "secret-from-env" not in str(error), error
+                assert "not set" in str(error) and hidden not in str(error), error
             else:
                 raise AssertionError("a missing secret variable must fail")
     with patch.dict(os.environ, {"OS_UP_SC_KEY": "two\nlines"}):
@@ -746,8 +805,9 @@ def run_secret_values():
         else:
             raise AssertionError("a secret with a line break must fail")
     print("PASS ble_sync secret set values: @prompt, @env and @env:NAME expanded off argv, "
-          "pass-through for other keys and values, missing variable, line break and "
-          "an echoing terminal refused")
+          "ble.pin included, pass-through for other keys and values, missing variable, "
+          "line break, empty value, a non variable @env: name unechoed and an echoing "
+          "terminal refused")
 
 
 def descriptor_offsets(client):
