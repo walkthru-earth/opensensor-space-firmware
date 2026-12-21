@@ -3,7 +3,8 @@
 OpenSensor firmware is native ESP-IDF firmware for ESP32-S3 Things. A Thing
 samples its sensors every 10 seconds, writes immutable Parquet files straight to
 its microSD card and syncs them to a phone or laptop over BLE or the local
-network, with no internet needed. The firmware is board and sensor neutral.
+network, with no internet needed. A Thing can also upload its files to a
+bucket its owner picks, which is off by default. The firmware is board and sensor neutral.
 Each board app plugs its sensors in through logger hooks and a field
 dictionary, and reuses the shared components in
 [`firmware/common/`](firmware/common/README.md). Air quality is sensor set 1,
@@ -48,6 +49,9 @@ tasks and every gate.
 
 ## Where to read next
 
+- [Integrating](docs/shared/integrating.md) is the entry guide for people
+  outside this repo. It covers using the data, joining with a supported board,
+  adding a sensor or board, and writing another client.
 - [AGENTS.md](AGENTS.md) is the entry point for people and coding agents.
 - [Documentation router](docs/README.md) explains Things, board apps and sensor
   sets, and routes to every shared contract and board reference.

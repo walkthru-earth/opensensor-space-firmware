@@ -16,9 +16,9 @@ together.
 - A **sensor set** is the group of measurements a board app collects. The board
   declares it in its field dictionary, `telemetry_fields.inc`, which fixes the
   Parquet columns, units and LIVE keys, and fills each row in `Hooks::collect`.
-  Air quality is sensor set 1, with a Plantower particle sensor on both
-  current boards. On CoreS3 it is the optional M134 add-on, on Waveshare V2 a
-  wired PMS5003T.
+  Air quality is sensor set 1. CoreS3 takes the optional M134 add-on with a
+  Plantower PMSA003, Waveshare V2 a wired PMS5003T, and the two e-paper boards
+  a Sensirion SEN63C.
 - The **shared components** in [`firmware/common`](../firmware/common/README.md)
   are board and sensor neutral. They sample, write Parquet, keep settings and
   sync over BLE and LAN for any sensor set.
@@ -32,6 +32,7 @@ To add a board or a new sensor set, start with
 
 | Topic | Reference |
 | --- | --- |
+| New here. Use the data, join with a board, add a sensor or write a client | [Integrating](shared/integrating.md) |
 | Host tooling and shared modules | [Development workflow](shared/development.md), [shared component map](../firmware/common/README.md) |
 | New ESP32-S3 board hooks, shared logger worker, board measurement/RTC hooks and immutable archives | [Board porting](shared/board-porting.md), [OSLogger adapter contract](../firmware/common/logger/README.md) |
 | Sampling, nulls, Parquet, Hive partitions, and offline archives | [Telemetry pipeline](shared/telemetry-pipeline.md) |
@@ -39,7 +40,7 @@ To add a board or a new sensor set, start with
 | Dictionary, observation semantics, and proposed Iceberg workflow | [Table and observation model](shared/table-and-observation-model.md) |
 | Small file sizes, encodings, compaction and range reads | [Small Parquet files](shared/parquet-small-files.md) |
 | Decision records, who writes STAC for a standalone Thing and the small file roadmap | [Decisions](shared/decisions/README.md) |
-| STAC metadata contract research, firmware audit and review. The File Item sidecar is built (#142), the Thing Collection is not (#145) | [STAC contract research](shared/stac-contract/README.md) |
+| STAC metadata contract research, firmware audit and review. The File Item sidecar (#142) and the Thing Collection (#145) are built | [STAC contract research](shared/stac-contract/README.md) |
 | Proto 3 BLE/LAN frames, disconnect evidence, pairing and UART owner provisioning | [Sync protocol](shared/ble-sync-protocol.md) |
 | LAN transfer scheduling, socket policy and qualification | [LAN performance](shared/lan-performance.md) |
 | Phone visible changes per firmware release and what the app must do | [Mobile migration notes](shared/mobile-migration.md) |
@@ -62,9 +63,9 @@ To add a board or a new sensor set, start with
 
 The eleven shared ESP-IDF components are OSCommon (encoding and the Parquet writer), OSSensors (sensor drivers),
 OSRuntime (settings/logs), OSConnectivity (local transports), OSLogger (sampling/archive worker),
-OSLocation (official H3 geometry), `stac` (STAC File Item builder), `gnss` (GNSS fix type, receiver dialects
+OSLocation (official H3 geometry), `stac` (STAC File Item and Thing Collection builders), `gnss` (GNSS fix type, receiver dialects
 and row source rule), `gnss_reader` (UART reader task), `power` (battery health classifier) and `upload`
-(off by default object storage uploader). A shared
+(object storage uploader, built on every board and off until the owner sets a target). A shared
 source or host gate is not a hardware endurance result.
 
 For any physical write, follow the board-specific safety sequence in [AGENTS.md](../AGENTS.md). Keep captures and firmware binaries in the relevant trial's ignored `artifacts/`, and record real-board measurements only in that board's bench record.
