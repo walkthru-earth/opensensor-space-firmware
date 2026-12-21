@@ -33,15 +33,16 @@ CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
 # NimBLE and the SD DMA reservation cannot fit a 16 KiB TLS input buffer
 # (bench 2026-12-19, CoreS3 mbedtls_ssl_setup returned -0x008D).
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
-# A plain malloc() of this size or more goes to PSRAM first, a smaller one to
-# internal RAM first (SPIRAM_MALLOC_ALWAYSINTERNAL help, esp_psram). On the
-# ESP32-S3 internal DRAM is the DMA capable heap, and the PSA SHA driver asks
-# for its contexts there with explicit MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL
-# caps, as do the SHA and AES copy buffers, which no threshold moves. Lowering
-# it from the 16384 default keeps the 1 KiB to 16 KiB plain mallocs (for
-# example esp_http_client and esp_tls) out of that heap. With the default,
-# dma_min fell to 36 B and esp_sha_hash_setup failed (#297). FatFs buffers do
-# not depend on it, ff_memalloc uses heap_caps with
+# A plain malloc() larger than this goes to PSRAM first, one of this size or
+# smaller to internal RAM first (SPIRAM_MALLOC_ALWAYSINTERNAL help, esp_psram,
+# and heap_caps_malloc_default in heap_caps.c). On the ESP32-S3 internal DRAM
+# is the DMA capable heap, and the PSA SHA driver asks for its contexts there
+# with explicit MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL caps, as do the SHA and
+# AES copy buffers, which no threshold moves. Lowering it from the 16384
+# default keeps plain mallocs over 1 KiB up to 16 KiB (for example
+# esp_http_client and esp_tls) out of that heap. With the default, dma_min
+# fell to 36 B and esp_sha_hash_setup failed (#297). FatFs buffers do not
+# depend on it, ff_memalloc uses heap_caps with
 # CONFIG_FATFS_ALLOC_PREFER_EXTRAM, which is on by default.
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024
 CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
