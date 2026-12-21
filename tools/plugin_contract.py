@@ -46,6 +46,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 from typing import Callable
@@ -395,7 +396,7 @@ def board_for_app(root: Path, app: Path) -> tuple[Board, list[Column]]:
     require(path.is_file(), f"{app}: no board.json")
     board = load_board(root, path, checks, common)
     columns = expand(board, common)
-    cross_rules(board.manifest["board"], columns, board, max_columns(root))
+    cross_rules(board.manifest["board"], columns, board, max_columns(root), root)
     return board, columns
 
 
@@ -589,10 +590,10 @@ def max_columns(root: Path) -> int:
     return int(found.group(1))
 
 
-def cross_rules(label: str, columns: list[Column], board: Board, cap: int) -> None:
+def cross_rules(label: str, columns: list[Column], board: Board, cap: int, root: Path) -> None:
     names = [c.name for c in columns]
     require(len(names) == len(set(names)), f"{label}: a column name repeats on the board")
-    reserved = CONTRACT_NAMES | board_code_names(board.path.parent)
+    reserved = CONTRACT_NAMES | board_code_names(board.path.parent) | host_code_names(root) | reserved_macros(root)
     for name in names:
         column_name(name, f"{label} column", reserved)
     require(len(columns) <= cap, f"{label}: {len(columns)} columns, over kMaxColumns {cap}")
@@ -956,7 +957,7 @@ def check_examples(root: Path, checks: dict, common: dict[str, Module], cap: int
         validate(checks["board"], manifest, str(path.relative_to(root)))
         board = Board(path, manifest)
         columns = expand(board, modules)
-        cross_rules(manifest["board"], columns, board, cap)
+        cross_rules(manifest["board"], columns, board, cap, root)
         for c in columns:
             field_row(c)
             sem_row(c)
@@ -1053,52 +1054,167 @@ def identifier(name: str, where: str) -> str:
 
 
 # Every board column is an enumerator of the unscoped enum Field in namespace
-# telemetry::contract (FIELD(name, ...) in each telemetry_contract.h), and the
-# board main.cpp pulls that namespace in with a using-directive. A column name
-# therefore may not be a name that namespace already declares or calls
-# unqualified, nor a lower case C library macro. Each telemetry_contract.h
-# ends the enum with field_count and declares or calls the functions below,
-# and the gate checks every shipped header still does. The newlib of the
-# pinned toolchain defines errno, stdin, stdout and stderr as macros.
+# telemetry::contract (FIELD(name, ...) in each telemetry_contract.h). The
+# crowpanel, epaper-397 and sim7670g main.cpp and the host contract tests pull
+# that namespace in with a using-directive, and the CoreS3 telemetry_logger.cpp
+# opens it with `using namespace contract`. A column name therefore may not be
+# a name that namespace declares or that code calls unqualified, nor a lower
+# case macro of the toolchain. Each telemetry_contract.h ends the enum with
+# field_count and declares or calls the functions below, and the gate checks
+# every shipped header still does.
 CONTRACT_FUNCTIONS = frozenset({"live_or_null", "decimals_fit", "logical_type", "logical_for", "prepare_columns",
                                 "apply_clock"})
-CONTRACT_NAMES = CONTRACT_FUNCTIONS | {"field_count", "errno", "stdin", "stdout", "stderr"}
+CONTRACT_NAMES = CONTRACT_FUNCTIONS | {"field_count"}
 CONTRACT_HEADER = "telemetry_contract.h"
 CXX_SOURCES = (".h", ".hpp", ".c", ".cc", ".cpp")
+# Host C++ beside the gate that opens namespace telemetry::contract, such as
+# tools/test_crowpanel_contract.cpp. Its own functions are reserved too.
+HOST_CODE = Path("tools")
+USES_CONTRACT = re.compile(r"\busing\s+namespace\s+(?:telemetry::)?contract\s*;")
+# The lower case macros the pinned toolchain defines in each board app's
+# translation units, one file per board slug, written from a board build by
+# `pixi run plugin-reserved-macros write` and checked by every board build.
+RESERVED_MACROS = Path("tools/fixtures/reserved_macros")
+RESERVED_MACROS_TASK = "pixi run plugin-reserved-macros"
+MACRO_DEFINE = re.compile(r"^#define ([a-z][a-z0-9_]*)\b", re.MULTILINE)
 
 
-def board_code_names(app: Path) -> frozenset[str]:
-    """Lower case names the board app's own C and C++ files declare as a
-    function or call unqualified, so a column enumerator would collide or
-    make the call ambiguous. A name followed by "(" and not after ".", "->"
-    or "::" counts. It is a token scan of the files beside board.json, not of
-    modules/, and not a C++ parser. A lower case variable or a macro of the
-    SDK is not found here, and the board build stays the last check for
-    those. It fails closed when a telemetry_contract.h is present and the
-    scan misses one of CONTRACT_FUNCTIONS or field_count."""
+def code_names(paths: list[Path]) -> frozenset[str]:
+    """Lower case names the files declare as a function or call unqualified,
+    so a column enumerator would collide or make the call ambiguous. A name
+    followed by "(" and not after ".", "->" or "::" counts. It is a token
+    scan, not a C++ parser, and skips comments and strings. A lower case
+    variable is not found, and the board and host builds stay the last check
+    for those. A telemetry_contract.h must itself name every one of
+    CONTRACT_FUNCTIONS and field_count, or the scan fails closed."""
     names: set[str] = set()
-    for path in sorted(p for p in app.glob("*") if p.suffix in CXX_SOURCES and p.is_file()):
-        text = path.read_text()
-        code = re.sub(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', " ", text, flags=re.DOTALL)
+    for path in paths:
+        code = re.sub(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', " ", path.read_text(),
+                      flags=re.DOTALL)
         tokens = TOKEN.findall(code)
+        found = set()
         for index, token in enumerate(tokens[:-1]):
             before = tokens[max(index - 2, 0):index]
             if tokens[index + 1] == "(" and IDENTIFIER.match(token) and token not in CXX_KEYWORDS and \
                     before[-1:] != ["."] and before != ["-", ">"] and before != [":", ":"]:
-                names.add(token)
+                found.add(token)
         if path.name == CONTRACT_HEADER:
-            require(CONTRACT_FUNCTIONS <= names and re.search(r"\bfield_count\b", code) is not None,
-                    f"{path}: the contract names {sorted(CONTRACT_FUNCTIONS - names)} or field_count are not "
+            require(CONTRACT_FUNCTIONS <= found and re.search(r"\bfield_count\b", code) is not None,
+                    f"{path}: the contract names {sorted(CONTRACT_FUNCTIONS - found)} or field_count are not "
                     "found, update CONTRACT_NAMES")
+        names |= found
     return frozenset(names)
 
 
+def board_code_names(app: Path) -> frozenset[str]:
+    """code_names() of the C and C++ files beside board.json, not of modules/."""
+    return code_names(sorted(p for p in app.glob("*") if p.suffix in CXX_SOURCES and p.is_file()))
+
+
+def host_code_names(root: Path) -> frozenset[str]:
+    """code_names() of the host C++ that opens namespace telemetry::contract."""
+    return code_names(sorted(p for p in (root / HOST_CODE).glob("*") if p.suffix in CXX_SOURCES and p.is_file()
+                             and USES_CONTRACT.search(p.read_text()) is not None))
+
+
+def macro_lines(path: Path) -> list[str]:
+    return [line for line in path.read_text().splitlines() if line and not line.startswith("#")]
+
+
+def reserved_macros(root: Path) -> frozenset[str]:
+    """Every name of every board's reserved macro file. A shipped board
+    without its file fails closed. The union applies to every board, a new
+    one and the examples included, so a name one board's headers define is
+    free on no board."""
+    directory = root / RESERVED_MACROS
+    names: set[str] = set()
+    for path in sorted(directory.glob("*.txt")):
+        lines = macro_lines(path)
+        require(all(MACRO_DEFINE.match(f"#define {n}") and "__" not in n for n in lines) and lines == sorted(set(lines)),
+                f"{path.relative_to(root)}: not a sorted list of lower case macro names, run {RESERVED_MACROS_TASK}")
+        names.update(lines)
+    for board in sorted(root.glob(BOARD_GLOB)):
+        if (board.parent / CONTRACT_HEADER).is_file():
+            slug = load_json(board)["board"]
+            require((directory / f"{slug}.txt").is_file(),
+                    f"{RESERVED_MACROS}/{slug}.txt is missing, run {RESERVED_MACROS_TASK} write after a board build")
+    return frozenset(names)
+
+
+def board_macros(root: Path, app: Path, build: Path) -> str:
+    """The reserved macro file of one board, from its build. Each C or C++
+    translation unit of the app folder in compile_commands.json is run again
+    with its own compiler and flags plus -dM -E, so the list holds what the
+    board really sees, newlib, libstdc++, ESP-IDF and the board's own
+    defines. Object-like macros turn an enumerator into an expression and
+    break the enum. Function-like ones expand only before "(", which no
+    enumerator use has today, and are reserved anyway so a later use cannot
+    become a macro call. Names with "__" can never be columns and are left
+    out."""
+    root, app, build = root.resolve(), app.resolve(), build.resolve()
+    slug = load_json(app / "board.json")["board"]
+    entries = json.loads((build / "compile_commands.json").read_text())
+    units = sorted((e for e in entries if Path(e["file"]).resolve().parent == app
+                    and Path(e["file"]).suffix in (".c", ".cc", ".cpp")), key=lambda e: e["file"])
+    require(units, f"{build}/compile_commands.json: no translation unit of {app.relative_to(root)}")
+    names: set[str] = set()
+    versions = set()
+    for entry in units:
+        argv = shlex.split(entry["command"]) if "command" in entry else list(entry["arguments"])
+        flags, skip = [], False
+        for arg in argv[1:]:
+            if skip:
+                skip = False
+            elif arg in ("-o", "-MF", "-MT", "-MQ"):
+                skip = True
+            elif arg not in ("-c", "-MD", "-MMD", entry["file"]):
+                flags.append(arg)
+        out = subprocess.run([argv[0], *flags, "-dM", "-E", entry["file"]], cwd=entry["directory"],
+                             capture_output=True, text=True)
+        require(out.returncode == 0, f"{entry['file']}: -dM -E failed, {out.stderr.strip()[:400]}")
+        names.update(n for n in MACRO_DEFINE.findall(out.stdout) if "__" not in n)
+        version = subprocess.run([argv[0], "--version"], capture_output=True, text=True)
+        require(version.returncode == 0 and version.stdout.strip(), f"{argv[0]} --version failed")
+        versions.add(version.stdout.splitlines()[0].strip())
+    require(len(versions) == 1, f"{slug}: translation units use more than one compiler, {sorted(versions)}")
+    head = [
+        f"# Lower case macros the {slug} build defines, generated, do not edit.",
+        f"# Compiler {versions.pop()}",
+        f"# From {', '.join(Path(e['file']).resolve().relative_to(root).as_posix() for e in units)} "
+        "with the board flags plus -dM -E.",
+        f"# Written by `{RESERVED_MACROS_TASK} write {app.relative_to(root).as_posix()} "
+        f"{build.relative_to(root).as_posix()}`.",
+        "# The board build checks it, and the plugin gate reserves every name here.",
+    ]
+    return "\n".join(head + sorted(names)) + "\n"
+
+
+def reserved_macros_mode(root: Path, mode: str, app: Path, build: Path) -> str:
+    """write rewrites the board's file, check fails when it differs."""
+    root = root.resolve()
+    text = board_macros(root, app, build)
+    path = root / RESERVED_MACROS / f"{load_json(app / 'board.json')['board']}.txt"
+    if mode == "write":
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return f"WROTE {path.relative_to(root)}, {len(macro_lines(path))} names"
+    rerun = (f"run `{RESERVED_MACROS_TASK} write {app.resolve().relative_to(root).as_posix()} "
+             f"{build.resolve().relative_to(root).as_posix()}`")
+    require(path.is_file(), f"{path.relative_to(root)} is missing, {rerun}")
+    old = path.read_text()
+    if old != text:
+        names, built = set(macro_lines(path)), {n for n in text.splitlines() if n and not n.startswith("#")}
+        require(False, f"{path.relative_to(root)} is stale, {rerun}, new names {sorted(built - names)[:20]}, "
+                       f"gone {sorted(names - built)[:20]}, the header differs when both are empty")
+    return f"PASS {path.relative_to(root)} equals the build, {len(macro_lines(path))} names"
+
+
 def column_name(name: str, where: str, reserved: frozenset[str] = CONTRACT_NAMES) -> str:
-    """A board column name, a C++ identifier that no generated or board name
-    of namespace telemetry::contract already takes."""
+    """A board column name, a C++ identifier that no generated, board, host
+    test or macro name of namespace telemetry::contract already takes."""
     identifier(name, where)
-    require(name not in reserved, f"{where}: {name!r} is reserved, telemetry_contract.h or the board code "
-                                  "already uses it in the namespace of enum Field")
+    require(name not in reserved, f"{where}: {name!r} is reserved, telemetry_contract.h, the board or host code "
+                                  "or a toolchain macro already uses it")
     return name
 
 
@@ -1279,7 +1395,7 @@ def check(root: Path = ROOT, base_lock: BaseLock | None = None,
     expanded = {}
     for board in boards:
         columns = expand(board, common)
-        cross_rules(board.manifest["board"], columns, board, cap)
+        cross_rules(board.manifest["board"], columns, board, cap, root)
         expanded[board.manifest["board"]] = columns
     live_keys_across(expanded)
     modules = header_modules(common, boards)
@@ -1397,7 +1513,7 @@ def write_board(root: Path, path: Path) -> list[str]:
     others = [load_board(root, p, checks, common) for p in sorted(root.glob(BOARD_GLOB)) if p.resolve() != path]
     require(label not in {b.manifest["board"] for b in others}, f"{label}: the board slug already exists")
     columns = expand(board, common)
-    cross_rules(label, columns, board, cap)
+    cross_rules(label, columns, board, cap, root)
     live_keys_across({**{b.manifest["board"]: expand(b, common) for b in others}, label: columns})
     texts = board_texts(root, board, columns, checks)
     # One descriptor for the board folder, walked from root without
@@ -1434,7 +1550,16 @@ def main() -> None:
     parser.add_argument("--write-board", type=Path, metavar="BOARD_JSON",
                         help="write telemetry_*.inc and a first shipped.lock beside a new board.json, "
                              "refusing when any of them exists")
+    parser.add_argument("--reserved-macros", nargs=3, metavar=("MODE", "APP", "BUILD"),
+                        help="write or check tools/fixtures/reserved_macros/<board>.txt from a board build, "
+                             "MODE is write or check, APP the folder of board.json, BUILD its build folder")
     args = parser.parse_args()
+    if args.reserved_macros is not None:
+        mode, app, build = args.reserved_macros
+        if mode not in ("write", "check"):
+            parser.error("--reserved-macros MODE is write or check")
+        print(reserved_macros_mode(args.root, mode, Path(app), Path(build)), flush=True)
+        return
     if args.write_board is not None:
         written = write_board(args.root, args.write_board)
         for relative in written:
