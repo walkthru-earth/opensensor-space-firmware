@@ -57,7 +57,7 @@ constexpr const char *kBoard = "waveshare-esp32-s3-sim7670g";
 constexpr const char *kDictionaryUri =
     "https://raw.githubusercontent.com/walkthru-earth/"
     "opensensor-space-firmware/"
-    "b2a0f91d110de89c232c42f19e19905762a74b07/"
+    "7e6acd0d459c9be96ec04725aebfef8c9c5e5f05/"
     "firmware/esp-idf-waveshare-sim7670g/logger/telemetry_fields.inc";
 static_assert(opensensor::pinned::names(
                   kDictionaryUri, "firmware/esp-idf-waveshare-sim7670g/logger/"
@@ -466,7 +466,7 @@ constexpr const char *kTemplateHref =
     "opensensor-space-firmware/"
     "9f6c16ed7f11bd8dd5f4c52bf229dacfa18f17f8/"
     "docs/shared/templates/waveshare-esp32-s3-sim7670g/"
-    "c99e8c9551568c4e98dd47663b98cec4f3b25c856aa94b5d8dd878bd6a655d40.json";
+    "b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8.json";
 static_assert(opensensor::pinned::names_template(kTemplateHref,
                                                  "waveshare-esp32-s3-sim7670g",
                                                  kDictionarySha256),
