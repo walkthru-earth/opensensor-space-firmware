@@ -5,12 +5,18 @@ must resolve to X in every board dependencies.lock that holds it, be named X
 by any dependencies.env variable that records it, and have a
 THIRD_PARTY_NOTICES.md row that says X. The embedded-h3-location and
 embedded-sensor-codecs rows must name the manifest tag and the commit the
-locks resolved. The vendored LZ4 row must
+locks resolved. A manifest may pin a full 40 hex commit instead of a tag
+while a library release is not out yet. Then the locks must resolve that
+commit, and its row names the commit alone with the version `unreleased`. The vendored LZ4 row must
 match LZ4_VERSION in every dependencies.env. mDNS must be in every lock,
 because every app links firmware/common/connectivity. Every dependencies.env
 line must be blank, a `#` comment or a plain `NAME=value`, so no pin hides
 behind an `export` prefix or a trailing comment. Every component row in
 THIRD_PARTY_NOTICES.md must name a component some lock still holds.
+
+The codecs host clone is tested too, against a local repository. A cache
+folder made while the manifest named a commit must still verify once the
+manifest names a tag at that commit, and a tag at another commit must fail.
 
 The check runs on a dict of file texts, so the self test can mutate one value
 at a time and prove each mutation fails. Run with `pixi run
@@ -21,7 +27,9 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 
 import h3_library
 import sensor_codecs_library
@@ -30,8 +38,9 @@ ROOT = Path(__file__).resolve().parents[1]
 NOTICES = "THIRD_PARTY_NOTICES.md"
 H3 = h3_library.NAME
 CODECS = sensor_codecs_library.NAME
-# Walkthru.Earth libraries fetched from GitHub at a tag, to the manifest that
-# names the tag. Their locks hold the commit, not a version.
+# Walkthru.Earth libraries fetched from GitHub at a tag, or at a full commit
+# before a release, to the manifest that names it. Their locks hold the
+# commit, not a version.
 GIT = {
     H3: "firmware/common/location/idf_component.yml",
     CODECS: "firmware/common/sensors/idf_component.yml",
@@ -44,6 +53,10 @@ ENV_NAMES = {
 }
 # Components every app must lock, whatever its board.
 EVERY_LOCK = ("espressif/mdns", H3, CODECS)
+# A manifest git ref that is a commit, not a tag.
+COMMIT_REF = re.compile(r"[0-9a-f]{40}")
+# The notices version of a component pinned to a commit.
+UNRELEASED = "unreleased"
 # The only dependencies.env line shape besides blanks and `#` comments. The
 # shell sources the file, so an `export` prefix, quotes, spaces or a trailing
 # comment would still set the variable while this check skipped it.
@@ -133,6 +146,8 @@ def check(texts: dict[str, str], locks: list[str], mans: list[str], envs: list[s
     for component, found in commits.items():
         if len(found) != 1:
             errors.append(f"board locks disagree on the {component} commit: {sorted(found)}")
+        elif COMMIT_REF.fullmatch(tags[component]) and found != {tags[component]}:
+            errors.append(f"{component} manifest pins commit {tags[component]}, the locks hold {sorted(found)}")
 
     lz4 = set()
     for name in envs:
@@ -166,11 +181,16 @@ def check(texts: dict[str, str], locks: list[str], mans: list[str], envs: list[s
             continue
         if component in GIT:
             tag = tags[component]
-            expected = tag.removeprefix("v")
             commit = next(iter(commits[component])) if len(commits[component]) == 1 else None
             line = re.search(rf"^\| `{re.escape(component)}`[^\n]*$", texts[NOTICES], re.MULTILINE)
-            if f"tag `{tag}`" not in line.group(0):
-                errors.append(f"{NOTICES} {component} row names another tag than {tag}")
+            if COMMIT_REF.fullmatch(tag):
+                expected = UNRELEASED
+                if "tag `" in line.group(0):
+                    errors.append(f"{NOTICES} {component} row names a tag, the manifest pins commit {tag}")
+            else:
+                expected = tag.removeprefix("v")
+                if f"tag `{tag}`" not in line.group(0):
+                    errors.append(f"{NOTICES} {component} row names another tag than {tag}")
             if commit is not None and f"commit `{commit}`" not in line.group(0):
                 errors.append(f"{NOTICES} {component} row names another commit than {commit}")
         else:
@@ -215,11 +235,18 @@ def self_test(texts: dict[str, str], locks: list[str], mans: list[str], envs: li
         ("h3 notices tag", NOTICES, lambda t: t.replace("tag `v", "tag `w", 1)),
         ("h3 notices commit", NOTICES,
          lambda t: re.sub(r"(embedded-h3-location` \(git, tag `[^`]+`, commit `)[0-9a-f]", r"\g<1>z", t, count=1)),
+        # A tag pin gets a wrong tag. A commit pin gets a tag it does not have.
         ("codecs notices tag", NOTICES,
-         lambda t: re.sub(r"(embedded-sensor-codecs` \(git, tag `)v", r"\g<1>w", t, count=1)),
+         lambda t: re.sub(r"(embedded-sensor-codecs` \(git, )(?:tag `v|(?=commit `))",
+                          lambda m: m.group(1) + ("tag `w" if m.group(0).endswith("v") else "tag `v9.9.9`, "),
+                          t, count=1)),
         ("codecs notices commit", NOTICES,
-         lambda t: re.sub(r"(embedded-sensor-codecs` \(git, tag `[^`]+`, commit `)[0-9a-f]", r"\g<1>z", t,
+         lambda t: re.sub(r"(embedded-sensor-codecs` \(git, (?:tag `[^`]+`, )?commit `)[0-9a-f]", r"\g<1>z", t,
                           count=1)),
+        # A tag the notices row does not name, or a commit no lock holds.
+        ("codecs manifest ref", GIT[CODECS],
+         lambda t: re.sub(r'^(\s+version:\s+")(.)', lambda m: m.group(1) + ("w" if m.group(2) == "v" else
+                          "0" if m.group(2) != "0" else "1"), t, count=1, flags=re.MULTILINE)),
         ("codecs commit in the diagnostic lock", diagnostic_lock,
          lambda t: re.sub(r"(^  walkthru-earth/embedded-sensor-codecs:\n(?:    .*\n)*?    version: )[0-9a-f]",
                           r"\g<1>0", t, count=1, flags=re.MULTILINE)),
@@ -266,6 +293,97 @@ def self_test(texts: dict[str, str], locks: list[str], mans: list[str], envs: li
     return missed
 
 
+def cache_reuse_test() -> int:
+    """1 when the codecs cache keeps or trusts a clone of the wrong commit.
+
+    Runs against a local repository with two commits, so it needs no network.
+    """
+    with tempfile.TemporaryDirectory() as scratch:
+        base = Path(scratch)
+        upstream = base / "upstream"
+
+        def git(*args: str, where: Path = upstream) -> str:
+            return subprocess.run(["git", "-C", str(where), *args], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+
+        subprocess.run(["git", "init", "--quiet", str(upstream)], check=True)
+        git("config", "uploadpack.allowAnySHA1InWant", "true")
+        # A global commit.gpgSign or tag.gpgSign would make the fixture commit
+        # and tag ask for a key. The repository config overrides both.
+        for key, value in (("user.name", "t"), ("user.email", "t@t"), ("commit.gpgSign", "false"),
+                           ("tag.gpgSign", "false")):
+            git("config", key, value)
+        for step in ("one", "two"):
+            (upstream / "f").write_text(step)
+            git("add", "f")
+            git("commit", "--quiet", "-m", step)
+            if step == "one":
+                first = git("rev-parse", "HEAD")
+        release = git("rev-parse", "HEAD")
+        url = upstream.as_uri()
+
+        # A commit clone verifies a later tag at the same commit.
+        cache = base / "cache"
+        sensor_codecs_library.fetch(release, release, cache, url)
+        git("tag", "v9.9.9", release)
+        git("tag", "v9.9.8", first)
+        try:
+            sensor_codecs_library.fetch("v9.9.9", release, cache, url)
+        except (ValueError, subprocess.CalledProcessError) as error:
+            print(f"FAIL a tag at the cached commit does not verify: {error}")
+            return 1
+        try:
+            sensor_codecs_library.fetch("v9.9.8", release, cache, url)
+        except ValueError:
+            print("component pin mutation caught: codecs cached tag at another commit")
+        else:
+            print("FAIL a tag at another commit verified against the cached clone")
+            return 1
+
+        # Mid repin the manifest names one commit and the locks another. The
+        # failed fetch must leave no folder, so the next run after the pins
+        # agree clones again. Checked for a commit pin and for a tag pin.
+        for label, wrong, right in (("commit", first, release), ("tag", "v9.9.8", "v9.9.9")):
+            cache = base / f"cache-{label}"
+            try:
+                sensor_codecs_library.fetch(wrong, release, cache, url)
+            except ValueError:
+                print(f"component pin mutation caught: codecs {label} pin against other locks")
+            else:
+                print(f"FAIL a {label} pin at another commit fetched")
+                return 1
+            left = sorted(path.name for path in cache.iterdir() if path.suffix != ".lock")
+            if left:
+                print(f"FAIL a failed {label} fetch left {left} in the cache")
+                return 1
+            try:
+                target = sensor_codecs_library.fetch(right, release, cache, url)
+            except (ValueError, subprocess.CalledProcessError) as error:
+                print(f"FAIL a {label} pin did not fetch once the pins agree: {error}")
+                return 1
+            if git("rev-parse", "HEAD", where=target) != release:
+                print(f"FAIL the {label} pin fetched another commit")
+                return 1
+
+        # A folder an older helper left named for one commit but holding
+        # another is removed and cloned again, never trusted.
+        cache = base / "cache-stale"
+        stale = cache / release
+        subprocess.run(["git", "clone", "--quiet", url, str(stale)], check=True)
+        git("-c", "advice.detachedHead=false", "checkout", "--quiet", first, where=stale)
+        try:
+            target = sensor_codecs_library.fetch(release, release, cache, url)
+        except (ValueError, subprocess.CalledProcessError) as error:
+            print(f"FAIL a stale cache folder was trusted: {error}")
+            return 1
+        if git("rev-parse", "HEAD", where=target) != release:
+            print("FAIL a stale cache folder was kept")
+            return 1
+    print("codecs cache reuse: a commit clone verifies a later tag, a failed fetch leaves no folder, "
+          "a stale folder is cloned again")
+    return 0
+
+
 def main() -> int:
     texts, locks, mans, envs = load(ROOT)
     errors = check(texts, locks, mans, envs)
@@ -274,6 +392,8 @@ def main() -> int:
     if errors:
         return 1
     if self_test(texts, locks, mans, envs):
+        return 1
+    if cache_reuse_test():
         return 1
     print(f"PASS component pins agree across {len(mans)} manifests, {len(locks)} locks, "
           f"{len(envs)} dependencies.env files and {NOTICES}")

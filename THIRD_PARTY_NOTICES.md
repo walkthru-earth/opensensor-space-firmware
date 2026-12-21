@@ -111,7 +111,7 @@ components, which carry the same licenses and copyright notices.
 | `m5stack/m5unified` | 0.3.1 | CoreS3 | MIT | Copyright (c) 2021 M5Stack |
 | `m5stack/m5gfx` | 0.3.1 | CoreS3 | MIT, with bundled third-party parts listed below | Copyright (c) 2021 M5Stack |
 | `walkthru-earth/embedded-h3-location` (git, tag `v2.1.0`, commit `6adb86d026d369fb1808ca7b0bff53d7528589fe`) | 2.1.0 | CoreS3, Waveshare SIM7670G, CrowPanel ePaper 4.2, Waveshare ePaper-3.97 | CC-BY-4.0 AND Apache-2.0, see its `LICENSE` and `NOTICE` | Copyright (c) 2025-2026 Walkthru.Earth |
-| `walkthru-earth/embedded-sensor-codecs` (git, tag `v1.0.0`, commit `a850abb515e508a14a368503066810eaad2e5ab1`) | 1.0.0 | CoreS3, Waveshare SIM7670G, CrowPanel ePaper 4.2, Waveshare ePaper-3.97 | CC-BY-4.0, see its `LICENSE` and `NOTICE` | Copyright (c) 2026 Walkthru.Earth |
+| `walkthru-earth/embedded-sensor-codecs` (git, tag `v1.2.0`, commit `4085ff512c95a23eb98ba88a4b357f9f9a05278e`) | 1.2.0 | CoreS3, Waveshare SIM7670G, CrowPanel ePaper 4.2, Waveshare ePaper-3.97 | CC-BY-4.0, see its `LICENSE` and `NOTICE` | Copyright (c) 2026 Walkthru.Earth |
 | Uber H3, vendored unmodified inside `embedded-h3-location` under `vendor/h3` (tag `v4.6.0`, commit `33ec62807261311a26eb59f8a1c95163c988efff`) | 4.6.0 | CoreS3, Waveshare SIM7670G, CrowPanel ePaper 4.2, Waveshare ePaper-3.97 | Apache-2.0, see `vendor/h3/LICENSE` and `vendor/h3/NOTICE` in that library | Copyright 2017-2021 Uber Technologies, Inc. |
 
 `embedded-h3-location` is fetched from GitHub by the component manager, not
@@ -127,9 +127,10 @@ Apache-2.0 H3 `NOTICE` must accompany any binary that contains H3 code.
 
 `embedded-sensor-codecs` is fetched the same way.
 `firmware/common/sensors/idf_component.yml` pins the tag and each board
-`dependencies.lock` records the commit. It holds the SEN6x, LTR-553 and
-MAX17048 drivers, the Plantower frame parser and warm-up rule, and the sensor
-module contract, all Walkthru.Earth CC-BY-4.0 written from the public
+`dependencies.lock` records the commit. It holds the SEN6x family, SPS30,
+LTR-553 and MAX17048 drivers, the Plantower frame parser and warm-up rule,
+the sensor module contract, an I2C scan planner and drivers no board
+includes yet, all Walkthru.Earth CC-BY-4.0 written from the public
 datasheets, with no third-party code. The CoreS3 and both Waveshare SIM7670G
 linker maps keep its `pms_frame.cpp` object. The other drivers are header only,
 so they compile into the board apps that use them. The CrowPanel and

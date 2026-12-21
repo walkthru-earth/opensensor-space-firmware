@@ -9,6 +9,35 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Sensor drivers from embedded-sensor-codecs v1.2.0 (feat/codecs-1.2.0, #292)
+
+**Needs a matched reflash of every board. The app needs no code change beyond
+accepting the new firmware strings.** Firmware identities move to
+`idf-cores3-parquet-v6.40`, `idf-waveshare-parquet-v2.33`,
+`idf-crowpanel-parquet-v0.8` and `idf-epaper397-parquet-v0.8`. No column,
+field id, LIVE key, STATUS key, config key, decimals, dictionary, digest,
+schema string, template, footer key, opcode, frame layout or log line
+changes. `proto` stays 3.
+
+**What changed.** Every board builds its sensor drivers from
+embedded-sensor-codecs v1.2.0 in place of v1.0.0. The SEN6x, LTR-553 and
+MAX17048 drivers decode the same bytes the same way. Each board keeps its
+pinned Plantower model, and `pms_length_errors` and `pms_checksum_errors`
+count exactly as before, because the parser reads a command answer only
+after the firmware sends a command, and no board sends one.
+
+**Why.** #292 moves the boards to the codecs release that adds the SPS30, the
+SEN6x family and board renames, which the Waveshare multi-sensor wiring needs.
+
+These identities also cover two changes that landed on main without their
+own bump. #298 and #302 changed the logger and upload code and the shared
+connectivity sdkconfig defaults, which every board builds, while main still
+reported v6.39, v2.32, v0.7 and v0.7. Images built from main after #298 carry
+those old strings. #299 changed only host tools, so it changed no image.
+
+**What the app must do.** Accept the new firmware strings. Nothing else
+changes.
+
 ## Sensor drivers from embedded-sensor-codecs v1.0.0 (feat/use-embedded-sensor-codecs, #17)
 
 **Needs a matched reflash of every board. The app needs no code change beyond
