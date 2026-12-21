@@ -99,7 +99,7 @@
   "additionalProperties": false,
   "definitions": {
     "columnOverride": {
-      "description": "What a board may change on one module column. Only these four, so units, types, validity and semantics stay the module's.",
+      "description": "What a board may change on one module column. Only these four, so units, types, validity and semantics stay the module's. The gate also refuses a name that is a C++ keyword, holds __ or is reserved in namespace telemetry::contract, see the plugin README.",
       "type": "object",
       "minProperties": 1,
       "properties": {

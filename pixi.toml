@@ -211,6 +211,11 @@ plugin-headers = "python tools/plugin_contract.py --write-headers"
 # board.json, once (#17 step 7). Refuses when any of them exists.
 # Usage, pixi run plugin-new-board firmware/esp-idf-<board>/<variant>/board.json
 plugin-new-board = "python tools/plugin_contract.py --write-board"
+# Write or check the lower case macros a board build defines, which no column
+# may be named, in tools/fixtures/reserved_macros/<board>.txt. Each shipped
+# board build runs the check. Usage after a build,
+# pixi run plugin-reserved-macros write firmware/esp-idf-<board>/<variant> firmware/esp-idf-<board>/build/<variant>
+plugin-reserved-macros = "python tools/plugin_contract.py --reserved-macros"
 # The generated module headers and ossensor::resolve compiled against both boards' field tables (#17 step 4).
 sensor-module-test = "python tools/test_sensor_module.py --sanitize"
 # Pinned dictionary and template URIs, raw at a commit on main whose bytes hash to dict and desc (#89).

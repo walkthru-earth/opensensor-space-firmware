@@ -53,6 +53,12 @@ rm -f "${build_dir}/os-build-target.txt" "${build_dir}/os-build-sha256.json"
 "${repo_root}/tools/idf.sh" -C "${trial_dir}" -B "${build_dir}" "${idf_args[@]}" build
 if [[ "${telemetry}" == 1 ]]; then
   python "${repo_root}/tools/check_board_template.py" "${trial_dir}/${variant}" --build "${build_dir}"
+  # The lower case macros this build defines must equal the committed list
+  # the plugin gate reserves. The shipped image only, a bench overlay is
+  # never a board.
+  if [[ -z "${OS_BENCH:-}" ]]; then
+    python "${repo_root}/tools/plugin_contract.py" --reserved-macros check "${trial_dir}/${variant}" "${build_dir}"
+  fi
 fi
 python "${repo_root}/tools/check_idf_target.py" "${build_dir}" --board "${board}" --variant "${variant}" --write-manifest
 printf '%s\n' "${target}" > "${build_dir}/os-build-target.txt"

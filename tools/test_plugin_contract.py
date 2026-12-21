@@ -49,7 +49,8 @@ def rejects(action, expected: str, mutation: str) -> None:
 
 def scratch_copy(scratch: Path) -> Path:
     out = scratch / "repo"
-    for directory in (gate.PLUGINS, gate.STAC, gate.SCALES.parent, gate.TEMPLATES, gate.COMMON_MODULES):
+    for directory in (gate.PLUGINS, gate.STAC, gate.SCALES.parent, gate.TEMPLATES, gate.COMMON_MODULES,
+                      gate.RESERVED_MACROS):
         shutil.copytree(ROOT / directory, out / directory)
     for path in (gate.MIGRATION, gate.WRITER, gate.SYSTEM_MODULE, gate.SENSOR_GLUE):
         (out / path).parent.mkdir(parents=True, exist_ok=True)
@@ -165,7 +166,10 @@ def colocation_board() -> dict:
             {"module": "sen63c", "segment": "numbers"},
             {"module": "pms5003t", "segment": "core"},
             {"module": "pms5003t", "segment": "tail", "overrides": json.loads(json.dumps(PMS_RENAMES))},
-            {"module": "sps30", "segment": "core"},
+            # live_key only overrides, no rename. "" drops a LIVE key, a new
+            # key replaces it, and the column keeps its module name.
+            {"module": "sps30", "segment": "core", "overrides": {
+                "sps30_status": {"live_key": ""}, "sps30_pm25_mass_ug_m3": {"live_key": "x25"}}},
             {"module": "cmp", "segment": "core", "overrides": {
                 "cmp_status": {"name": "cmp_state"}, "cmp_value": {"name": "cmp_raw_value"}}},
             {"module": "system", "segment": "runtime"},
@@ -194,6 +198,10 @@ def segment(document: dict, module: str, name: str) -> dict:
     return next(e for e in document["segments"] if (e["module"], e["segment"]) == (module, name))
 
 
+def tail_of(document: dict) -> dict:
+    return segment(document, "pms5003t", "tail")["overrides"]
+
+
 def overrides_test(scratch: Path) -> None:
     root = scratch_copy(scratch)
     board_json = colocation(root)
@@ -210,6 +218,12 @@ def overrides_test(scratch: Path) -> None:
                      for f in fields), "the renamed PMS5003T humidity takes live_key \"\"")
     gate.require(not any("relative_humidity_percent, Float, pms5003t" in f for f in fields),
                  "the PMS5003T humidity no longer uses the module name")
+    gate.require('FIELD(sps30_status, Int32, sps30, "code", always, "", 0)' in fields,
+                 f"a live_key \"\" override drops the LIVE key and keeps the name, "
+                 f"{[f for f in fields if 'sps30_status' in f]}")
+    gate.require('FIELD(sps30_pm25_mass_ug_m3, Float, sps30, "ug/m3", sps30_valid, "x25", 1)' in fields,
+                 f"a live_key override replaces the LIVE key and keeps the name, "
+                 f"{[f for f in fields if 'sps30_pm25_mass' in f]}")
     sem = files["telemetry_semantics.inc"]
     gate.require(any(r.startswith("SEM(pms5003t_temperature_c, ") and ', "finite", ' in r for r in sem.splitlines()),
                  "a finite gate on a renamed column follows it to the board name")
@@ -273,7 +287,7 @@ def overrides_test(scratch: Path) -> None:
         shutil.rmtree(root)
         print(f"PASS rejects {mutation}", flush=True)
 
-    tail = lambda d: segment(d, "pms5003t", "tail")["overrides"]
+    tail = tail_of
     refused(lambda d: tail(d).update(pms_status={"title": "Status"}), "pms_status, which is not a column of the segment",
             "an override of a column of another segment")
     refused(lambda d: tail(d).update(nope={"title": "x"}), "nope, which is not a column of the segment",
@@ -294,6 +308,22 @@ def overrides_test(scratch: Path) -> None:
     refused(lambda d: tail(d)["ambient_temperature_c"].update(firmware={"decimals": 2}), "schema",
             "an override of a firmware member")
     refused(lambda d: tail(d)["ambient_temperature_c"].update(name="Temp-C"), "schema", "a renamed column with a bad name")
+    # The schema pattern lets these through, and each is an enumerator of
+    # enum Field that breaks the board build.
+    refused(lambda d: tail(d)["ambient_temperature_c"].update(name="for"), "renames ambient_temperature_c: 'for' is not a C++ identifier",
+            "a rename to a C++ keyword")
+    refused(lambda d: tail(d)["ambient_temperature_c"].update(name="field_count"), "renames ambient_temperature_c: 'field_count' is reserved",
+            "a rename to field_count, the last enumerator of enum Field")
+    refused(lambda d: tail(d)["ambient_temperature_c"].update(name="apply_clock"), "renames ambient_temperature_c: 'apply_clock' is reserved",
+            "a rename to a function telemetry_contract.h declares")
+    # Macros come from tools/fixtures/reserved_macros, which the board builds
+    # write and check. With the board flags (picolibc) math_errhandling and
+    # st_mtime break the enum, and quad silently becomes quad_t.
+    for macro in ("stdout", "math_errhandling", "st_mtime", "quad"):
+        refused(lambda d, macro=macro: tail(d)["ambient_temperature_c"].update(name=macro),
+                f"example-colocation column: '{macro}' is reserved", f"a rename to the toolchain macro {macro}")
+    refused(lambda d: tail(d)["ambient_temperature_c"].update(name="pms5003t__temperature_c"),
+            "renames ambient_temperature_c: 'pms5003t__temperature_c' is not a C++ identifier", "a rename with a double underscore")
     refused(lambda d: tail(d)["ambient_temperature_c"].update(live_key="T!"), "schema", "an override with a bad LIVE key")
     refused(lambda d: tail(d).update(pms_error={}), "schema", "an empty override")
     refused(lambda d: segment(d, "sps30", "core").update(overrides={}), "schema", "an empty overrides object")
@@ -312,6 +342,119 @@ def overrides_test(scratch: Path) -> None:
             "an override on a system segment at the gate")
     shutil.rmtree(root)
     print("PASS rejects an override on a system segment at the gate", flush=True)
+
+    # The example boards go through the same names rule (the weather example
+    # relabels its BME280 temperature, here it also renames it).
+    mutate(scratch, edit_json(gate.EXAMPLES / "weather.board.json", lambda d: segment(d, "bme280", "core")[
+        "overrides"]["air_temperature_c"].update(name="field_count")), "renames air_temperature_c: 'field_count' is reserved",
+           "an example board renaming a column to field_count")
+
+    # A function the board code declares or calls unqualified is reserved for
+    # every column of that board, renamed or not. A member call is not.
+    def board_code(text: str, name: str = "main.cpp"):
+        def change(root: Path) -> None:
+            (root / COLOCATION).mkdir(parents=True, exist_ok=True)
+            (root / COLOCATION / name).write_text(text)
+        return change
+
+    for text, mutation in (("static int pms5003t_humidity_percent(int x) { return x; }\n",
+                            "a rename to a function the board code declares"),
+                           ("void collect() { cmp_corrected(1); }\n",
+                            "a module column named like a function the board code calls")):
+        root = scratch_copy(scratch)
+        board_code(text)(root)
+        board_json = colocation(root)
+        expected = "pms5003t_humidity_percent' is reserved" if "pms5003t" in text else "cmp_corrected' is reserved"
+        rejects(lambda: gate.write_board(root, board_json), expected, mutation)
+        shutil.rmtree(root)
+        print(f"PASS rejects {mutation}", flush=True)
+    root = scratch_copy(scratch)
+    board_code('void collect(Row &row) {\n  row.cmp_corrected(1); // cmp_state()\n  puts("pms5003t_humidity_percent()");\n}\n')(root)
+    board_json = colocation(root)
+    gate.write_board(root, board_json)
+    shutil.rmtree(root)
+    print("PASS accepts a column named like a member call, a comment or a string", flush=True)
+    # The scan fails closed when a contract header no longer names the
+    # functions CONTRACT_NAMES lists, even when another board file calls them.
+    root = scratch_copy(scratch)
+    board_code("void collect() { " + " ".join(f"{n}();" for n in sorted(gate.CONTRACT_FUNCTIONS)) + " }\n")(root)
+    board_code("enum Field { field_count };\ninline void prepare_columns() {}\n", gate.CONTRACT_HEADER)(root)
+    board_json = colocation(root)
+    rejects(lambda: gate.write_board(root, board_json), "update CONTRACT_NAMES",
+            "a contract header the reserved names scan does not match")
+    shutil.rmtree(root)
+    print("PASS rejects a contract header the reserved names scan does not match", flush=True)
+
+    # Host C++ that opens namespace telemetry::contract, such as the host
+    # contract tests, reserves its own functions. Host code without the
+    # using-directive does not.
+    def host_code(text: str, name: str):
+        def change(root: Path) -> None:
+            (root / gate.HOST_CODE).mkdir(parents=True, exist_ok=True)
+            (root / gate.HOST_CODE / name).write_text(text)
+        return change
+
+    root = scratch_copy(scratch)
+    host_code("using namespace telemetry::contract;\nbool sink(int x) { return x != 0; }\n",
+              "test_example_contract.cpp")(root)
+    host_code("bool cmp_corrected(int x) { return x != 0; }\n", "test_other.cpp")(root)
+    board_json = colocation(root, lambda d: tail_of(d)["ambient_temperature_c"].update(name="sink"))
+    rejects(lambda: gate.write_board(root, board_json), "'sink' is reserved",
+            "a rename to a function a host contract test declares")
+    shutil.rmtree(root)
+    print("PASS rejects a rename to a function a host contract test declares", flush=True)
+
+    # Each shipped board with a telemetry_contract.h needs its macro file,
+    # and a macro file is a sorted list of names.
+    root = scratch_copy(scratch)
+    shutil.copy(ROOT / CORES3 / gate.CONTRACT_HEADER, root / CORES3 / gate.CONTRACT_HEADER)
+    (root / gate.RESERVED_MACROS / "m5stack-cores3.txt").unlink()
+    rejects(lambda: gate.reserved_macros(root), "m5stack-cores3.txt is missing", "a board without its macro file")
+    (root / gate.RESERVED_MACROS / "m5stack-cores3.txt").write_text("stdout\nerrno\n")
+    rejects(lambda: gate.reserved_macros(root), "not a sorted list", "an unsorted macro file")
+    shutil.rmtree(root)
+    print("PASS rejects a missing or unsorted macro file", flush=True)
+
+    # The writer runs each app translation unit with its own compiler and
+    # flags plus -dM -E, keeps lower case names without __, and check fails
+    # once the file differs. A fake compiler stands in for xtensa g++ and
+    # refuses -o and -c, so the flags must be stripped.
+    root = scratch_copy(scratch)
+    colocation(root)
+    app = root / COLOCATION
+    (app / "main.cpp").write_text("int main() { return 0; }\n")
+    build = root / "build"
+    build.mkdir()
+    compiler = build / "fakecc"
+    compiler.write_text("#!/bin/sh\n"
+                        "for a in \"$@\"; do case \"$a\" in -o|-c) exit 3;; esac; done\n"
+                        "case \"$*\" in *--version*) echo 'fakecc (test) 1.0'; exit 0;; esac\n"
+                        "case \"$*\" in *'-DBOARD=1'*'-dM -E'*) printf '%s\\n' '#define signgam (*__signgam())' "
+                        "'#define quad quad_t' '#define max(a, b) a' '#define __hidden 1' '#define _Upper 1' "
+                        "'#define kUpper 1' '#define a__b 1'; exit 0;; esac\n"
+                        "exit 4\n")
+    compiler.chmod(0o755)
+    (build / "compile_commands.json").write_text(json.dumps([
+        {"directory": str(build), "file": str(app / "main.cpp"), "output": "main.o",
+         "command": f"{compiler} -DBOARD=1 -o main.o -c {app / 'main.cpp'}"},
+        {"directory": str(build), "file": str(root / "elsewhere.cpp"), "output": "x.o",
+         "command": "/nonexistent/cc -c elsewhere.cpp"}]))
+    print(gate.reserved_macros_mode(root, "write", app, build), flush=True)
+    written = (root / gate.RESERVED_MACROS / "example-colocation.txt").read_text()
+    gate.require(gate.macro_lines(root / gate.RESERVED_MACROS / "example-colocation.txt") == ["max", "quad", "signgam"],
+                 f"the writer keeps lower case names without __, {written}")
+    gate.require("# Compiler fakecc (test) 1.0" in written and str(root) not in written,
+                 "the file names the compiler and no checkout path")
+    print(gate.reserved_macros_mode(root, "check", app, build), flush=True)
+    rejects(lambda: gate.write_board(root, colocation(root, lambda d: tail_of(d)["ambient_temperature_c"].update(
+        name="signgam"))), "'signgam' is reserved", "a rename to a macro of a generated file")
+    (root / gate.RESERVED_MACROS / "example-colocation.txt").write_text(written.replace("signgam\n", ""))
+    rejects(lambda: gate.reserved_macros_mode(root, "check", app, build), "is stale", "a stale macro file")
+    (app / "main.cpp").rename(app / "main.txt")
+    (build / "compile_commands.json").write_text("[]")
+    rejects(lambda: gate.board_macros(root, app, build), "no translation unit", "a build without the app")
+    shutil.rmtree(root)
+    print("PASS writes and checks the reserved macro file from a build", flush=True)
 
 
 def main() -> None:

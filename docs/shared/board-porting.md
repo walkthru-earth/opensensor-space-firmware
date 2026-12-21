@@ -168,6 +168,11 @@ Use the Waveshare V2 files as the example.
    the slug, and set `kSchemaName`, `kDictionaryVersion`, `kFirmware` and
    `kCreatedBy`. Set `kDictionarySha256` in `telemetry_dictionary_digest.h` to
    `shasum -a 256 telemetry_fields.inc`.
+   After the first board build run `pixi run plugin-reserved-macros write
+   firmware/esp-idf-<board>/<variant> firmware/esp-idf-<board>/build/<variant>`
+   and commit `tools/fixtures/reserved_macros/<slug>.txt`, the lower case
+   macros no column may be named. The plugin gate fails without it, and each
+   board build fails when it is stale.
 3. Host tooling. The `tooling` object of `board.json` is the whole host side
    registration, `tools/published_templates.py` and `tools/pinned_uris.py`
    read the board from it. Write a board contract test like
