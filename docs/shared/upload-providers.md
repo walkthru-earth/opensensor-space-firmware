@@ -289,6 +289,33 @@ role.
    already issued live up to one hour. Disabling the service account cuts
    everything within about a minute.
 
+## A day ledger that stalls uploads
+
+The board keeps one ledger file per destination and UTC day on the card,
+`upload/ledger/<8 hex id>/thing=<id>/year=YYYY/month=MM/day=DD.log`. A
+board on a firmware from before the #297 fix could grow a new one to about
+4 GiB. A day ledger longer than 323,072 bytes (`kDayLedgerBytes`, about
+316 KiB) cannot be read, so the upload stops at that day for that destination and page 11
+stays in `backoff` with `err` `io`. The firmware never repairs, truncates or
+rewrites a ledger, so the owner fixes it by hand.
+
+1. Update the board to a firmware with the #297 fix first, or the next new
+   day can grow again.
+2. Power the board off, take the card out and make a full copy of it on
+   the host before you change anything.
+3. Find the long files, for example
+   `find upload/ledger -name '*.log' -size +323072c`.
+4. Move each one off the card into your copy folder, never delete it. The
+   board then reads that day as having no ledger.
+5. Put the card back and power the board on.
+
+What is lost is the record of that day only. Every file of the day is put
+again. With create only on, each answers 412 (Azure 409
+`BlobAlreadyExists`), which the board books as uploaded, and no stored
+object changes. With create only off the object is written again with the
+same bytes. The old ETags and upload times of that day are gone from the
+card, the copy keeps them. Moving the file off also frees its 4 GiB.
+
 ## Bench checklist
 
 Before a provider is called supported, record on a dated bench note,

@@ -84,6 +84,18 @@ initialization and each board's schema/provenance remain in its own trial.
   current ledger in NVS `osup/ext` and renders the Thing Collection, README.md and AGENTS.md. A
   record saves its extent there before its ledger line, so a reset between
   the two leaves the file to upload again and loses no extent.
+- Never seek backward from the end or the current position (`SEEK_END` or
+  `SEEK_CUR` with a negative offset) on a FatFs file opened for writing
+  without checking its size first (#297). ESP-IDF `vfs_fat_lseek` adds the
+  offset to the size or position and hands `f_lseek` the result as an
+  unsigned position, and `f_lseek` on a file opened with `FA_WRITE` grows the
+  FAT chain to reach it, so `-1` on a 0-byte file grows it to 4 GiB on FAT32.
+  A read only file is clipped at its size instead. Read the size with
+  `fseek(file, 0, SEEK_END)` and `ftell`, then seek with `SEEK_SET`.
+  `pixi run upload-test` scans every C and C++ file under `firmware/common`
+  and fails on a relative seek with a non zero offset unless a
+  `seek-size-checked` comment on its line or one of the four lines before it
+  says why the size is safe.
 - The Thing id loads through `thing_id::load_or_create()` in
   `os_logger_thing_id.h` (#225). It writes only when the key is not found and
   never rewrites a value that failed to read or to match the format. A fault
