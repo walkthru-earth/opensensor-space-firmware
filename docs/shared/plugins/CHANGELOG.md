@@ -2,6 +2,20 @@
 
 Newest first. Versions follow section 7 of the [README](README.md).
 
+## 0.1.12, 2026-12-21
+
+- The gate checks every board column name as a C++ identifier (#295 follow
+  up). A segment override `name` passed only the schema pattern, so `for`,
+  `field_count` or `a__b` passed the gate and then broke the board build,
+  since each name is an enumerator of `enum Field`. A board column name may
+  not be a C++ keyword, hold `__`, or be `field_count`, a function every
+  `telemetry_contract.h` declares or calls, a newlib macro such as `stdout`,
+  or a function the board's own C and C++ files declare or call
+  unqualified. The README segment overrides section lists them.
+- A test now covers a `live_key` only override, `""` to drop a LIVE key and
+  a new key to replace it, with no rename.
+- No schema rule, `dict`, `desc` or row moves on any board.
+
 ## 0.1.11, 2026-12-18
 
 - Board segment `overrides` (#292). A segment entry in `board.json` may

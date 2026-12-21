@@ -281,7 +281,7 @@ of that segment. Each value may set only these four members.
 
 | Member | Type | Effect |
 | --- | --- | --- |
-| name | string | The board column name, same pattern as a module column name |
+| name | string | The board column name, same pattern as a module column name, and a C++ identifier that is not reserved, see the rules below |
 | live_key | string | The FIELD LIVE key, same pattern as `firmware.live_key`, `""` allowed |
 | title | string | The template column title |
 | opensensor:title_i18n | object | The template column titles by BCP 47 tag, it replaces the module map |
@@ -291,7 +291,7 @@ A `system` segment takes no overrides. The logger finds system columns by
 name, so a renamed one would stay null or stop logging. The schema and the
 gate both refuse it.
 The FIELD, SEM and CLASS rows, the lock and the template all use the board
-values. Beyond that, the gate enforces six rules, each proved by mutation in
+values. Beyond that, the gate enforces seven rules, each proved by mutation in
 `pixi run plugin-contract-test`.
 
 - An override names a column of its own segment.
@@ -299,6 +299,19 @@ values. Beyond that, the gate enforces six rules, each proved by mutation in
   a LIVE key never follows a rename on its own.
 - A new name is unique on the board and is no column name of its own module,
   so two columns never swap names. A rename to the same name is refused.
+- Every board column name, renamed or not, is an enumerator of the unscoped
+  `enum Field` in `telemetry::contract`, and each board `main.cpp` pulls
+  that namespace in. The schema pattern lets through names that break the
+  board build, so the gate refuses a C++ keyword such as `for`, a name with
+  `__` and a reserved name. Reserved are `field_count`, the functions every
+  `telemetry_contract.h` declares or calls (`live_or_null`, `decimals_fit`,
+  `logical_type`, `logical_for`, `prepare_columns`, `apply_clock`), the
+  newlib macros `errno`, `stdin`, `stdout` and `stderr`, and every lower
+  case name the board's own C and C++ files beside `board.json` declare as
+  a function or call unqualified. That scan is by token, not a C++ parser.
+  It fails closed when a `telemetry_contract.h` no longer names the listed
+  functions or `field_count`. It does not find lower case variables or SDK
+  macros, and the board build stays the last check for those.
 - Every `opensensor:valid_when` and `opensensor:derived` reference to a
   renamed column from its own module, in any segment, is rewritten to the
   board name. A reference left on the module name fails.
