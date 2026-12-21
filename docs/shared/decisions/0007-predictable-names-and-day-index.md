@@ -35,8 +35,33 @@ One new object answers both. The Parquet and File Item names stay as they are.
   an Item.
 - A reader polls one URL and follows the hrefs. It never guesses a Parquet name
   and never lists a bucket.
+- A reader that does not know our Things starts at the root `catalog.json`,
+  which links every Thing. The catalog host writes it, and that job
+  ([stac-opensensor #14](https://github.com/walkthru-earth/stac-opensensor/issues/14))
+  must run in every public store. The day index does not replace it.
 
 This is option B below.
+
+## The outside reader
+
+The network should be easy to join. So the first test is a reader with a clock,
+a store address and no knowledge of our ids.
+
+| Step | HTTP GET only | S3 list |
+| --- | --- | --- |
+| Find the Things | GET `<prefix>/catalog.json`, one `child` per Thing. **Missing today**, no host job exists | List `<prefix>/` with delimiter `/`, which gives each `thing=<uuid>/`. Works today |
+| Find a day | GET `thing=<uuid>/year=YYYY/month=MM/day=DD/items.json`. **Missing today**, this record adds it | List the day folder. Works today |
+| Know the day is complete | `opensensor:closed` | No sign today. The same field, after this record |
+| Get values | Window means in the Items, or GET each Parquet href | The same |
+
+The UUID stays in the path. It is random, but it is stable for the life of a
+Thing, so a reader learns it once. The IQAir and CPCB adapters do the same,
+they first read a station list from a fixed name. The boot id and the counters
+in a file name change all the time, and those are what no reader can learn.
+
+One request per Thing and poll is the price. A network wide day file would
+need one writer that can read the store. Boards hold upload only keys and
+cannot share a file, so that would be a later host product.
 
 ## What exists today
 
@@ -139,21 +164,34 @@ every file of that window. This works on source.coop now, tested 2026-12-22.
 
 ## Options
 
-| | A. `data_HHMM.parquet`, then `data_HHMM-1.parquet` | B. Unique names and a day index | C. Alias or daily file by the uploader or a host | D. List by the `data_HHMM_` prefix |
-| --- | --- | --- | --- | --- |
-| Name known from time | The first file only | The index | The alias or daily file | The prefix |
-| Several files in a window | A reader cannot know if `-1` will come. After a reboot the first file holds part of the window | All listed | An alias has the problem of A. A daily file merges all | All listed |
-| Reboot | Counter must be found on the card again | Nothing new | Host merges | Nothing new |
-| Unsynced files | Stay local | Stay local, not listed | Stay local | Stay local |
-| Flash copy (0004) | Card and flash can both make `data_1300.parquet` with different rows. The flash one goes to `flash-conflict/`, which never uploads | Listed after its upload | Host merges later | Appears after its upload |
-| Immutable Parquet | At risk. After a card swap the new file meets the old key, gets 412 and is recorded as uploaded, so its rows never reach the store | Kept. Only the index is rewritten | Kept. Derived data is rewritten | Kept |
-| Mobile | Name patterns, identity, tests | A test only | Reads the compacted prefix already | None |
-| stac-opensensor | Name, Item id, checks, every fixture | One added document | A derived product section | None |
-| Fails when | Card swap, reboot, flash fallback | The board is offline, like every upload | No host runs. An alias in the tree doubles rows | The reader has only HTTPS or no list right |
+| | A. `data_HHMM.parquet`, then `data_HHMM-1.parquet` | B. Unique names and a day index by the board | C. Alias or daily file by the uploader or a host | D. List by the `data_HHMM_` prefix | E. The host's month Catalog |
+| --- | --- | --- | --- | --- | --- |
+| Name known from time | The first file only | The index | The alias or daily file | The prefix | `month=MM/catalog.json` |
+| Several files in a window | A reader cannot know if `-1` will come. After a reboot the first file holds part of the window | All listed | An alias has the problem of A. A daily file merges all | All listed | All listed, titled with the window |
+| Reboot | Counter must be found on the card again | Nothing new | Host merges | Nothing new | Nothing new |
+| Unsynced files | Stay local | Stay local, not listed | Stay local | Stay local | Stay local |
+| Flash copy (0004) | Card and flash can both make `data_1300.parquet` with different rows. The flash one goes to `flash-conflict/`, which never uploads | Listed after its upload | Host merges later | Appears after its upload | Listed at the next host run |
+| Immutable Parquet | At risk. After a card swap the new file meets the old key, gets 412 and is recorded as uploaded, so its rows never reach the store | Kept. Only the index is rewritten | Kept. Derived data is rewritten | Kept | Kept |
+| Mobile | Name patterns, identity, tests | A test only | Reads the compacted prefix already | None | None |
+| stac-opensensor | Name, Item id, checks, every fixture | One added document | A derived product section | None | None, already specified |
+| HTTP only reader | Works for the first file only | Works, given the Thing | Works, given a host | Cannot work | Works, given a host. Links only, so one more GET per Item for values |
+| Cost | Every row of the names table, new fixtures in three repos, and a rule for old files | One object kind in the uploader, a profile section, and one more overwrite right in each owner's key policy | A host in every store, or double upload | Docs only | A host in every store, run after each upload |
+| Fails when | Card swap, reboot, flash fallback | The board is offline, like every upload | No host runs. An alias in the tree doubles rows | The reader has only HTTPS or no list right | No host runs, or it runs late |
 
 A is refused because it can lose rows without an error. C is a good later
 addition, see [compactor](#a-later-daily-parquet-file). D needs no work and
 should be documented.
+
+E is the closest rival. It is already in the profile and needs no firmware
+change. B is still better for three reasons. A single owner's bucket works with
+only the board and no server. The data is as fresh as the upload, not as the
+last host run. The reader gets values and a clear end of day in one GET. E
+stays as the STAC link tree, and both are needed for a complete public store.
+
+If the firmware work has to wait, a host can write the same `items.json` at the
+same path from the same Items. Readers would see no difference, apart from the
+delay. So the path and the shape are the real decision, and the writer can
+change later.
 
 Two smaller choices inside B.
 
@@ -207,7 +245,14 @@ Two smaller choices inside B.
    published index alone and logs it. A host tool can list the bucket and
    rebuild it.
 8. A day with no Item has no `items.json`.
-9. A Thing with no card cannot upload today, since the ledger needs the card.
+9. A refused or failed index write never stops the Parquet and Item uploads.
+   Keys made from today's [how-to](../upload-providers.md) may overwrite only
+   the three Collection files, so on AWS each owner must add `items.json` to
+   the overwrite rule. Until then the store answers 403 and the board logs it.
+10. Boards may upload to a private intake product first. The job that copies to
+   the public one must copy `items.json` again each time it changes, and after
+   the files it lists.
+11. A Thing with no card cannot upload today, since the ledger needs the card.
    Its flash files, and their index, go up after copy back.
 
 A reader polls today, and yesterday until it is closed, with `If-None-Match`
@@ -268,9 +313,9 @@ question 1, who runs the host, so it is not part of this record.
 | PR | Repo | Content |
 | --- | --- | --- |
 | 1 | stac-opensensor | `PROFILE.md` layout, writers and a Day index section. A reference builder in `canonical.mjs`, checks, examples, changelog and decision register. One line about `items.json` in the Collection README.md and AGENTS.md renderers, with new fixtures. No schema, footer or template change, so `dict` and `desc` stay |
-| 2 | Firmware | New object kind in `os_upload_policy`, planner, engine, ledger and `os_logger_upload.cpp`. Pinned fixtures and the Markdown renderer follow PR 1. Host tests with mutants, stack budget, four board builds, a new firmware identity. Docs in the same PR are `telemetry-pipeline.md`, `upload-providers.md`, record 0006, `firmware/common/upload/AGENTS.md` and `mobile-migration.md` |
+| 2 | Firmware | New object kind in `os_upload_policy`, planner, engine, ledger and `os_logger_upload.cpp`. Pinned fixtures and the Markdown renderer follow PR 1. Host tests with mutants, stack budget, four board builds, a new firmware identity. Docs in the same PR are `telemetry-pipeline.md`, `upload-providers.md` with the wider overwrite rule, record 0006, `firmware/common/upload/AGENTS.md` and `mobile-migration.md` |
 | 3 | Mobile | A test that the cloud catch up skips `items.json`. `CloudCatchUp.kt` already files any name that is no dated Parquet under `NOT_A_DATA_FILE`. No wire or screen change |
-| 4 | Firmware host tool | The planned `upload-catalog` reads only `data_*.json` as Items and may rebuild an index after a card swap |
+| 4 | Host job, stac-opensensor #14 or `upload-catalog` | Writes the root Catalog, which an HTTP only reader needs to find Things. This can start now. It reads only `data_*.json` as Items and may rebuild an index after a card swap |
 | 5 | Outside | Ask OpenAQ whether it wants the data, the coordinate question above and the format. Then one small adapter |
 
 PR 2 waits for PR 1, because the spec is the contract. PR 3 can land with
@@ -279,6 +324,15 @@ one late flash copy and one card swap.
 
 A tool that globs every `*.json` in a day folder will now see `items.json` too.
 It must use `data_*.json`.
+
+### Related open issues in stac-opensensor
+
+| Issue | Effect here |
+| --- | --- |
+| [#6](https://github.com/walkthru-earth/stac-opensensor/issues/6) derived products | Owns the prefix and id of a daily Parquet file. `items.json` is not derived data, it is a copy of published Items, so it does not wait for #6 |
+| [#8](https://github.com/walkthru-earth/stac-opensensor/issues/8) footer of derived day files | Blocks a daily Parquet file. No effect on `items.json`, which has no footer |
+| [#10](https://github.com/walkthru-earth/stac-opensensor/issues/10) `items.parquet` | All Items of a Thing in one Parquet file by the host. Good for history. It does not say a day is closed and a JSON only reader cannot use it |
+| [#14](https://github.com/walkthru-earth/stac-opensensor/issues/14) catalog host | Writes the root Catalog. The day index lowers the need for fast host runs, but not for the host |
 
 ## Questions for the owner
 
@@ -293,6 +347,10 @@ It must use `data_*.json`.
    no, it also goes on the card and to the phone, which changes the BLE and LAN
    contract.
 6. Should we contact OpenAQ before the firmware PR, yes or no?
+7. Should the root Catalog job (stac-opensensor #14) start now, beside this
+   work, yes or no? An HTTP only reader cannot find a Thing without it.
+
+The recommended answer to all seven is yes.
 
 ## What would reopen it
 
