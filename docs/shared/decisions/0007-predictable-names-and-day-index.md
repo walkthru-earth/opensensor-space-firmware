@@ -80,9 +80,9 @@ The names, checked in the code.
 A window can hold several files, after a reboot, a `FLUSH`, a clock correction,
 or a location or codec change. A full file closes early at eight row groups.
 
-The uploader is wired and on in all four board images since #281 and #284.
-The uploader section of [telemetry pipeline](../telemetry-pipeline.md) still
-says no board uploads. That text is out of date and needs its own fix.
+The uploader is built into all four board images (#281, #284) and stays off
+until the owner sets a target. Only CoreS3 with source.coop has bench evidence
+(#297).
 
 ### Who reads and writes the names
 
@@ -313,7 +313,7 @@ question 1, who runs the host, so it is not part of this record.
 | PR | Repo | Content |
 | --- | --- | --- |
 | 1 | stac-opensensor | `PROFILE.md` layout, writers and a Day index section. A reference builder in `canonical.mjs`, checks, examples, changelog and decision register. One line about `items.json` in the Collection README.md and AGENTS.md renderers, with new fixtures. No schema, footer or template change, so `dict` and `desc` stay |
-| 2 | Firmware | New object kind in `os_upload_policy`, planner, engine, ledger and `os_logger_upload.cpp`. Pinned fixtures and the Markdown renderer follow PR 1. Host tests with mutants, stack budget, four board builds, a new firmware identity. Docs in the same PR are `telemetry-pipeline.md`, `upload-providers.md` with the wider overwrite rule, record 0006, `firmware/common/upload/AGENTS.md` and `mobile-migration.md` |
+| 2 | Firmware | New object kind in `os_upload_policy`, planner, engine, ledger and `os_logger_upload.cpp`. Pinned fixtures and the Markdown renderer follow PR 1. Host tests with mutants, stack budget, four board builds, a new firmware identity. Docs in the same PR are `telemetry-pipeline.md`, `integrating.md`, `upload-providers.md` with the wider overwrite rule, record 0006, `firmware/common/upload/AGENTS.md` and `mobile-migration.md` |
 | 3 | Mobile | A test that the cloud catch up skips `items.json`. `CloudCatchUp.kt` already files any name that is no dated Parquet under `NOT_A_DATA_FILE`. No wire or screen change |
 | 4 | Host job, stac-opensensor #14 or `upload-catalog` | Writes the root Catalog, which an HTTP only reader needs to find Things. This can start now. It reads only `data_*.json` as Items and may rebuild an index after a card swap |
 | 5 | Outside | Ask OpenAQ whether it wants the data, the coordinate question above and the format. Then one small adapter |
