@@ -352,6 +352,11 @@ GLUE_APPEND_SIZE = re.compile(
     r"if \(size < 0\)\s*ok = false;\s*"
     r"if \(ok && size > 0\) \{\s*"
     r"ok = std::fseek\(file, size - 1, SEEK_SET\) == 0;")
+# A read error on the last byte makes fgetc return EOF too, so append()
+# checks ferror and writes nothing rather than skip the torn tail newline.
+GLUE_APPEND_READ_ERROR = re.compile(
+    r"const int last = ok \? std::fgetc\(file\) : EOF;\s*(?://[^\n]*\n\s*)*"
+    r"if \(last == EOF && std::ferror\(file\) != 0\)\s*ok = false;")
 # A relative seek (SEEK_END or SEEK_CUR) with any offset other than a zero
 # literal, in any C or C++ file under firmware/common. vfs_fat_lseek adds the
 # offset to the size or position and hands f_lseek an unsigned result, and
@@ -497,6 +502,8 @@ def check_glue(root: Path) -> None:
     upload_text = (root / upload).read_text(encoding="utf-8")
     if len(GLUE_APPEND_SIZE.findall(upload_text)) != 1:
         raise SystemExit(f"FAIL {upload}: append() must check ftell() > 0 before seeking with SEEK_SET (#297)")
+    if len(GLUE_APPEND_READ_ERROR.findall(upload_text)) != 1:
+        raise SystemExit(f"FAIL {upload}: append() must fail on a read error of the last byte (#297)")
     check_relative_seeks(root)
 
 
@@ -517,6 +524,8 @@ GLUE_MUTATIONS = (
      "ok = std::fseek(file, -1, SEEK_END) == 0;"),
     ("append() skips size > 0 guard before seeking to size - 1",
      "os_logger_upload.cpp", "if (ok && size > 0) {", "if (ok) {"),
+    ("append() treats a read error on the last byte as a clean EOF",
+     "os_logger_upload.cpp", "if (last == EOF && std::ferror(file) != 0)\n      ok = false;\n", ""),
     # Leaves the append() size pattern intact, so only the seek scan sees it.
     ("append() seeks back with a cast negative SEEK_END",
      "os_logger_upload.cpp", "ok = ok && std::fseek(file, 0, SEEK_END) == 0;",

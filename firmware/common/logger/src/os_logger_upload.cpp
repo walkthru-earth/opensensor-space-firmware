@@ -259,6 +259,10 @@ std::expected<void, up::StorageError> append(const up::LedgerEntry &entry,
   if (ok && size > 0) {
     ok = std::fseek(file, size - 1, SEEK_SET) == 0;
     const int last = ok ? std::fgetc(file) : EOF;
+    // EOF from a read error is not a clean last byte. Writing then could
+    // join the new line to a torn tail, so fail and write nothing.
+    if (last == EOF && std::ferror(file) != 0)
+      ok = false;
     // C requires a positioning call between a read and a write on one
     // stream. Append mode writes at the end whatever the position is.
     ok = ok && std::fseek(file, 0, SEEK_END) == 0;
