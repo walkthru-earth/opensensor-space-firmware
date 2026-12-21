@@ -2,7 +2,8 @@
 #
 # Each board image is built the same way as the CI board build, through the
 # pinned `pixi run idf-setup` SDK and the board build task. The release holds
-# the unsigned app .bin files, one SPDX SBOM per image from esp-idf-sbom (part
+# the unsigned app .bin files, one first flash image per board with its
+# .sha256 (tools/first_flash.py), one SPDX SBOM per image from esp-idf-sbom (part
 # of the pinned ESP-IDF install), SHA256SUMS and a build provenance
 # attestation for every file in SHA256SUMS.
 #
@@ -150,6 +151,11 @@ jobs:
               --expect-version "${expect}" --out "dist/${stem}.identity.json"
           } >> "$GITHUB_STEP_SUMMARY"
           cp "${build}/${APP}.bin" "dist/${stem}.bin"
+          # One Intel HEX file with the bootloader, partition table, blank
+          # otadata and this same app, for a factory board. It also writes
+          # the .sha256 next to it. See docs/shared/first-flash.md.
+          pixi run first-flash-image make --board "${BOARD}" --build "${build}" \
+            --out "dist/${stem}.first-flash.hex"
           # sbom-create reruns the app target first, which is a no-op here.
           # It gets the same SOURCE_DATE_EPOCH as the build.
           SOURCE_DATE_EPOCH="$(git log -1 --format=%ct HEAD)"
@@ -255,7 +261,9 @@ jobs:
         run: |
           notes="Unsigned app images built from ${TAG} at ${GITHUB_SHA}. "
           notes+="Signed images are added by the owner before publishing, "
-          notes+="see docs/shared/development.md#cutting-a-release."
+          notes+="see docs/shared/development.md#cutting-a-release. "
+          notes+="The first-flash.hex files are for factory boards only. Never use one on a board that "
+          notes+="already runs OpenSensor, see docs/shared/first-flash.md."
           notes+=$'\n\n| Board | Image | kFirmware | ESP-IDF |\n| --- | --- | --- | --- |'
           shopt -s nullglob
           identities=(dist/*.identity.json)

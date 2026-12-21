@@ -84,6 +84,8 @@ tasks=(
   "release-sign-test"
   "release-workflow-test"
   "release-identity-test"
+  # Merged first flash image against every board layout, and its backup guard
+  "first-flash-test"
   "telemetry-contract-test --sanitize"
   "waveshare-contract-test --sanitize"
   "crowpanel-contract-test --sanitize"

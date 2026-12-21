@@ -805,7 +805,8 @@ are separate. The tag names the release, and `kFirmware` is the identity the
 board reports in LIVE, its BLE info and its Parquet footers.
 
 It then creates a **draft** release that holds the unsigned
-app images, one SPDX SBOM and one identity file per image, `SHA256SUMS` and a
+app images, one first flash image per board with its `.sha256`, one SPDX SBOM
+and one identity file per image, `SHA256SUMS` and a
 build provenance attestation for every file in `SHA256SUMS`. Assets are named
 `<app>-<variant>-<tag>`, `opensensor_cores3-bringup-<tag>.bin`,
 `opensensor_waveshare-logger-<tag>.bin`, `opensensor_crowpanel-logger-<tag>.bin`
@@ -817,11 +818,16 @@ output of the commit in place of a tag. It builds and uploads the same files as 
 already has a release, draft or published, fails before it attests or uploads
 anything. `release-workflow-test` in the host gate pins these rules.
 
-The release holds app images only, with no bootloader, partition table or
-`flash_args`. It serves an OTA update or an app only flash of a board that
-already runs this firmware. It cannot first flash a blank board. For that, use
-the build and flash workflow in the board README, linked from the board table
-at the top of this page, and the checks in the root `AGENTS.md` before any physical flash write.
+Each app `.bin` serves an OTA update or an app only flash of a board that
+already runs this firmware. It has no bootloader or partition table, so it
+cannot start a factory board. For that, each board leg also runs
+`pixi run first-flash-image make` on the same build output. It writes
+`<app>-<variant>-<tag>.first-flash.hex`, an Intel HEX file with the bootloader,
+partition table, blank otadata and the same app, and its `.sha256`. The file is
+for factory boards only, and [First flash](first-flash.md) explains its layout,
+its checks and the one command that writes it. No board has a bench record for
+that path yet. `release-sign` takes the `.bin` files only, so the app inside a
+first flash image is unsigned.
 
 Run these from the repository root, with `v1.2.0` standing for the new tag.
 
@@ -860,7 +866,7 @@ Run these from the repository root, with `v1.2.0` standing for the new tag.
    ```
 
 3. Download the draft and check it against `SHA256SUMS`. Then check the
-   attestation of every image, SBOM and identity file, tied to `release.yml`
+   attestation of every image, first flash image, SBOM and identity file, tied to `release.yml`
    so an attestation from any other workflow in the repository does not pass.
    Then compare each board's `kFirmware` in the release notes with the
    identity this release should ship.
@@ -868,7 +874,8 @@ Run these from the repository root, with `v1.2.0` standing for the new tag.
    ```sh
    gh release download v1.2.0 --dir exports/release-v1.2.0/unsigned
    (cd exports/release-v1.2.0/unsigned && shasum -a 256 -c SHA256SUMS)
-   for f in exports/release-v1.2.0/unsigned/*.bin exports/release-v1.2.0/unsigned/*.spdx.json \
+   for f in exports/release-v1.2.0/unsigned/*.bin exports/release-v1.2.0/unsigned/*.hex \
+     exports/release-v1.2.0/unsigned/*.spdx.json \
      exports/release-v1.2.0/unsigned/*.identity.json; do
      gh attestation verify "$f" --repo walkthru-earth/opensensor-space-firmware \
        --signer-workflow walkthru-earth/opensensor-space-firmware/.github/workflows/release.yml
@@ -899,7 +906,8 @@ Run these from the repository root, with `v1.2.0` standing for the new tag.
    gh release edit v1.2.0 --draft=false
    ```
 
-The attestation covers the unsigned images, SBOMs and identity files as CI
+The attestation covers the unsigned images, first flash images, SBOMs and
+identity files as CI
 built them. The signed images are those bytes plus the owner signature block,
 and the owner key is their proof of origin. The joined `SHA256SUMS` and the public key are
 uploaded by the owner, so the attestation does not cover them. A reader checks

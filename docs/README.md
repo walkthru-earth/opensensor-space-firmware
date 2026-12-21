@@ -34,6 +34,7 @@ To add a board or a new sensor set, start with
 | --- | --- |
 | New here. Use the data, join with a board, add a sensor or write a client | [Integrating](shared/integrating.md) |
 | Host tooling and shared modules | [Development workflow](shared/development.md), [shared component map](../firmware/common/README.md) |
+| First flash of a factory board, one file and one command per board | [First flash](shared/first-flash.md) |
 | New ESP32-S3 board hooks, shared logger worker, board measurement/RTC hooks and immutable archives | [Board porting](shared/board-porting.md), [OSLogger adapter contract](../firmware/common/logger/README.md) |
 | Sampling, nulls, Parquet, Hive partitions, and offline archives | [Telemetry pipeline](shared/telemetry-pipeline.md) |
 | Plugin contract (Pilot), versioned module and board manifests gate the board dictionary | [Sensor plugins](shared/plugins/README.md) |
