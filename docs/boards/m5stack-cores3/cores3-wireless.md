@@ -11,9 +11,9 @@ trial's Wi-Fi, mDNS and coexistence notes moved to
 Load for Wi-Fi/BLE/ESP-NOW design or debugging. Source-checked 2026-09-06; implementation scope updated 2026-09-17; target **ESP32-S3**. Only short BLE sync sessions and one Wi-Fi scan have been bench-verified in this project; no Wi-Fi association or coexistence load has.
 SDK/library pins: [development](cores3-development.md). Linked `stable` guides currently describe IDF 6.1.1; select the installed SDK version before copying APIs/Kconfig.
 
-When the uploader is wired into a board (#144), preserve immutable file
+The uploader (#144) must preserve immutable file
 identities, read the card in bounded chunks, release the display and SD mutex
-before network waits, and remeasure jitter, drops and memory under reconnect
+before network waits. Remeasure jitter, drops and memory under reconnect
 and coexistence load. The upload contract is
 [decision 0006](../../shared/decisions/0006-upload-to-any-object-storage.md),
 and the file layout is in the [telemetry pipeline](../../shared/telemetry-pipeline.md#upload-and-cloud-layout).

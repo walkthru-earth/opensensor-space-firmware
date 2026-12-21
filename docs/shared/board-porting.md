@@ -104,7 +104,7 @@ example.
    Plantower PMS module selects the model explicitly. Preserve each board's
    schema and provenance.
 3. Add the board to the board registry, Pixi tasks and board contract
-   fixtures. Build both existing boards plus the new target using the
+   fixtures. Build every existing board plus the new target using the
    [development gates](development.md#verification). A generic compile fixture
    never gets flashed. Write the board's `board.json` against the
    [plugin contract](plugins/README.md#writing-a-new-board-once), including its
@@ -154,7 +154,7 @@ step 4 is in. It also refuses a slug another board uses (step 1) and a
 `shipped.lock` release that `mobile-migration.md` does not name (step 6). The
 host contract tests and `pixi run gate` check the other steps.
 `pixi run stac-item-test` checks the File Item part of step 8. `pixi run stac-collection-test`
-checks the shared Thing Collection builder, which no board calls until #144 wires it.
+checks the shared Thing Collection builder, which every board runs for the uploader.
 Use the Waveshare V2 files as the example.
 
 1. Board slug. Pick one lowercase slug that matches `^[a-z0-9]+(-[a-z0-9]+)*$`,
@@ -204,12 +204,12 @@ Use the Waveshare V2 files as the example.
    column and the setup steps from it. An older build still shows LIVE only
    for a reviewed board profile, so publishing a template alone does not turn
    LIVE on there. Set `primary`, `setup` and `settings` in `board.json`.
-7. Uploader prefix. A dev upload goes to
-   `<product>/dev/opensensor-space-firmware/<board>/<archive name>`. The
-   `<board>` segment is whatever slug the board passes, and no code checks it
-   against `kBoard`. A prod upload goes to the intake prefix the owner sets.
-   The [uploader software](telemetry-pipeline.md#uploader-software-129) section
-   has the exact rules.
+7. Upload. Set `CONFIG_OS_UPLOAD_ENABLE=y` in the board sdkconfig defaults,
+   as every board does. Files go under the prefix the owner sets with
+   `up.prefix`, so the board passes no prefix of its own. The
+   [upload target](ble-sync-protocol.md#upload-target) contract has the rules.
+   Measure the internal DMA minimum with an upload running before you claim it
+   works, see #297.
 8. STAC writer duty. Since OD-2026-11-04-D
    ([decision 0001](decisions/0001-standalone-thing-stac.md)) the board owns
    STAC writing. At finalize it writes a File Item sidecar `<file>.json` next
@@ -225,14 +225,13 @@ Use the Waveshare V2 files as the example.
    prints `result=failed` and leaves the Parquet file as it is. Benchmark files get no sidecar. The decision
    also gives the board the Thing Collection, written from its own upload
    ledger, with the board as the only writer under `thing=<uuid>/` and owner
-   only fields from setup config. The pure builder is in
-   `firmware/common/stac` and nothing calls it yet, wiring waits on #144
-   ([#145](https://github.com/walkthru-earth/opensensor-space-firmware/issues/145)). The File Item writer follows the stac-opensensor PROFILE Writers and
-   Canonical form sections, and the Collection writer must follow them too. A new board measures the flash,
+   only fields from setup config. The builder in `firmware/common/stac` runs
+   for the uploader
+   ([#145](https://github.com/walkthru-earth/opensensor-space-firmware/issues/145)). Both writers follow the stac-opensensor PROFILE Writers and
+   Canonical form sections. A new board measures the flash,
    internal RAM and PSRAM cost of the writer on that board. BLE and LAN sync
-   list and serve the sidecar next to its Parquet ([#143](https://github.com/walkthru-earth/opensensor-space-firmware/issues/143)). Sidecar
-   transport over the uploader is future work in [#144](https://github.com/walkthru-earth/opensensor-space-firmware/issues/144), which today
-   accepts only `.parquet` names.
+   list and serve the sidecar next to its Parquet ([#143](https://github.com/walkthru-earth/opensensor-space-firmware/issues/143)), and
+   the uploader sends it after its Parquet ([#144](https://github.com/walkthru-earth/opensensor-space-firmware/issues/144)).
 9. Builds. Build every existing board and the new one, `pixi run cores3-build`,
    `pixi run waveshare-build`, `pixi run crowpanel-build`,
    `pixi run epaper397-build` and the new board

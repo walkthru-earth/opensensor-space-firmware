@@ -96,8 +96,8 @@ These come from the analysis below and from the code, and they still hold.
   start time and the union box, in NVS, so an SD swap or a lost ledger does not
   reset it. The board has no such NVS state yet. This is future work in
   [#145](https://github.com/walkthru-earth/opensensor-space-firmware/issues/145).
-- The PROFILE says a board uploads each file as soon as its window closes. No
-  board wires the uploader yet. Wiring it is [#144](https://github.com/walkthru-earth/opensensor-space-firmware/issues/144).
+- The PROFILE says a board uploads each file as soon as its window closes. Every
+  board has done so since [#144](https://github.com/walkthru-earth/opensensor-space-firmware/issues/144), once the owner sets a target.
 - The uploader waits for trusted UTC, so only dated files leave the board.
 
 ### Open questions answered

@@ -2,9 +2,11 @@
 
 How to make a bucket and a least privilege key for a Thing to upload into.
 The contract is [decision 0006](decisions/0006-upload-to-any-object-storage.md)
-and [Upload target](ble-sync-protocol.md#upload-target). **The firmware does
-not upload yet.** The #144 implementation PRs build it. Nothing on this page
-is bench proven. Run the app's test action and keep a dated record before
+and [Upload target](ble-sync-protocol.md#upload-target). Every board
+builds the uploader (#144), and it stays off until you set a target and turn
+it on. Only source.coop has uploaded from a real board, a CoreS3, see its
+[bench record](../boards/m5stack-cores3/bench-verified.md). No other provider
+on this page is bench proven. Run the app's test action and keep a dated record before
 you rely on a provider, see [bench checklist](#bench-checklist).
 
 The app's preset for each provider fills in the endpoint, region, style and

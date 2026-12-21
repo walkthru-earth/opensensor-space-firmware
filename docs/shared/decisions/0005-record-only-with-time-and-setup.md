@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| Status | Accepted 2026-12-15 by the owner, being built |
+| Status | Accepted 2026-12-15 by the owner, built on all four boards |
 | Date | 2026-12-15 |
 | Issue | Owner request of 2026-12-15, tracked on the pull request that builds it |
 | Code | `firmware/common/logger/src/os_logger.cpp`, `firmware/common/logger/src/os_logger_hold.h`, `firmware/common/src/os_notices.h`, `firmware/common/runtime/src/device_config.*`, each board screen |

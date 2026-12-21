@@ -19,7 +19,7 @@ The native ESP-IDF applications implement **real-sensor Parquet on microSD** thr
 10-second rows -> bounded PSRAM batch -> Parquet writer -> finalized SD files
                                                                |
                                                                v
-                                                later idempotent HTTPS upload
+                                                optional HTTPS upload (off by default)
                                                                |
                                                                v
                                                     object storage / queries
@@ -165,16 +165,16 @@ An optional spool can remain uncompressed. Measure complete Parquet bytes, CPU t
 - The 90-row batch and writer workspace reside in PSRAM, Quad on CoreS3 and OPI on Waveshare. The sample queue defaults to eight rows through `ossync::ServiceConfig` and is allocated by FreeRTOS. Allocation failure disables logging with an error. Queue depth is not a qualified stall budget.
 - One storage task owns FatFs and all SD transactions. CoreS3 shares SPI2 with the display through the application bus lock. Waveshare owns one-bit SDMMC. Neither waits for network work while holding the bus lock.
 - The writer streams through a 4 KiB stdio buffer on the storage task's internal stack. Each archive read handle has a separate 4 KiB PSRAM stdio buffer. Both boards reserve a heap-owned 4 KiB internal DMA SD transfer buffer before radios and retain it for the mount. The shared mount helper and descriptor budget cover writers, transient streams and four persistent archive readers.
-- The uploader reads only finalized dated Parquet files. Its software landed in #129, off by default and not wired into any board, see [uploader software](#uploader-software-129). No retention deletion exists.
+- The uploader reads only finalized dated Parquet files. It is built on every board and off until the owner sets a target, see [uploader software](#uploader-software-129). No retention deletion exists.
 - Queue overflow counts dropped rows. Since #5 an SD space governor (`firmware/common/logger/src/storage_governor.h`) classifies the card as ready, degraded, full or retry. The hard reserve is 32 MiB, the high mark is 5 percent of the volume capped at 256 MiB, and 16 MiB of hysteresis stops flapping (all scaled down on tiny cards). Below the reserve the worker finalizes the open file, logs `PARQUET ALARM storage=full`, sets STATUS `fail` and `sd_state`, and stops normal card writes. Full/retry retain a bounded RAM batch and count new rows as dropped when it fills or a partition/window change cannot be committed. A write, close, rename or mount failure enters retry, which remounts the card (when the board supplies the hook) and probes after 10, 30, 60, 120, 240 and 480 s, then every 600 s. The RAM batch is kept until a probe writes it. Full is re-measured every 60 s with a remount, so space freed on a PC is seen without a reboot. No file is ever deleted automatically. There is no gap-record journal.
 
 Record sample jitter, queue high-water mark, drops, internal and PSRAM minimum free space, writer time, file bytes/row, SD write p50/p99/max latency, sync latency, incomplete-file count and, once implemented, recovery and upload retry counts. Label measurements by firmware build, configuration, sample count and card model; keep measured results in [bench-verified](../boards/m5stack-cores3/bench-verified.md).
 
 ## Upload and cloud layout
 
-> **Implemented transport (2026-09-16):** finalized files can be pulled over Bluetooth LE by a paired phone or laptop, whole-file and verified, see the [BLE sync protocol](ble-sync-protocol.md). It is a pull of immutable files, not the acknowledged upload described below; nothing is deleted or marked on the card. Offline-first ordering: device → local archive (phone/laptop/hub) first, then optionally archive → cloud when the owner turns that on; a device or phone with Wi-Fi or a SIM may shortcut, but must not skip the local copy.
+> **Implemented transport (2026-09-16):** finalized files can be pulled over Bluetooth LE by a paired phone or laptop, whole-file and verified, see the [BLE sync protocol](ble-sync-protocol.md). It is a pull of immutable files, not the upload described below; nothing is deleted or marked on the card. Offline-first ordering: device → local archive (phone/laptop/hub) first, then optionally archive → cloud when the owner turns that on; a device or phone with Wi-Fi or a SIM may shortcut, but must not skip the local copy.
 
-The SD layout already uses the requested Hive partition directories, ready to preserve as object keys when upload is added. UTC-dated files use:
+The SD layout already uses the requested Hive partition directories, and the uploader keeps them as object keys. UTC-dated files use:
 
 ```text
 output/thing=<UUID>/year=YYYY/month=MM/day=DD/data_HHMM_<boot>_<first>-<last>-<attempt>.parquet
@@ -194,80 +194,49 @@ Before a real time anchor exists, rows have null UTC and files go to `output/thi
 
 Since decision record 0005 a power cut, reset or watchdog before the first anchor of a boot drops every held row, up to 24 hours of rows, which is the owner's rule that undated rows are never kept. Older firmware wrote unanchored rows at the normal row-group cadence and so lost at most one RAM batch. The held rows stay at that risk after the anchor until the hold queue drains, which waits while neither the card nor the flash fallback can take rows. Abrupt power loss can also lose the current RAM batch or leave an incomplete `.partial`, which remains quarantined rather than silently repaired. Finalized-file durability under arbitrary power cuts is not yet bench-qualified.
 
-For the later HTTPS uploader, create-only semantics such as `If-None-Match: *`
-make retries idempotent. After a timeout, query or retry the same finalized key.
+Create-only semantics such as `If-None-Match: *` make upload retries
+idempotent where the provider honours them. After a timeout the board retries
+the same finalized key.
 Never invent a new identity for the same bytes. Stream bounded reads from SD,
-releasing the shared-bus lock before network waits. The ingestion endpoint
-should verify length, SHA-256, readable Parquet pages, sequence range and schema
-version before acknowledging. An acknowledgement never authorizes automatic
-archive deletion. Owner archives remain immutable and owner-controlled.
-SHA-256 and acknowledgement persistence are not implemented by the current
-CRC32 serial-readback helper.
+releasing the shared-bus lock before network waits. The target is plain object
+storage, so nothing on that side checks Parquet pages or sequence ranges. A
+stored object never authorizes automatic archive deletion. Owner archives
+remain immutable and owner-controlled.
 
 ### Uploader software (#129)
 
-The shared uploader in `firmware/common/upload/` landed in #129. It is off by
-default through `CONFIG_OS_UPLOAD_ENABLE`, and no board wires a session into
-the storage worker yet. So no board uploads today. What follows is the current
-code in `firmware/common/upload/src/`, mainly `os_upload_policy`,
-`os_upload_session` and `os_upload_ledger`.
+The uploader core landed in #129 and the upload task, the `up.` settings and
+the storage worker jobs in #281 and #284. Every board builds it with
+`CONFIG_OS_UPLOAD_ENABLE=y`. Nothing uploads until the owner commits a target
+in the app and sets `up.on=1`. The wire contract is
+[Upload target](ble-sync-protocol.md#upload-target), the reasons are in
+[decision 0006](decisions/0006-upload-to-any-object-storage.md) and the code
+rules in `firmware/common/upload/AGENTS.md`.
 
-- It sends finalized dated `data_HHMM_` files only, oldest first, one at a time,
-  and only after UTC comes from a host or the network.
-- Each put sends `If-None-Match: *`. An SD ledger, append only, records what was
-  sent. The uploader never lists or reads the bucket.
-- The object key ends with the SD relative archive name, verbatim. That name
-  starts at `thing=<uuid>/`.
-- A `Dev` key is `<product>/dev/opensensor-space-firmware/<board>/<name>`, so
-  for this product it reads
-  `opensensor-space/dev/opensensor-space-firmware/<footer slug>/thing=<uuid>/...`.
-  The `<board>` segment is the footer `thing.board` slug from the board's
-  `telemetry_contract.h`, for example `m5stack-cores3` or
-  `waveshare-esp32-s3-sim7670g` (#144). `pixi run upload-test` reads `kBoard`
-  from each board, checks it against `board.json` and builds the dev keys for
-  every slug. The policy itself accepts any lowercase slug of 1 to 32
-  characters from `[a-z0-9-]` that does not start or end with `-`, and the
-  caller passes it. No board creates a `Destination` yet. The SigV4 golden
-  test in `tools/test_upload.cpp` still signs a `cores3` path, because the
-  segment is part of the pinned signatures.
-- A `Prod` key is `<product>/<prod_prefix><name>`. The prefix must not be empty,
-  must end in `/` and must not start with `dev/`. So a prod key is never
-  `opensensor-space/thing=<uuid>/...`, the path the stac-opensensor PROFILE
-  publishes. Prod is meant for a private intake product that a publish Action
-  copies into place (#81). The intake product and prefix wait on the owner, so
-  the prod key form is pending and an empty `prod_prefix` is still refused.
-- Since [decision 0001](decisions/0001-standalone-thing-stac.md) the board also
-  writes STAC. A dated file that qualifies (see the Parquet file lifecycle
-  above) gets a sidecar `<file>.json` File Item next to it
-  on SD, and it is meant to travel with the Parquet under the same key prefix.
-  The session still sends only `.parquet` names. The policy layer of
-  [#144](https://github.com/walkthru-earth/opensensor-space-firmware/issues/144)
-  admits two more names. `<stem>.json` is admitted exactly when
-  `<stem>.parquet` is admitted as a finalized dated name, so a sidecar always
-  follows its Parquet. For every name the logger writes this matches the BLE
-  and LAN sidecar rule. `thing=<uuid>/collection.json` is admitted only for the
-  caller's own Thing. Parquet and sidecar names are not yet held to the own
-  Thing, and the wiring step must add that filter. Both go as `application/json`. Traversal, absolute
-  paths, double slashes and case variants are refused. The ledger records a
-  sidecar in its Parquet's day file and never records the Collection, and the
-  line format is unchanged. `plan_next()` picks the next object from the
-  ledger and the listed candidates. A Parquet goes first and is recorded, then
-  its sidecar, oldest file first, and the Collection goes last. A sidecar never
-  goes before its Parquet is in the ledger, also after a torn ledger tail is
-  dropped. Parquet and sidecar puts use `If-None-Match: *`, the Collection put
-  does not, because it is rewritten as files arrive. Nothing calls
-  `plan_next()` yet, wiring it into the storage worker is the rest of #144.
-  BLE and LAN sync list and
-  serve the sidecar next to its Parquet ([#143](https://github.com/walkthru-earth/opensensor-space-firmware/issues/143)). The File Item
-  writer is built and all four boards opt in. The decision also gives the board
-  the Thing Collection, written from its upload ledger. Its pure builder is
-  in `firmware/common/stac` and nothing calls it yet, wiring waits on #144. The File Item is [#142](https://github.com/walkthru-earth/opensensor-space-firmware/issues/142) and the Thing Collection is [#145](https://github.com/walkthru-earth/opensensor-space-firmware/issues/145).
+- It sends finalized dated `data_HHMM_` files of the board's own Thing, oldest
+  first, one at a time, and only after UTC comes from a phone or the network.
+- Each Parquet goes first, then its `<file>.json` File Item. The Thing
+  Collection, its `README.md` and its `AGENTS.md` go last and are rewritten as
+  files arrive. They are written only when the owner fields are complete, and
+  [page 11](ble-sync-protocol.md#upload-status-page-11) says why when not.
+- Parquet and Item puts are create only where the provider allows it. A ledger
+  on the card, append only, records what was sent. The board never lists or
+  reads the bucket.
+- The object key is the owner's `up.prefix`, then the archive name verbatim,
+  which starts at `thing=<uuid>/`. `dev/...` is only a convention for bench
+  uploads.
+- A board with no usable card does not upload, because the ledger lives there.
+- The month, year and root Catalogs are the job of a catalog host. That tool
+  is not built.
+- CoreS3 uploaded to source.coop on 2026-12-19 (#297) and on 2026-12-20, see
+  the [bench record](../boards/m5stack-cores3/bench-verified.md). No other
+  board or provider has upload evidence.
 
 MQTT QoS 1 can carry live gauges, alarms and device health. It is not the durable measurement source because duplicates and reconnect gaps are normal. Deduplicate any live copy by the same row identity.
 
 The ingestion service can accept the device's finalized Parquet directly. Uninterrupted 10/15/30/60-minute rotation produces 144/96/48/24 files per Thing per UTC day (the longer windows hold 2 or 4 row groups each); extra splits produce more. Cloud compaction can follow as fleet size and query costs warrant. Apache Iceberg catalog and snapshot management remain later work.
 
-For later deployment, OpenTelemetry belongs at the gateway and ingestion services. The current device emits acquisition/storage counters, heap/queue health and a startup reset report. The new source adds an acquisition configuration identifier and dictionary digest; actual calibration/deployment history, RSSI and upload success remain future work. Translate device health into cloud metrics, logs and traces when networking is added.
+For later deployment, OpenTelemetry belongs at the gateway and ingestion services. The current device emits acquisition/storage counters, heap/queue health and a startup reset report. The new source adds an acquisition configuration identifier and dictionary digest; actual calibration/deployment history, and RSSI remain future work. Upload state is on `GET_CONFIG` page 11. Translate device health into cloud metrics, logs and traces when networking is added.
 
 ## Offline capacity and reconnection
 
@@ -287,15 +256,13 @@ These are arithmetic projections, **not claims that the board/card will run for 
 
 Card endurance, bit retention, environmental conditions, continuous power, clock accuracy and long-run firmware reliability were not qualified. This is not a battery-runtime estimate. No automatic deletion/retention policy exists: on storage failure the batch is retained in RAM and later drops/errors are counted. A free-space reserve/alarm and tested recovery policy must be implemented before unattended deployment.
 
-**Can it sync afterward? Architecturally yes, but no board uploads yet.** The immutable files and Thing and date keys can be copied to object storage without re-encoding. The uploader software landed in #129 and is off by default, see [uploader software](#uploader-software-129). No device has performed an upload. The remaining work is listed below.
+**Can it sync afterward? Yes.** The files wait on the card. BLE and LAN sync list them later, and a board with an upload target sends the ones its ledger does not record, see [uploader software](#uploader-software-129). These parts are still open.
 
-1. provision an endpoint, TLS trust and narrowly scoped credentials, without blocking acquisition;
-2. enumerate finalized normal files (exclude diagnostic copies/partials), stream bounded SD reads and retry the same object identity after disconnects;
-3. verify remote size/content digest and persist acknowledgement locally; never equate a send attempt with durable acceptance;
-4. retain local files until that acknowledgement, with an explicit free-space/deletion policy and replay-safe recovery tests;
-5. test disconnects, uncertain upload completion, expired credentials, clock changes and power cuts, plus the shared SD/display/radio workload.
+1. a free-space and deletion policy, nothing is deleted automatically today;
+2. upload bench runs on the three boards other than CoreS3;
+3. tests of disconnects, uncertain upload completion, expired credentials, clock changes and power cuts, plus the shared SD, display and radio workload.
 
-Unsynced files must remain explicitly unsynchronized unless a defensible later clock reconstruction exists. Iceberg/catalog management and cloud compaction can follow basic object upload; neither is needed to establish local Parquet feasibility. Network upload, long offline soak and card lifetime therefore remain open validation questions, not completed features.
+Unsynced files must remain explicitly unsynchronized unless a defensible later clock reconstruction exists. Iceberg management and cloud compaction can follow, neither is needed for local Parquet. Long upload runs, long offline soak and card lifetime remain open validation questions.
 
 ## C and C++ library assessment
 
@@ -375,6 +342,6 @@ Do not use Parquet's deprecated `LZ4` enum, LZ4 Frame payloads, dictionaries, ne
 4. Measure actual memory, bytes/row, encoding time, SD latency and sampling jitter across longer runs and failure cases.
 5. Compare configured LZ4_RAW and UNCOMPRESSED against identical buffered rows, retaining diagnostic copies outside Thing trees. Continue with on-device Snappy/Zstd and longer-run memory/latency qualification; see [compression](../boards/m5stack-cores3/compression-benchmark.md).
 6. Implement the chosen reset-loss policy, adding a recovery spool if needed, and verify controlled reset/power-cut behavior.
-7. Add immutable HTTPS upload and acknowledgement retention. Cloud compaction and Apache Iceberg remain later milestones.
+7. **Implemented, bench evidence on CoreS3 only:** create only HTTPS upload with a ledger on the card. Cloud compaction and Apache Iceberg remain later milestones.
 
 Useful primary references: [Parquet file layout and recovery](https://github.com/apache/parquet-format/blob/master/README.md), [Parquet compression rules](https://github.com/apache/parquet-format/blob/master/Compression.md), [ESP-IDF FatFS behavior](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/storage/fatfs.html), [ESP-IDF filesystem resilience guidance](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-guides/file-system-considerations.html), [ESP32-S3 heap capabilities](https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/api-reference/system/mem_alloc.html), and [Apache Iceberg specification](https://iceberg.apache.org/spec/).

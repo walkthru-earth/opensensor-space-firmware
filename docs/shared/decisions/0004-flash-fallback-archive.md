@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| Status | Accepted 2026-11-21 by the owner, being built |
+| Status | Accepted 2026-11-21 by the owner, built on all four boards |
 | Date | 2026-11-21 |
 | Issue | Owner request of 2026-11-21, tracked on the pull request that builds it |
 | Code | `firmware/common/logger/src/os_logger.cpp`, `firmware/common/logger/src/storage_governor.h`, each board's `partitions.csv` |

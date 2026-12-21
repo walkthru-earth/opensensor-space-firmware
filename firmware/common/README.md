@@ -18,7 +18,7 @@ own peripheral initialization and consume only the required components.
 | `stac/src/os_stac_item.*` | STAC File Item builder for the `<file>.json` sidecar the logger writes at finalize. Per file statistics and the resolution 8 cell outline | `Config::stac_columns` table built from the board FIELD and SEM tables. The logger owns every file operation |
 | `gnss/src/os_gnss.*` | GNSS fix type, receiver dialects, fix to H3 resolution 8 cell, freshness and the per row location source rule | `Hooks::gnss_fix` on a board with a receiver |
 | `gnss_reader/src/os_gnss_reader.*` | Reusable UART reader task that polls the receiver and keeps the newest fix | `ReaderConfig` with the UART, pins, baud, dialect and optional power callback |
-| `upload/src/os_upload_*` | Off by default source.coop uploader. SigV4, STS, policy, append only ledger, session and an HTTPS transport | Provisioned API key, trusted UTC, the archive and ledger IO and when a step runs |
+| `upload/src/os_upload_*` | Uploader for S3 style stores, Google Cloud Storage, Azure and source.coop, off until the owner sets a target. SigV4, STS, policy, append only ledger, engine, task and an HTTPS transport | `CONFIG_OS_UPLOAD_ENABLE`. The logger owns the archive and ledger IO |
 | `src/numeric_sample.h` | Fixed-size numeric rows with explicit validity/nulls | Board field dictionary and collection |
 | `src/utc_clock.h` | UTC anchor arithmetic, source codes, calendar conversion and supported bounds | Coherent anchor locking, host sync and optional RTC adapter |
 | `src/parquet_writer.*`, `lz4_codec.*` | Bounded Parquet encoding and pinned LZ4 | Columns, provenance, memory, file sink and rotation policy |

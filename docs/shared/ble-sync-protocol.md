@@ -42,7 +42,7 @@ lets `ABORT` stop a running `LIST`, `READ` or `LOG_TAIL`.
 
 ## Purpose and non-goals
 
-The system is **offline-first**: the card is the data origin, and a local archive on a phone, laptop or hub is its first copy. Logging and local sync work with no internet. Any link between device and phone, BLE today, Wi-Fi or LoRa device-to-device later, is a sync transport, and if the device or the phone happens to have Wi-Fi or a SIM, that is welcome but never required. Cloud upload, when it exists, is a separate opt-in step that runs *after* local sync and is off by default. This document covers the BLE transport. A phone within Bluetooth range must be able to, without internet or any server:
+The system is **offline-first**: the card is the data origin, and a local archive on a phone, laptop or hub is its first copy. Logging and local sync work with no internet. Any link between device and phone, BLE today, Wi-Fi or LoRa device-to-device later, is a sync transport, and if the device or the phone happens to have Wi-Fi or a SIM, that is welcome but never required. [Cloud upload](#upload-target) is a separate opt-in step, off by default, and it never replaces local sync. This document covers the BLE transport. A phone within Bluetooth range must be able to, without internet or any server:
 
 1. identify the device and its schema,
 2. watch the latest readings,
@@ -1896,7 +1896,7 @@ bounded queue, with visible drops when full. Queue depth is a buffer bound,
 not a measured storage-stall budget. The storage worker alone accesses files,
 and board bus locking preserves display/SD ownership and monotonic sampling.
 
-Only the LAN task writes LAN sync sockets. The planned upload task (#144)
+Only the LAN task writes LAN sync sockets. The upload task (#144)
 alone owns the upload TLS socket and never touches a file. It asks the
 storage worker for bounded plan, read and ledger steps through the command
 queue, see [decision 0006](decisions/0006-upload-to-any-object-storage.md#storage-worker-handoff).

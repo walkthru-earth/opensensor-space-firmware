@@ -12,9 +12,9 @@ A later record can supersede an earlier one, and the old one stays as history.
 | --- | --- | --- |
 | [0001 Who writes STAC for a standalone Wi-Fi Thing](0001-standalone-thing-stac.md) | [#109](https://github.com/walkthru-earth/opensensor-space-firmware/issues/109) | Accepted 2026-11-04, the board writes STAC (OD-2026-11-04-D) |
 | [0002 Small Parquet files, compaction and range reads](0002-small-parquet-files.md) | [#25](https://github.com/walkthru-earth/opensensor-space-firmware/issues/25) | Proposed, pending owner sign off |
-| [0003 Metadata-driven apps](0003-metadata-driven-apps.md) | [#17](https://github.com/walkthru-earth/opensensor-space-firmware/issues/17), mobile [#219](https://github.com/walkthru-earth/opensensor-space-mobile/issues/219) | Decided 2026-11-17 by the owner, not built |
-| [0004 Internal flash archive when the card is missing](0004-flash-fallback-archive.md) | Owner request 2026-11-21 | Accepted 2026-11-21 by the owner, being built |
-| [0005 Record only with a real time and after setup](0005-record-only-with-time-and-setup.md) | Owner request 2026-12-15 | Accepted 2026-12-15 by the owner, being built |
+| [0003 Metadata-driven apps](0003-metadata-driven-apps.md) | [#17](https://github.com/walkthru-earth/opensensor-space-firmware/issues/17), mobile [#219](https://github.com/walkthru-earth/opensensor-space-mobile/issues/219) | Decided 2026-11-17 by the owner, built in part |
+| [0004 Internal flash archive when the card is missing](0004-flash-fallback-archive.md) | Owner request 2026-11-21 | Accepted 2026-11-21 by the owner, built |
+| [0005 Record only with a real time and after setup](0005-record-only-with-time-and-setup.md) | Owner request 2026-12-15 | Accepted 2026-12-15 by the owner, built |
 | [0006 Upload to any object storage](0006-upload-to-any-object-storage.md) | [#81](https://github.com/walkthru-earth/opensensor-space-firmware/issues/81), [#144](https://github.com/walkthru-earth/opensensor-space-firmware/issues/144), [#261](https://github.com/walkthru-earth/opensensor-space-firmware/issues/261) | Accepted 2026-12-17 by the owner, contract written, not built |
 
 ## Writing a record
