@@ -63,8 +63,11 @@ parser and warm-up rule and the sensor module contract with board renames,
 plus an I2C scan planner and drivers no board uses yet. `tools/sensor_codecs_library.py`
 clones it once per locked commit into
 `${XDG_CACHE_HOME:-~/.cache}/opensensor-space-firmware/embedded-sensor-codecs/<commit>/`
-and fails when the board locks disagree. `tools/test_sensor_codecs.py` builds
-the firmware driver tests against it.
+and fails when the board locks disagree. A clone is checked before it gets
+its commit folder, and a cached folder whose checkout is not its commit is
+cloned again. A warm cache does not notice a remote tag later moved to another
+commit, and builds use the lock commit, so delete the cache folder to recheck a tag.
+`tools/test_sensor_codecs.py` builds the firmware driver tests against it.
 Policy is to pin the latest stable release of every dependency. Rechecking on
 **2026-12-17** moved mDNS to **1.16.0** and M5Unified and M5GFX to **0.3.1**,
 and confirmed led_strip **3.1.1** and embedded-h3-location **v2.1.0** as

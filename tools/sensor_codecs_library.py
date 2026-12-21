@@ -77,7 +77,11 @@ def fetch(tag: str, commit: str, folder: Path, url: str = URL) -> Path:
 
     `tag` is a release tag or a full 40 hex commit. A folder made while the
     manifest named a commit holds no tags, so a later tag at that same commit
-    is fetched into it before the check.
+    is fetched into it before the check. A new clone is checked in its partial
+    folder and only then renamed to `commit`, so a manifest that disagrees with
+    the locks, as happens mid repin, never leaves a folder named for one commit
+    that holds another. A reused folder whose HEAD is not its name is removed
+    and cloned again.
     """
     target = folder / commit
     folder.mkdir(parents=True, exist_ok=True)
@@ -85,6 +89,8 @@ def fetch(tag: str, commit: str, folder: Path, url: str = URL) -> Path:
     # the same partial folder. The lock is held from the check to the rename.
     with (folder / f"{commit}.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if (target / ".git").is_dir() and head_commit(target) != commit:
+            shutil.rmtree(target)
         if not (target / ".git").is_dir():
             partial = target.with_name(f"{commit}.partial")
             shutil.rmtree(partial, ignore_errors=True)
@@ -98,11 +104,11 @@ def fetch(tag: str, commit: str, folder: Path, url: str = URL) -> Path:
             else:
                 subprocess.run(["git", "-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1",
                                 "--branch", tag, url, str(partial)], check=True)
+            head = head_commit(partial)
+            if head != commit:
+                shutil.rmtree(partial)
+                raise ValueError(f"{NAME} {tag} is {head}, the board locks say {commit}")
             partial.rename(target)
-        head = subprocess.run(["git", "-C", str(target), "rev-parse", "HEAD"],
-                              check=True, capture_output=True, text=True).stdout.strip()
-        if head != commit:
-            raise ValueError(f"{NAME} {tag} is {head}, the board locks say {commit}")
         tagged = tag_commit(target, tag)
         if tagged is None:
             subprocess.run(["git", "-C", str(target), "fetch", "--quiet", "--depth", "1", url,
@@ -115,6 +121,13 @@ def fetch(tag: str, commit: str, folder: Path, url: str = URL) -> Path:
     if dirty:
         raise ValueError(f"{target} has local changes")
     return target
+
+
+def head_commit(clone: Path) -> str | None:
+    """The commit checked out in `clone`, or None when git cannot read it."""
+    found = subprocess.run(["git", "-C", str(clone), "rev-parse", "--verify", "--quiet", "HEAD"],
+                           capture_output=True, text=True)
+    return found.stdout.strip() if found.returncode == 0 else None
 
 
 def tag_commit(target: Path, ref: str) -> str | None:

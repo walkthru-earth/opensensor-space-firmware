@@ -294,13 +294,16 @@ def self_test(texts: dict[str, str], locks: list[str], mans: list[str], envs: li
 
 
 def cache_reuse_test() -> int:
-    """1 when a commit clone cannot verify a later tag at the same commit."""
+    """1 when the codecs cache keeps or trusts a clone of the wrong commit.
+
+    Runs against a local repository with two commits, so it needs no network.
+    """
     with tempfile.TemporaryDirectory() as scratch:
         base = Path(scratch)
         upstream = base / "upstream"
 
-        def git(*args: str) -> str:
-            return subprocess.run(["git", "-C", str(upstream), *args], check=True,
+        def git(*args: str, where: Path = upstream) -> str:
+            return subprocess.run(["git", "-C", str(where), *args], check=True,
                                   capture_output=True, text=True).stdout.strip()
 
         subprocess.run(["git", "init", "--quiet", str(upstream)], check=True)
@@ -313,6 +316,8 @@ def cache_reuse_test() -> int:
                 first = git("rev-parse", "HEAD")
         release = git("rev-parse", "HEAD")
         url = upstream.as_uri()
+
+        # A commit clone verifies a later tag at the same commit.
         cache = base / "cache"
         sensor_codecs_library.fetch(release, release, cache, url)
         git("tag", "v9.9.9", release)
@@ -329,7 +334,48 @@ def cache_reuse_test() -> int:
         else:
             print("FAIL a tag at another commit verified against the cached clone")
             return 1
-    print("codecs cache reuse: a commit clone verifies a later tag at that commit")
+
+        # Mid repin the manifest names one commit and the locks another. The
+        # failed fetch must leave no folder, so the next run after the pins
+        # agree clones again. Checked for a commit pin and for a tag pin.
+        for label, wrong, right in (("commit", first, release), ("tag", "v9.9.8", "v9.9.9")):
+            cache = base / f"cache-{label}"
+            try:
+                sensor_codecs_library.fetch(wrong, release, cache, url)
+            except ValueError:
+                print(f"component pin mutation caught: codecs {label} pin against other locks")
+            else:
+                print(f"FAIL a {label} pin at another commit fetched")
+                return 1
+            left = sorted(path.name for path in cache.iterdir() if path.suffix != ".lock")
+            if left:
+                print(f"FAIL a failed {label} fetch left {left} in the cache")
+                return 1
+            try:
+                target = sensor_codecs_library.fetch(right, release, cache, url)
+            except (ValueError, subprocess.CalledProcessError) as error:
+                print(f"FAIL a {label} pin did not fetch once the pins agree: {error}")
+                return 1
+            if git("rev-parse", "HEAD", where=target) != release:
+                print(f"FAIL the {label} pin fetched another commit")
+                return 1
+
+        # A folder an older helper left named for one commit but holding
+        # another is removed and cloned again, never trusted.
+        cache = base / "cache-stale"
+        stale = cache / release
+        subprocess.run(["git", "clone", "--quiet", url, str(stale)], check=True)
+        git("-c", "advice.detachedHead=false", "checkout", "--quiet", first, where=stale)
+        try:
+            target = sensor_codecs_library.fetch(release, release, cache, url)
+        except (ValueError, subprocess.CalledProcessError) as error:
+            print(f"FAIL a stale cache folder was trusted: {error}")
+            return 1
+        if git("rev-parse", "HEAD", where=target) != release:
+            print("FAIL a stale cache folder was kept")
+            return 1
+    print("codecs cache reuse: a commit clone verifies a later tag, a failed fetch leaves no folder, "
+          "a stale folder is cloned again")
     return 0
 
 
