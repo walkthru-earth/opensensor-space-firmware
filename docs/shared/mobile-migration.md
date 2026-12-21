@@ -29,6 +29,12 @@ after the firmware sends a command, and no board sends one.
 **Why.** #292 moves the boards to the codecs release that adds the SPS30, the
 SEN6x family and board renames, which the Waveshare multi-sensor wiring needs.
 
+These identities also cover a change that landed on main without its own
+bump. #298 changed the upload code and the shared connectivity sdkconfig
+defaults, which every board builds, while main still reported v6.39, v2.32,
+v0.7 and v0.7. Images built from main after #298 carry those old strings.
+#299 changed only host tools, so it changed no image.
+
 **What the app must do.** Accept the new firmware strings. Nothing else
 changes.
 
