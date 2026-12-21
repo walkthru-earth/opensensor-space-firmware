@@ -1,14 +1,14 @@
 {
   "by_desc": {
+    "1e60a35ec77fd9e63cb5e14420ed4a51df71b099b39b6e898e95bdfd891f5028": {
+      "board": "waveshare-esp32-s3-sim7670g",
+      "dict": "b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8",
+      "href": "waveshare-esp32-s3-sim7670g/b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8.json"
+    },
     "621353313c10c6aaa7242bb9b67cc10b578a7635956a012a4f8fcdb46cf8d319": {
       "board": "m5stack-cores3",
       "dict": "336d7e6c887e32ec5f6c8daf707883a3da584868dae01a9ce310f8745fe50309",
       "href": "m5stack-cores3/336d7e6c887e32ec5f6c8daf707883a3da584868dae01a9ce310f8745fe50309.json"
-    },
-    "710386c21637d0242089db628faae2510e233c28ffbb5f14872351355c2274fa": {
-      "board": "waveshare-esp32-s3-sim7670g",
-      "dict": "b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8",
-      "href": "waveshare-esp32-s3-sim7670g/b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8.json"
     },
     "838a4e0627abc976a774a7d06a390b42e3d08ab008a2804f09a7959c2c71ecca": {
       "board": "elecrow-crowpanel-epaper-42",
@@ -30,7 +30,7 @@
     },
     "b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8": {
       "board": "waveshare-esp32-s3-sim7670g",
-      "desc": "710386c21637d0242089db628faae2510e233c28ffbb5f14872351355c2274fa",
+      "desc": "1e60a35ec77fd9e63cb5e14420ed4a51df71b099b39b6e898e95bdfd891f5028",
       "href": "waveshare-esp32-s3-sim7670g/b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8.json",
       "schema": "waveshare-sim7670g-telemetry-v7"
     },

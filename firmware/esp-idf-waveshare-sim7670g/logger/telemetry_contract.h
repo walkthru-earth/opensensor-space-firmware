@@ -57,7 +57,7 @@ constexpr const char *kBoard = "waveshare-esp32-s3-sim7670g";
 constexpr const char *kDictionaryUri =
     "https://raw.githubusercontent.com/walkthru-earth/"
     "opensensor-space-firmware/"
-    "7e6acd0d459c9be96ec04725aebfef8c9c5e5f05/"
+    "295f1224996a82be63252065590680302719eb66/"
     "firmware/esp-idf-waveshare-sim7670g/logger/telemetry_fields.inc";
 static_assert(opensensor::pinned::names(
                   kDictionaryUri, "firmware/esp-idf-waveshare-sim7670g/logger/"

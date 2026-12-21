@@ -14,7 +14,7 @@ owner wipes them and starts again.
 **Waveshare V2 only. Needs a matched reflash of that board and the matching
 app build.** Dictionary `waveshare-sim7670g-telemetry-v10`, digest
 `b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8`, template
-desc `710386c21637d0242089db628faae2510e233c28ffbb5f14872351355c2274fa`,
+desc `1e60a35ec77fd9e63cb5e14420ed4a51df71b099b39b6e898e95bdfd891f5028`,
 schema `waveshare-sim7670g-telemetry-v7`, `schema_version` 7, 88 columns,
 `configuration_id` `waveshare-sim7670g-acquisition-v5`, firmware
 `idf-waveshare-parquet-v2.34`. The first 62 columns keep their name, type,

@@ -998,7 +998,7 @@ inline constexpr char kTemplateJson[] =
     ",\"opensensor:plausible_range\":[0,10],\"opensensor:decimals\":2,\"opensen"
     "sor:group\":\"particulate\"}]}},\"links\":[{\"rel\":\"describedby\",\"href"
     "\":\"https://raw.githubusercontent.com/walkthru-earth/opensensor-space-fir"
-    "mware/7e6acd0d459c9be96ec04725aebfef8c9c5e5f05/firmware/esp-idf-waveshare-"
+    "mware/295f1224996a82be63252065590680302719eb66/firmware/esp-idf-waveshare-"
     "sim7670g/logger/telemetry_fields.inc\",\"type\":\"text/plain\",\"title\":"
     "\"Firmware column dictionary\",\"file:checksum\":\"1220b872d333e2f680b1806"
     "9dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8\"}],\"firmware\":{\"schema\""
