@@ -1,10 +1,9 @@
-## Sensor codecs library (#17). The git ref is a release tag, and the board
-## dependencies.lock files record its commit. Until v1.2.0 is tagged (#292)
-## the ref is the full commit bf0d67b2d638536166769b7f1b5646b7182cf6c3 on the
-## library's main branch. Bump the ref and every lock together,
+## Sensor codecs library (#17). The git ref is the release tag v1.2.0, commit
+## 4085ff512c95a23eb98ba88a4b357f9f9a05278e, and the board dependencies.lock
+## files record that commit (#292). Bump the ref and every lock together,
 ## tools/sensor_codecs_library.py and component-pins-test check they agree.
 dependencies:
   walkthru-earth/embedded-sensor-codecs:
     git: "https://github.com/walkthru-earth/embedded-sensor-codecs.git"
-    version: "bf0d67b2d638536166769b7f1b5646b7182cf6c3"
+    version: "v1.2.0"
     require: public

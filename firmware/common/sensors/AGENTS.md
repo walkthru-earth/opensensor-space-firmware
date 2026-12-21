@@ -3,8 +3,14 @@
 - The drivers live in
   [walkthru-earth/embedded-sensor-codecs](https://github.com/walkthru-earth/embedded-sensor-codecs)
   (#17). `idf_component.yml` here pins its tag, and every board
-  `dependencies.lock` records the commit. Bump the tag, rebuild every board so
-  each lock moves, and update the `THIRD_PARTY_NOTICES.md` row in the same PR.
+  `dependencies.lock` records the commit. To bump the tag, change it here,
+  delete the `walkthru-earth/embedded-sensor-codecs` entry from every board
+  `dependencies.lock` and build every board, because the component manager
+  keeps a locked commit after the ref changes. For an annotated tag such as
+  v1.2.0 the manager writes the tag object, not the commit, so set each lock
+  `version` to the tag's commit (`git ls-remote <url> refs/tags/<tag>^{}`) and
+  keep the `component_hash` it wrote. Update the `THIRD_PARTY_NOTICES.md` row
+  in the same PR.
   `component-pins-test` and `tools/sensor_codecs_library.py` fail when the
   locks or the row disagree. Fix a driver bug in the library and release it
   there, never copy a driver back into this folder.
