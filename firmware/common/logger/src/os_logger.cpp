@@ -2012,7 +2012,7 @@ bool check_sidecar(const char *path, FILE *file, ossync::FileCheck &check) {
       if (length >= long{opensensor::sync::kMinSidecarBytes} &&
           length <= long{opensensor::sync::kMaxSidecarBytes}) {
         check.size = static_cast<std::uint32_t>(length);
-        // seek-size-checked: length >= kMinSidecarBytes above, and the file is rb
+        // seek-size-checked: length >= kMinSidecarBytes above, file is rb
         const bool read = std::fseek(file, 0, SEEK_SET) == 0 &&
                           std::fread(&first, 1, 1, file) == 1 &&
                           std::fseek(file, -1, SEEK_END) == 0 &&

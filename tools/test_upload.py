@@ -533,7 +533,7 @@ GLUE_MUTATIONS = (
     ("check_file() seeks back from the end with no size check mark",
      "os_logger.cpp", "// seek-size-checked: length >= 12 above, and the file is rb", "//"),
     ("check_sidecar() seeks back from the end with no size check mark",
-     "os_logger.cpp", "// seek-size-checked: length >= kMinSidecarBytes above, and the file is rb",
+     "os_logger.cpp", "// seek-size-checked: length >= kMinSidecarBytes above, file is rb",
      "//"),
 )
 
