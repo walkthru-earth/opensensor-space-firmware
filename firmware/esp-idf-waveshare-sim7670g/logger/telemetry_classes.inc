@@ -16,12 +16,15 @@
 //   battery_health_state names are the status legends in
 //   telemetry_contract.h. The modules in sensor_modules.h write them through
 //   generated status constants equal to the enums named here.
+//   sen6x_status and sps30_status names are kSensirionStatusLegend, written
+//   by the sen63c and sps30 modules.
 //   gauge_hibernating is the bool MAX17048 hibernating() returns.
 //   location_source names are telemetry::LocationSource, the stac-opensensor
 //   profile codes the shared logger writes in apply_cell.
 // No classes.
 //   pms_firmware and pms_error are raw PMS5003T frame bytes with no published
-//   code list. gauge_status_flags is the MAX17048 STATUS bitmask, not a code.
+//   code list. gauge_status_flags is the MAX17048 STATUS bitmask, not a code,
+//   and sen6x_device_status and sps30_device_status are the raw registers.
 //   kClasslessColumns in telemetry_contract.h lists them.
 CLASS(clock_status, kClockNone, "none", false)
 CLASS(clock_status, kClockHost, "host", false)
@@ -56,3 +59,13 @@ CLASS(location_source, telemetry::LocationSource::None, "none", true)
 CLASS(location_source, telemetry::LocationSource::Configured, "configured", false)
 CLASS(location_source, telemetry::LocationSource::Gnss, "gnss", false)
 CLASS(location_source, telemetry::LocationSource::Phone, "phone", false)
+CLASS(sen6x_status, ossensor::sen63c::kStatusMissing, "missing", true)
+CLASS(sen6x_status, ossensor::sen63c::kStatusWarming, "warming", false)
+CLASS(sen6x_status, ossensor::sen63c::kStatusStale, "stale", false)
+CLASS(sen6x_status, ossensor::sen63c::kStatusSensorError, "sensor-error", false)
+CLASS(sen6x_status, ossensor::sen63c::kStatusValid, "valid", false)
+CLASS(sps30_status, ossensor::sps30::kStatusMissing, "missing", true)
+CLASS(sps30_status, ossensor::sps30::kStatusWarming, "warming", false)
+CLASS(sps30_status, ossensor::sps30::kStatusStale, "stale", false)
+CLASS(sps30_status, ossensor::sps30::kStatusSensorError, "sensor-error", false)
+CLASS(sps30_status, ossensor::sps30::kStatusValid, "valid", false)

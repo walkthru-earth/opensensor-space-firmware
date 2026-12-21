@@ -219,10 +219,23 @@ constexpr bool unitless_geometry(const Column &row) {
   return row.name == "geometry" && row.role == Role::coordinate;
 }
 
+// The procedure of the FIELD row called `name`, empty when no row has it.
+template <typename Fields>
+constexpr std::string_view procedure_of(const Fields &fields,
+                                        std::string_view name) {
+  for (const auto &field : fields)
+    if (name == field.name)
+      return field.procedure;
+  return {};
+}
+
 // Per row rules from the stac-opensensor v0.1.0 profile and issue #84. Every
 // column but `geometry` has a UCUM code, and every column a board neutral
-// property id, unique in the table. A physical measurement also has a gate. A
-// range is both bounds or none, with min below max.
+// property id. Sensors of different models may measure one property on one
+// board, one column each, so a property repeats only across the procedures of
+// the FIELD table, as in tools/plugin_contract.py (#292). A physical
+// measurement also has a gate. A range is both bounds or none, with min below
+// max.
 template <typename Fields>
 constexpr bool well_formed(const Fields &fields, std::span<const Column> rows) {
   for (const auto &row : rows) {
@@ -245,7 +258,9 @@ constexpr bool well_formed(const Fields &fields, std::span<const Column> rows) {
   }
   for (std::size_t i = 0; i < rows.size(); ++i)
     for (std::size_t j = i + 1; j < rows.size(); ++j)
-      if (rows[i].property == rows[j].property)
+      if (rows[i].property == rows[j].property &&
+          procedure_of(fields, rows[i].name) ==
+              procedure_of(fields, rows[j].name))
         return false;
   return true;
 }

@@ -1,11 +1,15 @@
 #include "board_io.h"
+#include <array>
 #include <driver/i2c_master.h>
 #include <driver/sdmmc_host.h>
 #include <driver/uart.h>
 #include <embedded_sensor_codecs/max17048.h>
+#include <embedded_sensor_codecs/sen6x.h>
+#include <embedded_sensor_codecs/sps30.h>
 #include <esp_vfs_fat.h>
 #include <fat_volume.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include <led_strip.h>
 #include <sd_transfer_buffer.h>
 #include <sdmmc_cmd.h>
@@ -19,6 +23,25 @@ i2c_master_dev_handle_t gauge = nullptr;
 constexpr std::uint8_t kGaugeAddress =
     embedded_sensor_codecs::Max17048::kAddress;
 esp_err_t gauge_error = ESP_OK;
+// The two sensors that share the gauge bus. A handle stays null when the
+// device could not be added, and its transactions then fail at once.
+struct BusSensor {
+  std::uint8_t address;
+  i2c_master_dev_handle_t handle;
+};
+constinit std::array<BusSensor, 2> bus_sensors{{
+    {.address = embedded_sensor_codecs::Sen6x::kAddress, .handle = nullptr},
+    {.address = embedded_sensor_codecs::Sps30::kAddress, .handle = nullptr},
+}};
+esp_err_t sensor_error = ESP_OK;
+// Per transaction. 60 bytes take 5.4 ms at 100 kHz, the longest SPS30 read.
+constexpr int kSensorTimeoutMs = 50;
+i2c_master_dev_handle_t sensor_handle(std::uint8_t address) {
+  for (const auto &sensor : bus_sensors)
+    if (sensor.address == address)
+      return sensor.handle;
+  return nullptr;
+}
 led_strip_handle_t led = nullptr;
 bool sensor_ready = false;
 } // namespace
@@ -133,7 +156,7 @@ bool start_gauge() {
   i2c_device_config_t device{};
   device.dev_addr_length = I2C_ADDR_BIT_LEN_7;
   device.device_address = kGaugeAddress;
-  device.scl_speed_hz = 100000;
+  device.scl_speed_hz = kGaugeI2cHz;
   i2c_master_dev_handle_t created_gauge = nullptr;
   if (i2c_master_bus_add_device(created_bus, &device, &created_gauge) !=
       ESP_OK) {
@@ -142,6 +165,12 @@ bool start_gauge() {
   }
   gauge_bus = created_bus;
   gauge = created_gauge;
+  for (auto &sensor : bus_sensors) {
+    device.device_address = sensor.address;
+    if (i2c_master_bus_add_device(created_bus, &device, &sensor.handle) !=
+        ESP_OK)
+      sensor.handle = nullptr;
+  }
   return true;
 }
 bool gauge_read(void *, std::uint8_t address, std::uint8_t reg,
@@ -171,6 +200,33 @@ bool gauge_write(void *, std::uint8_t address, std::uint8_t reg,
   return gauge_error == ESP_OK;
 }
 int gauge_last_error() { return gauge_error; }
+bool sensor_write(void *, std::uint8_t address,
+                  std::span<const std::uint8_t> data) {
+  const auto handle = sensor_handle(address);
+  sensor_error = !handle ? ESP_ERR_INVALID_STATE
+                 : data.empty()
+                     ? ESP_ERR_INVALID_ARG
+                     : i2c_master_transmit(handle, data.data(), data.size(),
+                                           kSensorTimeoutMs);
+  return sensor_error == ESP_OK;
+}
+bool sensor_read(void *, std::uint8_t address, std::span<std::uint8_t> data) {
+  const auto handle = sensor_handle(address);
+  sensor_error = !handle ? ESP_ERR_INVALID_STATE
+                 : data.empty()
+                     ? ESP_ERR_INVALID_ARG
+                     : i2c_master_receive(handle, data.data(), data.size(),
+                                          kSensorTimeoutMs);
+  return sensor_error == ESP_OK;
+}
+// Rounds up, plus one tick because the current tick is already partly over.
+void sensor_delay_ms(void *, std::uint32_t milliseconds) {
+  const auto ticks = static_cast<TickType_t>(
+      (static_cast<std::uint64_t>(milliseconds) * configTICK_RATE_HZ + 999) /
+      1000);
+  vTaskDelay(ticks + 1);
+}
+int sensor_last_error() { return sensor_error; }
 bool start_indicator() {
   if (led)
     return true;

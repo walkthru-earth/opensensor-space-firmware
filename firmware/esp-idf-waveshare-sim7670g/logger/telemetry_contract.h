@@ -19,7 +19,9 @@
 #include <os_logger_live.h>
 #include <pinned_uri.h>
 #include <pms5003t/pms5003t_module.h>
+#include <sen63c/sen63c_module.h>
 #include <span>
+#include <sps30/sps30_module.h>
 #include <string_view>
 #include <utc_clock.h>
 
@@ -38,10 +40,13 @@ namespace contract {
 // answer to bridge question 36, 2026-10-26).
 // Dictionary v9 (#172) documents the salted device_id in the field
 // table comments. Columns are unchanged.
-constexpr std::int32_t kSchemaVersion = 6;
-constexpr const char *kSchemaName = "waveshare-sim7670g-telemetry-v6";
-constexpr const char *kDictionaryVersion = "waveshare-sim7670g-telemetry-v9";
-constexpr const char *kFirmware = "idf-waveshare-parquet-v2.33";
+// Schema v7 and dictionary v10 (firmware v2.34, #292) append the SEN63C with
+// its number concentrations and the SPS30, field ids 63 to 88. The first 62
+// leaves are unchanged.
+constexpr std::int32_t kSchemaVersion = 7;
+constexpr const char *kSchemaName = "waveshare-sim7670g-telemetry-v7";
+constexpr const char *kDictionaryVersion = "waveshare-sim7670g-telemetry-v10";
+constexpr const char *kFirmware = "idf-waveshare-parquet-v2.34";
 constexpr const char *kCreatedBy = "opensensor-space-firmware version 0.3";
 // Footer thing.board, the board slug of the template path. The free text name
 // is the template title (stac-opensensor 83787768).
@@ -58,7 +63,7 @@ static_assert(opensensor::pinned::names(
                   kDictionaryUri, "firmware/esp-idf-waveshare-sim7670g/logger/"
                                   "telemetry_fields.inc"),
               "kDictionaryUri is the raw field table at a full commit");
-constexpr const char *kConfigurationId = "waveshare-sim7670g-acquisition-v4";
+constexpr const char *kConfigurationId = "waveshare-sim7670g-acquisition-v5";
 // Uncalibrated starting point. Change only with a dated discharge run and a
 // new configuration id, kConfiguration embeds the same numbers. A critical
 // entry finalizes the open file once and pauses recording until the cell
@@ -81,6 +86,23 @@ constexpr std::uint32_t kPmsRewakeAfterMs = kPmsStaleAfterMs;
 constexpr std::int16_t kPmsTemperatureMinDeciC = -100;
 constexpr std::int16_t kPmsTemperatureMaxDeciC = 600;
 constexpr std::uint16_t kPmsHumidityMaxDeciPercent = 1000;
+// SEN63C (#292). PM meets its specification 30 s after a start and a result
+// comes every second (SEN6x datasheet table 2 and section 4.8.1), so older than
+// 3 s is stale. The climate range is the sensor's operating range (#169). The
+// other SEN63C boards use the same numbers. The board changes no sensor
+// setting, so altitude, CO2 self calibration and the temperature offset keep
+// their power-on defaults.
+constexpr std::int64_t kSen6xPmWarmupUs = 30000000;
+constexpr std::int64_t kSen6xStaleAfterUs = 3000000;
+constexpr float kSen6xTemperatureMinC = -40.0F;
+constexpr float kSen6xTemperatureMaxC = 80.0F;
+// SPS30 (#292), datasheet v2.0. Table 1 gives 30 s as the longest start-up
+// time and 4.1 one reading per second. The board reads the float format, and
+// 65535 is the largest value the sensor's own integer format can send (4.3).
+// A larger or negative float is no reading and stays null.
+constexpr std::int64_t kSps30WarmupUs = 30000000;
+constexpr std::int64_t kSps30StaleAfterUs = 3000000;
+constexpr float kSps30MaxValue = 65535.0F;
 constexpr const char *kConfiguration =
     "{\"sample_interval_ms\":10000,\"pms_warmup_us\":30000000,"
     "\"pms_stale_after_ms\":5000,\"pms_uart_rx\":1,\"pms_uart_tx\":2,"
@@ -95,12 +117,21 @@ constexpr const char *kConfiguration =
     "\"low_enter_mv\":3500,\"critical_enter_mv\":3350,"
     "\"hysteresis_mv\":75,\"debounce_samples\":3,\"settling_minutes\":60,"
     "\"calibration\":\"uncalibrated-defaults\","
-    "\"critical_action\":\"finalize-and-pause-until-recovery\"}}";
+    "\"critical_action\":\"finalize-and-pause-until-recovery\"},"
+    "\"i2c_sda\":15,\"i2c_scl\":16,\"i2c_hz\":100000,"
+    "\"sen6x\":{\"model\":\"SEN63C\",\"address\":107,"
+    "\"pm_warmup_us\":30000000,\"stale_after_us\":3000000,"
+    "\"temperature_range_c\":[-40,80],\"humidity_range_percent\":[0,100],"
+    "\"settings\":\"power-on-defaults\"},"
+    "\"sps30\":{\"address\":105,\"format\":\"float32\","
+    "\"warmup_us\":30000000,\"stale_after_us\":3000000,"
+    "\"max_value\":65535}}";
 constexpr const char *kUnknown = "unknown";
 constexpr const char *kTimeSemantics =
     "event_time_utc_us estimates snapshot start; collection_completed_mono_us "
     "bounds sequential reads; pms_received_mono_us is last checksum-valid UART "
-    "frame receipt, not sensor phenomenon time; result/ingestion time and "
+    "frame receipt, not sensor phenomenon time; SEN63C and SPS30 values are "
+    "the newest one second result, at most 3 s old; result/ingestion time and "
     "clock uncertainty unknown; no RTC anchor and no retroactive UTC "
     "assignment";
 
@@ -162,7 +193,7 @@ constexpr Definition kFields[] = {
 #include "telemetry_fields.inc"
 #undef FIELD
 };
-static_assert(field_count == 62, "Version the schema when changing fields");
+static_assert(field_count == 88, "Version the schema when changing fields");
 static_assert(field_count <= kMaxColumns, "Parquet schema capacity exceeded");
 static_assert(
     decimals_fit(kFields),
@@ -354,6 +385,9 @@ constexpr const char *kGaugeStatusLegend =
 constexpr const char *kBatteryHealthStateLegend =
     "0=unknown,1=external-power-likely,2=ok,3=low,4=critical,5=settling; "
     "VCELL thresholds in acquisition.config are uncalibrated";
+// sen6x_status and sps30_status.
+constexpr const char *kSensirionStatusLegend =
+    "0=missing,1=warming,2=stale,3=sensor-error,4=valid";
 constexpr const char *kBatchCandidateStatusLegend =
     "0=disabled,1=identity-mismatch,2=PMS-unavailable,3=candidate-only";
 
@@ -366,9 +400,11 @@ static constexpr opensensor::semantics::Class kClasses[] = {
 #undef CLASS
 };
 // Code columns with no classes. pms_firmware and pms_error are raw PMS5003T
-// frame bytes with no published code list, gauge_status_flags is a bitmask.
+// frame bytes with no published code list. gauge_status_flags and the two
+// device status registers are bitmasks.
 static constexpr std::string_view kClasslessColumns[] = {
-    "pms_firmware", "pms_error", "gauge_status_flags"};
+    "pms_firmware", "pms_error", "gauge_status_flags", "sen6x_device_status",
+    "sps30_device_status"};
 static_assert(opensensor::semantics::classes_complete(kSemantics, kClasses,
                                                       kClasslessColumns),
               "every code or boolean column needs telemetry_classes.inc rows");
@@ -379,6 +415,10 @@ static_assert(
                                               kGaugeStatusLegend) &&
         opensensor::semantics::matches_legend(kClasses, "battery_health_state",
                                               kBatteryHealthStateLegend) &&
+        opensensor::semantics::matches_legend(kClasses, "sen6x_status",
+                                              kSensirionStatusLegend) &&
+        opensensor::semantics::matches_legend(kClasses, "sps30_status",
+                                              kSensirionStatusLegend) &&
         opensensor::semantics::matches_legend(kClasses,
                                               "pm25_batch_candidate_status",
                                               kBatchCandidateStatusLegend),
@@ -410,10 +450,10 @@ static_assert(opensensor::semantics::derived_complete(kFields, kSemantics,
 // Board template title and keywords (#85). The title names the board and its
 // sensors by make and model. Keywords are generic search terms.
 constexpr const char *kTemplateTitle =
-    "Waveshare ESP32-S3-SIM7670G-4G V2.0 with Plantower PMS5003T and Analog "
-    "Devices MAX17048";
+    "Waveshare ESP32-S3-SIM7670G-4G V2.0 with Plantower PMS5003T, Sensirion "
+    "SEN63C, Sensirion SPS30 and Analog Devices MAX17048";
 static constexpr std::string_view kTemplateKeywords[] = {
-    "air quality",     "particulate matter", "PM2.5",
+    "air quality",     "particulate matter", "PM2.5",          "carbon dioxide",
     "air temperature", "relative humidity",  "low-cost sensor"};
 // Footer template href (#88, #89). The published template of this dict at
 // the commit that last wrote it, whose bytes hash to kDescriptorSha256. It is

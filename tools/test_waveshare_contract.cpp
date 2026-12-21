@@ -5,10 +5,13 @@
 #include "live_sample.h"
 #include "live_widest.h"
 #include "waveshare_collect_reference.h"
+#include "waveshare_sensor_bus.h"
 #include <lz4_codec.h>
 
+#include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -19,6 +22,8 @@
 #include <os_logger_live.h>
 #include <os_logger_location.h>
 #include <span>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -26,6 +31,7 @@ using namespace telemetry;
 using namespace telemetry::contract;
 
 namespace {
+using Sen6xDriver = embedded_sensor_codecs::Sen6x;
 bool sink(void *context, const std::uint8_t *bytes, std::size_t count) {
   return std::fwrite(bytes, 1, count, static_cast<FILE *>(context)) == count;
 }
@@ -96,26 +102,34 @@ constexpr std::int64_t kU16 = 65535;
 // `t` passes the -10.0..60.0 gate, so -10.0 is the widest it prints.
 // `rh` is capped at 100.0. `bat` passes the MAX17048 2500..4500 mV check.
 // `bstate` is opensensor::battery::State (0..5).
+// The SEN63C sends PM as u16 tenths with 0xFFFF for unknown and CO2 as an
+// int16 with 0x7FFF for unknown, so -32768 prints widest. `s25` passes the 0 to
+// kSps30MaxValue gate.
 constexpr livewidest::Widest kWidest[] = {
-    {"seq", kI64, 0.0F},  {"mono", kI64, 0.0F}, {"utc", kI64, 0.0F},
-    {"pms", 9, 0.0F},     {"c1", kU16, 0.0F},   {"c25", kU16, 0.0F},
-    {"c10", kU16, 0.0F},  {"pm1", kU16, 0.0F},  {"pm25", kU16, 0.0F},
-    {"pm10", kU16, 0.0F}, {"n03", kU16, 0.0F},  {"n05", kU16, 0.0F},
-    {"n1", kU16, 0.0F},   {"n25", kU16, 0.0F},  {"t", 0, -10.0F},
-    {"rh", 0, 100.0F},    {"bat", 4500, 0.0F},  {"pct", 100, 0.0F},
-    {"bstate", 5, 0.0F},
+    {"seq", kI64, 0.0F},   {"mono", kI64, 0.0F}, {"utc", kI64, 0.0F},
+    {"pms", 9, 0.0F},      {"c1", kU16, 0.0F},   {"c25", kU16, 0.0F},
+    {"c10", kU16, 0.0F},   {"pm1", kU16, 0.0F},  {"pm25", kU16, 0.0F},
+    {"pm10", kU16, 0.0F},  {"n03", kU16, 0.0F},  {"n05", kU16, 0.0F},
+    {"n1", kU16, 0.0F},    {"n25", kU16, 0.0F},  {"t", 0, -10.0F},
+    {"rh", 0, 100.0F},     {"bat", 4500, 0.0F},  {"pct", 100, 0.0F},
+    {"bstate", 5, 0.0F},   {"sen", 9, 0.0F},     {"m1", 0, 6553.4F},
+    {"m25", 0, 6553.4F},   {"m4", 0, 6553.4F},   {"m10", 0, 6553.4F},
+    {"co2", -32768, 0.0F}, {"sps", 9, 0.0F},     {"s25", 0, 65535.0F},
 };
-// Measured 2026-11-18 with every declared key present, a one digit code or
+// Measured 2026-12-22 with every declared key present, a one digit code or
 // a 100 percent counted as null since null is wider, and each float at its
-// field's decimals (t and rh print one). The widest object is 268 bytes,
-// 480 - 268 = 212 bytes of headroom. The all-null object sent on overflow is
-// 211 bytes. A change here means a LIVE key, its widest value or its decimals
+// field's decimals (all print one). The widest object is 367 bytes,
+// 480 - 367 = 113 bytes of headroom. The all-null object sent on overflow is
+// 297 bytes. A change here means a LIVE key, its widest value or its decimals
 // changed, update the numbers.
-constexpr std::size_t kWidestLiveBytes = 268;
-constexpr std::size_t kAllNullLiveBytes = 211;
+constexpr std::size_t kWidestLiveBytes = 367;
+constexpr std::size_t kAllNullLiveBytes = 297;
 void assert_live_keys(const oslogger::Field *table, std::size_t count) {
   const auto bytes = livewidest::measure(table, count, kWidest);
   const auto nulls = livewidest::all_null(table, count);
+  if (bytes != kWidestLiveBytes || nulls != kAllNullLiveBytes)
+    std::fprintf(stderr, "LIVE widest %zu bytes, all null %zu bytes\n", bytes,
+                 nulls);
   assert(bytes <= ble::kMaxJson);
   assert(bytes == kWidestLiveBytes);
   assert(nulls <= ble::kMaxJson);
@@ -382,6 +396,8 @@ void assert_frame_gap_rewarms() {
 PmsSnapshot fake_latest{};
 config::Settings fake_settings{};
 BatteryHealth fake_gauge{};
+board_modules::Sen63cSnapshot fake_sen63c{};
+board_modules::Sps30Snapshot fake_sps30{};
 int gauge_reads = 0;
 config::Settings read_fake_settings() { return fake_settings; }
 BatteryHealth read_fake_gauge(std::int64_t) {
@@ -390,12 +406,17 @@ BatteryHealth read_fake_gauge(std::int64_t) {
 }
 constinit board_modules::Sources fake_sources{.latest = &fake_latest,
                                               .settings = read_fake_settings,
-                                              .read_gauge = read_fake_gauge};
+                                              .read_gauge = read_fake_gauge,
+                                              .sen63c = &fake_sen63c,
+                                              .sps30 = &fake_sps30};
 constexpr auto kFakeModules = board_modules::table(fake_sources);
+static_assert(kFakeModules.size() == 6);
 static_assert(kFakeModules[0].procedure == "pms5003t" &&
               kFakeModules[1].procedure == "owner_provisioned_identity" &&
               kFakeModules[2].procedure == "max17048" &&
-              kFakeModules[3].procedure == "battery_health");
+              kFakeModules[3].procedure == "battery_health" &&
+              kFakeModules[4].procedure == "sen63c" &&
+              kFakeModules[5].procedure == "sps30");
 
 template <std::size_t N> void copy_text(char (&out)[N], const char *text) {
   std::snprintf(out, N, "%s", text);
@@ -534,6 +555,11 @@ void assert_row_equality() {
         Sample expected{}, actual{};
         reference::collect(expected, pms.now, fake_latest, fake_settings,
                            gauge.health);
+        // The reference predates the SEN63C and SPS30 (#292). Absent ones
+        // write status 0 and nothing else, so the other 62 columns are held
+        // to the old code byte for byte.
+        expected.integer(sen6x_status, 0);
+        expected.integer(sps30_status, 0);
         const int reads = gauge_reads;
         board_modules::collect(kFakeModules, actual, pms.now);
         const bool same =
@@ -568,44 +594,352 @@ void assert_row_equality() {
   assert(failed.data[gauge_status] == kGaugeNotInstalled &&
          !failed.valid[battery_health_state]);
 }
-// Module inits (#17). init_all runs the two inits of the table, max17048
-// then battery_health, the bring-up order of init_board before modules. A
-// gauge bus the board could not start skips the reset check, and bad
-// thresholds fail battery_health alone.
-std::array<char, 4> init_order{};
-std::size_t init_count = 0;
+// Module inits (#17). init_all runs the four inits of the table, max17048,
+// battery_health, sen63c and sps30. A gauge bus the board could not start
+// skips the reset check and both probes, bad thresholds fail battery_health
+// alone, and an absent sensor fails only itself.
+std::string init_order{};
 bool fake_thresholds_ok = true;
-void fake_check_gauge_reset() { init_order[init_count++] = 'g'; }
+bool fake_sen63c_found = true;
+bool fake_sps30_found = true;
+void fake_check_gauge_reset() { init_order += 'g'; }
 bool fake_check_thresholds() {
-  init_order[init_count++] = 't';
+  init_order += 't';
   return fake_thresholds_ok;
+}
+bool fake_start_sen63c() {
+  init_order += 'c';
+  return fake_sen63c_found;
+}
+bool fake_start_sps30() {
+  init_order += 's';
+  return fake_sps30_found;
 }
 constinit board_modules::Sources init_sources{
     .check_gauge_reset = fake_check_gauge_reset,
-    .check_thresholds = fake_check_thresholds};
+    .check_thresholds = fake_check_thresholds,
+    .start_sen63c = fake_start_sen63c,
+    .start_sps30 = fake_start_sps30};
 constexpr auto kInitModules = board_modules::table(init_sources);
 void assert_module_inits() {
+  using ossensor::init_error;
+  using ossensor::init_module;
   init_sources.gauge_bus_ready = true;
   ossensor::init_all(kInitModules);
-  assert(init_count == 2 && init_order[0] == 'g' && init_order[1] == 't');
-  init_count = 0;
-  assert(ossensor::init_module(kInitModules[0]).has_value() &&
-         ossensor::init_module(kInitModules[1]).has_value() &&
-         ossensor::init_module(kInitModules[2]).has_value() && init_count == 1);
-  init_count = 0;
+  assert(init_order == "gtcs");
+  init_order.clear();
+  assert(init_module(kInitModules[0]).has_value() &&
+         init_module(kInitModules[1]).has_value() &&
+         init_module(kInitModules[2]).has_value() && init_order == "g");
+  assert(init_module(kInitModules[4]).has_value() &&
+         init_module(kInitModules[5]).has_value() && init_order == "gcs");
+  // One absent sensor fails its own init and the other still runs.
+  init_order.clear();
+  fake_sen63c_found = false;
+  const auto no_sen63c = init_module(kInitModules[4]);
+  assert(!no_sen63c &&
+         no_sen63c.error() == init_error(ossensor::sen63c::InitError::absent));
+  assert(init_module(kInitModules[5]).has_value());
+  fake_sps30_found = false;
+  const auto no_sps30 = init_module(kInitModules[5]);
+  assert(!no_sps30 &&
+         no_sps30.error() == init_error(ossensor::sps30::InitError::absent));
+  ossensor::init_all(kInitModules);
+  assert(init_order == "cssgtcs");
+  init_order.clear();
   init_sources.gauge_bus_ready = false;
   fake_thresholds_ok = false;
-  const auto gauge = ossensor::init_module(kInitModules[2]);
+  const auto gauge = init_module(kInitModules[2]);
   assert(!gauge &&
-         gauge.error() == ossensor::init_error(
-                              ossensor::max17048::InitError::bus_unavailable));
-  const auto health = ossensor::init_module(kInitModules[3]);
-  assert(!health &&
-         health.error() ==
-             ossensor::init_error(
-                 ossensor::battery_health::InitError::invalid_thresholds));
-  assert(init_count == 1 && init_order[0] == 't');
+         gauge.error() ==
+             init_error(ossensor::max17048::InitError::bus_unavailable));
+  const auto health = init_module(kInitModules[3]);
+  assert(
+      !health &&
+      health.error() ==
+          init_error(ossensor::battery_health::InitError::invalid_thresholds));
+  const auto sen63c = init_module(kInitModules[4]);
+  assert(!sen63c &&
+         sen63c.error() ==
+             init_error(ossensor::sen63c::InitError::bus_unavailable));
+  const auto sps30 = init_module(kInitModules[5]);
+  assert(!sps30 && sps30.error() ==
+                       init_error(ossensor::sps30::InitError::bus_unavailable));
+  assert(init_order == "t");
 }
+
+// The SEN63C and SPS30 columns of a row (#292).
+float float_cell(const Sample &row, Field field) {
+  assert(row.valid[field]);
+  float value = 0;
+  std::memcpy(&value, &row.data[field], sizeof(value));
+  return value;
+}
+bool near(const Sample &row, Field field, float expected) {
+  return std::abs(float_cell(row, field) - expected) < 0.001F;
+}
+constexpr Field kSen63cGated[] = {pm1_mass_ug_m3,    pm25_mass_ug_m3,
+                                  pm4_mass_ug_m3,    pm10_mass_ug_m3,
+                                  co2_ppm,           sen6x_nc05_per_cm3,
+                                  sen6x_nc1_per_cm3, sen6x_nc25_per_cm3,
+                                  sen6x_nc4_per_cm3, sen6x_nc10_per_cm3};
+constexpr Field kSps30Gated[] = {
+    sps30_pm1_mass_ug_m3, sps30_pm25_mass_ug_m3,
+    sps30_pm4_mass_ug_m3, sps30_pm10_mass_ug_m3,
+    sps30_nc05_per_cm3,   sps30_nc1_per_cm3,
+    sps30_nc25_per_cm3,   sps30_nc4_per_cm3,
+    sps30_nc10_per_cm3,   sps30_typical_particle_size_um};
+bool all_null(const Sample &row, std::span<const Field> fields) {
+  return std::ranges::none_of(
+      fields, [&](Field field) { return row.valid[field] != 0; });
+}
+bool all_set(const Sample &row, std::span<const Field> fields) {
+  return std::ranges::all_of(
+      fields, [&](Field field) { return row.valid[field] != 0; });
+}
+bool climate_null(const Sample &row) {
+  return !row.valid[sen6x_temperature_c] && !row.valid[sen6x_humidity_percent];
+}
+std::size_t count_of(std::string_view text) {
+  std::size_t count = 0;
+  for (auto at = fakebus::logged.find(text); at != std::string::npos;
+       at = fakebus::logged.find(text, at + 1))
+    ++count;
+  return count;
+}
+
+// Nothing wired. Both statuses read missing, everything else is null, one log
+// line per sensor, and the retries back off to 60 s.
+void assert_sensors_absent() {
+  fakebus::reset();
+  fakebus::sen63c.powered = fakebus::sps30.powered = false;
+  fakebus::Rig rig;
+  assert(!rig.sen63c.begin() && !rig.sps30.begin());
+  rig.run(600);
+  const auto row = rig.row();
+  assert(row.valid[sen6x_status] && row.data[sen6x_status] == 0 &&
+         row.valid[sps30_status] && row.data[sps30_status] == 0);
+  assert(!row.valid[sen6x_device_status] && !row.valid[sps30_device_status] &&
+         climate_null(row) && all_null(row, kSen63cGated) &&
+         all_null(row, kSps30Gated));
+  assert(count_of("OS SEN6X absent") == 1 && count_of("OS SPS30 absent") == 1);
+  // Plugged in later, both are found within the longest back-off.
+  fakebus::sen63c.power_on();
+  fakebus::sps30.power_on();
+  rig.run(100);
+  const auto found = rig.row();
+  assert(found.data[sen6x_status] == 4 && found.data[sps30_status] == 4);
+}
+// A cold start with both sensors. Values, renamed columns and the statuses of
+// the warm-up.
+void assert_sensors_valid() {
+  fakebus::reset();
+  // Datasheets do not say what a stop does to an idle sensor, so it may NACK.
+  fakebus::sen63c.stop_nack_idle = fakebus::sps30.stop_nack_idle = true;
+  fakebus::Rig rig;
+  assert(rig.sen63c.begin() && rig.sps30.begin());
+  // The SPS30 starts at once. The last SEN63C start is unknown after a
+  // reset, so its first start waits out the 24 s CO2 window.
+  assert(fakebus::sps30.starts == 1 && fakebus::sen63c.starts == 0);
+  rig.run(10);
+  const auto warming = rig.row();
+  assert(warming.data[sps30_status] == 1 && all_null(warming, kSps30Gated));
+  assert(warming.data[sen6x_status] == 0 && climate_null(warming) &&
+         all_null(warming, kSen63cGated));
+  rig.run(20);
+  assert(fakebus::sen63c.starts == 1);
+  const auto climate = rig.row();
+  assert(climate.data[sen6x_status] == 1 && all_null(climate, kSen63cGated) &&
+         near(climate, sen6x_temperature_c, 23.5F) &&
+         near(climate, sen6x_humidity_percent, 45.67F));
+  rig.run(40);
+  const auto row = rig.row();
+  assert(row.data[sen6x_status] == 4 && row.data[sps30_status] == 4);
+  assert(row.valid[sen6x_device_status] && row.data[sen6x_device_status] == 0 &&
+         row.valid[sps30_device_status] && row.data[sps30_device_status] == 0);
+  assert(near(row, pm1_mass_ug_m3, 1.1F) && near(row, pm25_mass_ug_m3, 2.2F) &&
+         near(row, pm4_mass_ug_m3, 3.3F) && near(row, pm10_mass_ug_m3, 4.4F));
+  assert(row.valid[co2_ppm] && row.data[co2_ppm] == 612);
+  assert(near(row, sen6x_nc05_per_cm3, 10.1F) &&
+         near(row, sen6x_nc1_per_cm3, 10.2F) &&
+         near(row, sen6x_nc25_per_cm3, 10.3F) &&
+         near(row, sen6x_nc4_per_cm3, 10.4F) &&
+         near(row, sen6x_nc10_per_cm3, 10.5F));
+  assert(near(row, sps30_pm1_mass_ug_m3, 1.5F) &&
+         near(row, sps30_pm25_mass_ug_m3, 2.5F) &&
+         near(row, sps30_pm4_mass_ug_m3, 3.5F) &&
+         near(row, sps30_pm10_mass_ug_m3, 4.5F) &&
+         near(row, sps30_nc05_per_cm3, 10.5F) &&
+         near(row, sps30_nc1_per_cm3, 11.5F) &&
+         near(row, sps30_nc25_per_cm3, 12.5F) &&
+         near(row, sps30_nc4_per_cm3, 13.5F) &&
+         near(row, sps30_nc10_per_cm3, 14.5F) &&
+         near(row, sps30_typical_particle_size_um, 0.55F));
+  // The PMS5003T climate columns are not written by the SEN63C.
+  assert(!row.valid[ambient_temperature_c] &&
+         !row.valid[relative_humidity_percent]);
+  // Get Product Type is never sent to the SEN63C, the fake asserts it.
+  assert(fakebus::sen63c.starts == 1 && fakebus::sps30.starts == 1);
+}
+// Unknown words, a wild float and an out of range climate stay null alone.
+void assert_sensor_value_gates() {
+  fakebus::reset();
+  fakebus::Rig rig;
+  assert(rig.sen63c.begin() && rig.sps30.begin());
+  rig.run(70);
+  fakebus::sen_mass = {11, 0xFFFF, 33, 44, 10100, 16200, 0x7FFF};
+  fakebus::sen_number[0] = 0xFFFF;
+  fakebus::sps_values[1] = std::numeric_limits<float>::quiet_NaN();
+  fakebus::sps_values[2] = -1.0F;
+  fakebus::sps_values[3] = 1.0e30F;
+  fakebus::sps_values[4] = std::numeric_limits<float>::infinity();
+  fakebus::sps_values[5] = 65535.0F;
+  rig.run(3);
+  const auto row = rig.row();
+  assert(row.data[sen6x_status] == 4 && row.data[sps30_status] == 4);
+  assert(near(row, pm1_mass_ug_m3, 1.1F) && !row.valid[pm25_mass_ug_m3] &&
+         !row.valid[co2_ppm] && !row.valid[sen6x_nc05_per_cm3] &&
+         climate_null(row)); // 81.0 C and 101 %
+  assert(near(row, sps30_pm1_mass_ug_m3, 1.5F) &&
+         !row.valid[sps30_pm25_mass_ug_m3] &&
+         !row.valid[sps30_pm4_mass_ug_m3] &&
+         !row.valid[sps30_pm10_mass_ug_m3] && !row.valid[sps30_nc05_per_cm3] &&
+         near(row, sps30_nc1_per_cm3, 65535.0F));
+}
+// Error bits latch into one row, then clear. The SEN63C climate survives a PM
+// error and not its own.
+void assert_sensor_errors() {
+  using embedded_sensor_codecs::Sen6xStatus;
+  using embedded_sensor_codecs::Sps30Status;
+  fakebus::reset();
+  fakebus::Rig rig;
+  assert(rig.sen63c.begin() && rig.sps30.begin());
+  rig.run(70);
+  fakebus::sen63c.status = Sen6xStatus::kPmError;
+  fakebus::sps30.status = Sps30Status::kFanError;
+  rig.run(8);
+  assert(fakebus::sen63c.clears == 1 && fakebus::sps30.clears == 1);
+  const auto error = rig.row();
+  assert(error.data[sen6x_status] == 3 && error.data[sps30_status] == 3 &&
+         error.data[sen6x_device_status] == Sen6xStatus::kPmError &&
+         error.data[sps30_device_status] == Sps30Status::kFanError);
+  assert(all_null(error, kSen63cGated) && all_null(error, kSps30Gated) &&
+         near(error, sen6x_temperature_c, 23.5F));
+  rig.run(8);
+  const auto after = rig.row();
+  assert(after.data[sen6x_status] == 4 && after.data[sps30_status] == 4 &&
+         after.data[sen6x_device_status] == 0 &&
+         after.data[sps30_device_status] == 0);
+  fakebus::sen63c.status = Sen6xStatus::kRhtError;
+  rig.run(8);
+  assert(climate_null(rig.row()));
+  // A fan speed warning is no error. It is stored and the values stay.
+  fakebus::sps30.status = Sps30Status::kFanSpeedWarning;
+  rig.run(8);
+  const auto warning = rig.row();
+  assert(warning.data[sps30_status] == 4 && all_set(warning, kSps30Gated) &&
+         warning.data[sps30_device_status] == Sps30Status::kFanSpeedWarning);
+}
+// Each sensor is lost and found on its own, and rows go null meanwhile.
+void assert_sensor_loss() {
+  fakebus::reset();
+  fakebus::Rig rig;
+  assert(rig.sen63c.begin() && rig.sps30.begin());
+  rig.run(70);
+  fakebus::sps30.power_off();
+  rig.run(5);
+  const auto lost = rig.row();
+  assert(lost.data[sps30_status] == 0 && !lost.valid[sps30_device_status] &&
+         all_null(lost, kSps30Gated));
+  assert(lost.data[sen6x_status] == 4 && all_set(lost, kSen63cGated));
+  assert(count_of("OS SPS30 lost") == 1 && count_of("OS SEN6X lost") == 0);
+  fakebus::sps30.power_on();
+  rig.run(10);
+  assert(rig.row().data[sps30_status] == 1); // warms up again
+  rig.run(35);
+  assert(rig.row().data[sps30_status] == 4);
+  // A failed number read nulls the numbers and keeps mass and climate.
+  fakebus::sen63c.failing = 0x0316;
+  rig.run(1);
+  const auto partial = rig.row();
+  assert(near(partial, pm25_mass_ug_m3, 2.2F) &&
+         !partial.valid[sen6x_nc05_per_cm3] &&
+         !partial.valid[sen6x_nc10_per_cm3]);
+}
+// The SPS30 gives nothing new for 10 s during its fan cleaning. That is stale,
+// not a restart. A longer silence restarts it, and the SEN63C restarts after
+// 10 s but never inside its 24 s CO2 window.
+void assert_sensor_silence() {
+  fakebus::reset();
+  fakebus::Rig rig;
+  assert(rig.sen63c.begin() && rig.sps30.begin());
+  rig.run(70);
+  fakebus::sps30.silent = true;
+  rig.run(10);
+  const auto cleaning = rig.row();
+  assert(cleaning.data[sps30_status] == 2 && all_null(cleaning, kSps30Gated));
+  fakebus::sps30.silent = false;
+  rig.run(2);
+  assert(rig.row().data[sps30_status] == 4 && fakebus::sps30.starts == 1);
+  fakebus::sps30.silent = fakebus::sen63c.silent = true;
+  rig.run(17);
+  assert(fakebus::sps30.starts == 2 && fakebus::sen63c.starts == 2);
+  assert(rig.row().data[sps30_status] == 1);
+  const auto second_start = fakebus::sen63c.started_us;
+  rig.run(20);
+  assert(fakebus::sen63c.starts >= 3 &&
+         fakebus::sen63c.started_us - second_start >= 24000000);
+}
+// A reset of the ESP32 while both sensors kept measuring. They are stopped
+// before the new start, the fake asserts it.
+void assert_sensors_warm_reboot() {
+  fakebus::reset();
+  fakebus::sen63c.start();
+  fakebus::sps30.start();
+  fakebus::Rig rig;
+  assert(rig.sen63c.begin() && rig.sps30.begin());
+  assert(fakebus::sen63c.stops == 1 && fakebus::sps30.stops == 1);
+  rig.run(70);
+  const auto row = rig.row();
+  assert(row.data[sen6x_status] == 4 && row.data[sps30_status] == 4);
+}
+// Another SEN6x or a SEN5x at the address is refused, never stored under a
+// wrong name. SPS30 firmware 2.1 has no status register, so its column is
+// null and the values stand.
+void assert_sensor_identity() {
+  fakebus::reset();
+  fakebus::sen63c.name = "SEN66";
+  fakebus::sps30.name = "SEN54";
+  fakebus::Rig wrong;
+  assert(!wrong.sen63c.begin() && !wrong.sps30.begin());
+  wrong.run(70);
+  const auto row = wrong.row();
+  assert(row.data[sen6x_status] == 0 && row.data[sps30_status] == 0 &&
+         fakebus::sen63c.starts == 0 && fakebus::sps30.starts == 0);
+  assert(count_of("reason=wrong-model") == 2);
+
+  fakebus::reset();
+  fakebus::sps30.version = 0x0201;
+  fakebus::sps30.failing = 0xD002; // an unreadable product type is accepted
+  fakebus::Rig old;
+  assert(old.sps30.begin());
+  old.run(40);
+  const auto early = old.row();
+  assert(early.data[sps30_status] == 4 && !early.valid[sps30_device_status] &&
+         all_set(early, kSps30Gated));
+  assert(std::ranges::find(fakebus::seen, 0xD206) != fakebus::seen.end());
+}
+void assert_i2c_sensors() {
+  assert_sensors_absent();
+  assert_sensors_valid();
+  assert_sensor_value_gates();
+  assert_sensor_errors();
+  assert_sensor_loss();
+  assert_sensor_silence();
+  assert_sensors_warm_reboot();
+  assert_sensor_identity();
+}
+
 // A PMSA003 style frame, 32 bytes like a PMS5003T, with the counts above 5
 // and 10 um where the PMS5003T keeps temperature and RH. The six counts are
 // cumulative, so none rises as the size threshold rises.
@@ -847,6 +1181,7 @@ void assert_gates() {
   assert_battery_gates();
   assert_row_equality();
   assert_module_inits();
+  assert_i2c_sensors();
 }
 } // namespace
 
@@ -979,6 +1314,42 @@ int main(int argc, char **argv) {
           battery_sample(now / 1000, health.reading, health.extended));
     }
     gauge_modules(row, health);
+    // Rows 0 to 3 hold the statuses 0 to 3 of both sensors, the rest are
+    // valid. Row 5 has no number concentrations and no SPS30 status register.
+    board_modules::Sen63cSnapshot sen63c{
+        .present = i != 0,
+        .measuring = true,
+        .start_mono_us = i == 1 ? now - 1 : now - kSen6xPmWarmupUs,
+        .has_values = true,
+        .received_mono_us = i == 2 ? now - kSen6xStaleAfterUs - 1 : now,
+        .values = {.mass = Sen6xDriver::decode_sen63c(
+                       {11, 22, 33, 44, 4567, 0xFF38, 612})},
+        .has_device_status = true,
+        .device_status = i == 3 ? 1U << 11 : 0U};
+    if (i != 5)
+      sen63c.values.number =
+          Sen6xDriver::decode_number_concentrations({101, 102, 103, 104, 105});
+    board_modules::write_sen63c(row,
+                                board_modules::sen63c_reading(sen63c, now));
+    const board_modules::Sps30Snapshot sps30{
+        .present = i != 0,
+        .measuring = true,
+        .start_mono_us = i == 1 ? now - 1 : now - kSps30WarmupUs,
+        .has_values = true,
+        .received_mono_us = i == 2 ? now - kSps30StaleAfterUs - 1 : now,
+        .values = {.pm1_ug_m3 = 1.5F,
+                   .pm25_ug_m3 = 2.5F,
+                   .pm4_ug_m3 = 3.5F,
+                   .pm10_ug_m3 = 4.5F,
+                   .pm0p5_per_cm3 = 10.5F,
+                   .pm1_per_cm3 = 11.5F,
+                   .pm2p5_per_cm3 = 12.5F,
+                   .pm4_per_cm3 = 13.5F,
+                   .pm10_per_cm3 = 14.5F,
+                   .typical_particle_size_um = 0.5F},
+        .has_device_status = i != 5,
+        .device_status = i == 3 ? 1U << 4 : 0U};
+    board_modules::write_sps30(row, board_modules::sps30_reading(sps30, now));
   }
   prepare_columns(columns, rows);
   FILE *file = std::fopen(argv[1], "wb");
