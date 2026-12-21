@@ -299,15 +299,22 @@ board on a firmware from before the #297 fix could grow a new one to about
 stays in `backoff` with `err` `io`. The firmware never repairs, truncates or
 rewrites a ledger, so the owner fixes it by hand.
 
-1. Update the board to a firmware with the #297 fix first, or the next new
-   day can grow again.
-2. Power the board off, take the card out and make a full copy of it on
+1. Before any update or power off, send a FLUSH ("sync now" in the app, or
+   `pixi run ble-sync flush`), because a reset drops the rows still in RAM
+   (STATUS `buf`). A board that shows `err` `io` already has UTC this boot,
+   so it holds no undated rows ([decision 0005](decisions/0005-record-only-with-time-and-setup.md)).
+   If FLUSH answers `ERROR` 8, for example `full` when the long ledger
+   filled the card, those rows cannot reach a file and the reset loses
+   them, the card copy cannot bring them back.
+2. Update the board to a firmware with the #297 fix, or the next new day
+   can grow again.
+3. Power the board off, take the card out and make a full copy of it on
    the host before you change anything.
-3. Find the long files, for example
+4. Find the long files, for example
    `find upload/ledger -name '*.log' -size +323072c`.
-4. Move each one off the card into your copy folder, never delete it. The
+5. Move each one off the card into your copy folder, never delete it. The
    board then reads that day as having no ledger.
-5. Put the card back and power the board on.
+6. Put the card back and power the board on.
 
 What is lost is the record of that day only. Every file of the day is put
 again. With create only on, each answers 412 (Azure 409

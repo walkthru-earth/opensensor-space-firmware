@@ -378,21 +378,38 @@ SEEK_SUFFIXES = (".c", ".cc", ".cpp", ".h", ".hpp")
 SEEK_SKIP_DIRS = ("build", "managed_components")
 
 
-def blank_comments_and_strings(text: str) -> str:
+def digit_separator(text: str, i: int) -> bool:
+    """Whether the ' at i is a C++14 digit separator, as in 1'000 or
+    0x1'FF, and not the start of a character literal such as L'a'."""
+    if i == 0 or i + 1 >= len(text):
+        return False
+    if not (text[i - 1].isalnum() and text[i + 1].isalnum()):
+        return False
+    start = i
+    while start > 0 and (text[start - 1].isalnum() or text[start - 1] in "_'"):
+        start -= 1
+    return text[start].isdigit()
+
+
+def split_source(text: str) -> tuple[str, list[tuple[int, int]]]:
     """The text with comments and string or character literals turned into
     spaces, newlines kept, so a seek named in a comment is not a call and
-    every offset still maps to its line."""
+    every offset still maps to its line, and the [start, end) spans of the
+    comments alone."""
     out = []
+    comments = []
     i = 0
     while i < len(text):
         two = text[i:i + 2]
         if two == "//":
             end = text.find("\n", i)
             end = len(text) if end < 0 else end
+            comments.append((i, end))
         elif two == "/*":
             end = text.find("*/", i + 2)
             end = len(text) if end < 0 else end + 2
-        elif text[i] in "\"'":
+            comments.append((i, end))
+        elif text[i] in "\"'" and not (text[i] == "'" and digit_separator(text, i)):
             quote = text[i]
             end = i + 1
             while end < len(text) and text[end] != quote and text[end] != "\n":
@@ -404,7 +421,21 @@ def blank_comments_and_strings(text: str) -> str:
             continue
         out.append("".join(c if c == "\n" else " " for c in text[i:end]))
         i = end
-    return "".join(out)
+    return "".join(out), comments
+
+
+def strip_parens(expression: str) -> str:
+    """The expression without parentheses that enclose all of it."""
+    expression = expression.strip()
+    while expression.startswith("(") and expression.endswith(")"):
+        depth = 0
+        for index, char in enumerate(expression):
+            depth += char == "("
+            depth -= char == ")"
+            if depth == 0 and index < len(expression) - 1:
+                return expression
+        expression = expression[1:-1].strip()
+    return expression
 
 
 def call_arguments(code: str, start: int) -> list[str] | None:
@@ -429,27 +460,30 @@ def call_arguments(code: str, start: int) -> list[str] | None:
 
 def growing_seek(name: str, arguments: list[str]) -> bool:
     """Whether a seek call can move a file opened for writing past its end."""
+    arguments = [strip_parens(argument) for argument in arguments]
     if name == "f_lseek":
         if len(arguments) != 2:
             return False
         offset = arguments[1]
-        return not (SEEK_ZERO.fullmatch(offset)
-                    or re.fullmatch(r"f_size\(\s*" + re.escape(arguments[0]) + r"\s*\)", offset))
+        own_size = r"f_size\(\s*" + re.escape(arguments[0]) + r"\s*\)"
+        return not (SEEK_ZERO.fullmatch(offset) or re.fullmatch(own_size, offset))
     if len(arguments) != 3:
         return False
-    return arguments[2] in SEEK_RELATIVE and not SEEK_ZERO.fullmatch(arguments[1])
+    # A whence that names SEEK_END or SEEK_CUR anywhere, a cast included.
+    whence = arguments[2]
+    relative = whence in SEEK_RELATIVE or re.search(r"\bSEEK_(?:END|CUR)\b", whence)
+    return bool(relative) and not SEEK_ZERO.fullmatch(arguments[1])
 
 
 def unchecked_relative_seeks(text: str) -> list[int]:
     """Line numbers of growing seek calls that no SEEK_ALLOW mark covers. A
     mark covers the first seek call after it, when that call starts at most
     SEEK_ALLOW_LINES lines below the line the mark is on."""
-    code = blank_comments_and_strings(text)
-    # A mark is the text in a comment, blanked in code and after // or /*
-    # on its line, so the same words in a string do not count.
-    marks = [m.start() for m in re.finditer(re.escape(SEEK_ALLOW), text)
-             if code[m.start()] == " " and re.search(
-                 r"(?://|/\*)", text[text.rfind("\n", 0, m.start()) + 1:m.start()])]
+    code, comments = split_source(text)
+    # A mark counts only inside a comment span, so the same words in a
+    # string or in code do not.
+    marks = [start + m.start() for start, end in comments
+             for m in re.finditer(re.escape(SEEK_ALLOW), text[start:end])]
     calls = list(SEEK_CALL.finditer(code))
     covered = set()
     for mark in marks:
@@ -518,8 +552,20 @@ SEEK_SAMPLES_FLAGGED = (
     "// seek-size-checked: length >= 12 above\n\n\n\nstd::fseek(file, -8, SEEK_END);",
     # A mark after the call covers nothing.
     "std::fseek(file, -8, SEEK_END);  // seek-size-checked",
-    # The mark text in a string is not a mark.
+    # The mark text in a string is not a mark, even after a // in a string.
     "log(\"seek-size-checked\");\nstd::fseek(file, -8, SEEK_END);",
+    "const char *label = \"// seek-size-checked\";\nfseek(file, -1, SEEK_END);",
+    # A digit separator is not a character literal, both forms are flagged.
+    "fseek(file, -1'000, SEEK_END);",
+    "fseek(file, -1000, SEEK_END);",
+    "std::fseek(file, -0x1'00, SEEK_CUR);",
+    # Enclosing parentheses and casts around the whence or the offset.
+    "fseek(file, -1, (SEEK_END));",
+    "fseek(file, -1, ((SEEK_CUR)));",
+    "fseek(file, (-1), SEEK_END);",
+    "fseek(file, -1, (2));",
+    "fseek(file, -1, static_cast<int>(SEEK_END));",
+    "f_lseek((&fil), (0xFFFFFFFF));",
 )
 SEEK_SAMPLES_ALLOWED = (
     "std::fseek(file, 0, SEEK_END);",
@@ -530,6 +576,10 @@ SEEK_SAMPLES_ALLOWED = (
     "f_lseek(&fil, 0);",
     "f_lseek(&fil, f_size(&fil));",
     "lseek(fd, static_cast<off_t>(offset), SEEK_SET);",
+    "fseek(file, (0), (SEEK_END));",
+    "f_lseek((&fil), (f_size(&fil)));",
+    "fseek(file, 1'000, SEEK_SET);",
+    "char c = L'a'; fseek(file, 0, SEEK_END);",
     "// std::fseek(file, -1, SEEK_END);",
     "/* lseek(fd, -1, SEEK_END) */",
     "/* f_lseek(&fil, 0xFFFFFFFF) */",
