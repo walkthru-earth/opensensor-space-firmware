@@ -28,6 +28,13 @@
 - Return raw words plus explicit validity flags. Board policy such as battery
   presence, warm-up, staleness, sample cadence and field mapping stays in the
   board trial. No board names or pins in the library or here.
+- No board calls `Sen6x::identify()`. On 2026-12-21 a real SEN63C, sensor
+  firmware 5.2, answered Get Product Type (0xD002) with `00085700`. The codecs
+  v1.2.0 table holds `0x00085700` and compares the whole text, so `identify()`
+  returned no variant, and `read_sen63c_values()` is then refused. Until the
+  library accepts the real text, a board that knows its part calls
+  `assume_variant(Sen6xVariant::Sen63c)`. Evidence is in the ePaper-3.97 bench
+  record (#292).
 - The firmware keeps a fake-bus host test per driver under `tools/`, built
   against the locked commit with ASan and UBSan through a Pixi task listed in
   `tools/AGENTS.md`. The library runs the same cases in its own CI.
