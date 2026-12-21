@@ -31,6 +31,15 @@ built from the fixture files with a few edits, each with the result that
 and Item id results from the same script. Node is not part of the pixi
 environment, so the results are generated once and checked in.
 
+`waveshare_added_rows.json` belongs to this repository under the same
+license. It holds synthetic rows for the SEN63C and SPS30 columns the
+Waveshare V2 gained after the pinned commit (#292), so the vendored 62 column
+fixture stays untouched. `generate_cases.mjs` adds them to that fixture and
+reads the board template from `docs/shared/templates`, so run it again when
+that template moves. The test still compares every other column with the
+vendored example. Drop the file once stac-opensensor publishes an 88 column
+Waveshare fixture.
+
 `generate_collection_cases.mjs` and the `collection_cases.json` it writes
 also belong to this repository under the same license. Each Collection case
 is one vendored Thing (`fixtures/thing=<id>/owner.json` and its board
