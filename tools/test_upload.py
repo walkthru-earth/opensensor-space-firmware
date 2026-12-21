@@ -468,17 +468,18 @@ def unchecked_relative_seeks(text: str) -> list[int]:
 
 
 def seek_sources(root: Path):
-    """Our C and C++ files in firmware/common and each board tree."""
+    """Our C and C++ files in firmware/common and each board tree. Skipped
+    folders are pruned during the walk, so a build tree is never read."""
     trees = [root / "firmware/common", *sorted((root / "firmware").glob("esp-idf-*"))]
     for tree in trees:
         if not tree.is_dir():
             continue
-        for path in sorted(tree.rglob("*")):
-            parts = path.relative_to(tree).parts
-            if any(part in SEEK_SKIP_DIRS or part.startswith("build") for part in parts[:-1]):
-                continue
-            if path.suffix in SEEK_SUFFIXES and path.is_file():
-                yield path
+        for folder, subfolders, files in os.walk(tree):
+            subfolders[:] = sorted(d for d in subfolders
+                                   if d not in SEEK_SKIP_DIRS and not d.startswith("build"))
+            for name in sorted(files):
+                if name.endswith(SEEK_SUFFIXES):
+                    yield Path(folder) / name
 
 
 def check_relative_seeks(root: Path) -> None:
