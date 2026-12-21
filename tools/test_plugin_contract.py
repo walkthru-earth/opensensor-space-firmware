@@ -165,7 +165,10 @@ def colocation_board() -> dict:
             {"module": "sen63c", "segment": "numbers"},
             {"module": "pms5003t", "segment": "core"},
             {"module": "pms5003t", "segment": "tail", "overrides": json.loads(json.dumps(PMS_RENAMES))},
-            {"module": "sps30", "segment": "core"},
+            # live_key only overrides, no rename. "" drops a LIVE key, a new
+            # key replaces it, and the column keeps its module name.
+            {"module": "sps30", "segment": "core", "overrides": {
+                "sps30_status": {"live_key": ""}, "sps30_pm25_mass_ug_m3": {"live_key": "x25"}}},
             {"module": "cmp", "segment": "core", "overrides": {
                 "cmp_status": {"name": "cmp_state"}, "cmp_value": {"name": "cmp_raw_value"}}},
             {"module": "system", "segment": "runtime"},
@@ -210,6 +213,12 @@ def overrides_test(scratch: Path) -> None:
                      for f in fields), "the renamed PMS5003T humidity takes live_key \"\"")
     gate.require(not any("relative_humidity_percent, Float, pms5003t" in f for f in fields),
                  "the PMS5003T humidity no longer uses the module name")
+    gate.require('FIELD(sps30_status, Int32, sps30, "code", always, "", 0)' in fields,
+                 f"a live_key \"\" override drops the LIVE key and keeps the name, "
+                 f"{[f for f in fields if 'sps30_status' in f]}")
+    gate.require('FIELD(sps30_pm25_mass_ug_m3, Float, sps30, "ug/m3", sps30_valid, "x25", 1)' in fields,
+                 f"a live_key override replaces the LIVE key and keeps the name, "
+                 f"{[f for f in fields if 'sps30_pm25_mass' in f]}")
     sem = files["telemetry_semantics.inc"]
     gate.require(any(r.startswith("SEM(pms5003t_temperature_c, ") and ', "finite", ' in r for r in sem.splitlines()),
                  "a finite gate on a renamed column follows it to the board name")
@@ -294,6 +303,18 @@ def overrides_test(scratch: Path) -> None:
     refused(lambda d: tail(d)["ambient_temperature_c"].update(firmware={"decimals": 2}), "schema",
             "an override of a firmware member")
     refused(lambda d: tail(d)["ambient_temperature_c"].update(name="Temp-C"), "schema", "a renamed column with a bad name")
+    # The schema pattern lets these through, and each is an enumerator of
+    # enum Field that breaks the board build.
+    refused(lambda d: tail(d)["ambient_temperature_c"].update(name="for"), "renames ambient_temperature_c: 'for' is not a C++ identifier",
+            "a rename to a C++ keyword")
+    refused(lambda d: tail(d)["ambient_temperature_c"].update(name="field_count"), "renames ambient_temperature_c: 'field_count' is reserved",
+            "a rename to field_count, the last enumerator of enum Field")
+    refused(lambda d: tail(d)["ambient_temperature_c"].update(name="apply_clock"), "renames ambient_temperature_c: 'apply_clock' is reserved",
+            "a rename to a function telemetry_contract.h declares")
+    refused(lambda d: tail(d)["ambient_temperature_c"].update(name="stdout"), "renames ambient_temperature_c: 'stdout' is reserved",
+            "a rename to a C library macro")
+    refused(lambda d: tail(d)["ambient_temperature_c"].update(name="pms5003t__temperature_c"),
+            "renames ambient_temperature_c: 'pms5003t__temperature_c' is not a C++ identifier", "a rename with a double underscore")
     refused(lambda d: tail(d)["ambient_temperature_c"].update(live_key="T!"), "schema", "an override with a bad LIVE key")
     refused(lambda d: tail(d).update(pms_error={}), "schema", "an empty override")
     refused(lambda d: segment(d, "sps30", "core").update(overrides={}), "schema", "an empty overrides object")
@@ -312,6 +333,47 @@ def overrides_test(scratch: Path) -> None:
             "an override on a system segment at the gate")
     shutil.rmtree(root)
     print("PASS rejects an override on a system segment at the gate", flush=True)
+
+    # The example boards go through the same names rule (the weather example
+    # relabels its BME280 temperature, here it also renames it).
+    mutate(scratch, edit_json(gate.EXAMPLES / "weather.board.json", lambda d: segment(d, "bme280", "core")[
+        "overrides"]["air_temperature_c"].update(name="field_count")), "renames air_temperature_c: 'field_count' is reserved",
+           "an example board renaming a column to field_count")
+
+    # A function the board code declares or calls unqualified is reserved for
+    # every column of that board, renamed or not. A member call is not.
+    def board_code(text: str, name: str = "main.cpp"):
+        def change(root: Path) -> None:
+            (root / COLOCATION).mkdir(parents=True, exist_ok=True)
+            (root / COLOCATION / name).write_text(text)
+        return change
+
+    for text, mutation in (("static int pms5003t_humidity_percent(int x) { return x; }\n",
+                            "a rename to a function the board code declares"),
+                           ("void collect() { cmp_corrected(1); }\n",
+                            "a module column named like a function the board code calls")):
+        root = scratch_copy(scratch)
+        board_code(text)(root)
+        board_json = colocation(root)
+        expected = "pms5003t_humidity_percent' is reserved" if "pms5003t" in text else "cmp_corrected' is reserved"
+        rejects(lambda: gate.write_board(root, board_json), expected, mutation)
+        shutil.rmtree(root)
+        print(f"PASS rejects {mutation}", flush=True)
+    root = scratch_copy(scratch)
+    board_code('void collect(Row &row) {\n  row.cmp_corrected(1); // cmp_state()\n  puts("pms5003t_humidity_percent()");\n}\n')(root)
+    board_json = colocation(root)
+    gate.write_board(root, board_json)
+    shutil.rmtree(root)
+    print("PASS accepts a column named like a member call, a comment or a string", flush=True)
+    # The scan fails closed when a contract header no longer names the
+    # functions CONTRACT_NAMES lists.
+    root = scratch_copy(scratch)
+    board_code("enum Field { field_count };\ninline void prepare_columns() {}\n", gate.CONTRACT_HEADER)(root)
+    board_json = colocation(root)
+    rejects(lambda: gate.write_board(root, board_json), "update CONTRACT_NAMES",
+            "a contract header the reserved names scan does not match")
+    shutil.rmtree(root)
+    print("PASS rejects a contract header the reserved names scan does not match", flush=True)
 
 
 def main() -> None:

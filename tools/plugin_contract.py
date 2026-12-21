@@ -518,6 +518,9 @@ def segment_overrides(board: Board, common: dict[str, Module]) -> dict[str, dict
             new = override.get("name")
             if new is None:
                 continue
+            # The new name becomes an enumerator of enum Field, so the schema
+            # pattern alone would let a keyword, field_count or a__b through.
+            column_name(new, f"{where}: overrides renames {name}")
             require(new != name, f"{where}: overrides renames {name} to its own name")
             require(new not in everything, f"{where}: overrides renames {name} to {new}, a column name of module "
                                            f"{module.id}")
@@ -589,6 +592,9 @@ def max_columns(root: Path) -> int:
 def cross_rules(label: str, columns: list[Column], board: Board, cap: int) -> None:
     names = [c.name for c in columns]
     require(len(names) == len(set(names)), f"{label}: a column name repeats on the board")
+    reserved = CONTRACT_NAMES | board_code_names(board.path.parent)
+    for name in names:
+        column_name(name, f"{label} column", reserved)
     require(len(columns) <= cap, f"{label}: {len(columns)} columns, over kMaxColumns {cap}")
     # One observed property may have a column per procedure, so sensors of
     # different models can sit side by side (SensorThings, one Datastream per
@@ -1043,6 +1049,56 @@ def reserved_ids(root: Path) -> frozenset[str]:
 def identifier(name: str, where: str) -> str:
     require(IDENTIFIER.match(name) is not None and name not in CXX_KEYWORDS and "__" not in name,
             f"{where}: {name!r} is not a C++ identifier")
+    return name
+
+
+# Every board column is an enumerator of the unscoped enum Field in namespace
+# telemetry::contract (FIELD(name, ...) in each telemetry_contract.h), and the
+# board main.cpp pulls that namespace in with a using-directive. A column name
+# therefore may not be a name that namespace already declares or calls
+# unqualified, nor a lower case C library macro. Each telemetry_contract.h
+# ends the enum with field_count and declares or calls the functions below,
+# and the gate checks every shipped header still does. The newlib of the
+# pinned toolchain defines errno, stdin, stdout and stderr as macros.
+CONTRACT_FUNCTIONS = frozenset({"live_or_null", "decimals_fit", "logical_type", "logical_for", "prepare_columns",
+                                "apply_clock"})
+CONTRACT_NAMES = CONTRACT_FUNCTIONS | {"field_count", "errno", "stdin", "stdout", "stderr"}
+CONTRACT_HEADER = "telemetry_contract.h"
+CXX_SOURCES = (".h", ".hpp", ".c", ".cc", ".cpp")
+
+
+def board_code_names(app: Path) -> frozenset[str]:
+    """Lower case names the board app's own C and C++ files declare as a
+    function or call unqualified, so a column enumerator would collide or
+    make the call ambiguous. A name followed by "(" and not after ".", "->"
+    or "::" counts. It is a token scan of the files beside board.json, not of
+    modules/, and not a C++ parser. A lower case variable or a macro of the
+    SDK is not found here, and the board build stays the last check for
+    those. It fails closed when a telemetry_contract.h is present and the
+    scan misses one of CONTRACT_FUNCTIONS or field_count."""
+    names: set[str] = set()
+    for path in sorted(p for p in app.glob("*") if p.suffix in CXX_SOURCES and p.is_file()):
+        text = path.read_text()
+        code = re.sub(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', " ", text, flags=re.DOTALL)
+        tokens = TOKEN.findall(code)
+        for index, token in enumerate(tokens[:-1]):
+            before = tokens[max(index - 2, 0):index]
+            if tokens[index + 1] == "(" and IDENTIFIER.match(token) and token not in CXX_KEYWORDS and \
+                    before[-1:] != ["."] and before != ["-", ">"] and before != [":", ":"]:
+                names.add(token)
+        if path.name == CONTRACT_HEADER:
+            require(CONTRACT_FUNCTIONS <= names and re.search(r"\bfield_count\b", code) is not None,
+                    f"{path}: the contract names {sorted(CONTRACT_FUNCTIONS - names)} or field_count are not "
+                    "found, update CONTRACT_NAMES")
+    return frozenset(names)
+
+
+def column_name(name: str, where: str, reserved: frozenset[str] = CONTRACT_NAMES) -> str:
+    """A board column name, a C++ identifier that no generated or board name
+    of namespace telemetry::contract already takes."""
+    identifier(name, where)
+    require(name not in reserved, f"{where}: {name!r} is reserved, telemetry_contract.h or the board code "
+                                  "already uses it in the namespace of enum Field")
     return name
 
 
