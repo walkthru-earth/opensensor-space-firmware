@@ -140,15 +140,17 @@ upload ledger lives on it.
 
 The repo flash tasks refuse a board whose backup has another NVS partition
 than OpenSensor uses, 0x5000 bytes at 0x9000. That protects saved settings,
-and it also stops three of our four boards in the state they arrived in. An image made for a first
-flash is tracked in [#45](https://github.com/walkthru-earth/opensensor-space-firmware/issues/45).
+and it also refuses two of the four boards, CoreS3 and ePaper-3.97, in their
+factory state. The CrowPanel case is not known. An image made for a first
+flash is tracked in
+[#45](https://github.com/walkthru-earth/opensensor-space-firmware/issues/45#issuecomment-7930629788).
 
 | Board | First flash from its original image |
 | --- | --- |
 | Waveshare ESP32-S3-SIM7670G-4G V2 | Works by the record. The one unit we have carried a matching partition when it arrived and was flashed with `waveshare-flash` |
 | M5Stack CoreS3 | Refused. The UIFlow image it shipped with has a 0x6000 byte NVS |
 | Waveshare ESP32-S3-ePaper-3.97 | Refused, its factory image has a 0x6000 byte NVS |
-| ELECROW CrowPanel 4.2" | Refused on our unit, for the same reason |
+| ELECROW CrowPanel 4.2" | Not known. We have no confirmed factory image. Check your own backup as shown below |
 
 Any of the four that already runs OpenSensor passes. The check runs when you
 flash, before anything is written. To look earlier, run
