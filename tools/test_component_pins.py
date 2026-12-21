@@ -308,10 +308,15 @@ def cache_reuse_test() -> int:
 
         subprocess.run(["git", "init", "--quiet", str(upstream)], check=True)
         git("config", "uploadpack.allowAnySHA1InWant", "true")
+        # A global commit.gpgSign or tag.gpgSign would make the fixture commit
+        # and tag ask for a key. The repository config overrides both.
+        for key, value in (("user.name", "t"), ("user.email", "t@t"), ("commit.gpgSign", "false"),
+                           ("tag.gpgSign", "false")):
+            git("config", key, value)
         for step in ("one", "two"):
             (upstream / "f").write_text(step)
             git("add", "f")
-            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", step)
+            git("commit", "--quiet", "-m", step)
             if step == "one":
                 first = git("rev-parse", "HEAD")
         release = git("rev-parse", "HEAD")

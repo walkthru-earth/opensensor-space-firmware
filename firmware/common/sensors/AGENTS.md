@@ -10,10 +10,13 @@
   v1.2.0 the manager writes the tag object, not the commit, so set each lock
   `version` to the tag's commit (`git ls-remote <url> refs/tags/<tag>^{}`) and
   keep the `component_hash` it wrote. Update the `THIRD_PARTY_NOTICES.md` row
-  in the same PR.
-  `component-pins-test` and `tools/sensor_codecs_library.py` fail when the
-  locks or the row disagree. Fix a driver bug in the library and release it
-  there, never copy a driver back into this folder.
+  in the same PR. `component-pins-test` and `tools/sensor_codecs_library.py`
+  fail when the locks or the row disagree. Fix a driver bug in the library
+  and release it there, never copy a driver back into this folder.
+- Each configure then prints a NOTE that the codecs dependency has a new
+  version, the tag object, and suggests `idf.py update-dependencies`. Do not
+  run it. It rewrites the lock to the tag object, and `component-pins-test`
+  and the host tests then fail because the lock no longer names the commit.
 - Include the headers as `<embedded_sensor_codecs/...>` and name the types in
   full, `embedded_sensor_codecs::Sen6x` and
   `embedded_sensor_codecs::plantower::Parser`. `os_sensor_module.h` re-exports
@@ -36,7 +39,7 @@
   `plugin-contract-test` and `sensor-module-test` fail on a stale header.
 - Shared manifests are `pmsa003`, `pms5003t`, `ltr553`, `sht20`,
   `max17048`, `battery_health`, `sen63c` and `sps30`. The SPS30 driver is
-  `embedded_sensor_codecs/sps30.h` (codecs 1.1.0 and later). No board wires
+  `embedded_sensor_codecs/sps30.h` (codecs 1.2.0 and later). No board wires
   an SPS30 yet (#292).
 - A board that ships only some segments of a module, such as the CrowPanel
   and ePaper-3.97 with `sen63c` `core` but not `numbers`, resolves its slots
@@ -51,7 +54,7 @@
   next to the SEN63C one, would silently resolve to the other module's
   slot. `sensor-module-test` fails any board that renames, which is the real
   safety net today. A board that renames must pass the codecs `Rename` list
-  (`embedded_sensor_codecs/module.h`, in the pinned library since 1.1.0) to
+  (`embedded_sensor_codecs/module.h`, in the pinned library since 1.2.0) to
   the resolve overload that takes it in its `sensor_modules.h`, which the
   Waveshare wiring PR does (#292). See
   `docs/shared/plugins/README.md#segment-overrides`.

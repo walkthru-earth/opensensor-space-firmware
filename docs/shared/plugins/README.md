@@ -32,7 +32,7 @@ files of a new board once and never touches an existing one.
 | Schemas, v0.1.0 | [`v0.1.0/module.json`](v0.1.0/module.json), [`v0.1.0/board.json`](v0.1.0/board.json), [`v0.1.0/lock.json`](v0.1.0/lock.json) |
 | Examples | [`examples/bme280.module.json`](examples/bme280.module.json), [`examples/weather.board.json`](examples/weather.board.json) |
 | Logger segments | [`firmware/common/logger/system.module.json`](../../../firmware/common/logger/system.module.json) |
-| Shared sensor modules | `firmware/common/sensors/modules/<id>/module.json` for `pmsa003`, `pms5003t`, `ltr553`, `sht20`, `max17048`, `battery_health`, `sen63c` and `sps30`. `sen63c` has a `numbers` segment after `core`. `sps30` has its driver in embedded-sensor-codecs (`sps30.h`, 1.1.0 and later) and is on no board yet (#292) |
+| Shared sensor modules | `firmware/common/sensors/modules/<id>/module.json` for `pmsa003`, `pms5003t`, `ltr553`, `sht20`, `max17048`, `battery_health`, `sen63c` and `sps30`. `sen63c` has a `numbers` segment after `core`. `sps30` has its driver in embedded-sensor-codecs (`sps30.h`, 1.2.0 and later) and is on no board yet (#292) |
 | Segment overrides, 0.1.11 | A board renames or relabels a module column for itself, see [Segment overrides](#segment-overrides) (#292) |
 | Board local modules | CoreS3 `bringup/modules/` (`m5_imu`, `axp2101`, `bm8563`, `ft6336`), Waveshare `logger/modules/waveshare` |
 | Board manifests and locks | `board.json` and `shipped.lock` beside each board `telemetry_fields.inc` |
@@ -350,7 +350,7 @@ the SEN63C one, would silently resolve to the SEN63C slot.
 `pixi run sensor-module-test` fails any board that renames, and that is
 the real safety net today. A board that renames must pass the codecs
 `Rename` list (`embedded_sensor_codecs/module.h`, in the pinned library
-since 1.1.0) to the resolve overload that takes it, in its
+since 1.2.0) to the resolve overload that takes it, in its
 `sensor_modules.h`. The Waveshare wiring PR does that (#292). A `name` or `live_key` override changes FIELD rows,
 so on a segment a board already shipped the lock refuses it unless an owner
 approved `baseline` lists that segment. Give the override when the board

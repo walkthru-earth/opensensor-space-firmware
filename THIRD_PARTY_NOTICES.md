@@ -127,10 +127,10 @@ Apache-2.0 H3 `NOTICE` must accompany any binary that contains H3 code.
 
 `embedded-sensor-codecs` is fetched the same way.
 `firmware/common/sensors/idf_component.yml` pins the tag and each board
-`dependencies.lock` records the commit. It
-holds the SEN6x family, SPS30, LTR-553 and MAX17048 drivers, the Plantower
-frame parser and warm-up rule, the sensor module contract, an I2C scan
-planner and drivers no board includes yet, all Walkthru.Earth CC-BY-4.0 written from the public
+`dependencies.lock` records the commit. It holds the SEN6x family, SPS30,
+LTR-553 and MAX17048 drivers, the Plantower frame parser and warm-up rule,
+the sensor module contract, an I2C scan planner and drivers no board
+includes yet, all Walkthru.Earth CC-BY-4.0 written from the public
 datasheets, with no third-party code. The CoreS3 and both Waveshare SIM7670G
 linker maps keep its `pms_frame.cpp` object. The other drivers are header only,
 so they compile into the board apps that use them. The CrowPanel and
