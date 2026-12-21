@@ -1,4 +1,5 @@
 #include "board_io.h"
+#include <algorithm>
 #include <array>
 #include <driver/i2c_master.h>
 #include <driver/sdmmc_host.h>
@@ -26,8 +27,8 @@ esp_err_t gauge_error = ESP_OK;
 // The two sensors that share the gauge bus. A handle stays null when the
 // device could not be added, and its transactions then fail at once.
 struct BusSensor {
-  std::uint8_t address;
-  i2c_master_dev_handle_t handle;
+  std::uint8_t address = 0;
+  i2c_master_dev_handle_t handle = nullptr;
 };
 constinit std::array<BusSensor, 2> bus_sensors{{
     {.address = embedded_sensor_codecs::Sen6x::kAddress, .handle = nullptr},
@@ -37,10 +38,9 @@ esp_err_t sensor_error = ESP_OK;
 // Per transaction. 60 bytes take 5.4 ms at 100 kHz, the longest SPS30 read.
 constexpr int kSensorTimeoutMs = 50;
 i2c_master_dev_handle_t sensor_handle(std::uint8_t address) {
-  for (const auto &sensor : bus_sensors)
-    if (sensor.address == address)
-      return sensor.handle;
-  return nullptr;
+  const auto found =
+      std::ranges::find(bus_sensors, address, &BusSensor::address);
+  return found != bus_sensors.end() ? found->handle : nullptr;
 }
 led_strip_handle_t led = nullptr;
 bool sensor_ready = false;

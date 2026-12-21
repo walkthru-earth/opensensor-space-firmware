@@ -495,11 +495,13 @@ inline void collect_health(oslogger::Row &row, std::int64_t, void *context) {
 }
 // Both write the row, then restart the status latch from the newest read.
 inline void collect_sen63c(oslogger::Row &row, std::int64_t now,
+                           // cppcheck-suppress constParameterCallback
                            void *context) {
   auto &sensor = *static_cast<const Sources *>(context)->sen63c;
   write_sen63c(row, sen63c_reading(sensor, now));
   sensor.device_status = sensor.device_status_latest;
 }
+// cppcheck-suppress constParameterCallback
 inline void collect_sps30(oslogger::Row &row, std::int64_t now, void *context) {
   auto &sensor = *static_cast<const Sources *>(context)->sps30;
   write_sps30(row, sps30_reading(sensor, now));
