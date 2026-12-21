@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| Status | Decided 2026-11-17 by the owner. Hints and the setup manifest built in plugin contract 0.1.7 (#184). The setup record and the board settings page are not built |
+| Status | Decided 2026-11-17 by the owner. Hints and the setup manifest built in plugin contract 0.1.7 (#184). The setup record and the board settings page (`GET_CONFIG` page 7) are built too |
 | Date | 2026-11-17 |
 | Issue | [#17](https://github.com/walkthru-earth/opensensor-space-firmware/issues/17), mobile [#219](https://github.com/walkthru-earth/opensensor-space-mobile/issues/219) |
 | Related | [0001](0001-standalone-thing-stac.md), [plugin contract](../plugins/README.md), [sync protocol](../ble-sync-protocol.md), [STAC contract](../stac-contract/README.md) |

@@ -99,7 +99,7 @@ next file, as it handles card loss today. Flash holds only a few windows, see
 decision record 0004 for the sizes per board.
 
 `Config::sample_interval_ms` sets the sample period and the footer
-`acquisition.sample_interval_ms`. The default is 10 s, which both boards keep.
+`acquisition.sample_interval_ms`. The default is 10 s, which every board keeps.
 It must pass `cadence::valid_sample_interval()` in `os_logger_cadence.h`, 1 s
 to 300 s and a divisor of 300 s, so every rotation window stays whole. Row
 groups hold one rotation window of rows, at most `cadence::kMaxBatchRows` (90),
@@ -113,7 +113,7 @@ the stored value is unset (#148). The footer sample
 period always comes from the live config value, never a build time default.
 `footer::build` in `os_logger_footer.h` writes the one `opensensor` key, see
 [mobile-migration.md](../../../docs/shared/mobile-migration.md). `Config::ble_name_prefix` is a required
-board constant (`OS-` on both boards) that starts the BLE name, and the mDNS
+board constant (`OS-` on every board) that starts the BLE name, and the mDNS
 host is that name in lower case. `begin()` refuses a period, id or
 prefix that does not pass these checks. The shared caps a new board must check
 are listed in [`firmware/common/README.md`](../README.md#shared-caps-a-new-board-must-check).

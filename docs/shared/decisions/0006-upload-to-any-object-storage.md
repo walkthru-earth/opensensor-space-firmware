@@ -2,15 +2,17 @@
 
 | | |
 | --- | --- |
-| Status | Accepted (owner 2026-12-17). The contract is written, the code is not built |
+| Status | Accepted (owner 2026-12-17). Built on every board (#281, #284) and off until the owner sets a target. CoreS3 has bench evidence with source.coop (#297), the other boards have none |
 | Date | 2026-12-17 |
 | Issue | [#81](https://github.com/walkthru-earth/opensensor-space-firmware/issues/81), [#144](https://github.com/walkthru-earth/opensensor-space-firmware/issues/144), [#261](https://github.com/walkthru-earth/opensensor-space-firmware/issues/261), mobile [#181](https://github.com/walkthru-earth/opensensor-space-mobile/issues/181) |
-| Code | `firmware/common/upload/` (today), the upload task and storage worker jobs (planned in the #144 implementation PRs) |
+| Code | `firmware/common/upload/`, `firmware/common/logger/src/os_logger_upload*` |
 | Contract | [Upload target](../ble-sync-protocol.md#upload-target) in the sync protocol, [provider how-to](../upload-providers.md), [mobile migration entry](../mobile-migration.md) |
 | Profile | stac-opensensor `PROFILE.md` [Upload targets, Providers and mirrors, Catalog host documents](https://github.com/walkthru-earth/stac-opensensor/blob/7af9be2e69a3a546d3012a272567a488331c6ceb/PROFILE.md#upload-targets) and `scripts/canonical.mjs` `targetOf` and `buildCollection` at `7af9be2e` (stac-opensensor PR 32). The profile is the contract, this record follows it |
 | Related | [0001](0001-standalone-thing-stac.md) (the board writes STAC), [0004](0004-flash-fallback-archive.md) (flash archive), [0005](0005-record-only-with-time-and-setup.md) (time gate), [security hardening](../security-hardening.md) |
 
 ## Context
+
+This section describes the state on 2026-12-17, before the code landed.
 
 The uploader core landed in #129 and the policy layer in #251. Both are off
 by default and run nowhere. They know one target, the source.coop data proxy

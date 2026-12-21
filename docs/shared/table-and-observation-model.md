@@ -47,9 +47,9 @@ count of each board are not repeated here, because they move with every dictiona
 `firmware/esp-idf-waveshare-sim7670g/logger/telemetry_contract.h`, with the
 field order in each board's `telemetry_fields.inc`.
 Parquet `field_id` exists only from CoreS3 schema v5 and Waveshare schema v4
-(commit `e166978`), so older files carry none. Field counts per released
-dictionary digest are planned to live in the generated board templates under
-`docs/shared/templates` (#85, #86), which do not exist yet.
+(commit `e166978`), so older files carry none. The generated board templates under
+[`docs/shared/templates`](templates/README.md) (#85, #86) list the public
+columns of each published dictionary digest.
 
 | Field | Physical type | Meaning |
 | --- | --- | --- |
@@ -168,16 +168,15 @@ sequenceDiagram
     participant P as PMS UART parser
     participant L as Logger loop
     participant W as Storage worker
-    participant C as Future cloud ingestion
+    participant C as Owner bucket
     P->>P: Checksum-valid frame received; save monotonic receipt
     L->>L: 10-second deadline; snapshot start and clock anchor
     L->>L: Read available instruments sequentially
     L->>L: Record collection completion
     L->>W: Queue immutable row
     W->>W: Rotate batch; finalize Parquet on SD
-    Note over W,C: Upload not implemented; delay can include offline days
-    W-->>C: Future upload of finalized bytes
-    C->>C: Assign ingestion time separately
+    Note over W,C: Optional upload, off by default. Delay can include offline days
+    W-->>C: Upload of finalized bytes, unchanged
 ```
 
 The clock anchor pair in each row supports auditing the UTC mapping without relying on a later mutable global anchor. It does not fix host truncation, transport delay, oscillator drift or unknown sensor integration time. The receipt timestamp identifies even a stale/error-bearing checksum-valid PMS frame, while its measurement values remain governed by `pms_status`. Collection completion is not a physical phenomenon time or sensor result time. Clock corrections larger than two seconds, initial UTC and RTC-to-external upgrades split files using the clock-epoch mechanism; small host/network refreshes retain their epoch with exact new anchors captured per future row. Unsynced rows remain unsynced.

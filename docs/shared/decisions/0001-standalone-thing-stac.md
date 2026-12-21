@@ -94,10 +94,12 @@ These come from the analysis below and from the code, and they still hold.
   measured. Linking it and measuring the cost is part of [#142](https://github.com/walkthru-earth/opensensor-space-firmware/issues/142).
 - The PROFILE asks the board to keep the Collection extent summary, the first
   start time and the union box, in NVS, so an SD swap or a lost ledger does not
-  reset it. The board has no such NVS state yet. This is future work in
-  [#145](https://github.com/walkthru-earth/opensensor-space-firmware/issues/145).
-- The PROFILE says a board uploads each file as soon as its window closes. No
-  board wires the uploader yet. Wiring it is [#144](https://github.com/walkthru-earth/opensensor-space-firmware/issues/144).
+  reset it. The board keeps it in NVS `osup/ext` since
+  [#145](https://github.com/walkthru-earth/opensensor-space-firmware/issues/145), one record per upload ledger.
+- The PROFILE says a board uploads each file as soon as its window closes. Every
+  board builds this since [#144](https://github.com/walkthru-earth/opensensor-space-firmware/issues/144). It runs after the owner commits a target and
+  sets `up.on=1`, and it waits for a network, trusted UTC and a usable card.
+  Only CoreS3 has bench evidence.
 - The uploader waits for trusted UTC, so only dated files leave the board.
 
 ### Open questions answered
