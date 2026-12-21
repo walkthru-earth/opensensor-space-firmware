@@ -24,7 +24,14 @@ import struct
 from ble_sync import OP_READ, LanLink, LinkClosedByDevice, ProtocolError, Session
 
 SLOW_PEER = 5
-from parquet_device import output_destination, validate_file
+from parquet_device import is_sidecar, output_destination, validate_file
+
+
+def largest_parquet(listed: dict[str, int]) -> str | None:
+    """The largest bounded Parquet. LIST also names STAC sidecars (#143)."""
+    sizes = {name: size for name, size in listed.items()
+             if not is_sidecar(name) and 12 <= size <= 32 * 1024 * 1024}
+    return max(sizes, key=sizes.get, default=None)
 
 
 async def run(args: argparse.Namespace) -> dict:
@@ -50,10 +57,9 @@ async def run(args: argparse.Namespace) -> dict:
         if configuration["lan"]["clients"] != 3:
             raise ProtocolError("expected three active sensor clients")
         listed, _ = await sessions[0].list_files()
-        candidates = [(name, size) for name, size in listed.items() if 12 <= size <= 32 * 1024 * 1024]
-        if not candidates:
+        name = largest_parquet(listed)
+        if name is None:
             raise ProtocolError("no bounded finalized file available for concurrency check")
-        name, _ = max(candidates, key=lambda item: item[1])
         started = time.monotonic()
         downloads = await asyncio.gather(*(session.fetch(name, 4096) for session in sessions))
         elapsed = time.monotonic() - started

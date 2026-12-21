@@ -11,7 +11,8 @@ the device except for the explicitly named write operations (`time`, `flush`,
   pixi run ble-sync live  [--seconds 35]
   pixi run ble-sync list
   pixi run ble-sync fetch <relative-name> --out <dir>
-  pixi run ble-sync sync  --out <dir>          # every listed file, verified
+  pixi run ble-sync sync  --out <dir>          # every listed file, verified,
+                                               # each STAC sidecar after its Parquet
   pixi run ble-sync time                       # send host UTC (explicit)
   pixi run ble-sync flush                      # finalize RAM rows (explicit)
   pixi run ble-sync config                     # GET_CONFIG as JSON
@@ -380,15 +381,22 @@ class Session:
     async def status(self) -> dict:
         return json.loads(bytes(await self.read_char(STATUS)))
 
+    @staticmethod
+    def _add_listed(data: bytes, listed: dict[str, int]) -> None:
+        """Adds one FILE frame. A sidecar always follows its Parquet (#143)."""
+        (size,) = struct.unpack_from("<I", data, 1)
+        name = device.safe_archive_name(data[5:].decode("utf-8"))
+        if device.is_sidecar(name) and device.sidecar_parquet(name) not in listed:
+            raise ProtocolError(f"sidecar listed before its Parquet: {name}")
+        listed[name] = size
+
     async def list_files(self) -> tuple[dict[str, int], dict]:
         await self.request(bytes([OP_LIST]))
         listed: dict[str, int] = {}
         while True:
             data = await self.frame()
             if data[0] == F_FILE:
-                (size,) = struct.unpack_from("<I", data, 1)
-                name = device.safe_name(data[5:].decode("utf-8"))
-                listed[name] = size
+                self._add_listed(data, listed)
             elif data[0] == F_LIST_END:
                 end = decode_list_end(data)
                 if end["count"] != len(listed):
@@ -408,9 +416,7 @@ class Session:
                     raise ListSinceUnsupported("device has no LIST_SINCE (ERROR 11)")
                 raise self._device_error(data)
             if data[0] == F_FILE:
-                (size,) = struct.unpack_from("<I", data, 1)
-                name = device.safe_name(data[5:].decode("utf-8"))
-                listed[name] = size
+                self._add_listed(data, listed)
             elif data[0] == F_LIST_SINCE_END:
                 end = decode_list_since_end(data)
                 if end["count"] != len(listed):
@@ -466,9 +472,10 @@ class Session:
         handle, size, expected_crc = await self.open(name)
         # The size is the device's word. Hold no more than the serial path
         # accepts, so a hostile or broken device cannot fill host memory.
-        if size > device.MAX_FILE_BYTES:
+        cap = device.MAX_SIDECAR_BYTES if device.is_sidecar(name) else device.MAX_FILE_BYTES
+        if size > cap:
             await self.close(handle)
-            raise ProtocolError(f"OPENED declares {size} bytes, over the {device.MAX_FILE_BYTES} byte host cap")
+            raise ProtocolError(f"OPENED declares {size} bytes, over the {cap} byte host cap")
         payload = bytearray()
         windows = 0
         while len(payload) < size:
@@ -482,7 +489,10 @@ class Session:
         crc = binascii.crc32(payload) & 0xFFFFFFFF
         if crc != expected_crc:
             raise ProtocolError(f"CRC32 mismatch computed {crc:08x} device {expected_crc:08x}")
-        if payload[:4] != b"PAR1" or payload[-4:] != b"PAR1":
+        if device.is_sidecar(name):
+            if payload[:1] != b"{" or payload[-1:] != b"}" or size < device.MIN_SIDECAR_BYTES:
+                raise ProtocolError("sidecar is not one JSON object")
+        elif payload[:4] != b"PAR1" or payload[-4:] != b"PAR1":
             raise ProtocolError("missing PAR1 magic")
         return bytes(payload), {"bytes": size, "windows": windows, "seconds": round(elapsed, 3),
                                 "bytes_per_s": round(size / elapsed) if elapsed else None,
@@ -1126,28 +1136,40 @@ async def cmd_list(args):
                 save_cursor(args.since, thing, end["cursor"])
         else:
             listed, end = await session.list_files()
-        for name, size in sorted(listed.items()):
-            print(f"BLE FILE name={name} bytes={size}")
+        for name in sorted(listed, key=device.archive_order):
+            print(f"BLE FILE name={name} bytes={listed[name]}")
         print("BLE LIST END " + " ".join(f"{k}={v}" for k, v in end.items()))
     finally:
         await client.disconnect()
 
 
+def archive_path(name: str) -> str:
+    return name if name.startswith("legacy-parquet/") else "output/" + name
+
+
 def publish(payload: bytes, name: str, out: Path, transfer: dict, source_info: dict) -> dict:
-    relative = name if name.startswith("legacy-parquet/") else "output/" + name
-    summary = device.save_verified(payload, relative, out)
-    return {"path": relative, "source": source_info.get("_transport", "ble") + "-readback", "bytes": len(payload), "rows": summary["rows"],
-            "crc32": summary["crc32"], "sha256": hashlib.sha256(payload).hexdigest(),
-            "readers_match": summary["readers_match"], "transfer": transfer,
+    if device.is_sidecar(name):
+        summary = device.save_sidecar(payload, archive_path(device.sidecar_parquet(name)), out)
+        checks = {"matches_parquet": summary["matches_parquet"]}
+    else:
+        summary = device.save_verified(payload, archive_path(name), out)
+        checks = {"rows": summary["rows"], "readers_match": summary["readers_match"]}
+    return {"path": archive_path(name), "source": source_info.get("_transport", "ble") + "-readback", "bytes": len(payload),
+            "crc32": summary["crc32"], "sha256": hashlib.sha256(payload).hexdigest(), **checks, "transfer": transfer,
             "thing": source_info.get("thing"), "device": source_info.get("dev")}
 
 
 async def cmd_fetch(args):
+    device.safe_archive_name(args.name)
+    if device.is_sidecar(args.name):
+        parquet = device.sidecar_parquet(args.name)
+        if not (args.out / archive_path(parquet)).is_file():
+            raise SystemExit(f"a sidecar is checked against its Parquet, fetch that first into {args.out}: {parquet}")
     client, session = await connect(args)
     try:
         info = await session.info()
         info["_transport"] = "lan" if getattr(args, "lan", None) else "ble"
-        payload, transfer = await session.fetch(device.safe_name(args.name), info.get("max_read", 4096))
+        payload, transfer = await session.fetch(args.name, info.get("max_read", 4096))
         record = publish(payload, args.name, args.out, transfer, info)
         print(json.dumps(record), flush=True)
     finally:
@@ -1159,37 +1181,50 @@ async def cmd_sync(args):
         raise SystemExit("choose a new output directory; manifest already exists")
     client, session = await connect(args)
     records = {}
+    sidecar_failures = []
     started = time.monotonic()
     try:
         info = await session.info()
         info["_transport"] = "lan" if getattr(args, "lan", None) else "ble"
         listed, end = await session.list_files()
         print(f"LIST END count={end['count']} partials={end['partials']}", flush=True)
-        names = sorted(listed)
+        names = sorted(listed, key=device.archive_order)
         if args.limit:
             names = names[: args.limit]
         for name in names:
             payload, transfer = await session.fetch(name, info.get("max_read", 4096))
             if len(payload) != listed[name]:
                 raise ProtocolError(f"listed {listed[name]} bytes, transferred {len(payload)}: {name}")
-            records[name] = publish(payload, name, args.out, transfer, info)
+            try:
+                records[name] = publish(payload, name, args.out, transfer, info)
+            except device.SidecarError as error:
+                # Not stored. The data files still matter, so go on and fail at the end.
+                sidecar_failures.append({"name": name, "error": str(error)})
+                print(f"FAIL sidecar name={name} {error}", file=sys.stderr, flush=True)
+                continue
             print(json.dumps(records[name]), flush=True)
     finally:
         await client.disconnect()
+    sidecars = sum(map(device.is_sidecar, records))
     total_bytes = sum(r["bytes"] for r in records.values())
     elapsed = time.monotonic() - started
     report = {"completed_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
               "transport": "lan" if getattr(args, "lan", None) else "ble",
               "protocol": info.get("proto"), "device": {k: v for k, v in info.items() if not k.startswith("_")}, "listing": end, "files": list(records.values()),
               "total_files": len(records), "total_bytes": total_bytes,
-              "total_rows": sum(r["rows"] for r in records.values()),
+              "parquet_files": len(records) - sidecars, "sidecar_files": sidecars,
+              "sidecar_failures": sidecar_failures,
+              "total_rows": sum(r.get("rows", 0) for r in records.values()),
               "wall_seconds": round(elapsed, 1), "bytes_per_s_incl_overhead": round(total_bytes / elapsed) if elapsed else None,
               "device_deletions": False, "flush_requested": False}
     args.out.mkdir(parents=True, exist_ok=True)
     with (args.out / "manifest.json").open("x") as stream:
         json.dump(report, stream, indent=2)
         stream.write("\n")
-    print(f"PASS {len(records)} files / {total_bytes} bytes in {elapsed:.1f}s -> {args.out}", flush=True)
+    if sidecar_failures:
+        raise ProtocolError(f"{len(sidecar_failures)} sidecar(s) do not match their Parquet and were not stored, "
+                            f"see {args.out / 'manifest.json'}")
+    print(f"PASS {len(records)} files ({len(records) - sidecars} parquet, {sidecars} sidecars) / {total_bytes} bytes in {elapsed:.1f}s -> {args.out}", flush=True)
 
 
 async def cmd_time(args):
@@ -1472,7 +1507,7 @@ def main():
     fetch.set_defaults(run=cmd_fetch)
     sync = sub.add_parser("sync")
     sync.add_argument("--out", type=Path, required=True)
-    sync.add_argument("--limit", type=int, default=0, help="only the first N listed files (bench)")
+    sync.add_argument("--limit", type=int, default=0, help="only the first N listed files, a sidecar counts as one (bench)")
     sync.set_defaults(run=cmd_sync)
     sub.add_parser("time", help="send host UTC to the device (explicit write)").set_defaults(run=cmd_time)
     sub.add_parser("flush", help="finalize buffered rows on the device (explicit write)").set_defaults(run=cmd_flush)
@@ -1514,7 +1549,7 @@ def main():
         parser.error("use artifacts/, not a build directory that firmware tools may clean")
     try:
         asyncio.run(args.run(args))
-    except ProtocolError as error:
+    except (ProtocolError, device.SidecarError) as error:
         print(f"FAIL {error}", file=sys.stderr)
         sys.exit(1)
 

@@ -210,6 +210,28 @@ lock diff like any dependency bump, then build every board. A lock or overrides
 file for an old SDK or Python is deleted, since `idf-python-lock-test` refuses
 stale files.
 
+### Copy a board archive to the laptop
+
+`ble-sync` lists and copies the finalized files over BLE, or over the LAN with
+a token file.
+
+```sh
+pixi run ble-sync --lan <host> --token-file <token file> list
+pixi run ble-sync --lan <host> --token-file <token file> fetch '<name>.parquet' --out artifacts/one
+pixi run ble-sync --lan <host> --token-file <token file> fetch '<name>.json' --out artifacts/one
+pixi run ble-sync --lan <host> --token-file <token file> sync --out artifacts/archive
+```
+
+A board with STAC columns also lists a `.json` sidecar right after each dated
+Parquet that has one. `LIST END count=` counts both. `sync` copies each
+Parquet first and then its sidecar. A single `fetch` of a sidecar needs its
+Parquet already under the same `--out`. A sidecar is saved only when it
+describes that Parquet by id, size, SHA-256 and row count. If one does not
+match, `sync` still copies the other files, lists the bad one under
+`sidecar_failures` in `manifest.json` and exits 1. The rule is in the
+[sync protocol](ble-sync-protocol.md). USB serial `parquet list` shows Parquet
+files only.
+
 ### LAN OTA and core dump readback
 
 A logger on the LAN takes a new app image without USB (#40). Build the image,
