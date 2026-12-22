@@ -13,6 +13,7 @@ import subprocess
 
 import boards
 import check_allocation_hooks
+import stack_budget
 
 ROOT = Path(__file__).resolve().parents[1]
 MIB = 1024 * 1024
@@ -312,6 +313,12 @@ def elf_symbols(path: Path) -> set[str]:
     return names
 
 
+def allocation_hooks(elf: Path) -> list[str]:
+    """Allocation hooks an image holds. ESP-IDF declares two of them weak, and
+    `elf_symbols` above leaves weak definitions out."""
+    return sorted(check_allocation_hooks.HOOK_SYMBOLS & stack_budget.elf_symbols(elf).keys())
+
+
 def check_board_settings(board: boards.Board, telemetry: bool, lines: set[str]) -> None:
     """sdkconfig lines from board.json, the telemetry PSRAM mode and tooling.sdkconfig."""
     required = [f"CONFIG_SPIRAM_MODE_{board.psram_mode}=y"] if telemetry else []
@@ -343,6 +350,12 @@ def check_target(build: Path, board: boards.Board, variant: str) -> tuple[str, d
                 "CONFIG_PARTITION_TABLE_OFFSET=0x8000", "CONFIG_FATFS_LFN_HEAP=y",
                 "CONFIG_FATFS_MAX_LFN=255", "CONFIG_FREERTOS_HZ=1000",
                 'CONFIG_ESPTOOLPY_FLASHFREQ="80m"',
+                # The Bluetooth interrupt path does not fit the default (#297).
+                "CONFIG_ESP_IPC_TASK_STACK_SIZE=2048",
+                # The Wi-Fi event handlers and a scan the Wi-Fi library starts
+                # from a timer do not fit the defaults (#297).
+                "CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=3072",
+                "CONFIG_ESP_TIMER_TASK_STACK_SIZE=4480",
                 f'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="{variant}/partitions.csv"']
     if not telemetry:
         required.append("# CONFIG_SPIRAM is not set")
@@ -417,8 +430,8 @@ def check_target(build: Path, board: boards.Board, variant: str) -> tuple[str, d
     symbols = elf_symbols(build_file(build, description["app_elf"]))
     missing = COREDUMP_SYMBOLS - symbols
     require(not missing, "application ELF lacks core dump symbols: " + ", ".join(sorted(missing)))
-    hooks = check_allocation_hooks.HOOK_SYMBOLS & symbols
-    require(not hooks, "application ELF defines an allocation hook: " + ", ".join(sorted(hooks)))
+    hooks = allocation_hooks(build_file(build, description["app_elf"]))
+    require(not hooks, "application ELF holds an allocation hook: " + ", ".join(hooks))
     if not telemetry:
         require("connectivity" not in components and "logger" not in components,
                 f"{variant} unexpectedly includes application/radio runtime")

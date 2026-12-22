@@ -270,10 +270,10 @@ and contact the owner with the serial capture.
 
 `pixi run stack-budget --image crowpanel/logger --path` prints each task's
 deepest static call path. The UI task `os-ui` has an 8 KiB stack, with a static
-worst case of 3,440 bytes at this writing. CI fails the board leg when a task or
+worst case of 3,728 bytes at this writing. CI fails the board leg when a task or
 section grows past [tools/stack_budget.json](../../../tools/stack_budget.json).
-The ESP-IDF tasks `ipc0` and `ipc1` are not covered, see
-`pixi run stack-budget --help` (#297).
+Which ESP-IDF tasks it covers is in
+[task stacks](../../shared/development.md#task-stacks).
 
 ### Display memory
 

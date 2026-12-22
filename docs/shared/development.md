@@ -509,6 +509,135 @@ number of shards in the file. Put a new task in the lightest shard. A local
 run with no `--shard` still runs every task, and `gate-shards-test` proves
 each of these rules.
 
+### Task stacks
+
+`pixi run stack-budget --check` compares the static worst case of each tracked
+task with its stack. On top of it comes a reserve of 608 bytes for what FreeRTOS
+keeps on every task stack. `reserve_parts` in `tools/stack_budget.json` holds
+the same list. The paths are below `components/` of the pinned ESP-IDF 6.1.1. An
+SDK update fails the test until somebody reads the parts again.
+
+| Part | Bytes | Source |
+| :--- | ---: | :--- |
+| Alignment of the stack top | 16 | `freertos/FreeRTOS-Kernel/tasks.c:1055` |
+| Save area of the FPU and the vector unit | 320 | `xtensa/include/xtensa_context.h:344`, `freertos/FreeRTOS-Kernel/portable/xtensa/port.c:196` |
+| Thread local data, compared with each ELF | 16 | `port.c:252` |
+| Task wrapper | 32 | `port.c:145` |
+| Interrupt frame, one, with the last window spill | 208 | `xtensa/include/xtensa_context.h:195`, `xtensa/xtensa_vectors.S:746` and `:755` |
+| Overflow canary | 16 | `freertos/FreeRTOS-Kernel/include/freertos/stack_macros.h:95` |
+
+A function with no frame data fails the check. It counted as zero without a
+word until 2026-12-22. That was so for weak functions, ROM code, the Wi-Fi and
+PHY libraries and names that share an address, and it hid the allocation hook
+that overflowed the stack of `ipc0` (#297).
+
+A call through a pointer follows the rules in `tools/stack_budget.json`. One
+without a rule fails the check. A new rule needs its source, the line that sets
+the pointer.
+
+| Key | Meaning |
+| :--- | :--- |
+| `from`, `to` | The functions that make the call and the ones they can reach. `rom:name` is a ROM function |
+| `exact` | `to` holds every value of the pointer. Such a call does not count towards `indirect_depth` |
+| `called_by` | The rule holds only when one of these functions made the call to `from` and sets the pointer itself |
+| `under` | The rule holds only below one of these functions, so a print goes to the console and not to the card |
+| `dispatch` | For a task that runs what others hand it, such as `ipc`, `sys_evt` and `esp_timer`. `through` is the function that takes a callback, `callers` names each function that calls it and what it hands over, `elsewhere` lists function addresses the caller uses for something else. A caller that is missing fails, and so does a callback whose address the caller loads. Timers set through the OS table of the Wi-Fi library are the exception, see [below](#what-the-stack-check-does-not-cover) |
+| `impossible` | A call the source rules out, with the reason |
+| `no_target` | A pointer call that adds nothing, with the reason. The report prints it |
+| `no_return` | Functions that never come back. The check proves it from the linked code |
+| `moves_stack` | Assembler that switches to the stack of another task, with the reason |
+| `unmatched` | Patterns an image has no code for, see [a new board](board-porting.md#stack-check-of-a-new-board). A pattern that matches nothing and is not listed fails |
+
+A failed check groups its findings by kind and says for each kind which file to
+change and which command to run. It prints the first eight of a kind, `--all`
+prints every one.
+
+Some ESP-IDF tasks run code of ours, or code we start.
+
+| Task | Stack | What it runs for us | In the budget |
+| :--- | ---: | :--- | :--- |
+| `ipc0`, `ipc1` | 2,048 | The Bluetooth interrupt allocation and other calls the SDK sends to one core | Yes, `ipc`, the normal path |
+| `sys_evt` | 3,072 | The Wi-Fi and IP event handlers of ESP-IDF, ours and the one of mDNS | Yes |
+| `nimble_host` | 8,192 | GAP and GATT callbacks | Yes |
+| `esp_timer` | 4,480 | The worker watchdog, the key scan of the e-paper boards, and the timers of mDNS, NimBLE, the PHY and the Wi-Fi library | Yes |
+| `main` | 3,584 | `app_main` | Yes, except in the Waveshare diagnostic image |
+| lwIP, `tcpip` | 3,072 | The SNTP and DNS callbacks of `network_time.cpp` | No |
+| Wi-Fi, Bluetooth controller, `mdns`, FreeRTOS timer and idle | | No callback of ours | No |
+
+`ipc`, `sys_evt` and `esp_timer` are larger than the ESP-IDF defaults of 1,280,
+2,304 and 3,584 bytes. That costs 1,536, 768 and 896 bytes, together 3,200
+bytes of internal memory. The upload task needs 18,432 bytes free when it
+starts.
+
+| Board | Free before | Free after, by subtraction |
+| :--- | ---: | ---: |
+| CrowPanel | about 31,700, an estimate | about 28,500 |
+| CoreS3 | 28,671, measured | about 25,400 |
+| ePaper-3.97 | 27,903, measured `dma_low` with upload off | about 24,700 |
+| SIM7670G V2 | not measured | not known |
+
+The bench of 2026-12-22 ran the larger stacks on three boards, with 60 clean
+starts of 60 on each. Free DMA memory fell by 3,124 to 3,364 bytes. On CoreS3
+the upload task was already running, so the 18,432 bytes do not apply to that
+row.
+
+| Board | `dma_free` before | `dma_free` after | `dma_min` before | `dma_min` after |
+| :--- | ---: | ---: | ---: | ---: |
+| CoreS3, upload on, at 62 s | 17,411 | 14,055 | 12,452 | 8,992 |
+| ePaper-3.97, upload off | 33,159 | 29,795 | 32,040 | 27,940 |
+| SIM7670G V2, Wi-Fi off | 50,503 | 47,379 | 32,040 | 32,064 |
+
+The lowest free stack after 21 minutes was 2,024 bytes for `sys_evt` and 3,916
+for `esp_timer` on CoreS3, and 2,028 and 3,916 on the ePaper-3.97. The SIM7670G
+V2 ran only 75 s without Wi-Fi, and the CrowPanel was not on the bench.
+
+#### What the stack check does not cover
+
+The figures are static. The bench stayed far below them and did not reach the
+deepest paths, so it does not prove them. These parts are left out.
+
+- **Long chains of loose rules.** At most `indirect_depth` calls through rules
+  that are not `exact` count on one path, 2 by default. The report shows how
+  many it left out as `unresolved indirect`.
+- **A new callback behind a wide rule.** A rule such as `from`
+  `firmware/common/*::*` for the log sinks covers every pointer call in those
+  files. A new callback there does not fail, it is taken for a log sink. Give a
+  new callback its own rule. `dispatch` closes this gap for the event loop,
+  `ipc` and the timers set by a direct call.
+- **Timers set through the OS table of the Wi-Fi library.** The library and
+  `wpa_supplicant/port/eloop.c` set their timers through a table of functions,
+  and the check sees only the wrapper `esp_coex_common_timer_setfn_wrapper`.
+  Its callbacks are listed by hand. A missing one stays silent and the figure of
+  `esp_timer` can be too low. Without `cnx_obss_scan_timeout` it falls from
+  3,632 to 2,096. Read the list again after an SDK update.
+- **A callback in a constant table.** The check sees a callback that the code
+  of the caller loads. One in a `static const` structure has to be named by
+  hand.
+- **The background scan of the Wi-Fi library.** An access point can ask a
+  connected station to scan for its neighbours, and the library starts that
+  scan in `esp_timer`. We found no setting that rules it out. The scan runs
+  callbacks inside the closed library, and five functions that call them are in
+  `no_target`. Instead the figure keeps the first PHY calibration on that path.
+  It cannot run there, because the station is connected, and it is 1,104 bytes
+  deeper than the rest of the path. The stack has 240 bytes more on top.
+- **Library functions without a symbol.** 43 functions of the Wi-Fi and
+  coexistence libraries on CoreS3 call 26 that have no name in the ELF. Those
+  count as zero. Of our tasks only `board` and `esp_timer` reach any, eight with
+  frames of 32 to 64 bytes.
+- **Errors in `ipc`.** An error log or an assert comes only after a failure.
+  The report prints NOT COVERED with that figure.
+- **`main` of the Waveshare diagnostic image.** The shared print rules lead to
+  a socket write that image never does.
+- **`tcpip`.** The rules join lwIP paths that cannot happen together, and the
+  sum is larger than the stack. Its measure is `tcpip` in `DIAG tasks`, the
+  bytes never used.
+- **Tasks with no callback of ours**, in the last row of the table above.
+- **Recursion.** It is cut where it closes, and the report flags it.
+- **Inline assembler.** A call inside inline assembler of a compiled function
+  is not in the GCC call graph.
+- **A build of another checkout.** The rules use repo paths and match nothing in
+  a build made in another folder.
+
 ### Continuous integration
 
 `.github/workflows/ci.yml` runs on every pull request, on pushes to `main`,

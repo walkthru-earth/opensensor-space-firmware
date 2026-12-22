@@ -9,6 +9,22 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## More stack for three SDK tasks (yharby/stack-check, #297)
+
+**All four boards. No app change.** Firmware moves to
+`idf-cores3-parquet-v6.45`, `idf-waveshare-parquet-v2.39`,
+`idf-crowpanel-parquet-v0.15` and `idf-epaper397-parquet-v0.15`. The app sees
+only these new strings. No column, field id, LIVE key, STATUS key, config key,
+decimals, dictionary, digest, schema string, template, footer key, opcode, log
+line or frame layout changes. `proto` stays 3.
+
+**What changed.** The stacks of the `ipc` tasks, the event loop and `esp_timer`
+grow to 2,048, 3,072 and 4,480 bytes. That takes 3,200 bytes of internal memory.
+
+**Why.** The static worst case of these tasks did not fit the ESP-IDF defaults.
+
+**What the app must do.** Accept the new firmware strings. Nothing else changes.
+
 ## Panel BUSY time in the refresh log line (yharby/cli-crowpanel-mem, #297)
 
 **CrowPanel and ePaper-3.97 only. No app change.** Firmware moves to

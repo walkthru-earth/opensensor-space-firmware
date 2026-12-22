@@ -6,42 +6,59 @@ each function's frame size next to every object. This tool joins those graphs,
 walks them from each tracked task's entry and prints the deepest path. Functions
 with no `.ci` (prebuilt newlib, libgcc and the Wi-Fi and Bluetooth blobs) take
 their frame from the `entry a1, N` instruction and their calls from the
-disassembly of the linked ELF. ROM functions have neither and count as zero.
+disassembly of the linked ELF. Code the ELF marks as data, the Wi-Fi and PHY
+libraries, is decoded from a copy without the marks (`decode_marked_data`).
+The ROM frames come from the ROM ELF of the pinned SDK tools.
 objdump decodes bytes after a jump from the first byte, so its calls are taken
 only where the decode is in step with the code the function entry reaches,
 and a stretch it decoded out of step is decoded again from the branch target
 (`in_step`, #277).
+
+The ELF symbols say which function a call by name reaches (`link_symbols`).
+GCC puts the file path in front of a weak function's node, so the name alone
+found nothing, and the allocation hook that overflowed ipc0 counted as zero in
+every task (#297). `--check` fails when a reachable function has no frame,
+unless `no_frame` in the budget file gives a reason and the image does not
+link it, and when two functions fit one weak name.
 
 Calls through a function pointer resolve to the `indirect` rules in
 tools/stack_budget.json. A rule names the callers it applies to and the
 functions they may reach, so a pointer call reaches only reviewed targets. One
 path takes at most `indirect_depth` pointer calls (2 unless the task says
 otherwise, an event loop calling a library handler that calls our hook). A
-pointer call past that, or one no rule covers, is counted as unresolved and
-adds nothing.
+pointer call past that is counted as unresolved and adds nothing. One no rule
+covers fails `--check`, unless `no_target` gives the reason it adds nothing.
 A rule marked `exact` lists every function its callers' pointer can hold,
 such as a board's `static constexpr` sensor module table behind
 `module.collect` and the `constinit` Sources reads behind it (#254). Its
-calls do not count against `indirect_depth`, and `--check` fails when one of
-its `from` or `to` patterns matches nothing, so a rename cannot drop the
-module frames from the board task unnoticed.
+calls do not count against `indirect_depth`.
+`--check` fails when a pattern of any rule matches nothing, so a rename cannot
+drop frames unnoticed. An image lists the parts it lacks in `unmatched`.
+A rule with `under` replaces the others for the calls made below a function,
+such as a print that reaches only the console. `impossible` drops a call the
+source rules out, everywhere or below a function, with its reason. A pattern
+`rom:name` loads a ROM function that only a ROM table names.
 Recursion is cut where it closes and flagged, and so are frames GCC marks
 dynamic (alloca or a variable length array). Both mean the figure is not a
 bound, so a flagged function in our code needs a reviewed depth cap or an
 iterative rewrite.
 
-The worst case excludes the interrupt context frame and register window
-spills that FreeRTOS keeps on a task stack, see `reserve_bytes` in the budget
-file. It is a static estimate, a bench high water mark (`parquet mem`) is the
-measured counterpart.
+A task that runs what others hand it (ipc0 and ipc1, the event loop, esp_timer,
+the links of the logger) has `dispatch` rules. Each names every linked caller of
+the function that takes the callback and what it sends. A caller it does not
+name fails, and so does a function address the code of a caller loads and no
+rule mentions. A timer set through the OS table of the Wi-Fi library shows only
+the wrapper, so those are listed by hand and a missing one stays silent. A `skip` rule leaves out calls with a reason. The report prints
+it as NOT COVERED with the figure that includes them. The full list of what is
+not covered is in docs/shared/development.md, Task stacks.
 
-The ESP-IDF tasks `ipc0` and `ipc1` are not covered, so a green check says
-nothing about them (#297). Their stack is 1,280 bytes. By this tool's estimate
-the Bluetooth interrupt allocation there takes 704 bytes, 1,216 with the
-reserve. An assert takes 1,024 and an error log of `esp_intr_alloc` 1,840, both
-past the stack with the reserve. ESP-IDF runs those two only after a failure.
-A weak function of the SDK that repo code defines, such as an allocation hook,
-is not counted in any task either. `tools/check_allocation_hooks.py` refuses it.
+A failed check groups its findings and says what to do about each kind. For a
+new board `--write-unmatched --image` lists the patterns it has no function for.
+
+The worst case excludes what FreeRTOS keeps on every task stack. That is
+`reserve_bytes` in the budget file, the sum of `reserve_parts`, each with its
+source in the pinned SDK. `--check` compares the thread local part with the ELF. It is a static estimate, a bench high water mark (`parquet mem`) is the
+measured counterpart.
 
 `--check` also fails on a tracked task with no budget, and it scans repo
 firmware (comments and string contents skipped) for every `xTaskCreate*` call in a file the image
@@ -84,9 +101,10 @@ import re
 import struct
 import subprocess
 import sys
+import tempfile
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
 
@@ -98,13 +116,20 @@ NODE_RE = re.compile(r'^node: \{ title: "([^"]*)" label: "([^"]*)"')
 EDGE_RE = re.compile(r'^edge: \{ sourcename: "([^"]*)" targetname: "([^"]*)"')
 FRAME_RE = re.compile(r"(\d+) bytes \(([a-z,]+)\)")
 FUNC_RE = re.compile(r"^([0-9a-f]{8}) <([^>]+)>:$")
-ENTRY_RE = re.compile(r"\tentry\ta1, (\d+)")
+# objdump prints a frame from 256 bytes up in hex. Read as decimal only, it
+# counted as zero (#297).
+ENTRY_RE = re.compile(r"\tentry\ta1, (0x[0-9a-f]+|\d+)$")
 # A real call targets a function start. A target with an offset is a literal
 # pool word decoded as an instruction, so it is ignored.
 CALL_RE = re.compile(r"\tcall(0|4|8|12)\t[0-9a-f]+ <([^>+]+)>$")
-CALLX_RE = re.compile(r"\tcallx(?:0|4|8|12)\t")
+CALLX_RE = re.compile(r"\tcallx(0|4|8|12)\t(a\d+)$")
+LITERAL_RE = re.compile(r"\tl32r\t(a\d+), .*\((?!0 )[0-9a-f]+ <([^>+]+)>\)$")
+# A weak function no image defines is null. objdump prints any symbol at 0.
+NULL_RE = re.compile(r"\tl32r\t(a\d+), .*\(0 <[^>]+>\)$")
+JUMP_RE = re.compile(r"\tjx\t(a\d+)$")
 INSN_RE = re.compile(r"^([0-9a-f]{8}):\t(\S+)")
-TARGET_RE = re.compile(r"[\t ]([0-9a-f]{8}) <[^>]+>$")
+TARGET_RE = re.compile(r"[\t ]([0-9a-f]{8}) <([^>]+)>$")
+REGISTER_RE = re.compile(r"\ba\d+\b")
 
 
 class BudgetError(RuntimeError):
@@ -117,16 +142,48 @@ class Function:
     location: str = ""
     frame: int = 0
     qualifier: str = "static"  # static, dynamic or dynamic,bounded
-    source: str = "ci"  # ci, disassembly or unknown
+    # ci, disassembly, assembler (prebuilt with no `entry`) or unknown
+    source: str = "ci"
     calls: set[str] = field(default_factory=set)
+    # The calls that need no `entry` at the target, a call0 or a jump.
+    windowless: set[str] = field(default_factory=set)
+    loads: set[str] = field(default_factory=set)  # the addresses prebuilt code loads
     indirect: bool = False
 
 
 @dataclass
 class Graph:
     functions: dict[str, Function] = field(default_factory=dict)
+    # A name the calls use to the title that holds its frame, see link_symbols.
+    aliases: dict[str, str] = field(default_factory=dict)
+
+    # The known functions by file and by name, for pattern_matches.
+    lookup: tuple[int, dict[str, list[str]], dict[str, set[str]]] | None = None
+    # What each pattern matched among them. A rule is read once per task.
+    matched: dict[str, list[str]] = field(default_factory=dict)
+    # How many functions `lookup` has seen. Patterns are read once every frame
+    # is in place, after that only names with no frame are added.
+    counted: int = -1
+
+    def index(self) -> tuple[dict[str, list[str]], dict[str, set[str]]]:
+        if self.lookup is not None and self.counted == len(self.functions):
+            return self.lookup[1:]
+        self.counted = len(self.functions)
+        known = sum(function.source != "unknown" for function in self.functions.values())
+        if self.lookup is None or self.lookup[0] != known:
+            by_file: dict[str, list[str]] = {}
+            by_name: dict[str, set[str]] = {}
+            for title, function in self.functions.items():
+                if function.source != "unknown":
+                    by_file.setdefault(function.location.split(":", 1)[0], []).append(title)
+                    by_name.setdefault(function.name, set()).add(title)
+                    by_name.setdefault(title, set()).add(title)
+            self.lookup = (known, by_file, by_name)
+            self.matched.clear()
+        return self.lookup[1:]
 
     def resolve(self, title: str) -> str:
+        title = self.aliases.get(title, title)
         return title if title in self.functions else self._unknown(title)
 
     def _unknown(self, title: str) -> str:
@@ -151,6 +208,10 @@ def merge(graph: Graph, title: str, function: Function) -> None:
         existing.frame, existing.qualifier, existing.location = (
             function.frame, function.qualifier, function.location)
     existing.calls |= function.calls
+    existing.windowless |= function.windowless
+    existing.loads |= function.loads
+    if existing.source != "ci" and "unknown" in (existing.source, function.source):
+        existing.source = "unknown"
     existing.indirect |= function.indirect
 
 
@@ -216,8 +277,17 @@ def instructions(listing: str) -> list[Line]:
             for line in listing.splitlines() if (match := INSN_RE.match(line))]
 
 
-def in_step(entry: int, lines: list[Line], redecode: Redecode | None) -> tuple[set[int], list[Line]]:
-    """Calls objdump decoded from the wrong byte, and the calls it missed.
+class Step(NamedTuple):
+    bad: set[int]  # calls objdump decoded from the wrong byte
+    found: list[Line]  # instructions the listing lacks
+    code: dict[int, Line]  # what the entry reaches
+    following: dict[int, list[int]]  # where each goes on
+    complete: bool  # no jump table and no gap, so nothing else can run
+
+
+def in_step(entry: int, lines: list[Line], redecode: Redecode | None,
+            no_return: frozenset[str] = frozenset()) -> Step:
+    """The code of a prebuilt function.
     Bytes after an unconditional jump are reached only through a branch, and
     objdump decodes them from the first byte, out of step when padding or data
     sits there. Only the code the function entry reaches is known to be in
@@ -228,9 +298,10 @@ def in_step(entry: int, lines: list[Line], redecode: Redecode | None) -> tuple[s
     CI for #277, a branch to +0x355 inside the `addx4` at +0x354, 2026-12-17),
     and an in-step call the listing lacks is added. A branch decoded out of
     step proves nothing, so it never starts a decode. A call the entry does
-    not reach (a jump table case) stays as objdump listed it."""
-    if redecode is None or not lines:
-        return set(), []
+    not reach stays as objdump listed it when a jump table (`jx`) could lead
+    there. With every branch known nothing can."""
+    if not lines:
+        return Step(set(), [], {}, {}, False)
     # In-step code ends with the last listed instruction. A fall-through past
     # it (after a call that does not return) is the next function or padding.
     last = lines[-1][0]
@@ -244,24 +315,29 @@ def in_step(entry: int, lines: list[Line], redecode: Redecode | None) -> tuple[s
 
     learn(lines)
     reached: set[int] = set()
+    onward: dict[int, list[int]] = {}
+    complete = True
     pending = [entry]
     while pending:
         address = pending.pop()
         if address in reached or not entry <= address <= last:
             continue
-        if address not in decoded:
+        if address not in decoded and redecode is not None:
             window = min(stop, address + REDECODE_BYTES)
             stream = instructions(redecode(address, window))
             # The last instruction of a cut window has no known length.
             learn(stream if window == stop else stream[:-1])
-            if address not in decoded:
-                continue
+        if address not in decoded:
+            complete = False
+            continue
         reached.add(address)
         mnemonic, line, following = decoded[address]
-        if mnemonic not in NO_FALL_THROUGH:
-            pending.append(following)
+        goes = [] if mnemonic in NO_FALL_THROUGH else [following]
         if not mnemonic.startswith("call") and mnemonic != "l32r" and (match := TARGET_RE.search(line)):
-            pending.append(int(match.group(1), 16))
+            goes.append(int(match.group(1), 16))
+        onward[address] = goes
+        pending += goes
+        complete &= mnemonic != "jx"
     spans = sorted((address, decoded[address][2]) for address in reached)
     starts = [start for start, _ in spans]
 
@@ -274,15 +350,217 @@ def in_step(entry: int, lines: list[Line], redecode: Redecode | None) -> tuple[s
     bad = {address for address, _, line in lines
            if address not in reached and CALL_RE.search(line) and overlapped(address, decoded[address][2])}
     found = [(address, decoded[address][0], decoded[address][1]) for address in sorted(reached - listed)]
-    return bad, found
+    if redecode is None:
+        bad = set()
+    # Code that only follows a call that never returns cannot run. A jump
+    # table could enter it, so it stays when there is one.
+    runs = live_code(entry, {address: (address, *decoded[address][:2]) for address in reached}, onward, no_return)
+    if complete:
+        bad |= reached - runs
+        found = [line for line in found if line[0] in runs]
+    else:
+        runs = reached
+    code = {address: (address, decoded[address][0], decoded[address][1]) for address in sorted(runs)}
+    # Code only a jump table reaches, as objdump listed it.
+    for address, mnemonic, line in lines:
+        if address not in reached and not overlapped(address, decoded[address][2]):
+            onward[address] = [] if mnemonic in NO_FALL_THROUGH else [decoded[address][2]]
+            if not mnemonic.startswith("call") and mnemonic != "l32r" and (match := TARGET_RE.search(line)):
+                onward[address].append(int(match.group(1), 16))
+    return Step(bad, found, code, onward, complete)
 
 
-def add_disassembly(graph: Graph, listing: str, redecode: Redecode | None = None) -> None:
-    """Frames and calls for linked code that has no .ci, from `objdump -d`."""
-    # A static function's .ci title is `path:symbol`, its ELF symbol is bare.
-    known = set(graph.functions) | {title.rsplit(":", 1)[1] for title in graph.functions if ":" in title}
+def ends(line: str, before: Line | None, no_return: frozenset[str]) -> bool:
+    """A call to a function that never returns, by name or through the
+    literal the instruction before it loads."""
+    if match := CALL_RE.search(line):
+        return match.group(2) in no_return
+    if (match := CALLX_RE.search(line)) and before is not None and (literal := LITERAL_RE.search(before[2])):
+        return literal.group(1) == match.group(2) and literal.group(2) in no_return
+    return False
+
+
+def live_code(entry: int, code: dict[int, Line], following: dict[int, list[int]],
+              no_return: frozenset[str]) -> set[int]:
+    """What the entry reaches when those calls do not come back."""
+    seen: set[int] = set()
+    pending: list[tuple[int, Line | None]] = [(entry, None)]
+    into: dict[int, int] = {}
+    for targets in following.values():
+        for target in targets:
+            into[target] = into.get(target, 0) + 1
+    while pending:
+        address, before = pending.pop()
+        if address in seen or address not in code:
+            continue
+        seen.add(address)
+        # A second way in could carry another literal, so the load before a
+        # `callx` counts only when it is the one way there.
+        if not ends(code[address][2], before if into.get(address) == 1 else None, no_return):
+            pending += [(target, code[address]) for target in following[address]]
+    return seen
+
+
+def no_return_findings(listing: str, names: list[str], redecode: Redecode | None = None) -> list[str]:
+    """Each function of `no_return` must have no way to a return in the linked
+    code. One may rest on another in the list, by a call or by a jump. A jump
+    into any other function comes back when that one returns, so it fails. A
+    name the image does not link cuts nothing."""
+    chunks = {chunk[0].split("<", 1)[1][:-2]: chunk for chunk in functions_of(listing)}
+    findings = []
+    for name in names:
+        lines = instructions("\n".join(chunks.get(name, [])))
+        if not lines:
+            continue
+        step = in_step(lines[0][0], lines, redecode, frozenset(names) - {name})
+        leaves = [match.group(2) for _, mnemonic, line in step.code.values()
+                  if not mnemonic.startswith("call") and mnemonic != "l32r" and (match := TARGET_RE.search(line))
+                  and not lines[0][0] <= int(match.group(1), 16) <= lines[-1][0]]
+        if (not step.complete or not set(leaves) <= set(names)
+                or any(mnemonic.startswith(("ret", "rf")) for _, mnemonic, _ in step.code.values())):
+            findings.append(f"{name} is listed in no_return but can return")
+    return findings
+
+
+# These read their first register.
+STORES = ("s8i", "s16i", "s32i", "s32e", "s32nb", "ssi", "sdi", "b", "wsr", "wur", "j", "loop", "ret", "call")
+# The functions a register can hold, by register. A register that is missing,
+# or holds UNKNOWN too, can hold something else.
+Registers = dict[str, frozenset[str]]
+UNKNOWN = frozenset({""})
+
+
+def written(mnemonic: str, line: str) -> set[str]:
+    """The address registers an instruction writes. One that also moves its
+    pointer, as the vector loads do, counts as writing all it names."""
+    if mnemonic.startswith("ee.") or mnemonic.split(".")[0].endswith(("ip", "xp")):
+        return set(REGISTER_RE.findall(line))
+    if mnemonic.startswith(STORES):
+        return set()
+    operands = [item.strip() for item in line.split("\t")[-1].split(",")] if line.count("\t") > 1 else [""]
+    if mnemonic == "or" and len(set(operands)) == 1:
+        return set()  # the long nop
+    return {operands[0]} if REGISTER_RE.fullmatch(operands[0]) else set()
+
+
+def after(registers: Registers, mnemonic: str, line: str) -> Registers:
+    """The functions each register can hold after one instruction."""
+    if match := re.match(r"callx?(\d+)$", mnemonic):
+        # The callee takes the registers from its window on.
+        return {name: held for name, held in registers.items() if int(name[1:]) < int(match.group(1))}
+    out = {name: held for name, held in registers.items() if name not in written(mnemonic, line)}
+    if match := LITERAL_RE.search(line):
+        out[match.group(1)] = frozenset({match.group(2)})
+    elif match := NULL_RE.search(line):
+        out[match.group(1)] = frozenset()
+    names = REGISTER_RE.findall(line.split("\t")[-1])
+    if mnemonic in ("mov", "mov.n") or mnemonic == "or" and len(names) == 3 and names[1] == names[2]:
+        if len(names) > 1 and names[1] in registers:
+            out[names[0]] = registers[names[1]]
+    return out
+
+
+def held_registers(code: dict[int, Line], following: dict[int, list[int]], roots: list[int]) -> dict[int, Registers]:
+    """What each register can hold before each instruction, over every way to it."""
+    before: dict[int, Registers] = {root: {} for root in roots}
+    pending = list(roots)
+    while pending:
+        address = pending.pop()
+        _, mnemonic, line = code[address]
+        out = after(before[address], mnemonic, line)
+        for target in following[address]:
+            if target not in code:
+                continue
+            old = before.get(target)
+            new = out if old is None else {name: old.get(name, UNKNOWN) | out.get(name, UNKNOWN)
+                                           for name in old.keys() | out.keys()}
+            if new != old:
+                before[target] = new
+                pending.append(target)
+    return before
+
+
+def pointer_calls(step: Step, lines: list[Line]) -> tuple[set[str], set[str], set[str], bool]:
+    """The functions `callx` reaches through a literal, those `callx0` and `jx`
+    reach, the literals called both ways, and whether a target stays unknown.
+    Newlib and libgcc call `malloc` and others with `l32r` and `callx8`, which
+    counted as zero (#297)."""
     windowed: set[str] = set()
+    windowless: set[str] = set()
+    unknown = False
+    rest = {line[0]: line for line in lines if line[0] in step.following and line[0] not in step.code}
+    reached = {target for address in rest for target in step.following[address]}
+    roots = [address for address in rest if address not in reached]
+    start = [*step.code][:1]
+    parts = [(step.code, start), (rest, roots)]
+    if not step.complete:
+        # An arm of a jump table can go on in code the entry reaches, with
+        # another function in the register, so both are read together.
+        parts = [({**rest, **step.code}, start + roots)]
+    for code, begin in parts:
+        for address, registers in held_registers(code, step.following, begin).items():
+            _, _, line = code[address]
+            if match := CALLX_RE.search(line):
+                held = registers.get(match.group(2), UNKNOWN)
+                (windowless if match.group(1) == "0" else windowed).update(held - UNKNOWN)
+                if held & UNKNOWN and (code is step.code or not step.complete):
+                    unknown = True
+            elif match := JUMP_RE.search(line):
+                windowless |= registers.get(match.group(1), UNKNOWN) - UNKNOWN
+    return windowed, windowless, unknown
+
+
+
+
+# A line objdump prints for bytes the ELF marks as data has no instruction.
+UNDECODED_RE = re.compile(r"^[0-9a-f]{8}:\t\s*$")
+
+
+def functions_of(listing: str) -> list[list[str]]:
+    chunks: list[list[str]] = []
+    for line in listing.splitlines():
+        if FUNC_RE.match(line):
+            chunks.append([])
+        if chunks:
+            chunks[-1].append(line)
+    return chunks
+
+
+def decode_marked_data(listing: str, again: Callable[[], str]) -> str:
+    """The Wi-Fi and PHY libraries reach the linked ELF marked as data, so
+    their frames and calls counted as zero (#297). Take each function with
+    such bytes and no `entry` from a listing without the marks."""
+    chunks = functions_of(listing)
+    marked = {chunk[0] for chunk in chunks if any(map(UNDECODED_RE.match, chunk))
+              and not any(map(ENTRY_RE.search, chunk))}
+    if not marked:
+        return listing
+    plain = {chunk[0]: chunk for chunk in functions_of(again()) if chunk[0] in marked}
+    return "\n".join(line for chunk in chunks for line in plain.get(chunk[0], chunk)) + "\n"
+
+
+# Every defined function or label of an ELF, a name to its addresses and
+# whether each is local, global or weak.
+Symbols = dict[str, list[tuple[int, str]]]
+
+
+def exported(symbols: Symbols, name: str) -> tuple[int, str] | None:
+    """The one definition calls from other files reach. A local one is not."""
+    return next((entry for entry in symbols.get(name, []) if entry[1] != "local"), None)
+
+
+def add_disassembly(graph: Graph, listing: str, redecode: Redecode | None = None,
+                    symbols: Symbols | None = None, no_return: frozenset[str] = frozenset()) -> None:
+    """Frames and calls for linked code that has no .ci, from `objdump -d`.
+    GCC titles a static function and one declared weak `path:symbol`. A strong
+    symbol is neither, so one with only such a node is prebuilt code that
+    replaced the weak function, and it is read here."""
+    # A static function's .ci title is `path:symbol`, its ELF symbol is bare.
+    static = {title.rsplit(":", 1)[1] for title in graph.functions if ":" in title}
+    known = set(graph.functions) | static
     call0: list[tuple[Function, str]] = []
+    undecoded: set[int] = set()
+    addresses = symbols or {}
 
     listed: list[tuple[Function, int, list[Line]]] = []
     current: Function | None = None
@@ -291,32 +569,49 @@ def add_disassembly(graph: Graph, listing: str, redecode: Redecode | None = None
         if match := FUNC_RE.match(line):
             entry = int(match.group(1), 16)
             name = match.group(2)
-            current = None if name in known else Function(name=name, source="disassembly")
-            if current is not None:
-                graph.functions[name] = current
+            here = addresses.get(name, [])
+            replaced = name not in graph.functions and (entry, "global") in here
+            # A prebuilt local function can share a name with one of ours. A
+            # call by that name counts the larger of the two.
+            shared = (name in graph.functions and name not in static and (entry, "local") in here
+                      and any(binding != "local" for _, binding in here))
+            current = None
+            if name not in known or replaced or shared:
+                current = Function(name=name, source="disassembly")
                 listed.append((current, entry, []))
             continue
+        if current is not None and UNDECODED_RE.match(line):
+            undecoded.add(entry)
         if current is not None and (match := INSN_RE.match(line)):
             listed[-1][2].append((int(match.group(1), 16), match.group(2), line))
     # Each decode again is its own objdump run, so the functions go in parallel.
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
-        steps = list(pool.map(lambda item: in_step(item[1], item[2], redecode), listed))
-    for (function, _, lines), (bad, found) in zip(listed, steps, strict=True):
-        frame_seen = False
-        for address, _, line in lines + found:
-            if not frame_seen and (match := ENTRY_RE.search(line)):
-                function.frame = int(match.group(1))
-                frame_seen = True
-                windowed.add(function.name)
-            elif match := CALL_RE.search(line):
-                if address in bad:
-                    continue
+        steps = list(pool.map(lambda item: in_step(item[1], item[2], redecode, no_return), listed))
+    for (function, entry, lines), step in zip(listed, steps, strict=True):
+        read_frame(function, step, lines)
+        if function.source == "assembler" and entry in undecoded:
+            function.source = "unknown"
+        for address, _, line in lines + step.found:
+            # Data, or the next function, which can have no symbol.
+            if step.complete and address not in step.code:
+                continue
+            if (match := CALL_RE.search(line)) and address not in step.bad:
                 if match.group(1) == "0":
                     call0.append((function, match.group(2)))
                 else:
                     function.calls.add(match.group(2))
-            elif CALLX_RE.search(line):
-                function.indirect = True
+        windowed, windowless, function.indirect = pointer_calls(step, lines)
+        # Assembler can end with a jump to another function.
+        last = max((address for address, _, _ in lines), default=entry)
+        for _, mnemonic, line in step.code.values():
+            if mnemonic == "j" and (match := TARGET_RE.search(line)) and "+" not in match.group(2) \
+                    and not entry <= int(match.group(1), 16) <= last:
+                windowless.add(match.group(2))
+        function.calls |= windowed | windowless
+        function.windowless |= windowless - windowed
+        function.loads = {match.group(2) for _, _, line in step.code.values() if (match := LITERAL_RE.search(line))}
+        # Two local functions can share a name, the larger one counts.
+        merge(graph, function.name, function)
     # A call0 cannot enter a windowed function, whose `entry` needs the window
     # a call4, call8 or call12 sets up, and GCC emits only those for the
     # windowed ABI. So a call0 is real only when it targets prebuilt code with
@@ -325,25 +620,172 @@ def add_disassembly(graph: Graph, listing: str, redecode: Redecode | None = None
     # from __dtoa_engine on CrowPanel, 2026-11-21).
     for caller, target in call0:
         function = graph.functions.get(target)
-        if function is not None and function.source == "disassembly" and target not in windowed:
+        if function is not None and (function.source == "assembler" or function.source == "unknown"
+                                     and not function.frame):
+            if target not in caller.calls:
+                caller.windowless.add(target)
             caller.calls.add(target)
+
+
+def read_frame(function: Function, step: Step, lines: list[Line]) -> None:
+    """The frame of a prebuilt function. Code that moves the stack in another
+    way than `entry` or an alloca has no frame we know, so it is unknown."""
+    code = list(step.code.values()) or lines
+    first = next((index for index, item in enumerate(code) if item[1] == "entry"), None)
+    if first is None:
+        function.source = "assembler"
+    elif match := ENTRY_RE.search(code[first][2]):
+        function.frame = int(match.group(1), 0)
+    else:
+        function.source = "unknown"
+    for _, mnemonic, line in code:
+        if mnemonic == "movsp" and "a1" in written(mnemonic, line):
+            function.qualifier = "dynamic"
+        elif mnemonic != "entry" and "a1" in written(mnemonic, line):
+            function.source = "unknown"
+
+
+class Rom:
+    """The functions of the chip's ROM ELF, read when a call reaches them. The
+    image calls the address of a jump, `l32r` and `jx`, to the function."""
+
+    def __init__(self, listing: str, redecode: Redecode | None = None) -> None:
+        self.redecode = redecode
+        self.chunks: dict[str, list[str]] = {}
+        self.names: dict[int, str] = {}
+        for line in listing.splitlines():
+            if match := FUNC_RE.match(line):
+                name = match.group(2)
+                self.names[int(match.group(1), 16)] = name
+                chunk = self.chunks.setdefault(name, [])
+            if self.names:
+                chunk.append(line)
+
+    def load(self, graph: Graph, address: int) -> str | None:
+        """Add the function at address and all it calls, as `rom:` titles."""
+        first = self.names.get(address)
+        if first is None:
+            return None
+        pending = [first]
+        while pending:
+            name = pending.pop()
+            if f"rom:{name}" in graph.functions or name not in self.chunks:
+                continue
+            alone = Graph()
+            add_disassembly(alone, "\n".join(self.chunks[name]), self.redecode)
+            function = alone.functions[name]
+            pending += function.calls
+            function.name = f"rom:{name}"
+            function.calls = {f"rom:{target}" for target in function.calls}
+            function.windowless = {f"rom:{target}" for target in function.windowless}
+            graph.functions[function.name] = function
+        return f"rom:{first}"
+
+    def load_named(self, graph: Graph, patterns: Sequence[str]) -> None:
+        """Add the functions a rule names as `rom:` targets. The ROM calls some
+        only through a table, so no call of the image leads to them."""
+        for pattern in patterns:
+            for address, name in self.names.items():
+                if fnmatch.fnmatchcase(f"rom:{name}", pattern):
+                    self.load(graph, address)
+
+
+MAP_RE = re.compile(r"^ \.\S+(?:\n)?\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+(\S+)$", re.M)
+
+
+def place_prebuilt(graph: Graph, symbols: Symbols, map_file: Path) -> None:
+    """Give prebuilt functions their archive as location, `libpp.a(pm.o)`, from
+    the link map, so a rule can name a library."""
+    if not map_file.is_file():
+        return
+    placed = sorted((int(match.group(1), 16), int(match.group(2), 16), match.group(3).rsplit("/", 1)[-1])
+                    for match in MAP_RE.finditer(map_file.read_text(errors="replace")) if int(match.group(2), 16))
+    starts = [start for start, _, _ in placed]
+    for title, function in graph.functions.items():
+        if function.source in ("disassembly", "assembler") and title in symbols:
+            address = symbols[title][0][0]
+            index = bisect.bisect_right(starts, address) - 1
+            if index >= 0 and address < placed[index][0] + placed[index][1]:
+                function.location = placed[index][2] + ":0"
+
+
+def rom_targets(specs: list) -> list[str]:
+    return sorted({pattern for spec in specs for pattern in ([spec] if isinstance(spec, str) else spec["to"])
+                   if pattern.startswith("rom:")})
+
+
+def link_symbols(graph: Graph, listing: str, symbols: Symbols, rom: Rom | None,
+                 rom_patterns: Sequence[str] = ()) -> None:
+    """Point each called name that has no node at the function the linker
+    chose, by the ELF symbol. Without this the name counts as zero, which hid
+    the allocation hook of #311 in every task (#297). A name that stays without
+    a frame is reported by `render`."""
+    titled: dict[str, list[str]] = {}
+    for title in graph.functions:
+        if ":" in title:
+            titled.setdefault(title.rsplit(":", 1)[1], []).append(title)
+    names: dict[int, str] = {}
+    frames: dict[int, int] = {}
+    address = 0
+    for line in listing.splitlines():
+        if match := FUNC_RE.match(line):
+            address = int(match.group(1), 16)
+            names[address] = match.group(2)
+        elif address not in frames and (match := ENTRY_RE.search(line)):
+            frames[address] = int(match.group(1), 0)
+    if rom is not None:
+        rom.load_named(graph, rom_patterns)
+    called = {target for function in graph.functions.values() for target in function.calls}
+    for name in sorted(called - graph.functions.keys()):
+        # `--wrap=x` leaves the wrapped function under its own name.
+        if name.startswith("__real_") and name.removeprefix("__real_") in graph.functions:
+            graph.aliases[name] = name.removeprefix("__real_")
+            continue
+        symbol = exported(symbols, name)
+        if symbol is None:
+            continue
+        address, binding = symbol
+        if binding == "weak" and name in titled:
+            # A static function of another file can share the name. The frame
+            # of the linked code tells them apart.
+            fits = [title for title in titled[name] if graph.functions[title].frame == frames.get(address)]
+            # Copies of one inline method share its line and are one function.
+            if len({graph.functions[title].location for title in fits}) > 1:
+                raise BudgetError(f"{name} is weak and {len(fits)} functions fit it, {', '.join(sorted(fits))}")
+            if fits:
+                graph.aliases[name] = fits[0]
+        elif names.get(address) in graph.functions:
+            graph.aliases[name] = names[address]  # one address, two names
+        elif rom is not None and (title := rom.load(graph, address)):
+            graph.aliases[name] = title
 
 
 def pattern_matches(graph: Graph, pattern: str) -> list[str]:
     """A pattern is an fnmatch glob over the demangled signature or the symbol.
-    `path-glob::glob` also requires the definition to sit in a matching file."""
+    `path-glob::glob` also requires the definition to sit in a matching file,
+    or in a member of a prebuilt library as in `libpp.a(*::*`."""
+    graph.index()  # forgets the matches when functions were added
+    if pattern not in graph.matched:
+        graph.matched[pattern] = find_matches(graph, pattern)
+    return graph.matched[pattern]
+
+
+def find_matches(graph: Graph, pattern: str) -> list[str]:
     path_glob = None
-    if "::" in pattern and not pattern.startswith("*") and "/" in pattern.split("::", 1)[0]:
+    head = pattern.split("::", 1)[0]
+    if head != pattern and not pattern.startswith("*") and ("/" in head or ".a(" in head):
         path_glob, pattern = pattern.split("::", 1)
-    found = []
-    for title, function in graph.functions.items():
-        if function.source == "unknown":
-            continue
-        if path_glob and not fnmatch.fnmatchcase(function.location.split(":", 1)[0], path_glob):
-            continue
-        if fnmatch.fnmatchcase(function.name, pattern) or fnmatch.fnmatchcase(title, pattern):
-            found.append(title)
-    return sorted(found)
+    by_file, by_name = graph.index()
+    if path_glob:
+        titles = [title for path, inside in by_file.items() if fnmatch.fnmatchcase(path, path_glob) for title in inside]
+    elif not set("*?[") & set(pattern):
+        return sorted(by_name.get(pattern, ()))
+    else:
+        titles = [title for inside in by_file.values() for title in inside]
+    if pattern == "*":
+        return sorted(titles)
+    match = re.compile(fnmatch.translate(pattern)).match
+    return sorted(title for title in titles if match(graph.functions[title].name) or match(title))
 
 
 @dataclass
@@ -355,12 +797,15 @@ class TaskResult:
     dynamic: list[str]
     unknown: list[str]
     unresolved_indirect: int
+    no_rule: list[str]  # functions whose pointer call no rule covers
 
 
 class IndirectRule(NamedTuple):
     callers: frozenset[str] | None  # None reaches from any pointer call
     targets: list[str]
     exact: bool = False  # the targets are every value the pointer can hold
+    called_by: frozenset[str] | None = None  # only when one of these made the call
+    under: frozenset[str] | None = None  # only below one of these on the path
 
 
 def indirect_rules(graph: Graph, specs: list) -> list[IndirectRule]:
@@ -368,7 +813,10 @@ def indirect_rules(graph: Graph, specs: list) -> list[IndirectRule]:
     `{"from": [...], "to": [...]}` limits its targets to pointer calls made by
     the matching callers, so a library's own callbacks stay out of our paths.
     `"exact": true` marks a closed set, a pointer read from a constant table,
-    whose calls do not use up `indirect_depth`."""
+    whose calls do not use up `indirect_depth`. `"called_by": [...]` is for a
+    caller that fills in the pointer itself, as snprintf does. Its targets then
+    replace every other rule. `"under": [...]` does the same for the calls made
+    anywhere below a function, as a print that only reaches the console."""
     rules: list[IndirectRule] = []
     loose: set[str] = set()
     for spec in specs:
@@ -377,120 +825,380 @@ def indirect_rules(graph: Graph, specs: list) -> list[IndirectRule]:
             continue
         callers = frozenset(title for pattern in spec["from"] for title in pattern_matches(graph, pattern))
         targets = sorted({title for pattern in spec["to"] for title in pattern_matches(graph, pattern)})
-        rules.append(IndirectRule(callers, targets, bool(spec.get("exact", False))))
+        limits = [frozenset(title for pattern in spec[key] for title in pattern_matches(graph, pattern))
+                  if key in spec else None for key in ("called_by", "under")]
+        rules.append(IndirectRule(callers, targets, bool(spec.get("exact", False)), *limits))
     if loose:
         rules.insert(0, IndirectRule(None, sorted(loose)))
     return rules
 
 
-def exact_rule_findings(graph: Graph, task_name: str, specs: list) -> list[str]:
-    """Each pattern of an exact rule must match a function, so a renamed or
-    inlined module entry or read fails the check instead of dropping its frame."""
+def called_by_findings(graph: Graph, specs: list) -> list[str]:
+    """A function a `called_by` rule names must load a target of the rule, and
+    nothing another rule gives the same call."""
     findings = []
+    others = {title for spec in specs if isinstance(spec, dict) and "called_by" not in spec
+              for pattern in spec["to"] for title in pattern_matches(graph, pattern)}
     for spec in specs:
-        if isinstance(spec, str) or not spec.get("exact"):
+        if isinstance(spec, str) or "called_by" not in spec:
             continue
-        for side in ("from", "to"):
-            for pattern in spec[side]:
-                if not pattern_matches(graph, pattern):
-                    findings.append(f"{task_name}: the exact rule {side} pattern {pattern} matches nothing, "
-                                    "update it if the function was renamed, removed or inlined")
+        targets = {title for pattern in spec["to"] for title in pattern_matches(graph, pattern)}
+        for title in sorted({title for pattern in spec["called_by"] for title in pattern_matches(graph, pattern)}):
+            loads = {graph.aliases.get(name, name) for name in graph.functions[title].loads}
+            if not loads & targets or loads & (others - targets):
+                findings.append(f"{title} does not fill in {' or '.join(spec['to'])}, so the called_by rule is wrong")
     return findings
 
 
-def analyse(graph: Graph, entries: list[str], indirect: list[IndirectRule], depth: int) -> TaskResult:
+def unmatched_findings(graph: Graph, spec: dict, budgets: dict) -> list[str]:
+    """Every pattern of a rule must match a function. A renamed or inlined
+    function drops its frames from the task (`supervise_worker` left
+    esp_timer, #297). A shared rule can name a part this image lacks,
+    `unmatched` lists those."""
+    where, absent = absent_patterns(graph, spec, budgets)
+    findings = [f"{key} has no reason for {', '.join(rule['from'])}" for key in ("no_target", "impossible")
+                for rule in budgets.get(key, []) if not rule["reason"].strip()]
+    listed = set(spec.get("unmatched", []))
+    for rule in budgets.get("impossible", []):
+        for source in set(rule["from"]) - absent:
+            if not skipped_calls(graph, [{"from": [source], "to": rule["to"]}]):
+                findings.append(f"impossible: {source} does not call {' or '.join(rule['to'])}, drop the entry")
+    return (findings + [f"{where[pattern]}: the rule pattern {pattern} matches nothing"
+                        for pattern in sorted(absent - listed)]
+            + [f"{pattern} is listed as unmatched but " + ("matches" if pattern in where else "no rule has it")
+               for pattern in sorted(listed - absent)])
+
+
+def absent_patterns(graph: Graph, spec: dict, budgets: dict) -> tuple[dict[str, str], set[str]]:
+    """Every pattern of the rules with the task that brought it, and those that
+    match no function of this image."""
+    where: dict[str, str] = {}
+    for task_name, image_task in spec["tasks"].items():
+        task = budgets["tasks"][task_name]
+        for rule in budgets.get("shared_indirect", []) + task.get("indirect", []) + image_task.get("indirect", []):
+            for pattern in [rule] if isinstance(rule, str) else (
+                    rule["from"] + rule["to"] + rule.get("called_by", []) + rule.get("under", [])):
+                where.setdefault(pattern, task_name)
+    for key in ("no_target", "impossible"):
+        for rule in budgets.get(key, []):
+            for pattern in rule["from"] + rule.get("under", []):
+                where.setdefault(pattern, key)
+    return where, {pattern for pattern in where if not pattern_matches(graph, pattern)}
+
+
+def skipped_calls(graph: Graph, specs: list[dict]) -> set[tuple[str, str]]:
+    """The calls a task's `skip` rules leave out, such as an error log a small
+    SDK stack never had room for. The report prints the figure with them too."""
+    return {(caller, target) for spec in specs
+            for source in spec["from"] for caller in pattern_matches(graph, source)
+            for target in graph.functions[caller].calls
+            if any(fnmatch.fnmatchcase(target.rsplit(":", 1)[-1], pattern) for pattern in spec["to"])}
+
+
+Below = tuple[frozenset[str], set[tuple[str, str]]]
+
+
+def skipped_below(graph: Graph, specs: list[dict]) -> list[Below]:
+    """The calls that cannot happen below the functions in `under`."""
+    return [(frozenset(title for pattern in spec["under"] for title in pattern_matches(graph, pattern)),
+             skipped_calls(graph, [spec])) for spec in specs if "under" in spec]
+
+
+def loaded_functions(graph: Graph, listing: str) -> dict[str, set[str]]:
+    """The functions whose address the code of each function loads, by symbol."""
+    titles: dict[str, set[str]] = {}
+    for title in graph.functions:
+        titles.setdefault(title.rsplit(":", 1)[-1], set()).add(title)
+    held: dict[str, set[str]] = {}
+    name = ""
+    for line in listing.splitlines():
+        if match := FUNC_RE.match(line):
+            name = match.group(2)
+        elif match := LITERAL_RE.search(line):
+            held.setdefault(name, set()).update(titles.get(match.group(2), ()))
+    return held
+
+
+def dispatch_rule(graph: Graph, task_name: str, spec: dict, symbols: Symbols,
+                  loaded: dict[str, set[str]] | None = None) -> tuple[IndirectRule, list[str]]:
+    """A task that runs what others hand it, such as ipc0 with esp_ipc_call or
+    the event loop with the handlers. Every linked function that calls
+    `through` names what it sends, so a new caller fails here instead of
+    staying an unresolved pointer. A function whose address the caller loads
+    and does not call is sent too, unless `elsewhere` lists it. One that sits
+    in a constant table is not seen there, so the caller has to name it."""
+    targets: set[str] = set()
+    findings = []
+    seen = False
+    through = set(spec["through"]).union(*(pattern_matches(graph, pattern) for pattern in spec["through"]))
+    named: dict[str, list[str]] = {}
+    apart: dict[str, set[str]] = {}
+    for pattern, sent in spec["callers"].items():
+        for title in {pattern, *pattern_matches(graph, pattern)}:
+            named.setdefault(title.rsplit(":", 1)[-1], []).extend(sent)
+    for pattern, given in spec.get("elsewhere", {}).items():
+        for title in {pattern, *pattern_matches(graph, pattern)}:
+            apart.setdefault(title.rsplit(":", 1)[-1], set()).update(given)
+    for title, function in sorted(graph.functions.items()):
+        name = title.rsplit(":", 1)[-1]
+        if title in through or name in through or name not in symbols or not function.calls & through:
+            continue
+        seen = True
+        if name not in named:
+            findings.append(f"{task_name}: {display(function)} sends a function to this task, list it in callers")
+            continue
+        if not named[name]:
+            findings.append(f"{task_name}: {display(function).split(" [")[0]} names no function, list what it sends in callers")
+        held = (loaded or {}).get(name, set())
+        for pattern in sorted(apart.get(name, set())):
+            if not held & set(pattern_matches(graph, pattern)):
+                findings.append(f"{task_name}: {name} does not load {pattern}, drop it from elsewhere")
+        # The listing knows a function by symbol only. Two files can hold one of
+        # that name, and one address can have two names, as free and cfree do.
+        known = {title for pattern in [*named[name], *apart.get(name, set())] for title in pattern_matches(graph, pattern)}
+        known |= function.calls | {graph.aliases.get(target, target) for target in function.calls} | through
+        places = {address for title in known for address, _ in symbols.get(title.rsplit(":", 1)[-1], ())}
+        for other in sorted(held - known):
+            if any(address in places for address, _ in symbols.get(other.rsplit(":", 1)[-1], ())):
+                continue
+            findings.append(f"{task_name}: {display(function)} also hands over {display(graph.functions[other])}, "
+                            "list it in callers")
+        for pattern in named[name]:
+            matched = pattern_matches(graph, pattern)
+            targets.update(matched)
+            if not matched:
+                findings.append(f"{task_name}: {name} sends {pattern}, which matches nothing")
+    if not seen:
+        findings.append(f"{task_name}: nothing calls {' or '.join(spec['through'])}, update the dispatch rule")
+    callers = frozenset(title for pattern in spec["from"] for title in pattern_matches(graph, pattern))
+    if not callers:
+        findings.append(f"{task_name}: {' or '.join(spec['from'])} matches nothing, update the dispatch rule")
+    return IndirectRule(callers, sorted(targets), True), findings
+
+
+# A function and the `under` rules that hold where it is called.
+Place = tuple[str, tuple[int, ...]]
+Call = tuple[Place, int, int | None]
+Key = tuple[Place, int, int | None, frozenset[Place]]
+
+
+def strong_groups(nodes: set[Place], calls: dict[Place, set[Place]]) -> list[set[Place]]:
+    """The groups of functions that can all reach each other (Tarjan)."""
+    order: dict[Place, int] = {}
+    low: dict[Place, int] = {}
+    stack: list[Place] = []
+    inside: set[Place] = set()
+    groups: list[set[Place]] = []
+    for root in sorted(nodes):
+        if root in order:
+            continue
+        work = [(root, iter(sorted(calls[root] & nodes)))]
+        order[root] = low[root] = len(order)
+        stack.append(root)
+        inside.add(root)
+        while work:
+            name, rest = work[-1]
+            for target in rest:
+                if target not in order:
+                    order[target] = low[target] = len(order)
+                    stack.append(target)
+                    inside.add(target)
+                    work.append((target, iter(sorted(calls[target] & nodes))))
+                    break
+                if target in inside:
+                    low[name] = min(low[name], order[target])
+            else:
+                work.pop()
+                if work:
+                    low[work[-1][0]] = min(low[work[-1][0]], low[name])
+                if low[name] == order[name]:
+                    group = set()
+                    while name not in group:
+                        group.add(stack.pop())
+                    inside -= group
+                    groups.append(group)
+    return groups
+
+
+# Cycles left in a group this small are cheap to walk.
+SMALL_GROUP = 6
+HUB_LEAVES = 0.5
+
+
+def cycle_hubs(calls: dict[Place, set[Place]]) -> tuple[dict[Place, int], frozenset[Place]]:
+    """The group each function is in, and the functions most cycles run
+    through, such as `esp_log`, which prints through locks and an allocation
+    that can log. `analyse` keeps the hubs on the path in its memo key."""
+    group_of: dict[Place, int] = {}
+    hubs: set[Place] = set()
+    pending = []
+    for number, group in enumerate(strong_groups(set(calls), calls)):
+        group_of.update(dict.fromkeys(group, number))
+        pending.append(group)
+    while pending:
+        group = pending.pop()
+        if len(group) <= SMALL_GROUP:
+            continue
+        # The one that leaves the smallest group behind. Only a function with
+        # several callers in the group can join cycles.
+        callers = {name: 0 for name in group}
+        for name in group:
+            for target in calls[name] & group:
+                callers[target] += 1
+        joined = [name for name in sorted(group) if callers[name] > 1] or sorted(group)
+        hub = min(joined, key=lambda name: max(map(len, strong_groups(group - {name}, calls))))
+        rest = strong_groups(group - {hub}, calls)
+        # Each hub can double the results kept, so it has to break the group.
+        if max(map(len, rest)) <= len(group) * HUB_LEAVES:
+            hubs.add(hub)
+            pending += rest
+    return group_of, frozenset(hubs)
+
+
+class Worst(NamedTuple):
+    cost: int
+    title: str
+    heads: frozenset[Place]  # the functions above it where a cycle was cut
+    below: Worst | None
+
+
+def analyse(graph: Graph, entries: list[str], indirect: list[IndirectRule], depth: int,
+            skip: set[tuple[str, str]] | None = None, below: Sequence[Below] = ()) -> TaskResult:
     sys.setrecursionlimit(max(sys.getrecursionlimit(), 20000))
     # A key is a function and the pointer calls already taken on the path to
     # it. Without the cap every hook could reach every other hook and the
     # worst case would be a chain no event loop can run.
-    Key = tuple[str, int]
+    # The third part is the called_by rule its caller brought, the last one the
+    # cycle hubs on the path that it can call again.
+    pinned = [(index, rule) for index, rule in enumerate(indirect) if rule.called_by is not None]
+    # The rules, then the calls to leave out, that hold below a function.
+    limited = [rule.under or frozenset() for rule in indirect] + [under for under, _ in below]
+    starts = {title: frozenset(index for index, under in enumerate(limited) if title in under)
+              for title in frozenset().union(*limited)}
+
+    def key_for(caller: str, target: str, level: int, held: tuple[int, ...] = ()) -> Call:
+        pin = next((index for index, rule in pinned if caller in rule.called_by and target in rule.callers), None)
+        return (target, tuple(sorted({*held, *starts.get(target, ())}))), level, pin
+
     # A result cut short where a cycle closed above the function depends on
     # the path that reached it. It keeps the cycle heads it was cut at and is
     # reused only while all of them are on the path again, which cuts the
-    # same cycles. On any other path it is computed again. A complete result
-    # reused inside a cycle can count a frame twice, which errs high.
-    memo: dict[Key, tuple[int, Key | None, frozenset[str]]] = {}
+    # same cycles. Each function keeps one result per set of heads. A complete
+    # result reused inside a cycle can count a frame twice, which errs high.
+    memo: dict[Key, dict[frozenset[Place], Worst]] = {}
     on_stack: list[Key] = []
-    on_stack_titles: set[str] = set()
+    on_stack_places: set[Place] = set()
     cycles: dict[frozenset[str], list[str]] = {}
     pointer_cycles: set[frozenset[str]] = set()
     dynamic: set[str] = set()
     unknown: set[str] = set()
     unresolved: set[str] = set()
+    no_rule: set[str] = set()
 
-    def callees(key: Key) -> list[Key]:
-        title, level = key
+    def callees(key: Call) -> list[Call]:
+        (title, held), level, pin = key
+        limits = [indirect[index] for index in held if index < len(indirect) and title in indirect[index].callers]
+        absent = [below[index - len(indirect)][1] for index in held if index >= len(indirect)]
         function = graph.functions[title]
-        out = [(graph.resolve(target), level) for target in sorted(function.calls)]
-        if function.indirect:
+        out = []
+        for target in sorted(function.calls):
+            if skip and (title, target) in skip or any((title, target) in pairs for pairs in absent):
+                continue
+            out.append(key_for(title, graph.resolve(target), level, held))
+            # A windowed call needs an `entry`, or a jump to a function with one.
+            called = graph.functions[out[-1][0][0]]
+            if called.source == "assembler" and target not in function.windowless and not called.windowless:
+                unknown.add(called.name)
+        if function.indirect and pin is not None:
+            out += [key_for(title, target, level, held) for target in indirect[pin].targets]
+        elif function.indirect and limits:
+            targets = sorted({target for rule in limits for target in rule.targets})
+            out += [key_for(title, target, level, held) for target in targets]
+        elif function.indirect:
             exact: set[str] = set()
             counted: set[str] = set()
             for rule in indirect:
-                if rule.callers is None or title in rule.callers:
+                if rule.called_by is None and rule.under is None and (rule.callers is None or title in rule.callers):
                     (exact if rule.exact else counted).update(rule.targets)
             # An exact target keeps the level, the pointer comes from a
             # reviewed constant table and cannot start a longer hook chain.
-            out += [(target, level) for target in sorted(exact)]
+            out += [key_for(title, target, level, held) for target in sorted(exact)]
             counted -= exact
             if counted and level < depth:
-                out += [(target, level + 1) for target in sorted(counted)]
+                out += [key_for(title, target, level + 1, held) for target in sorted(counted)]
             elif counted or not exact:
                 unresolved.add(title)
+                if not counted:
+                    no_rule.add(title)
         return out
 
-    def visit(key: Key) -> tuple[int, frozenset[str]]:
-        """The worst cost below key and the functions above it where a cycle was cut."""
-        if key in memo and memo[key][2] <= on_stack_titles:
-            return memo[key][0], memo[key][2]
-        function = graph.functions[key[0]]
+    calls: dict[Place, set[Place]] = {}
+    children: dict[Call, list[Call]] = {}
+    pending: list[Call] = [key_for("", entry, 0) for entry in entries]
+    while pending:
+        step = pending.pop()
+        if step not in children:
+            children[step] = callees(step)
+            calls.setdefault(step[0], set()).update(child[0] for child in children[step])
+            pending += children[step]
+    group_of, hubs = cycle_hubs(calls)
+
+    def visit(key: Key) -> Worst:
+        known = memo.setdefault(key, {})
+        for heads_before, result in known.items():
+            if heads_before <= on_stack_places:
+                return result
+        function = graph.functions[key[0][0]]
         if function.source == "unknown":
             unknown.add(function.name)
         if function.qualifier.startswith("dynamic"):
             dynamic.add(f"{display(function)} ({function.qualifier}, {function.frame} B)")
         on_stack.append(key)
-        on_stack_titles.add(key[0])
-        best, best_key, heads = 0, None, set()
-        for child in callees(key):
+        on_stack_places.add(key[0])
+        best: Worst | None = None
+        heads: set[Place] = set()
+        active = key[-1] | {key[0]} if key[0] in hubs else key[-1]
+        for following in children[key[:-1]]:
+            same_group = group_of[following[0]] == group_of[key[0]]
+            child: Key = (*following, active if same_group else frozenset())
             # A function already on the path closes a cycle. Direct recursion
             # is listed. A cycle closed through a pointer call is usually the
             # pattern over-approximation (a library calling back into itself
             # through a hook), so it is only counted.
-            if child[0] in on_stack_titles:
-                start = next(i for i, (name, _) in enumerate(on_stack) if name == child[0])
-                heads.add(child[0])
-                names = sorted({display(graph.functions[name]) for name, _ in on_stack[start:]})
-                if on_stack[start] == child:
+            if child[0] in on_stack_places:
+                start = next(i for i, item in enumerate(on_stack) if item[0] == child[0])
+                if child[0] not in active:
+                    heads.add(child[0])
+                names = sorted({display(graph.functions[place[0]]) for place, *_ in on_stack[start:]})
+                if on_stack[start][:2] == child[:2]:
                     cycles.setdefault(frozenset(names), names)
                 else:
                     pointer_cycles.add(frozenset(names))
                 continue
-            cost, child_heads = visit(child)
-            heads |= child_heads
-            if cost > best:
-                best, best_key = cost, child
+            worst = visit(child)
+            heads |= worst.heads
+            if worst.cost > (best.cost if best else 0):
+                best = worst
         on_stack.pop()
-        on_stack_titles.discard(key[0])
-        total = function.frame + best
+        on_stack_places.discard(key[0])
         heads.discard(key[0])
-        memo[key] = (total, best_key, frozenset(heads))
-        return total, memo[key][2]
+        result = Worst(function.frame + (best.cost if best else 0), key[0][0], frozenset(heads), best)
+        known[result.heads] = result
+        return result
 
-    worst, start = 0, None
+    start: Worst | None = None
     for entry in entries:
-        cost, _ = visit((entry, 0))
-        if cost > worst or start is None:
-            worst, start = cost, (entry, 0)
-    # A result recomputed on a later path replaces the one an earlier caller
-    # chose, so the printed chain stops where it would repeat a function.
-    path, titles = [], set()
-    key = start
-    while key is not None and key[0] not in titles:
-        titles.add(key[0])
-        function = graph.functions[key[0]]
+        result = visit((*key_for("", entry, 0), frozenset()))
+        if start is None or result.cost > start.cost:
+            start = result
+    path = []
+    step = start
+    while step is not None:
+        function = graph.functions[step.title]
         path.append((display(function), function.frame))
-        key = memo[key][1]
-    return TaskResult(worst, path, sorted(cycles.values()), len(pointer_cycles), sorted(dynamic), sorted(unknown),
-                      len(unresolved))
+        step = step.below
+    return TaskResult(start.cost if start else 0, path, sorted(cycles.values()), len(pointer_cycles), sorted(dynamic), sorted(unknown),
+                      len(unresolved), sorted(no_rule))
 
 
 def display(function: Function) -> str:
@@ -514,6 +1222,40 @@ def elf_sections(path: Path) -> dict[str, int]:
             start = names + header[0]
             sections[data[start:data.index(b"\0", start)].decode()] = header[5]
     return sections
+
+
+def elf_symbols(path: Path) -> Symbols:
+    data = path.read_bytes()
+    offset = struct.unpack_from("<I", data, 0x20)[0]
+    size, count = struct.unpack_from("<HH", data, 0x2E)
+    headers = [struct.unpack_from("<10I", data, offset + index * size) for index in range(count)]
+    symbols: Symbols = {}
+    for header in headers:
+        if header[1] != 2:  # SHT_SYMTAB
+            continue
+        strings = headers[header[6]][4]
+        for at in range(header[4], header[4] + header[5], 16):
+            name, value, _, info, _, section = struct.unpack_from("<IIIBBH", data, at)
+            if not name or not section or info & 15 in (3, 4):  # undefined, a section or a file
+                continue
+            start = strings + name
+            symbols.setdefault(data[start:data.index(b"\0", start)].decode(), []).append(
+                (value, {0: "local", 2: "weak"}.get(info >> 4, "global")))
+    return symbols
+
+
+def rom_elf(build: Path, objdump: Path) -> Path | None:
+    """The ROM ELF of the pinned SDK tools, next to the compiler that built the image."""
+    description = json.loads((build / "project_description.json").read_text())
+    if "idf_path" not in description:
+        return None
+    tools = json.loads((Path(description["idf_path"]) / "tools" / "tools.json").read_text())["tools"]
+    version = next(item["name"] for tool in tools if tool["name"] == "esp-rom-elfs"
+                   for item in tool["versions"] if item["status"] == "recommended")
+    for parent in objdump.parents:
+        if (found := parent / "esp-rom-elfs" / version / f"{description['target']}_rev0_rom.elf").is_file():
+            return found
+    raise BudgetError(f"the ROM ELF of esp-rom-elfs {version} is missing, run pixi run idf-setup")
 
 
 def sdkconfig(build: Path) -> dict[str, str]:
@@ -554,6 +1296,22 @@ class ImageReport:
     scrubs: list[str] = field(default_factory=list)
     scrub_findings: list[str] = field(default_factory=list)
     rule_findings: list[str] = field(default_factory=list)
+    linked: frozenset[str] = frozenset()
+    tls_bytes: int = 0
+    excused: dict[str, frozenset[str]] = field(default_factory=dict)  # what each no_target pattern matches
+    absent: list[str] = field(default_factory=list)  # rule patterns that match nothing here
+
+
+TLS_PART = "thread local data"
+
+
+def reserve_bytes(policy: dict) -> int:
+    reserve = int(policy["reserve_bytes"])
+    if parts := policy.get("reserve_parts"):
+        total = sum(part["bytes"] for part in parts)
+        if total != reserve:
+            raise BudgetError(f"the reserve parts add up to {total} B, reserve_bytes is {reserve} B")
+    return reserve
 
 
 # NVS and SPI flash writes disable the cache, so a task that writes NVS must
@@ -766,8 +1524,8 @@ def task_site_findings(graph: Graph, spec: dict, budgets: dict, sites: list[Task
     return findings
 
 
-def scrub_check(graph: Graph, task_name: str, scrub: dict,
-                indirect: list[IndirectRule], depth: int) -> tuple[str | None, list[str]]:
+def scrub_check(graph: Graph, task_name: str, scrub: dict, indirect: list[IndirectRule], depth: int,
+                never: set[tuple[str, str]] | None = None, below: Sequence[Below] = ()) -> tuple[str | None, list[str]]:
     """A summary line, and a finding for each way the scrub fails to cover."""
     titles = pattern_matches(graph, scrub["function"])
     if len(titles) != 1:
@@ -782,7 +1540,7 @@ def scrub_check(graph: Graph, task_name: str, scrub: dict,
             findings.append(f"{task_name}: the scrub cover {pattern} matches nothing, update the pattern "
                             "if the function was renamed or inlined")
             continue
-        worst = analyse(graph, covered, indirect, depth).worst
+        worst = analyse(graph, covered, indirect, depth, never, below).worst
         deepest = max(deepest, worst)
         if worst + margin > frame:
             findings.append(f"{task_name}: {pattern} uses {worst} B below its caller, past the {frame} B "
@@ -801,21 +1559,49 @@ def measure_image(name: str, spec: dict, budgets: dict, require_objdump: bool,
     if not ci_files:
         raise BudgetError(f"{name}: no .ci call graphs in {spec['build']}, rebuild with os_enable_stack_usage()")
     graph = load_ci(ci_files)
+    symbols = elf_symbols(elf)
+    listing = ""
     tool = objdump_path(build)
     if tool is None:
         if require_objdump:
             raise BudgetError(f"{name}: the toolchain objdump named in CMakeCache.txt is missing")
         print(f"warning: {name}: no objdump, prebuilt library frames count as zero", file=sys.stderr)
     else:
-        listing = disassemble(tool, elf)
-        add_disassembly(graph, listing, lambda start, stop: disassemble(tool, elf, start, stop))
+        with tempfile.TemporaryDirectory() as raw:
+            plain = Path(raw) / "plain.elf"
+
+            def unmarked() -> str:
+                objcopy = tool.with_name(tool.name.replace("objdump", "objcopy"))
+                subprocess.run([str(objcopy), "--remove-section=.xt.prop", str(elf), str(plain)], check=True,
+                               capture_output=True)
+                return disassemble(tool, plain)
+
+            listing = decode_marked_data(disassemble(tool, elf), unmarked)
+            source = plain if plain.is_file() else elf
+            add_disassembly(graph, listing, lambda start, stop: disassemble(tool, source, start, stop), symbols,
+                            frozenset(budgets.get("no_return", {})))
+            place_prebuilt(graph, symbols, elf.with_suffix(".map"))
+            no_return = no_return_findings(listing, list(budgets.get("no_return", {})),
+                                           lambda start, stop: disassemble(tool, source, start, stop))
+        rom_path = rom_elf(build, tool)
+        rom = None if rom_path is None else Rom(
+            disassemble(tool, rom_path), lambda start, stop: disassemble(tool, rom_path, start, stop))
+        specs = [rule for holder in [{"indirect": budgets.get("shared_indirect", [])}, *budgets["tasks"].values(),
+                                     *spec["tasks"].values()] for rule in holder.get("indirect", [])]
+        link_symbols(graph, listing, symbols, rom, rom_targets(specs))
     config = sdkconfig(build)
     scan = scan or SourceScan()
     sites = task_site_findings(graph, spec, budgets, scan.sites)
     tasks = {}
     scrubs: list[str] = []
     scrub_findings: list[str] = []
-    rule_findings: list[str] = []
+    rule_findings = unmatched_findings(graph, spec, budgets)
+    loaded = loaded_functions(graph, listing)
+    impossible = budgets.get("impossible", [])
+    never = skipped_calls(graph, [rule for rule in impossible if "under" not in rule])
+    below = skipped_below(graph, impossible)
+    if tool is not None:
+        rule_findings += no_return
     for task_name, image_task in spec["tasks"].items():
         task = budgets["tasks"][task_name]
         entries = [title for pattern in image_task.get("entry", task.get("entry", []))
@@ -824,21 +1610,37 @@ def measure_image(name: str, spec: dict, budgets: dict, require_objdump: bool,
             raise BudgetError(f"{name}: no function matches the {task_name} entry {task['entry']}")
         specs = budgets.get("shared_indirect", []) + task.get("indirect", []) + image_task.get("indirect", [])
         indirect = indirect_rules(graph, specs)
-        rule_findings += exact_rule_findings(graph, task_name, specs)
-        result = analyse(graph, entries, indirect, int(task.get("indirect_depth", 2)))
+        rule_findings += [item for item in called_by_findings(graph, specs) if item not in rule_findings]
+        for dispatch in task.get("dispatch", []):
+            rule, findings = dispatch_rule(graph, task_name, dispatch, symbols, loaded)
+            indirect.append(rule)
+            rule_findings += findings
+        depth = int(task.get("indirect_depth", 2))
+        result = analyse(graph, entries, indirect, depth, never | skipped_calls(graph, task.get("skip", [])), below)
         if "scrub" in task:
             line, findings = scrub_check(graph, task_name, task["scrub"], indirect,
-                                         int(task.get("indirect_depth", 2)))
+                                         int(task.get("indirect_depth", 2)), never, below)
             scrubs += [line] if line else []
             scrub_findings += findings
         stack = image_task.get("stack_bytes")
         if stack is None and "stack_sdkconfig" in task:
             stack = int(config.get(task["stack_sdkconfig"], "0")) or None
         tasks[task_name] = {"result": result, "stack": stack,
+                            "uncovered": analyse(graph, entries, indirect, depth, never, below).worst
+                            if "skip" in task else None,
                             "indirect_targets": len({target for rule in indirect for target in rule.targets})}
     sections = elf_sections(elf)
     return ImageReport(name, tasks, sections, stack_memory_findings(config, scan.external),
-                       config.get(EXTERNAL_STACK_CONFIG) == "y", sites, scrubs, scrub_findings, rule_findings)
+                       config.get(EXTERNAL_STACK_CONFIG) == "y", sites, scrubs, scrub_findings, rule_findings,
+                       frozenset(symbols), tls_bytes(symbols),
+                       {pattern: frozenset(pattern_matches(graph, pattern)) for rule in budgets.get("no_target", [])
+                        for pattern in rule["from"]}, sorted(absent_patterns(graph, spec, budgets)[1]))
+
+
+def tls_bytes(symbols: Symbols) -> int:
+    """The thread local area FreeRTOS puts on each task stack, rounded as port.c does."""
+    start, end = (exported(symbols, name) for name in ("_thread_local_data_start", "_thread_local_bss_end"))
+    return (end[0] - start[0] + 15) // 16 * 16 if start and end else 0
 
 
 def headroom(value: int, percent: float, step: int) -> int:
@@ -850,7 +1652,7 @@ def kib(value: int) -> str:
 
 
 def render(report: ImageReport, spec: dict, budgets: dict, show_path: bool) -> tuple[list[str], list[str]]:
-    reserve = int(budgets["policy"]["reserve_bytes"])
+    reserve = reserve_bytes(budgets["policy"])
     lines = [f"## {report.name}", "",
              "| Task | Stack | Static worst | Plus reserve | Margin | Budget | Flags |",
              "| --- | ---: | ---: | ---: | ---: | ---: | --- |"]
@@ -878,8 +1680,7 @@ def render(report: ImageReport, spec: dict, budgets: dict, show_path: bool) -> t
                             f"{reserve} B reserve is past the {stack} B stack")
         if budget is None:
             flags.append("NO BUDGET")
-            failures.append(f"{report.name} {task_name}: no budget, review it and run `pixi run stack-budget "
-                            f"--write-budgets --image {report.name}`")
+            failures.append(f"{report.name} {task_name}: no budget")
         elif result.worst > budget:
             flags.append("OVER BUDGET")
             failures.append(f"{report.name} {task_name}: static worst {result.worst} B is past "
@@ -887,6 +1688,44 @@ def render(report: ImageReport, spec: dict, budgets: dict, show_path: bool) -> t
         lines.append(f"| {task_name} | {'' if stack is None else kib(stack)} | {kib(result.worst)} | "
                      f"{kib(with_reserve)} | {margin} | {'' if budget is None else kib(budget)} | "
                      f"{', '.join(flags)} |")
+    for part in budgets["policy"].get("reserve_parts", []):
+        if part["name"] == TLS_PART and report.tls_bytes > part["bytes"]:
+            failures.append(f"{report.name}: {TLS_PART} takes {report.tls_bytes} B of each task stack, "
+                            f"the reserve has {part['bytes']} B")
+    for task_name, measured in report.tasks.items():
+        for skipped in budgets["tasks"][task_name].get("skip", []) if measured["uncovered"] is not None else []:
+            lines += ["", f"NOT COVERED in {task_name}. {skipped['reason']} With it the static worst is "
+                          f"{kib(measured['uncovered'])} B."]
+    # A function with no frame counts as zero. Only a name this image does not
+    # link may do that, with its reason in `no_frame`.
+    reasons = budgets.get("no_frame", {})
+    moves = budgets.get("moves_stack", {})
+    without: dict[str, list[str]] = {}
+    for task_name, measured in report.tasks.items():
+        for name in measured["result"].unknown:
+            without.setdefault(name, []).append(task_name)
+    for name, reached in sorted(without.items()):
+        if name in reasons and name not in report.linked:
+            lines += ["", f"No frame data, counted as zero. {name}, {reasons[name]}"]
+        elif name in moves:
+            lines += ["", f"Counted without a frame of its own. {name}, {moves[name]}"]
+        else:
+            failures.append(f"{report.name}: {name} has no frame data and would count as zero in "
+                            f"{', '.join(reached)}")
+    # A pointer call no rule covers counts as zero, so each has its reason.
+    pointers: dict[str, list[str]] = {}
+    for task_name, measured in report.tasks.items():
+        for title in measured["result"].no_rule:
+            pointers.setdefault(title, []).append(task_name)
+    for title, reached in sorted(pointers.items()):
+        name = title.split("/")[-1]
+        reason = next((rule["reason"] for rule in budgets.get("no_target", [])
+                       if any(title in report.excused.get(pattern, ()) for pattern in rule["from"])), None)
+        if reason:
+            lines += ["", f"Pointer call counted as zero. {name}, {reason}"]
+        else:
+            failures.append(f"{report.name}: {title} calls a pointer no rule covers and would count as zero in "
+                            f"{', '.join(reached)}")
     if report.task_sites:
         failures += [f"{report.name} task source: {item}" for item in report.task_sites]
         lines += ["", *[f"Task source check failed. {item}." for item in report.task_sites]]
@@ -895,7 +1734,7 @@ def render(report: ImageReport, spec: dict, budgets: dict, show_path: bool) -> t
                   "stack size."]
     if report.rule_findings:
         failures += [f"{report.name} indirect rule: {item}" for item in report.rule_findings]
-        lines += ["", *[f"Exact rule check failed. {item}." for item in report.rule_findings]]
+        lines += ["", *[f"Rule check failed. {item}." for item in report.rule_findings]]
     if report.scrub_findings:
         failures += [f"{report.name} scrub: {item}" for item in report.scrub_findings]
         lines += ["", *[f"Scrub check failed. {item}." for item in report.scrub_findings]]
@@ -925,9 +1764,6 @@ def render(report: ImageReport, spec: dict, budgets: dict, show_path: bool) -> t
             details += [f"    {frame:>6}  {name}" for name, frame in result.path]
         details += [f"    recursion: {' -> '.join(cycle)}" for cycle in result.recursion]
         details += [f"    dynamic frame: {item}" for item in result.dynamic]
-        if show_path and result.unknown:
-            details.append(f"    no frame data ({len(result.unknown)}): {', '.join(result.unknown[:12])}"
-                           + (" ..." if len(result.unknown) > 12 else ""))
         if details:
             lines += ["", f"{task_name}, {measured['indirect_targets']} indirect targets, "
                           f"{len(result.path)} frames deep", "", "```", *details, "```"]
@@ -936,7 +1772,7 @@ def render(report: ImageReport, spec: dict, budgets: dict, show_path: bool) -> t
 
 def write_budgets(path: Path, budgets: dict, reports: list[ImageReport]) -> None:
     policy = budgets["policy"]
-    reserve = int(policy["reserve_bytes"])
+    reserve = reserve_bytes(policy)
     for report in reports:
         spec = budgets["images"][report.name]
         for task_name, measured in report.tasks.items():
@@ -954,6 +1790,63 @@ def write_budgets(path: Path, budgets: dict, reports: list[ImageReport]) -> None
     path.write_text(json.dumps(budgets, indent=2) + "\n")
 
 
+def write_unmatched(path: Path, budgets: dict, reports: list[ImageReport]) -> list[str]:
+    """List the rule patterns an image has no function for. Returns what
+    changed, for the review."""
+    changes = []
+    for report in reports:
+        spec = budgets["images"][report.name]
+        before = set(spec.get("unmatched", []))
+        spec["unmatched"] = report.absent
+        changes += [f"{'+' if pattern in report.absent else '-'} {pattern}"
+                    for pattern in sorted(before ^ set(report.absent))]
+    path.write_text(json.dumps(budgets, indent=2) + "\n")
+    return changes
+
+
+RULES = "tools/stack_budget.json"
+# What to do about each kind of finding, by a part of its text.
+KINDS = [
+    (("matches nothing", "is listed as unmatched"),
+     f"A rule names a function this image does not have. If you renamed the function, change its pattern in {RULES}. "
+     "If this board lacks the part, run `pixi run stack-budget --write-unmatched {images}` and review what it lists."),
+    (("in callers", "names no function", "drop it from elsewhere", "update the dispatch rule"),
+     "A task such as ipc, sys_evt or esp_timer runs functions that others hand it. Name each one under `callers` in "
+     f"the `dispatch` rule of that task in {RULES}, or under `elsewhere` when it goes to something else."),
+    (("calls a pointer no rule covers",),
+     f"A call through a pointer needs a rule. In {RULES} add `from`, the caller, and `to`, the functions the pointer "
+     "can hold, to `indirect` of the task, or of this image when it is board code."),
+    (("task source:",),
+     f"Each task needs an entry with its stack under this image in {RULES}."),
+    (("past the",),
+     "The stack is too small. Raise it where the task is created, or in tools/idf-sdkconfig.defaults for a task of "
+     "the SDK, or shorten the deepest path. `pixi run stack-budget --path {images}` prints it."),
+    (("past its budget", "no budget"),
+     "Something grew, or is new. If that is intended, review it and run "
+     "`pixi run stack-budget --write-budgets {images}`."),
+    ((), f"Other findings. The rules are in {RULES}, docs/shared/development.md explains them."),
+]
+SHOWN = 8
+
+
+def explain(failures: list[str], names: list[str], show_all: bool) -> list[str]:
+    """The failures by kind, each with what to do, so a new board does not
+    start with one long list."""
+    groups: dict[int, list[str]] = {}
+    for failure in failures:
+        kind = next(index for index, (marks, _) in enumerate(KINDS) if not marks or any(mark in failure for mark in marks))
+        groups.setdefault(kind, []).append(failure)
+    lines = []
+    for kind, found in sorted(groups.items()):
+        images = " ".join(f"--image {name}" for name in names if any(item.startswith(name) for item in found))
+        lines += [f"{len(found)} x {KINDS[kind][1].replace('{images}', images)}"]
+        shown = found if show_all else found[:SHOWN]
+        lines += [f"  {item}" for item in shown]
+        if len(found) > len(shown):
+            lines.append(f"  and {len(found) - len(shown)} more, --all prints them")
+    return lines
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--image", action="append", help="board/variant, repeatable (default every built image)")
@@ -961,8 +1854,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="exit 1 when a task or section is past its budget")
     parser.add_argument("--write-budgets", action="store_true",
                         help="rewrite measured values and budgets with the policy headroom")
+    parser.add_argument("--write-unmatched", action="store_true",
+                        help="list the rule patterns the --image has no function for, for a new board")
+    parser.add_argument("--all", action="store_true", help="print every finding, not the first of each kind")
     parser.add_argument("--path", action="store_true", help="print each task's deepest call path")
     args = parser.parse_args(argv)
+    if args.write_unmatched and not args.image:
+        print("error: --write-unmatched needs --image", file=sys.stderr)
+        return 2
     budgets = json.loads(args.budgets.read_text())
     names = args.image or [name for name, spec in budgets["images"].items()
                            if (ROOT / spec["build"] / "project_description.json").is_file()]
@@ -976,7 +1875,8 @@ def main(argv: list[str] | None = None) -> int:
             if name not in budgets["images"]:
                 raise BudgetError(f"unknown image {name}, known: {', '.join(budgets['images'])}")
             spec = budgets["images"][name]
-            report = measure_image(name, spec, budgets, require_objdump=args.check or args.write_budgets,
+            report = measure_image(name, spec, budgets, require_objdump=args.check or args.write_budgets
+                                   or args.write_unmatched,
                                    scan=scan)
             reports.append(report)
             lines, image_failures = render(report, spec, budgets, args.path)
@@ -987,10 +1887,14 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     policy = budgets["policy"]
     print(f"# Stack and section budgets\n\nStatic worst case in bytes from GCC call graphs. "
-          f"Plus reserve adds {policy['reserve_bytes']} B for the interrupt frame and window spills. "
+          f"Plus reserve adds {policy['reserve_bytes']} B for what FreeRTOS keeps on each task stack. "
           f"Budgets allow {policy['stack_headroom_percent']} % on stacks and "
           f"{policy['section_headroom_percent']} % on sections over the committed measurement.\n")
     print("\n".join(output))
+    if args.write_unmatched:
+        changes = write_unmatched(args.budgets, budgets, reports)
+        print("\n".join([f"{len(changes)} changes to unmatched, review them", *changes]))
+        return 0
     if args.write_budgets:
         if stale := [item for report in reports for item in report.task_sites]:
             print("error: fix the task source findings before writing budgets, the stack cap reads stack_bytes",
@@ -999,7 +1903,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  {item}", file=sys.stderr)
             return 2
         if unmatched := [item for report in reports for item in report.rule_findings]:
-            print("error: fix the exact indirect rules before writing budgets, a rule that matches nothing "
+            print("error: fix the indirect rules before writing budgets, a rule that matches nothing "
                   "drops frames from the worst case", file=sys.stderr)
             for item in unmatched:
                 print(f"  {item}", file=sys.stderr)
@@ -1008,10 +1912,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"wrote {args.budgets.relative_to(ROOT) if args.budgets.is_relative_to(ROOT) else args.budgets}")
         return 0
     if failures:
-        print("Budget check failed. If the growth is intended, review it and run "
-              "`pixi run stack-budget --write-budgets` for the affected image.", file=sys.stderr)
-        for failure in failures:
-            print(f"  {failure}", file=sys.stderr)
+        print("\n".join(["Stack check failed.", *explain(failures, names, args.all)]), file=sys.stderr)
         return 1 if args.check else 0
     return 0
 

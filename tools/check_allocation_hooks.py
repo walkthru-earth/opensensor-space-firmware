@@ -1,13 +1,14 @@
 """Fail when firmware code can run inside the allocations of other tasks (#297).
 
 ESP-IDF can call our code after every allocation, or after every failed one.
-That code then runs on the stack of whoever allocates, also on the 1,280 byte
-stack of the ipc tasks. A heap walk in such a hook overflowed that stack and
-crashed the ePaper-3.97 on 2026-12-22. A diagnostic belongs in a task of ours.
+That code then runs on the stack of whoever allocates, also on the small
+stack of the ipc tasks. A heap walk in such a hook overflowed it, 1,280 bytes
+then, and crashed the ePaper-3.97 on 2026-12-22. A diagnostic belongs in a task
+of ours.
 
 Scans the source, sdkconfig, Kconfig and board files of firmware/ and the shared
 sdkconfig defaults in tools/. The build check in check_idf_target.py also
-refuses the hook setting and the hook symbols in every image.
+refuses the hook setting and the three symbols in every image.
 
 Exit 0 when clean, 1 with one path:line per finding, 2 when nothing can be read.
 tools/lint.sh fails on anything but 0.
@@ -23,12 +24,20 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-HOOK_SYMBOLS = frozenset({"esp_heap_trace_alloc_hook", "esp_heap_trace_free_hook"})
+# The two hooks, and the function that registers a callback for a failed
+# allocation. The linker keeps the last one only when something calls it, so in
+# an image each of these names means a hook.
+HOOK_SYMBOLS = frozenset({"esp_heap_trace_alloc_hook", "esp_heap_trace_free_hook",
+                          "heap_caps_register_failed_alloc_callback"})
 HOOK_SETTING = "CONFIG_HEAP_USE_HOOKS=y"
 SOURCES = {".c", ".cc", ".cpp", ".h", ".hpp", ".inc", ".S", ".s"}
-SKIP_PARTS = {"build", "managed_components"}
 HOOK_RE = re.compile(r"\b(?:" + "|".join(sorted(HOOK_SYMBOLS)) +
-                     r"|heap_caps_register_failed_alloc_callback|HEAP_USE_HOOKS|CONFIG_HEAP_USE_HOOKS)\b")
+                     r"|HEAP_USE_HOOKS|CONFIG_HEAP_USE_HOOKS)\b")
+
+
+def generated(path: Path) -> bool:
+    """In a build folder of any name, such as build-clean, or in SDK components."""
+    return any(part.startswith("build") or part == "managed_components" for part in path.parent.parts)
 
 
 def reads(path: Path) -> bool:
@@ -39,7 +48,7 @@ def reads(path: Path) -> bool:
 def scan(root: Path) -> tuple[list[str], int]:
     """The findings and the number of files read."""
     files = [path for path in (root / "firmware").rglob("*")
-             if not SKIP_PARTS.intersection(path.relative_to(root).parts) and reads(path) and path.is_file()]
+             if not generated(path.relative_to(root)) and reads(path) and path.is_file()]
     files += (root / "tools").glob("*sdkconfig*")
     findings = []
     for path in sorted(files):

@@ -103,8 +103,8 @@ def check_graph(root: Path) -> None:
     # CI for #277). The two decodes meet again at 0x18, and the call after
     # that stays (snprintf's call8 __d_vfprintf). The in-step decode finds a
     # call the listing missed at 0x13. A branch decoded out of step (the
-    # `bbci` at 0x26) starts no decode, so the call it lands in stays, and so
-    # does a call no in-step instruction overlaps (after_jump).
+    # `bbci` at 0x26) starts no decode. Nothing leads to the two calls after
+    # the jump, so they are data. With a jump table they stay (after_jump).
     printer = "\n".join([
         "50000000 <printer>:",
         "50000000:\tentry\ta1, 32",
@@ -144,9 +144,11 @@ def check_graph(root: Path) -> None:
         return "\n".join(again.get(start, []))
 
     sb.add_disassembly(graph, printer, redecode)
-    assert graph.functions["printer"].calls == {"missed", "kept", "after_jump", "cold"}, \
-        graph.functions["printer"].calls
+    assert graph.functions["printer"].calls == {"missed", "kept"}, graph.functions["printer"].calls
     assert asked == [0x50000010], [hex(address) for address in asked]
+    table = sb.Graph()
+    sb.add_disassembly(table, printer.replace("50000030:\tretw.n", "50000030:\tjx\ta8"), redecode)
+    assert table.functions["printer"].calls == {"missed", "kept", "after_jump", "cold"}, table.functions["printer"].calls
     # Without a decoder the listing is taken as it is.
     plain = sb.Graph()
     sb.add_disassembly(plain, printer)
@@ -164,7 +166,7 @@ def check_graph(root: Path) -> None:
 
     # A scoped rule reaches only from its callers, and the file filter picks hook_a.
     rules = sb.indirect_rules(graph, [{"from": ["dispatch"], "to": ["firmware/common/*::hook_*"]}])
-    assert rules == [(frozenset({"dispatch"}), ["hook_a"], False)]
+    assert rules == [sb.IndirectRule(frozenset({"dispatch"}), ["hook_a"])]
     result = sb.analyse(graph, ["worker"], rules, 2)
     assert result.worst == 200 + 16 + 500, result.worst
     assert result.unresolved_indirect == 1, "hook_a has a pointer call no rule covers"
@@ -184,7 +186,7 @@ def check_graph(root: Path) -> None:
 
     # A plain string rule applies to every pointer call.
     loose = sb.indirect_rules(graph, ["relay"])
-    assert loose == [(None, ["relay"], False)]
+    assert loose == [sb.IndirectRule(None, ["relay"])]
 
 
 def check_aliases_and_cycles(root: Path) -> None:
@@ -217,7 +219,8 @@ def check_aliases_and_cycles(root: Path) -> None:
     ])
     result = sb.analyse(sb.load_ci([ci]), ["entry"], [], 2)
     assert result.worst == 8 + 1000 + 16 + 900 + 16, result.worst
-    assert [frame for _, frame in result.path] == [8, 1000, 16, 900], result.path
+    # The printed path adds up to the figure, so it lists b twice as well.
+    assert [frame for _, frame in result.path] == [8, 1000, 16, 900, 16], result.path
 
 
 def make_build(root: Path, sections: dict[str, int]) -> tuple[Path, dict]:
@@ -249,6 +252,659 @@ def make_build(root: Path, sections: dict[str, int]) -> tuple[Path, dict]:
                                 "sections": {".flash.text": 0, ".dram0.bss": 0}}},
     }
     return build, budgets
+
+
+def symbol_elf(path: Path, symbols: list[tuple]) -> Path:
+    """An ELF with one symbol table. A symbol is its name, value, binding,
+    section index (0 undefined, 0xfff1 absolute, as the ROM names are) and type
+    when it is not a function (3 a section, 4 a file)."""
+    strings, entries = b"\0", [struct.pack("<IIIBBH", 0, 0, 0, 0, 0, 0)]
+    for name, value, binding, section, *kind in symbols:
+        entries.append(struct.pack("<IIIBBH", len(strings), value, 0, binding << 4 | (kind or [2])[0], 0, section))
+        strings += name.encode() + b"\0"
+    table = b"".join(entries)
+    offset = 52 + len(strings) + len(table)
+    headers = [struct.pack("<10I", *([0] * 10)),
+               struct.pack("<10I", 0, 2, 0, 0, 52 + len(strings), len(table), 2, 1, 4, 16),
+               struct.pack("<10I", 0, 3, 0, 0, 52, len(strings), 0, 0, 1, 0)]
+    ident = b"\x7fELF\x01\x01\x01" + b"\0" * 9
+    path.write_bytes(ident + struct.pack("<HHIIIIIHHHHHH", 2, 94, 1, 0, 0, offset, 0, 52, 0, 0, 40, 3, 2)
+                     + strings + table + b"".join(headers))
+    return path
+
+
+def check_elf_symbols(root: Path) -> None:
+    symbols = sb.elf_symbols(symbol_elf(root / "s.elf", [
+        ("local", 0x42000000, 0, 1), ("strong", 0x42000010, 1, 1), ("weak", 0x42000020, 2, 1),
+        ("absent", 0, 2, 0), ("rom_memcpy", 0x400011F4, 1, 0xFFF1),
+        # A file or a section can share the name of a function.
+        ("weak", 0, 0, 0xFFF1, 4), ("strong", 0x42000000, 0, 1, 3)]))
+    assert symbols == {"local": [(0x42000000, "local")], "strong": [(0x42000010, "global")],
+                       "weak": [(0x42000020, "weak")], "rom_memcpy": [(0x400011F4, "global")]}, symbols
+
+
+def check_added_functions(root: Path) -> None:
+    """A pattern finds a function added after it was first read, and a function
+    GCC compiled keeps its own frame data."""
+    compiled = [node("main_task", "void main_task()", 48)]
+    graph = link(root, compiled, "42000000 <main_task>:\n42000000:\tentry\ta1, 96\n"
+                 "42000003:\tcall8\t42000200 <data>\n", {"main_task": [(0x42000000, "global")]})
+    kept = graph.functions["main_task"]
+    assert (kept.source, kept.frame, kept.calls) == ("ci", 48, set()), kept
+    assert sb.pattern_matches(graph, "late") == []
+    sb.add_disassembly(graph, "42000100 <late>:\n42000100:\tentry\ta1, 32\n")
+    assert sb.pattern_matches(graph, "late") == ["late"]
+
+
+def check_rom_version(root: Path) -> None:
+    """The ROM frames come from the version the pinned SDK recommends."""
+    (root / "tools").mkdir()
+    (root / "tools" / "tools.json").write_text(json.dumps({"tools": [{"name": "esp-rom-elfs", "versions": [
+        {"name": "old", "status": "supported"}, {"name": "new", "status": "recommended"}]}]}))
+    (root / "project_description.json").write_text(json.dumps({"idf_path": str(root), "target": "esp32s3"}))
+    for version in ("old", "new"):
+        (root / "esp-rom-elfs" / version).mkdir(parents=True)
+        (root / "esp-rom-elfs" / version / "esp32s3_rev0_rom.elf").write_text("")
+    assert sb.rom_elf(root, root / "gcc" / "bin" / "objdump").parent.name == "new"
+
+
+def link(root: Path, lines: list[str], listing: str, symbols: dict, rom: str = "",
+         wanted: list[str] | None = None) -> sb.Graph:
+    graph = sb.load_ci([write_ci(root / "link.ci", lines)])
+    sb.add_disassembly(graph, listing, symbols=symbols)
+    sb.link_symbols(graph, listing, symbols, sb.Rom(rom) if rom else None, wanted or [])
+    return graph
+
+
+def check_linked_names(root: Path) -> None:
+    """A call by bare name finds the function the linker chose."""
+    # The linker sends `__real_x` of a wrapped function to `x`.
+    wrapped = [node("wrap", "wrap", 16), edge("wrap", "__real_set"), node("set", "set", 400)]
+    assert sb.analyse(link(root, wrapped, "", {}), ["wrap"], [], 2).worst == 416
+    declared = 'node: { title: "hook" label: "hook\\nheap.h:81:43" shape : ellipse }'
+    hook = node("/src/heap_low.cpp:hook", "void hook(void*)", 32)
+    caller = [node("alloc", "void alloc()", 48), declared, edge("alloc", "hook")]
+    walk = [node("/src/heap_low.cpp:walk", "void walk()", 200), edge("/src/heap_low.cpp:hook", "/src/heap_low.cpp:walk")]
+    at_hook = "42000000 <hook>:\n42000000:\tentry\ta1, 32\n"
+    weak = {"hook": [(0x42000000, "weak")]}
+
+    # GCC puts the path in front of a function a header declares weak (the
+    # allocation hook of #311), so its frame and calls counted as zero.
+    result = sb.analyse(link(root, [*caller, hook, *walk], at_hook, weak), ["alloc"], [], 2)
+    assert result.worst == 48 + 32 + 200 and result.unknown == [], result
+
+    # A static function with the same name in another file has another frame.
+    other = node("/src/other.c:hook", "void hook(int)", 64, where="src/other.c:9:1")
+    result = sb.analyse(link(root, [*caller, hook, *walk, other], at_hook, weak), ["alloc"], [], 2)
+    assert result.worst == 48 + 32 + 200, result
+    # Two with the frame of the linked one cannot be told apart.
+    twin = node("/src/twin.c:hook", "void hook(int)", 32, where="src/twin.c:4:1")
+    try:
+        link(root, [*caller, hook, *walk, twin], at_hook, weak)
+    except sb.BudgetError as error:
+        assert "hook" in str(error) and "/src/twin.c" in str(error), error
+    else:
+        raise AssertionError("two functions fit the weak name")
+
+    # Every object keeps its copy of one inline method, all from one line of a
+    # header (Flash_Access::flush), and any of them is the linked one.
+    copies = [node(f"/src/{name}.cpp:hook", "void hook(void*)", 32, where="inc/hook.h:28:23") for name in "abc"]
+    result = sb.analyse(link(root, [*caller, *copies], at_hook, weak), ["alloc"], [], 2)
+    assert result.worst == 48 + 32 and result.unknown == [], result
+
+    # A strong function of a prebuilt library replaces the weak one that was
+    # compiled (phy_wait_freq_hw_hop_done), so its own frame counts.
+    strong = {"hook": [(0x42000000, "global")]}
+    result = sb.analyse(link(root, [*caller, hook, *walk], at_hook.replace("32", "112"), strong), ["alloc"], [], 2)
+    assert result.worst == 48 + 112, result
+
+    # objdump names an address once. cos and cosl are one function in picolibc.
+    result = sb.analyse(link(root, caller, "42000000 <hookl>:\n42000000:\tentry\ta1, 80\n",
+                             {"hook": [(0x42000000, "global")], "hookl": [(0x42000000, "global")]}),
+                        ["alloc"], [], 2)
+    assert result.worst == 48 + 80 and result.unknown == [], result
+
+    # A ROM name is the address of a jump to the function in the ROM ELF.
+    rom = "\n".join([
+        "400011f4 <__call_copy>:",
+        "400011f4:\tl32r\ta9, 400011f0 <__call_set+0x8> (40056f44 <copy>)",
+        "400011f7:\tjx\ta9",
+        "40056f44 <copy>:",
+        "40056f44:\tentry\ta1, 16",
+        "40056f47:\tcall8\t40056f60 <inner>",
+        "40056f60 <inner>:",
+        "40056f60:\tentry\ta1, 96",
+    ])
+    result = sb.analyse(link(root, caller, "", {"hook": [(0x400011F4, "global")]}, rom), ["alloc"], [], 2)
+    assert result.worst == 48 + 16 + 96 and result.unknown == [], result
+    # A name in ROM with no function at its address stays unknown.
+    result = sb.analyse(link(root, caller, "", {"hook": [(0x40001000, "global")]}, rom), ["alloc"], [], 2)
+    assert result.unknown == ["hook"], result
+
+
+def check_undecoded_code(root: Path) -> None:
+    """The Wi-Fi and PHY libraries are marked as data in the linked ELF, so
+    objdump prints their bytes and no instruction, not even `entry`."""
+    listing = "42000000 <wifi_start>:\n42000000:\t\n42000004:\t\n42000010 <next>:\n42000010:\tentry\ta1, 32\n"
+    again = ("42000000 <wifi_start>:\n42000000:\tentry\ta1, 96\n42000003:\tcall8\t42000010 <next>\n"
+             "42000010 <next>:\n42000010:\tentry\ta1, 999\n")
+    fixed = sb.decode_marked_data(listing, lambda: again)
+    graph = sb.Graph()
+    sb.add_disassembly(graph, fixed)
+    assert sb.analyse(graph, ["wifi_start"], [], 2).worst == 96 + 32, fixed
+    # A function whose entry decoded keeps its listing, data can follow its code.
+    mixed = "42000000 <mixed>:\n42000000:\tentry\ta1, 48\n42000003:\tretw.n\n42000008:\t\n"
+    other = "42000000 <mixed>:\n42000000:\tentry\ta1, 999\n"
+    assert sb.decode_marked_data(mixed + listing, lambda: other + again).startswith(mixed)
+    # Nothing is decoded again when every function decoded.
+    clean = "42000010 <next>:\n42000010:\tentry\ta1, 32\n"
+    assert sb.decode_marked_data(clean, lambda: 1 / 0) == clean
+    # Bytes that still do not decode are missing data, not a zero frame.
+    graph = sb.Graph()
+    sb.add_disassembly(graph, listing)
+    assert sb.analyse(graph, ["wifi_start"], [], 2).unknown == ["wifi_start"]
+
+
+def asm(*blocks: tuple[str, list[str]]) -> str:
+    """An objdump listing. A block is a name and its instructions, 3 bytes each."""
+    lines = []
+    for index, (name, body) in enumerate(blocks):
+        start = 0x42000000 + index * 0x100
+        lines.append(f"{start:08x} <{name}>:")
+        lines += [f"{start + 3 * at:08x}:\t{text}" for at, text in enumerate(body)]
+    return "\n".join(lines) + "\n"
+
+
+def prebuilt(*blocks: tuple[str, list[str]]) -> sb.Graph:
+    graph = sb.Graph()
+    sb.add_disassembly(graph, asm(*blocks))
+    return graph
+
+
+def check_prebuilt_frames(root: Path) -> None:
+    """objdump prints a frame from 256 bytes up in hex, and it counted as zero."""
+    leaf = ("leaf", ["entry\ta1, 0x290", "retw.n"])
+    assert sb.analyse(prebuilt(leaf), ["leaf"], [], 2).worst == 0x290
+    assert sb.Rom(asm(leaf)).load(rom := sb.Graph(), 0x42000000) == "rom:leaf" and rom.functions["rom:leaf"].frame == 0x290
+    # No code of the image calls a function that only a ROM table names, so a
+    # rule loads it.
+    graph = link(root, [node("print", "print", 32), edge("print", "__indirect_call")], "", {}, asm(leaf), ["rom:le*"])
+    rule = {"from": ["print"], "to": ["rom:leaf"], "exact": True}
+    assert sb.analyse(graph, ["print"], sb.indirect_rules(graph, [rule]), 2).worst == 32 + 0x290
+    # A frame the reader does not understand, a windowed call to a function
+    # without one and a stack moved by hand are missing data, not zero.
+    call = ("caller", ["entry\ta1, 32", "call8\t42000100 <leaf>", "retw.n"])
+    for body in (["entry\ta1, big", "retw.n"], ["movi.n\ta2, 0", "retw.n"],
+                 ["entry\ta1, 32", "addmi\ta1, a1, -0x200", "retw.n"], ["entry\ta1, 32", "sub\ta1, a1, a3", "retw.n"]):
+        assert sb.analyse(prebuilt(call, ("leaf", body)), ["caller"], [], 2).unknown == ["leaf"], body
+    # movsp is an alloca, flagged like the one GCC reports.
+    result = sb.analyse(prebuilt(("leaf", ["entry\ta1, 32", "movsp\ta1, a8", "retw.n"])), ["leaf"], [], 2)
+    assert result.unknown == [] and len(result.dynamic) == 1, result
+    # Plain assembler, reached by call0, has no frame of its own.
+    call0 = ("caller", ["entry\ta1, 32", "call0\t42000100 <leaf>", "retw.n"])
+    assert sb.analyse(prebuilt(call0, ("leaf", ["movi.n\ta2, 0", "ret.n"])), ["caller"], [], 2).unknown == []
+    moved = ("leaf", ["addi\ta1, a1, -16", "ret.n"])
+    assert sb.analyse(prebuilt(call0, moved), ["caller"], [], 2).unknown == ["leaf"]
+    # Assembler that ends with a jump to another function goes on there.
+    jump = ("leaf", ["movi.n\ta2, 0", "j\t42000200 <next>"])
+    assert sb.analyse(prebuilt(call0, jump, ("next", ["entry\ta1, 64", "retw.n"])), ["caller"], [], 2).worst == 96
+    # Two local functions with one name count as the larger one.
+    twins = prebuilt(("twin", ["entry\ta1, 96", "retw.n"]), ("twin", ["entry\ta1, 32", "retw.n"]))
+    assert sb.analyse(twins, ["twin"], [], 2).worst == 96
+    # So does a prebuilt local function that shares a name with one of ours.
+    graph = sb.load_ci([write_ci(root / "ours.ci", [node("same", "void same()", 32)])])
+    listing = asm(("same", ["entry\ta1, 32", "retw.n"]), ("same", ["entry\ta1, 96", "retw.n"]))
+    sb.add_disassembly(graph, listing, symbols={"same": [(0x42000000, "global"), (0x42000100, "local")]})
+    assert sb.analyse(graph, ["same"], [], 2).worst == 96
+
+
+def check_literal_calls(root: Path) -> None:
+    """Prebuilt code loads the address of a function and calls the register."""
+    load = "l32r\ta8, 41fff000 <pool+0x10> (42000100 <target>)"
+    other = "l32r\ta8, 41fff004 <pool+0x14> (42000200 <other>)"
+    ends = [("target", ["entry\ta1, 64", "retw.n"]), ("other", ["entry\ta1, 200", "retw.n"])]
+
+    def caller(*body: str) -> sb.Function:
+        return prebuilt(("caller", ["entry\ta1, 32", *body, "retw.n"]), *ends).functions["caller"]
+
+    known = caller(load, "callx8\ta8")
+    assert known.calls == {"target"} and not known.indirect, known
+    # A copy keeps the target, any other write or a call loses it.
+    known = caller(load, "mov.n\ta3, a8", "callx8\ta8", "callx8\ta3")
+    assert known.calls == {"target"} and not known.indirect, known
+    for lost in ("l32i.n\ta8, a8, 0", "addi.n\ta8, a8, 4", "callx8\ta9", "call4\t42000200 <other>"):
+        assert caller(load, lost, "callx8\ta8").indirect, lost
+    # A store reads the register and a branch leaves it alone.
+    assert not caller(load, "s32i.n\ta8, a1, 0", "beqz\ta2, 4200000f <caller+0xf>", "nop", "callx8\ta8").indirect
+    # Two ways into one call reach both targets, one unknown way is unknown.
+    both = caller(load, "beqz\ta2, 4200000c <caller+0xc>", other, "callx8\ta8")
+    assert both.calls == {"target", "other"} and not both.indirect, both
+    half = caller(load, "beqz\ta2, 4200000c <caller+0xc>", "l32i.n\ta8, a3, 0", "callx8\ta8")
+    assert half.calls == {"target"} and half.indirect, half
+    # A jump through a literal goes on in the target.
+    assert caller(load, "jx\ta8").calls == {"target"}
+    # Code only a jump table reaches is read as well.
+    table = caller("jx\ta9", load, "callx8\ta8")
+    assert table.calls == {"target"} and not table.indirect, table
+    # An arm of a jump table can load another function and go on in a call the
+    # entry reaches as well. Both count.
+    shared = caller(load, "beqz\ta2, 4200000f <caller+0xf>", "jx\ta9", other, "callx8\ta8")
+    assert shared.calls == {"target", "other"} and not shared.indirect, shared
+    # An arm that loads nothing of its own keeps no false certainty.
+    lost = caller(load, "beqz\ta2, 4200000f <caller+0xf>", "jx\ta9", "l32i.n\ta8, a3, 0", "callx8\ta8")
+    assert lost.calls == {"target"} and lost.indirect, lost
+
+    # A pointer call no rule covers is named, and fails without a reason.
+    build, budgets = make_build(root, {".flash.text": 100, ".dram0.bss": 3})
+    (build / "listing.txt").write_text(asm(("blob", ["entry\ta1, 160", "l32i.n\ta8, a2, 0", "callx8\ta8", "retw.n"])))
+    path = root / "budgets.json"
+
+    def check(change: dict) -> tuple[int, str, str]:
+        path.write_text(json.dumps({**budgets, **change}))
+        assert run(["--budgets", str(path), "--write-budgets"])[0] == 0
+        return run(["--budgets", str(path), "--check"])
+
+    code, _, err = check({})
+    assert code == 1 and "blob calls a pointer no rule covers" in err, err
+    code, out, err = check({"no_target": [{"from": ["blob"], "reason": "null in this image."}]})
+    assert code == 0 and "Pointer call counted as zero. blob, null in this image." in out, (out, err)
+
+
+def check_unnamed_neighbour(root: Path) -> None:
+    """A library function without a symbol is listed below the one before it
+    (`cnx_csa_fn+0x14`). Its calls are not calls of that function."""
+    neighbour = ["entry\ta1, 32", "call8\t42000100 <deep>", "retw.n"]
+    deep = ("deep", ["entry\ta1, 900", "retw.n"])
+    small = ("small", ["entry\ta1, 32", "call8\t42000200 <post>", "retw.n", *neighbour])
+    post = ("post", ["entry\ta1, 48", "retw.n"])
+    assert sb.analyse(prebuilt(small, deep, post), ["small"], [], 2).worst == 32 + 48
+    # With a jump table the code can go on there, so the call stays.
+    table = ("small", ["entry\ta1, 32", "beqz\ta2, 42000009 <small+0x9>", "retw.n", "jx\ta3", *neighbour])
+    assert sb.analyse(prebuilt(table, deep, post), ["small"], [], 2).worst == 932
+
+
+def check_null_literal(root: Path) -> None:
+    """A weak function no image defines is a null literal, which objdump names
+    after any symbol at address 0. The code tests it before the call."""
+    graph = prebuilt(("text", ["entry\ta1, 32", "l32r\ta8, 41fff000 <pool+0x10> (0 <errno>)", "callx8\ta8", "retw.n"]))
+    result = sb.analyse(graph, ["text"], [], 2)
+    assert (result.worst, result.unknown, result.no_rule) == (32, [], []), result
+
+
+def check_unmatched_rules(root: Path) -> None:
+    """A rule whose function was renamed drops its frames, so it fails."""
+    _, budgets = make_build(root, {".flash.text": 100, ".dram0.bss": 3})
+    path = root / "budgets.json"
+    path.write_text(json.dumps(budgets))
+    assert run(["--budgets", str(path), "--write-budgets"])[0] == 0
+    written = json.loads(path.read_text())
+
+    def check(rule: dict, unmatched: list[str]) -> tuple[int, str]:
+        written["tasks"]["main"]["indirect"] = [rule]
+        written["images"]["fake/app"]["unmatched"] = unmatched
+        path.write_text(json.dumps(written))
+        code, _, err = run(["--budgets", str(path), "--check"])
+        return code, err
+
+    assert check({"from": ["main_task"], "to": ["leaf"]}, [])[0] == 0
+    for rule in ({"from": ["main_task"], "to": ["leaf", "gone"]}, {"from": ["gone"], "to": ["leaf"]}):
+        code, err = check(rule, [])
+        assert code == 1 and "pattern gone matches nothing" in err, err
+        # An image without that part says so, and only while it is true.
+        assert check(rule, ["gone"])[0] == 0
+    # An exact rule fails in the same way.
+    code, err = check({"from": ["main_task"], "to": ["leaf", "gone"], "exact": True}, [])
+    assert code == 1 and "pattern gone matches nothing" in err, err
+    # So do a reviewed zero and a call that cannot happen, when they no longer
+    # name anything in the image.
+    plain = {"from": ["main_task"], "to": ["leaf"]}
+    for key, entry, wrong in (("no_target", {"from": ["gone"], "reason": "r"}, "pattern gone matches nothing"),
+                              ("impossible", {"from": ["main_task"], "to": ["gone"], "reason": "r"},
+                               "main_task does not call gone"),
+                              ("impossible", {"from": ["main_task"], "to": ["leaf"], "reason": ""}, "no reason"),
+                              ("no_target", {"from": ["main_task"], "reason": ""}, "no reason")):
+        written[key] = [entry]
+        code, err = check(plain, [])
+        assert code == 1 and wrong in err, (key, err)
+        del written[key]
+    # An impossible call leaves the worst case, everywhere or below a function.
+    for limit, worst in (({}, 400), ({"under": ["main_task"]}, 400), ({"under": ["leaf"]}, 460)):
+        path.write_text(json.dumps({**budgets, "impossible": [
+            {"from": ["main_task"], "to": ["blob"], "reason": "r", **limit}]}))
+        out = run(["--budgets", str(path)])[1]
+        assert f"| main | 4,096 | {worst} |" in out, out
+    code, err = check({"from": ["main_task"], "to": ["leaf"]}, ["leaf"])
+    assert code == 1 and "leaf is listed as unmatched but matches" in err, err
+    code, err = check({"from": ["main_task"], "to": ["leaf"]}, ["older"])
+    assert code == 1 and "older is listed as unmatched but no rule has it" in err, err
+
+
+def check_impossible_paths(root: Path) -> None:
+    """Two paths the linked code rules out, checked in each image."""
+    # Code after a call that never returns cannot run. The C++ throw helpers
+    # call the allocation that aborts, so the exception object is never built.
+    helper = ("helper", ["entry\ta1, 32", "call8\t42000200 <aborts>", "call8\t42000100 <build>", "retw.n"])
+    build_it = ("build", ["entry\ta1, 500", "retw.n"])
+    aborts = ("aborts", ["entry\ta1, 48", "j\t42000203 <aborts+0x3>"])
+    graph = sb.Graph()
+    listing = asm(helper, build_it, aborts)
+    sb.add_disassembly(graph, listing, no_return=frozenset({"aborts"}))
+    assert sb.analyse(graph, ["helper"], [], 2).worst == 80, graph.functions["helper"]
+    assert sb.analyse(prebuilt(helper, build_it, aborts), ["helper"], [], 2).worst == 532
+    # The way around the call still counts.
+    around = ("helper", ["entry\ta1, 32", "beqz\ta2, 42000009 <helper+0x9>", "call8\t42000200 <aborts>",
+                         "call8\t42000100 <build>", "retw.n"])
+    graph = sb.Graph()
+    sb.add_disassembly(graph, asm(around, build_it, aborts), no_return=frozenset({"aborts"}))
+    assert sb.analyse(graph, ["helper"], [], 2).worst == 532
+    # A jump table can enter the code after the call, so it stays.
+    table = ("helper", ["entry\ta1, 32", "beqz\ta2, 4200000c <helper+0xc>", *helper[1][1:3], "jx\ta3"])
+    graph = sb.Graph()
+    sb.add_disassembly(graph, asm(table, build_it, aborts), no_return=frozenset({"aborts"}))
+    assert sb.analyse(graph, ["helper"], [], 2).worst == 532
+    # The listed functions must really never return, one can rest on another.
+    wraps = ("wraps", ["entry\ta1, 32", "l32r\ta8, 41fff000 <pool+0x10> (42000200 <aborts>)", "callx8\ta8", "retw.n"])
+    listing = asm(helper, build_it, aborts, wraps)
+    assert sb.no_return_findings(listing, ["aborts", "wraps"]) == []
+    assert len(sb.no_return_findings(listing, ["wraps"])) == 1
+    assert len(sb.no_return_findings(listing, ["build"])) == 1
+    # A jump into another function returns when that one does, so it has to be
+    # in the list too.
+    for target, count in (("42000100 <build>", 1), ("42000200 <aborts>", 0), ("42000203 <aborts+0x3>", 1)):
+        jumps = asm(("jumps", ["entry\ta1, 32", f"j\t{target}"]), build_it, aborts)
+        assert len(sb.no_return_findings(jumps, ["jumps", "aborts"])) == count, target
+    branch = asm(("jumps", ["entry\ta1, 32", "beqz\ta2, 42000100 <build>", "j\t42000006 <jumps+0x6>"]), build_it)
+    assert len(sb.no_return_findings(branch, ["jumps"])) == 1
+    # A name this image does not link cuts nothing.
+    assert sb.no_return_findings(listing, ["gone"]) == []
+    # objdump can miss a branch target, as in the loop of `abort`. The check
+    # decodes it again like the frames do, and does not guess without it.
+    loop = ("loops", ["entry\ta1, 32", "bltui\ta7, 4, 42000007 <loops+0x7>", "movi.n\ta2, 0",
+                      "call8\t42000200 <aborts>"])
+    listing = asm(loop, build_it, aborts)
+    again = "42000007:\t771b\taddi.n\ta7, a7, 1\n42000009:\t000000\tj\t42000003 <loops+0x3>\n"
+    assert sb.no_return_findings(listing, ["loops", "aborts"], lambda start, stop: again) == []
+    assert len(sb.no_return_findings(listing, ["loops", "aborts"])) == 1
+
+    # snprintf fills in the put hook itself. A rule for that one caller must
+    # find the hook in its code.
+    load = "l32r\ta8, 41fff000 <pool+0x10> (42000200 <str_put>)"
+    call = "call8\t42000100 <format>"
+    graph = prebuilt(("to_string", ["entry\ta1, 32", load, "s32i\ta8, a1, 4", call, "retw.n"]),
+                     ("format", ["entry\ta1, 64", "l32i\ta8, a2, 4", "callx8\ta8", "retw.n"]),
+                     ("str_put", ["entry\ta1, 16", "retw.n"]), ("file_put", ["entry\ta1, 400", "retw.n"]),
+                     ("to_file", ["entry\ta1, 32", call, "retw.n"]))
+    specs = [{"from": ["format"], "to": ["str_put", "file_put"]},
+             {"called_by": ["to_string"], "from": ["format"], "to": ["str_put"]}]
+    rules = sb.indirect_rules(graph, specs)
+    assert sb.analyse(graph, ["to_string"], rules, 2).worst == 32 + 64 + 16
+    assert sb.analyse(graph, ["to_file"], rules, 2).worst == 32 + 64 + 400
+    assert sb.called_by_findings(graph, specs) == []
+    specs[1]["called_by"] = ["to_file"]
+    assert len(sb.called_by_findings(graph, specs)) == 1
+
+
+def check_rules_under(root: Path) -> None:
+    """A print goes to the console. The same write below a file goes to the card."""
+    graph = sb.load_ci([write_ci(root / "under.ci", [
+        node("task", "task", 32), node("print", "print", 48), node("save", "save", 48), node("flush", "flush", 16),
+        node("write", "write", 32), node("uart", "uart", 40), node("card", "card", 500),
+        edge("task", "print"), edge("task", "save"), edge("print", "flush"), edge("save", "flush"),
+        edge("flush", "write"), edge("write", "__indirect_call")])])
+    specs = [{"from": ["write"], "to": ["uart", "card"], "exact": True},
+             {"under": ["print"], "from": ["write"], "to": ["uart"], "exact": True}]
+    rules = sb.indirect_rules(graph, specs)
+    assert sb.analyse(graph, ["print"], rules, 2).worst == 48 + 16 + 32 + 40
+    assert sb.analyse(graph, ["save"], rules, 2).worst == 48 + 16 + 32 + 500
+    # The print is walked first here and must leave no result behind for save.
+    assert sb.analyse(graph, ["task"], rules, 2).worst == 32 + 48 + 16 + 32 + 500
+    # The card driver logs. The path runs through write twice, first to the
+    # card and then to the console, and both count.
+    graph.functions["card"].calls.add("print")
+    assert sb.analyse(graph, ["save"], rules, 2).worst == 48 + 16 + 32 + 500 + 48 + 16 + 32 + 40
+
+
+def check_skipped_calls(root: Path) -> None:
+    """A path a task does not cover is measured beside the path it does."""
+    graph = sb.load_ci([write_ci(root / "skip.ci", [
+        node("task", "void task()", 32), node("alloc", "int alloc()", 100), node("log", "void log()", 900),
+        node("work", "void work()", 200), edge("task", "alloc"), edge("alloc", "log"), edge("alloc", "work"),
+        edge("work", "log")])])
+    skip = sb.skipped_calls(graph, [{"from": ["alloc"], "to": ["log"], "reason": "error path"}])
+    assert skip == {("alloc", "log")}
+    assert sb.analyse(graph, ["task"], [], 2, skip).worst == 32 + 100 + 200 + 900, "work still logs"
+    both = sb.skipped_calls(graph, [{"from": ["alloc", "work"], "to": ["log"], "reason": "error path"}])
+    assert sb.analyse(graph, ["task"], [], 2, both).worst == 32 + 100 + 200
+
+
+def check_impossible_calls(root: Path) -> None:
+    """A call that cannot happen below one function still counts elsewhere."""
+    graph = sb.load_ci([write_ci(root / "below.ci", [
+        node("task", "task", 32), node("write", "write", 48), node("find", "find", 16), node("load", "load", 500),
+        edge("task", "find"), edge("task", "write"), edge("write", "find"), edge("find", "load")])])
+    below = sb.skipped_below(graph, [{"from": ["find"], "to": ["load"], "under": ["write"], "reason": "loaded"}])
+    assert sb.analyse(graph, ["write"], [], 2, below=below).worst == 48 + 16
+    assert sb.analyse(graph, ["task"], [], 2, below=below).worst == 32 + 16 + 500
+    assert sb.analyse(graph, ["write"], [], 2).worst == 48 + 16 + 500
+
+
+def check_dispatch(root: Path) -> None:
+    """Every linked caller of a dispatcher names what it sends to the task."""
+    graph = sb.load_ci([write_ci(root / "dispatch.ci", [
+        node("ipc_task", "ipc_task", 32), node("bt_init", "bt_init", 64), node("/s/gpio.c:gpio_isr", "gpio_isr", 48),
+        node("intr", "intr", 500), edge("ipc_task", "__indirect_call"),
+        edge("bt_init", "ipc_call"), edge("/s/gpio.c:gpio_isr", "ipc_call")])])
+    spec = {"from": ["ipc_task"], "through": ["ipc_call"], "callers": {"bt_init": ["intr"]}}
+    linked = {name: [(1, "global")] for name in ("ipc_task", "bt_init", "intr")}
+    rule, findings = sb.dispatch_rule(graph, "ipc", spec, linked)
+    assert findings == [] and rule == sb.IndirectRule(frozenset({"ipc_task"}), ["intr"], True), (rule, findings)
+    assert sb.analyse(graph, ["ipc_task"], [rule], 2).worst == 532
+    # gpio_isr is compiled in every image and only counts where it is linked.
+    _, findings = sb.dispatch_rule(graph, "ipc", spec, {**linked, "gpio_isr": [(2, "local")]})
+    assert len(findings) == 1 and "gpio_isr" in findings[0], findings
+    _, findings = sb.dispatch_rule(graph, "ipc", {**spec, "callers": {"bt_init": ["gone"]}}, linked)
+    assert len(findings) == 1 and "gone" in findings[0], findings
+    # Taking the function out of the list or the caller out of the rule fails.
+    _, findings = sb.dispatch_rule(graph, "ipc", {**spec, "callers": {"bt_init": []}}, linked)
+    assert len(findings) == 1 and "bt_init names no function" in findings[0], findings
+    _, findings = sb.dispatch_rule(graph, "ipc", {**spec, "callers": {}}, linked)
+    assert len(findings) == 1 and "bt_init" in findings[0], findings
+
+    # A renamed way in, or a renamed task function, would drop them all.
+    _, findings = sb.dispatch_rule(graph, "ipc", {**spec, "through": ["older_call"]}, linked)
+    assert len(findings) == 1 and "nothing calls older_call" in findings[0], findings
+    _, findings = sb.dispatch_rule(graph, "ipc", {**spec, "from": ["older_task"]}, linked)
+    assert len(findings) == 1 and "older_task matches nothing" in findings[0], findings
+
+    # Both sides can be a pattern, as our own names are mangled.
+    graph = sb.load_ci([write_ci(root / "handler.ci", [
+        node("_ZN3lan5beginEv", "bool lan::begin()", 64), node("_ZN3lan2evEv", "void lan::ev()", 48),
+        node("_ZN3lan4moreEv", "void lan::more()", 900), node("loop_task", "loop_task", 32),
+        node("_ZN3evt3addEv", "void evt::add()", 16),
+        edge("loop_task", "__indirect_call"), edge("_ZN3lan5beginEv", "_ZN3evt3addEv")])])
+    linked = {title: [(number, "global")] for number, title in enumerate(graph.functions, 1)}
+    spec = {"from": ["loop_task"], "through": ["*evt::add(*"], "callers": {"*lan::begin(*": ["*lan::ev(*"]}}
+    rule, findings = sb.dispatch_rule(graph, "loop", spec, linked)
+    assert findings == [] and rule.targets == ["_ZN3lan2evEv"], (rule, findings)
+    # The code of the caller loads the address of what it registers. A second
+    # handler nobody named fails.
+    code = ("42000000 <_ZN3lan5beginEv>:\n42000000:\tentry\ta1, 64\n"
+            "42000003:\tl32r\ta10, 41fff000 <pool+0x10> (42000200 <_ZN3lan2evEv>)\n"
+            "42000006:\tl32r\ta8, 41fff004 <pool+0x14> (42000300 <_ZN3evt3addEv>)\n42000009:\tcallx8\ta8\n")
+    held = sb.loaded_functions(graph, code)
+    assert sb.dispatch_rule(graph, "loop", spec, linked, held)[1] == [], held
+    held = sb.loaded_functions(graph, code + "4200000c:\tl32r\ta10, 41fff008 <pool+0x18> (42000400 <_ZN3lan4moreEv>)\n")
+    _, findings = sb.dispatch_rule(graph, "loop", spec, linked, held)
+    assert len(findings) == 1 and "lan::more()" in findings[0], findings
+    # Unless the caller gives that one to something else, such as a new task.
+    other = {**spec, "elsewhere": {"*lan::begin(*": ["*lan::more(*"]}}
+    assert sb.dispatch_rule(graph, "loop", other, linked, held)[1] == []
+    other = {**spec, "elsewhere": {"*lan::begin(*": ["*lan::gone(*"]}}
+    assert len(sb.dispatch_rule(graph, "loop", other, linked, held)[1]) == 2
+
+    # Two files can hold a function of one name, and only one is linked. The
+    # listing knows the name alone. A libc name can be a second one for a
+    # function the caller calls, as cfree is for free.
+    graph = sb.load_ci([write_ci(root / "twins.ci", [
+        node("loop_task", "loop_task", 32), node("add", "add", 16), node("free", "free", 16),
+        node("cfree", "cfree", 16), node("begin", "begin", 64), node("/s/a.c:on_start", "on_start", 48, where="src/a.c:3:1"),
+        node("/s/b.c:on_start", "on_start", 48, where="src/b.c:3:1"),
+        edge("loop_task", "__indirect_call"), edge("begin", "add"), edge("begin", "free")])])
+    linked = {name: [(number, "global")] for number, name in enumerate(("loop_task", "add", "begin", "on_start"), 1)}
+    linked.update(free=[(9, "global")], cfree=[(9, "weak")])
+    spec = {"from": ["loop_task"], "through": ["add"], "callers": {"begin": ["src/a.c::on_start"]}}
+    held = {"begin": {"/s/a.c:on_start", "/s/b.c:on_start", "cfree"}}
+    assert sb.dispatch_rule(graph, "loop", spec, linked, held)[1] == []
+    linked["cfree"] = [(10, "weak")]
+    _, findings = sb.dispatch_rule(graph, "loop", spec, linked, held)
+    assert len(findings) == 1 and "cfree" in findings[0], findings
+
+
+# The callbacks our code and mDNS hand to a task: the task, the caller, the
+# function that takes the callback, the callback, and the file they are in.
+LOGGER = "firmware/common/logger/src/"
+MDNS = "firmware/esp-idf-cores3/managed_components/espressif__mdns/"
+HANDED_OVER = [
+    ("os-lan", "bool oslogger::start_links(bool)", "bool ossync::begin(const ossync::ServiceConfig&)",
+     "bool oslogger::enqueue_request(const uint8_t*, std::size_t)", LOGGER + "os_logger.cpp"),
+    ("os-upload", "void oslogger::upload_port::{anonymous}::start_enabled(const oslogger::upload_port::StartConfig&)",
+     "bool opensensor::upload::configure_task(const opensensor::upload::TaskConfig&)",
+     "void oslogger::upload_port::{anonymous}::task_ended(void*)", LOGGER + "os_logger_upload.cpp"),
+    ("sys_evt", "bool lan::begin(const lan::Config&)", "esp_event_handler_instance_register",
+     "void lan::{anonymous}::station_event(void*, esp_event_base_t, int32_t, void*)",
+     "firmware/common/connectivity/src/wifi_link.cpp"),
+    ("sys_evt", "mdns_priv_netif_init", "esp_event_handler_register", "handle_system_event_for_preset",
+     MDNS + "mdns_netif.c"),
+    ("esp_timer", "bool oslogger::watchdog::prepare()", "esp_timer_create",
+     "void oslogger::supervise_worker(void*)", LOGGER + "os_logger.cpp"),
+    ("esp_timer", "bool {anonymous}::start_key_scan()", "esp_timer_create", "void {anonymous}::scan_keys(void*)",
+     "firmware/esp-idf-crowpanel-epaper/logger/main.cpp"),
+    ("esp_timer", "start_timer", "esp_timer_create", "timer_cb", MDNS + "mdns_service.c"),
+]
+
+
+def check_committed_dispatch(root: Path) -> None:
+    """The committed rules name each of these callbacks, and taking one out, or
+    its caller, fails. No board build is needed."""
+    tasks = json.loads(sb.DEFAULT_BUDGETS.read_text())["tasks"]
+    for number, (task, caller, through, callback, where) in enumerate(HANDED_OVER):
+        graph = sb.load_ci([write_ci(root / f"{number}.ci", [
+            node("caller", caller, 32, where=f"{where}:1:1"), node(through, through, 32), edge("caller", through),
+            node("callback", callback, 48, where=f"{where}:9:1")])])
+        linked = {title: [(place, "global")] for place, title in enumerate(graph.functions)}
+        held = {"caller": {"callback"}}
+        specs = [spec for spec in tasks[task]["dispatch"]
+                 if any(sb.pattern_matches(graph, pattern) for pattern in spec["through"])]
+        assert len(specs) == 1, (callback, specs)
+        rule, findings = sb.dispatch_rule(graph, task, specs[0], linked, held)
+        assert rule.targets == ["callback"], f"{task}: no dispatch rule names {callback}"
+        assert not any("caller" in item or callback in item for item in findings
+                       if "matches nothing" not in item and "does not load" not in item), findings
+        for pattern in [key for key in specs[0]["callers"] if sb.pattern_matches(graph, key)]:
+            rest = {key: sent for key, sent in specs[0]["callers"].items() if key != pattern}
+            for callers in (rest, {**rest, pattern: []}):
+                _, findings = sb.dispatch_rule(graph, task, {**specs[0], "callers": callers}, linked, held)
+                assert any("in callers" in item for item in findings), (callback, findings)
+
+
+def check_grouped_failures(root: Path) -> None:
+    """Findings of one kind come under one line that says what to do."""
+    build, budgets = make_build(root, {".flash.text": 0, ".dram0.bss": 0})
+    path = root / "budgets.json"
+    path.write_text(json.dumps(budgets))
+    assert run(["--budgets", str(path), "--write-budgets"])[0] == 0
+    good = json.loads(path.read_text())
+
+    # A new board has no use for some of the shared rules. One command lists
+    # them, and it changes nothing else.
+    shared = [{"from": ["main_task"], "to": [f"part_{number:02}"]} for number in range(12)]
+    path.write_text(json.dumps({**good, "shared_indirect": shared}))
+    code, _, err = run(["--budgets", str(path), "--check"])
+    assert code == 1 and err.count("--write-unmatched --image fake/app") == 1, err
+    assert "part_00" in err and "part_11" not in err and "and 4 more" in err, err
+    assert "--write-budgets" not in err, "no budget is past, so new budgets fix nothing"
+    code, _, err = run(["--budgets", str(path), "--check", "--all"])
+    assert code == 1 and "part_11" in err and "more" not in err, err
+    code, out, err = run(["--budgets", str(path), "--write-unmatched", "--image", "fake/app"])
+    assert code == 0 and "+ part_00" in out and "+ part_11" in out, (out, err)
+    written = json.loads(path.read_text())
+    assert written["images"]["fake/app"].pop("unmatched") == [f"part_{number:02}" for number in range(12)]
+    assert written == {**good, "shared_indirect": shared}
+    assert run(["--budgets", str(path), "--write-unmatched", "--image", "fake/app"])[0] == 0
+    assert run(["--budgets", str(path), "--check"])[0] == 0
+    # A pattern that no rule has any more leaves the list.
+    late = json.loads(path.read_text())
+    path.write_text(json.dumps({**late, "shared_indirect": shared[1:]}))
+    code, out, _ = run(["--budgets", str(path), "--write-unmatched", "--image", "fake/app"])
+    assert code == 0 and "- part_00" in out and run(["--budgets", str(path), "--check"])[0] == 0, out
+    # It asks for the image, so one command never rewrites every board.
+    code, _, err = run(["--budgets", str(path), "--write-unmatched"])
+    assert code == 2 and "--image" in err, err
+
+    # A stack that is too small gets no hint about budgets either.
+    small = json.loads(json.dumps(good))
+    small["images"]["fake/app"]["tasks"]["tight"]["stack_bytes"] = 900
+    path.write_text(json.dumps(small))
+    _, _, err = run(["--budgets", str(path), "--check"], [site("tight", 900)])
+    assert "past the 900 B stack" in err and "--write-budgets" not in err, err
+    small = json.loads(json.dumps(good))
+    small["images"]["fake/app"]["tasks"]["main"]["budget"] = 400
+    path.write_text(json.dumps(small))
+    _, _, err = run(["--budgets", str(path), "--check"])
+    assert "--write-budgets --image fake/app" in err, err
+
+    # A function in no_return that can return fails the check of the image.
+    path.write_text(json.dumps({**good, "no_return": {"blob": "never comes back"}}))
+    assert run(["--budgets", str(path), "--check"])[0] == 0
+    (build / "listing.txt").write_text("40000000 <blob>:\n40000000:\tentry\ta1, 160\n40000003:\tretw.n\n")
+    code, _, err = run(["--budgets", str(path), "--check"])
+    assert code == 1 and "blob is listed in no_return but can return" in err, err
+
+
+def check_reserve_and_no_frame(root: Path) -> None:
+    build, budgets = make_build(root, {".flash.text": 100, ".dram0.bss": 3})
+    write_ci(build / "more.ci", [node("leaf", "void leaf()", 100), edge("leaf", "absorb_hook")])
+    path = root / "budgets.json"
+
+    def check(change: dict) -> tuple[int, str, str]:
+        path.write_text(json.dumps({**budgets, **change}))
+        assert run(["--budgets", str(path), "--write-budgets"])[0] == 0
+        return run(["--budgets", str(path), "--check"])
+
+    # A reachable function with no frame fails until it has a reason.
+    code, _, err = check({})
+    assert code == 1 and "absorb_hook has no frame data" in err, err
+    code, out, err = check({"no_frame": {"absorb_hook": "weak, tested for null"}})
+    assert code == 0 and "absorb_hook, weak, tested for null" in out, (out, err)
+    # The reason is only for a name the image does not link.
+    with patch.object(sb, "elf_symbols", return_value={"absorb_hook": [(0x42000000, "global")]}):
+        code, _, err = check({"no_frame": {"absorb_hook": "weak, tested for null"}})
+    assert code == 1 and "absorb_hook has no frame data" in err, err
+
+    # Linked assembler that leaves for the stack of another task has no frame.
+    with patch.object(sb, "elf_symbols", return_value={"absorb_hook": [(0x42000000, "global")]}):
+        code, out, err = check({"moves_stack": {"absorb_hook": "runs on the interrupt stack"}})
+    assert code == 0 and "absorb_hook, runs on the interrupt stack" in out, (out, err)
+
+    listed = {"no_frame": {"absorb_hook": "weak"}}
+    # A skipped call is printed with the figure that counts it.
+    tasks = {**budgets["tasks"], "main": {**budgets["tasks"]["main"], "skip": [
+        {"from": ["main_task"], "to": ["blob"], "reason": "Only after a failure."}]}}
+    code, out, err = check({**listed, "tasks": tasks})
+    assert code == 0 and "| main | 4,096 | 400 |" in out, out
+    assert "NOT COVERED in main. Only after a failure. With it the static worst is 460 B." in out, out
+    parts = [{"name": "interrupt frame", "bytes": 496, "source": "x"}, {"name": sb.TLS_PART, "bytes": 16, "source": "y"}]
+    assert check({**listed, "policy": {**budgets["policy"], "reserve_parts": parts}})[0] == 0
+    # The parts add up to the reserve.
+    path.write_text(json.dumps({**budgets, **listed, "policy": {
+        **budgets["policy"], "reserve_parts": [{**parts[0], "bytes": 500}, parts[1]]}}))
+    code, _, err = run(["--budgets", str(path), "--check"])
+    assert code == 2 and "516" in err and "512" in err, err
+    # Thread local data past its part fails, the linker decides its size.
+    tls = {"_thread_local_data_start": [(0x100, "global")], "_thread_local_bss_end": [(0x111, "global")]}
+    with patch.object(sb, "elf_symbols", return_value=tls):
+        code, _, err = check({**listed, "policy": {**budgets["policy"], "reserve_parts": parts}})
+    assert code == 1 and "thread local data" in err and "32 B" in err, err
 
 
 def site(name: str, stack: int | None, entry: str = "main_task", path: str = "src/a.c") -> sb.TaskSite:
@@ -412,6 +1068,13 @@ def check_scrub(root: Path) -> None:
     _, findings = sb.scrub_check(graph, "main", spec, [sb.IndirectRule(None, ["parse"])], 2)
     assert not findings, findings
     assert sb.analyse(graph, ["on_line"], [sb.IndirectRule(None, ["parse"])], 2).worst == 400
+
+    # A call that cannot happen leaves this figure as well.
+    never = [{"from": ["*ns::poll(int)::<lambda*"], "to": ["parse"], "reason": "r"}]
+    for limit in ({}, {"under": ["*ns::poll(int)::<lambda*"]}):
+        path.write_text(json.dumps({**budgets, "impossible": [{**never[0], **limit}]}))
+        out = run(["--budgets", str(path), "--check"])[1]
+        assert "covers 340 B with 128 B margin." in out, out
 
     # The CLI fails --check when the scrub stops covering.
     budgets["tasks"]["main"]["scrub"]["margin_bytes"] = 256
@@ -593,6 +1256,18 @@ def check_no_allocation_hook() -> None:
                 assert hooks.main([directory]) == 1, name
                 (root / name).write_text("// clean\n")
                 assert hooks.main([directory]) == 0, name
+    # A build folder of any name holds generated files and SDK code. A source
+    # file or another folder with such a name is still read.
+    setting = "CONFIG_HEAP_USE_HOOKS=y\n"
+    for name, read in (("firmware/board/build/logger/sdkconfig", False),
+                       ("firmware/board/build-clean/logger/sdkconfig", False),
+                       ("firmware/board/managed_components/x/sdkconfig.defaults", False),
+                       ("firmware/board/logger/build_info.cpp", True), ("firmware/board/rebuild/sdkconfig", True)):
+        with tempfile.TemporaryDirectory(prefix="os-hook-check-") as directory:
+            root = Path(directory).resolve()
+            (root / name).parent.mkdir(parents=True)
+            (root / name).write_text(setting)
+            assert hooks.scan(root) == (([f"{name}:1"], 1) if read else ([], 0)), name
     # Mutants of the real files, the hook of #311 and its setting put back.
     for name, text in (("firmware/common/runtime/src/debug_log.cpp",
                         'extern "C" void IRAM_ATTR esp_heap_trace_alloc_hook(void *, size_t, uint32_t) {}\n'),
@@ -605,6 +1280,22 @@ def check_no_allocation_hook() -> None:
             assert hooks.main([directory]) == 0, name
             copy.write_text(original + text)
             assert hooks.main([directory]) == 1, name
+
+
+def check_hook_symbol_in_image(root: Path) -> None:
+    """An image with only the hook symbol fails. ESP-IDF declares the hook
+    weak, so the linker keeps the definition as a weak symbol (#297)."""
+    import check_idf_target
+    for binding in (1, 2):
+        elf = symbol_elf(root / "hook.elf", [("app_main", 0x42000000, 1, 1),
+                                             ("esp_heap_trace_alloc_hook", 0x42000010, binding, 1)])
+        assert check_idf_target.allocation_hooks(elf) == ["esp_heap_trace_alloc_hook"], binding
+    # The linker keeps this function only when something calls it.
+    elf = symbol_elf(root / "failed.elf", [("heap_caps_register_failed_alloc_callback", 0x42000010, 1, 1)])
+    assert check_idf_target.allocation_hooks(elf) == ["heap_caps_register_failed_alloc_callback"]
+    # A weak reference nothing defines is no hook.
+    elf = symbol_elf(root / "clean.elf", [("app_main", 0x42000000, 1, 1), ("esp_heap_trace_free_hook", 0, 2, 0)])
+    assert check_idf_target.allocation_hooks(elf) == []
 
 
 def check_logger_hooks_traced(root: Path) -> None:
@@ -651,18 +1342,13 @@ def check_exact_rules(root: Path) -> None:
     assert counted.worst == 16 + 32 + 48 + 64 + 80 and counted.unresolved_indirect == 1, counted
     exact = [specs[0], *({**spec, "exact": True} for spec in specs[1:])]
     rules = sb.indirect_rules(graph, exact)
-    assert rules[1] == (frozenset({"table"}), ["entry"], True), rules
+    assert rules[1] == sb.IndirectRule(frozenset({"table"}), ["entry"], True), rules
     result = sb.analyse(graph, ["task"], rules, 2)
     assert result.worst == 16 + 32 + 48 + 64 + 80 + 1000 and result.unresolved_indirect == 0, result
     assert sb.analyse(graph, ["task"], rules, 1).worst == result.worst, "exact calls use no depth"
     # An exact target does not hide a counted call past the depth.
     mixed = sb.indirect_rules(graph, [*exact, {"from": ["entry"], "to": ["hook"]}])
     assert sb.analyse(graph, ["task"], mixed, 1).unresolved_indirect == 1
-    assert sb.exact_rule_findings(graph, "board", exact) == []
-    stale = [{"exact": True, "from": ["table"], "to": ["entry", "gone"]}, {"from": ["nothing"], "to": ["read"]}]
-    assert sb.exact_rule_findings(graph, "board", stale) == [
-        "board: the exact rule to pattern gone matches nothing, update it if the function was renamed, "
-        "removed or inlined"]
 
     build, budgets = make_build(root, {".flash.text": 0, ".dram0.bss": 0})
     budgets["images"]["fake/app"]["tasks"] = {"main": {"budget": 4096, "indirect": [
@@ -670,10 +1356,10 @@ def check_exact_rules(root: Path) -> None:
     path = root / "exact.json"
     path.write_text(json.dumps(budgets))
     code, out, err = run(["--budgets", str(path), "--check"], sites=[])
-    assert code == 1 and "Exact rule check failed. main: the exact rule to pattern gone" in out, out
-    assert "fake/app indirect rule: main: the exact rule to pattern gone" in err, err
+    assert code == 1 and "Rule check failed. main: the rule pattern gone matches nothing" in out, out
+    assert "fake/app indirect rule: main: the rule pattern gone matches nothing" in err, err
     code, _, err = run(["--budgets", str(path), "--write-budgets"], sites=[])
-    assert code == 2 and "fix the exact indirect rules" in err, err
+    assert code == 2 and "fix the indirect rules" in err, err
     assert json.loads(path.read_text()) == budgets, "a refused write leaves the file"
     budgets["images"]["fake/app"]["tasks"]["main"]["indirect"][0]["to"] = ["leaf"]
     path.write_text(json.dumps(budgets))
@@ -788,6 +1474,11 @@ table = {{.procedure = a, .init = init_a, .collect = collect_a, .context = &sour
             raise AssertionError(f"the parser accepts {bad}")
 
 
+def unmatched_exact(graph: sb.Graph, specs: list) -> list[str]:
+    return [pattern for spec in specs if isinstance(spec, dict) and spec.get("exact")
+            for pattern in spec["from"] + spec["to"] if not sb.pattern_matches(graph, pattern)]
+
+
 def check_module_tables_traced(root: Path) -> None:
     """Each board's board task follows its static constexpr sensor module
     table and the Sources reads behind it (#254). For every module entry, and
@@ -859,7 +1550,7 @@ def check_module_tables_traced(root: Path) -> None:
             gaps = 0
             for entry in dict.fromkeys(table.entries):
                 graph = graph_with(entry)
-                assert sb.exact_rule_findings(graph, "board", spec.get("indirect", [])) == [], (image, entry)
+                assert unmatched_exact(graph, spec.get("indirect", [])) == [], (image, entry)
                 worst = sb.analyse(graph, ["board_task"], rules(graph), depth).worst
                 assert worst > budget, f"{image}: a {budget} B frame in {entry} is not traced"
                 blind = sb.analyse(graph, ["board_task"], rules(graph, with_image=False), depth).worst
@@ -873,7 +1564,7 @@ def check_module_tables_traced(root: Path) -> None:
                     assert worst > budget, f"{image}: {entry} calls Sources.{member}, no exact rule reaches it"
             for init in dict.fromkeys(table.inits):
                 graph = graph_with(init)
-                assert sb.exact_rule_findings(graph, "board", spec.get("indirect", [])) == [], (image, init)
+                assert unmatched_exact(graph, spec.get("indirect", [])) == [], (image, init)
                 worst = sb.analyse(graph, ["init_module"], rules(graph), depth).worst
                 assert worst > budget, (f"{image}: Module::init {init} needs an exact rule from "
                                         "ossensor::init_module on the task that runs it")
@@ -887,7 +1578,19 @@ def check_module_tables_traced(root: Path) -> None:
 def check_committed_budgets() -> None:
     budgets = json.loads(sb.DEFAULT_BUDGETS.read_text())
     policy = budgets["policy"]
+    # The parts are read from one SDK commit, so a new SDK needs them read again.
+    assert sb.reserve_bytes(policy) == sum(part["bytes"] for part in policy["reserve_parts"])
+    assert all(part["source"] for part in policy["reserve_parts"])
+    lock = (sb.ROOT / "tools" / "idf-dependencies.lock").read_text()
+    assert f"ESP_IDF_COMMIT={policy['reserve_sdk']}" in lock, "read the reserve parts in the new SDK"
+    assert all(budgets["no_frame"].values()) and all(budgets["moves_stack"].values())
+    # The interrupt frame and the two words the level 1 vector writes below it.
+    assert sb.reserve_bytes(policy) == 608
+    patterns = {pattern for spec in budgets["images"].values() for pattern in spec["unmatched"]}
+    for pattern in patterns:
+        assert any(pattern not in spec["unmatched"] for spec in budgets["images"].values()), f"{pattern} is in no image"
     for name, spec in budgets["images"].items():
+        assert "ipc" in spec["tasks"], f"{name} does not track the ipc tasks"
         for task_name, task in spec["tasks"].items():
             assert task_name in budgets["tasks"], f"{name} names an undefined task {task_name}"
             assert "budget" in task and "measured" in task, f"{name} {task_name} has no budget"
@@ -911,6 +1614,14 @@ def main() -> None:
         (root / "scrub").mkdir()
         check_scrub(root / "scrub")
         check_internal_stacks(root / "src")
+    for check in (check_elf_symbols, check_linked_names, check_undecoded_code, check_skipped_calls,
+                  check_rules_under, check_impossible_calls, check_dispatch, check_committed_dispatch,
+                  check_grouped_failures,
+                  check_reserve_and_no_frame, check_rom_version, check_added_functions, check_unnamed_neighbour,
+                  check_hook_symbol_in_image, check_prebuilt_frames,
+                  check_literal_calls, check_null_literal, check_unmatched_rules, check_impossible_paths):
+        with tempfile.TemporaryDirectory() as raw:
+            check(Path(raw))
     check_runtime_report()
     check_no_allocation_hook()
     check_committed_budgets()
