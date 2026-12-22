@@ -254,7 +254,7 @@ Serial commands remain `parquet status`, `schema`, `list`, `get`, `time`, `flush
 line at once, from the board task (see the board README's stack and heap budgets).
 `internal_min`, `dma_min` and `psram_min` add the lowest free size of each heap region.
 Those lows need not happen at the same moment, so the real low is the printed value or
-higher. On the ePaper-3.97 a printed 3,352 was a real 5,507 (2026-12-22). The
+higher. On the ePaper-3.97 a printed 3,352 was a real 5,507 before #311 (2026-12-22). The
 codec choice is saved as the u8 key `codec` in the `parquet` NVS namespace, holding
 the Parquet codec value (0 UNCOMPRESSED, 7 LZ4_RAW), and the reply reads
 `PARQUET CONFIG codec=... persistent=true`. A failed save keeps the running choice,

@@ -243,9 +243,51 @@ low, and the largest free DMA block at that moment.
   buffer, and `esp_flash_read` takes a temporary 4,096 byte internal buffer.
 
 The hooks use some internal RAM of their own, so compare the rows with each
-other and not with the clean image. No firmware fix is in this record.
+other and not with the clean image. #311 fixed this on 2026-12-22, see the
+next entry.
 
 Not tested. BLE and LAN sync, because this Mac is not bonded with the board.
 Upload and TLS. Both memory changes in one image. The picture on the glass, a
 full charge, the board running from the battery, and a power cut. Logs are in ignored
 `firmware/esp-idf-waveshare-epaper-397/artifacts/2026-12-22-bench-21ca104/`.
+
+## 2026-12-22, upload memory fix (#311)
+
+Same owner unit, on three heads of #311 before its merge as `98c2b8f`, 02:16 to
+04:26 UTC. Upload stays off, no target is stored. There were three writes, each
+after the full pre-flash sequence with its own 16,777,216 byte backup and a
+confirmed `parquet flush`. The backup before the first write is
+`backup/waveshare-epaper-397-flash-20261222T021802Z.bin`, SHA-256
+`748d974ce8ab7cdb2e4197d7756ef75e4f30a04e0705c804a98f4b1f4ab12203`. The board
+ends on `73cee970`.
+
+| Head | Used for | Image SHA-256 |
+| :--- | :--- | :--- |
+| `0d95c5f1` | First boot and 27 minutes of rows | `78f6420a665e730e747bc9f4c50cb5acb0e2f1f50d67e2896132cb139c4cffb3` |
+| `34c23980` | Clean boot and the long run | `2432ffb74c6ba84ff90cd6fd1346f50ddb24ecfd7708020558c7fa6c4357c0f8` |
+| `73cee970` | Short run | `afb98b39e2652b1fc7b9ac37028c8fb6d28ceb4f8295db2c935f36bc4f28993e` |
+
+| Free DMA memory, upload off | `21ca104` | `34c23980` at 62 s | `34c23980` at 61 minutes | `73cee970` at 62 s |
+| :--- | ---: | ---: | ---: | ---: |
+| Real low, hook image, then `dma_low` | 5,507 | 27,851 | 27,651 | 27,903 |
+| Largest block at that low | 3,328 | 27,648 | 26,624 | 27,648 |
+| `dma_min` | 3,352 | 27,584 | 27,340 | 27,584 |
+
+`dma_min` and `dma_low` are two measures. `dma_min` adds the lowest free size of
+each heap region. `dma_low` is the lowest total seen right after an allocation
+since the logger started. The hook image counted from the start of the boot,
+and its low came 8.8 s after boot, when the logger already ran.
+
+- Clean boot on all three heads, `UPLOAD task=ready`, no task start,
+  `os-upload=-1`, `SELFTEST result=healthy`.
+- The flash archive read at boot no longer takes a 4,096 byte buffer. `dma_low`
+  is 556 bytes below `dma_free` at 62 s.
+- Long run on `34c23980`, 458 rows in 76 minutes, 66 of them beside the CoreS3.
+  Sequence 7 to 464 with none missing, 9.94 to 10.03 s, `dropped=0`, no
+  watchdog line. All 22 full and 436 partial refreshes report `ok=1`.
+- Short run on `73cee970`, 11 minutes of rows with none missing.
+- The battery read 3,956 mV and 72 percent at the last boot, on USB.
+
+Not tested. Upload and TLS, BLE and LAN sync, a fetch from the flash archive and
+the time it takes, the picture on the glass and a power cut. Logs are in ignored
+`firmware/esp-idf-waveshare-epaper-397/artifacts/2026-12-22-bench-pr311/`.

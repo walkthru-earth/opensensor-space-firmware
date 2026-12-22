@@ -476,10 +476,13 @@ PR 2. An OpenAQ adapter waits for the owner action below and blocks nothing.
 
 No index work ships on a board before that board has a dated upload bench
 record with DMA headroom. Today only CoreS3 has one, with a DMA minimum of 7,452
-bytes ([bench record](../../boards/m5stack-cores3/bench-verified.md)). The
+bytes on 2026-12-20 and 11,232 bytes under BLE, LAN and upload load on
+2026-12-22, after #311 ([bench record](../../boards/m5stack-cores3/bench-verified.md)). The
 review names ePaper-3.97 as the tightest board, with 3,352 bytes measured with
-upload off, and that number is not in its board docs. So it is
-benched with plain uploads first. The other two boards need their own record.
+upload off on `21ca104`. After #311 the same board measured 27,584 with upload
+off ([bench record](../../boards/waveshare-esp32-s3-epaper-397/bench-verified.md)).
+It has no upload bench yet, so it is benched with plain uploads first. The other
+two boards need their own record.
 
 The index itself then needs a bench run with one day boundary, one reboot
 inside a window, one late flash copy, one card swap and no sample gap.
