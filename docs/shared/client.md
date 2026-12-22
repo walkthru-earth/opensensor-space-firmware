@@ -141,19 +141,23 @@ These are candidates and nothing more. **Any device can claim to be a board.**
 - `board.info.thing` is known only after the token was sent, so it is too late
   as a check.
 
-**When nothing is found, use the address** from the app or from Bluetooth. An
-empty list does not mean that no board is there. The board must be on Wi-Fi
-with LAN sync on, and on the same network as your computer. Even then Wi-Fi
-can lose the question, because it goes to all devices at once and none of them
-confirms it. `discover()` repeats it six times in 33 seconds, and in the
-trial 17 of 20 calls found the boards. You can run it
-again, or call `discover(first=True)` to stop at the first answer. It asks on
-the default network interface only, so a VPN can get in the way.
+**The address is the sure way. When nothing is found, use it.** An empty list
+does not mean that no board is there. In the trial 17 of 20 calls found both
+boards and 3 found none. The question goes to all devices at once, and most of
+these questions were lost in the computer or in the router. The same question
+sent straight to the address of the board was answered 100 times of 100.
+
+- The board must be on Wi-Fi with LAN sync on, and on the same network as your
+  computer.
+- `discover()` asks six times in 33 seconds. Run it again if it finds nothing.
+- `discover(first=True)` stops at the first answer.
+- It asks on the default network interface only, so a VPN can get in the way.
 
 ## Copy files
 
-This copies the newest dated file into the folder `copies`. It writes to a temporary
-name first, so a stopped program leaves no half file under the real name.
+This copies the newest dated file into the folder `copies`. It writes to a
+temporary name first, so a stopped program leaves no half file under the real
+name. A new board has no finished file yet, and the program then says so.
 
 ```python
 import asyncio
@@ -171,7 +175,10 @@ async def main():
         listing = await board.list()
         folder = f"thing={board.info.thing}/"
         names = [file.name for file in listing.files if file.name.startswith(folder)]
-        name = max(name for name in names if name.endswith(".parquet"))
+        name = max((name for name in names if name.endswith(".parquet")), default=None)
+        if name is None:
+            print("The board has no finished file yet, try again later")
+            return
         partial = Partial()
         try:
             file = await board.fetch(name, partial=partial)
