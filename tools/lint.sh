@@ -81,6 +81,7 @@ common_sources=(
   firmware/common/runtime/src/debug_log.cpp
   firmware/common/runtime/src/os_console.cpp
   firmware/common/runtime/src/coredump_report.cpp
+  firmware/common/runtime/src/heap_low.cpp
   firmware/common/src/parquet_writer.cpp
   firmware/common/src/parquet_reader.cpp
   firmware/common/src/parquet_columns.cpp
@@ -139,6 +140,7 @@ common_sources=(
   firmware/common/src/boot_self_test.cpp
   firmware/common/src/ota_transfer.cpp
   firmware/common/src/flash_volume.cpp
+  firmware/common/src/flash_read.cpp
   firmware/common/src/flash_volume_policy.cpp
 )
 # Every tracked firmware/common .cpp in a src folder, vendor and tests aside,
