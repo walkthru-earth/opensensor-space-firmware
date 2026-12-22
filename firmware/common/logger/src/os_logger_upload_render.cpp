@@ -52,9 +52,9 @@ std::uint32_t held_ledger = 0;
 
 namespace stac = opensensor::stac;
 
-// The largest Collection of the dbcc4a41 cases is 45,581 bytes and the
-// largest README.md 10,389, so each limit keeps headroom.
-constexpr std::size_t kCollectionLimit = 64 * 1024;
+// The Waveshare V2 has the most columns. With the longest owner texts its
+// Collection takes about 69 KB and its README.md about 12 KB.
+constexpr std::size_t kCollectionLimit = stac::kMaxCollectionBytes;
 constexpr std::size_t kMarkdownLimit = 16 * 1024;
 constexpr std::size_t kStagingBytes = 4096;
 

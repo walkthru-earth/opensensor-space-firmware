@@ -223,6 +223,11 @@ struct CollectionInputs {
 [[nodiscard]] std::expected<void, CollectionError>
 check_collection(const CollectionInputs &inputs);
 
+// The largest Collection a board publishes. It holds every column of the board
+// template, so it grows with each sensor. `pixi run stac-collection-test`
+// builds the largest one of every board with the template of its image.
+inline constexpr std::size_t kMaxCollectionBytes = 96 * 1024;
+
 // Streams the Collection through `sink`, at most `limit` bytes. Returns the
 // document length.
 [[nodiscard]] std::expected<std::size_t, CollectionError>
