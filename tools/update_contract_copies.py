@@ -49,6 +49,8 @@ UPSTREAM_FOLDERS = ("examples", "fixtures", "footers", "json-schema", "registry"
 GENERATORS = (("generate_cases.mjs", "canonical.mjs", "cases.json"),
               ("generate_collection_cases.mjs", "canonical.mjs", "collection_cases.json"),
               ("generate_markdown_cases.mjs", "portolan.mjs", "markdown_cases.json"))
+# The end of the name of a file that is not completely written yet.
+PART = ".contract-copies-update"
 CASES = tuple(f"{FIXTURES}/{case}" for _, _, case in GENERATORS)
 
 
@@ -187,9 +189,19 @@ def plan(root: Path, upstream: Upstream, skip_cases: bool) -> dict[str, bytes | 
     digests = {}
     for board in sorted({name.split("/")[1] for name in sums if name.startswith("templates/")}):
         digests[board] = digest = json.loads(new[f"{FIXTURES}/footers/{board}.json"])["dictionary"]["sha256"]
-        for path in (root / FIXTURES / "templates" / board).glob("*.json"):
-            new[path.relative_to(root).as_posix()] = None
-        new[f"{FIXTURES}/templates/{board}/{digest}.json"] = upstream.read(f"templates/{board}/{digest}.json")
+        target = f"templates/{board}/{digest}.json"
+        data = upstream.read(target)
+        # Only a listed template is ours to remove. The new one is not listed
+        # yet when a stopped update already wrote it.
+        for path in sorted((root / FIXTURES / "templates" / board).glob("*")):
+            name = path.relative_to(root / FIXTURES).as_posix()
+            if name in sums:
+                new[f"{FIXTURES}/{name}"] = None
+            elif not (path.name == ".DS_Store" or path.name.endswith(PART)
+                      or (name == target and path.is_file() and path.read_bytes() == data)):
+                raise Refused(f"{FIXTURES}/{name} is in the way and not a file of the update. "
+                              "It was left alone. Move it out of the folder and try again")
+        new[f"{FIXTURES}/{target}"] = data
 
     scripts = {script: upstream.read(f"scripts/{script}") if upstream.kind(f"scripts/{script}") else None
                for script in ("canonical.mjs", "portolan.mjs")}
@@ -238,12 +250,15 @@ def write(path: Path, data: bytes | None) -> None:
         path.unlink(missing_ok=True)
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_name(path.name + ".update")
+    part = path.with_name(path.name + PART)
     part.unlink(missing_ok=True)
-    part.write_bytes(data)
-    if path.exists():
-        shutil.copymode(path, part)
-    part.replace(path)
+    try:
+        part.write_bytes(data)
+        if path.exists():
+            shutil.copymode(path, part)
+        part.replace(path)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def update(root: Path, checkout: Path, commit: str, skip_cases: bool = False) -> list[str]:
@@ -277,7 +292,8 @@ def update(root: Path, checkout: Path, commit: str, skip_cases: bool = False) ->
         print("\nThe update stopped in the middle. Run the same command again to finish it. To go back instead, run\n"
               "these in this repository. They also drop your own uncommitted edits to these files.\n  "
               + shlex.join(["git", "restore", "--", *known])
-              + ("\n  " + shlex.join(["git", "clean", "-f", "--", *added]) if added else ""), flush=True)
+              + ("\n  " + shlex.join(["git", "clean", "-f", "--", *added]) if added else "")
+              + "\nThey cover this run only. If an earlier run stopped too, follow step 3 in tools/AGENTS.md.", flush=True)
         raise
     changed = [f"{what} {name}" for name, what in sorted(work.items())]
     copied = {name.removeprefix(f"{FIXTURES}/") for name in new} | {

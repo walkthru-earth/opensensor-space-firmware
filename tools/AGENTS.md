@@ -191,6 +191,9 @@ refuses any other commit, but it cannot check what `npm ci` installed.
    `git restore -- <file>` for each changed or deleted file and
    `git clean -f -- <file>` for each new one. Name only files of the update,
    because both commands drop your own edits.
+
+   It refuses when a file of yours is in a template folder of the fixtures.
+   Move that file away first.
 4. Read the lines about `dict` and `desc`. If it warns that `desc` would move,
    ask the owner before you go on.
 5. Read `git diff`, then run the checks.

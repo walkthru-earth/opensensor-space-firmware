@@ -180,7 +180,7 @@ def stopped_updates(root: Path, repo: Path, commit: str) -> None:
             nonlocal left
             if left == 0:
                 if data is not None:
-                    path.with_name(path.name + ".update").write_bytes(b"half")
+                    path.with_name(path.name + updater.PART).write_bytes(b"half")
                 raise KeyboardInterrupt
             left -= 1
             real(path, data)
@@ -257,6 +257,27 @@ def check_update() -> None:
                 "generate_cases.mjs names the old template or script")
         require(any(line.startswith("removed ") for line in changed), "the old template stays")
         print("PASS update warns about desc, moves a template and reads only the commit")
+
+        # A file of a person in a template folder stays, whatever its name is.
+        folder = root / FIXTURES / "templates" / board
+        for name in ("mine.json", template.name):
+            (folder / name).write_text("my own work")
+            refused(root, repo, first, f"{board}/{name} is in the way")
+            require((folder / name).read_text() == "my own work", f"the update changes {name}")
+            (folder / name).unlink()
+
+        # A stop between writing the part file and the rename leaves no part file.
+        def no_rename(path: Path, target: Path) -> None:
+            raise KeyboardInterrupt
+
+        rename, Path.replace = Path.replace, no_rename
+        try:
+            updater.write(folder / "stopped.json", b"half")
+        except KeyboardInterrupt:
+            require(not list(folder.glob("stopped.json*")), "a stop during a write leaves a part file")
+        finally:
+            Path.replace = rename
+        print("PASS a stop during a write leaves no part file")
 
         # --skip-cases never gives a case file a new hash.
         sums = gate.fixture_sums(root)
