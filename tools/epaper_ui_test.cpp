@@ -1828,9 +1828,8 @@ void test_restore_order() {
   const std::string hex(32, 'a');
   CHECK(order::footer_boot("{\"boot_id\":\"" + hex + "\"}") == boot_id('a'));
   CHECK(order::footer_boot("{\"name\":\"\\\"boot_id\\\":\\\"" +
-                           std::string(32, 'b') +
-                           "\\\"\",\"boot_id\":\"" + hex + "\"}") ==
-        boot_id('a'));
+                           std::string(32, 'b') + "\\\"\",\"boot_id\":\"" +
+                           hex + "\"}") == boot_id('a'));
   CHECK(!order::footer_boot("{}"));
   CHECK(!order::footer_boot("{\"boot_id\":\"" + hex));
   CHECK(!order::footer_boot("{\"boot_id\":\"" + hex + "a\"}"));
@@ -1841,9 +1840,8 @@ void test_restore_order() {
   // The clock of boot c was a day ahead and then set right.
   const auto file = [](std::uint32_t day, std::string_view name, char boot,
                        std::int64_t first_us) {
-    return order::File{.key = key_of(day, name),
-                       .boot = boot_id(boot),
-                       .first_us = first_us};
+    return order::File{
+        .key = key_of(day, name), .boot = boot_id(boot), .first_us = first_us};
   };
   std::array files{file(20261117, "data_1000.parquet", 'a', 10),
                    file(20261117, "data_1000_02.parquet", 'b', 5),
@@ -1853,9 +1851,9 @@ void test_restore_order() {
                    file(20261117, "data_1100.parquet", 'c', 2000)};
   order::order(files);
   const std::array<std::string, 6> want{
-      "20261117/data_1100.parquet",    "20261118/data_1100.parquet",
-      "20261117/data_1015.parquet",    "20261117/data_1000_02.parquet",
-      "20261117/data_1000.parquet",    "20261117/data_0945.parquet"};
+      "20261117/data_1100.parquet", "20261118/data_1100.parquet",
+      "20261117/data_1015.parquet", "20261117/data_1000_02.parquet",
+      "20261117/data_1000.parquet", "20261117/data_0945.parquet"};
   for (std::size_t i = 0; i < want.size(); ++i)
     CHECK(name_of(files[i].key) == want[i]);
   order::order({});

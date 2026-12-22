@@ -5,7 +5,7 @@ semantics tables, and proves six things.
 
 1. The vendored stac-opensensor fixtures are the bytes of their pinned commit
    (tools/fixtures/stac/SHA256SUMS and its README), and cases.json came from
-   canonical.mjs at 732983f0.
+   canonical.mjs at a2d9d426.
 2. The board statistics table equals the measurement columns of the board's
    published template, with the same opensensor:valid_when gates.
 3. round2, rfc3339 and the Item id match canonical.mjs, and every board error
@@ -13,9 +13,9 @@ semantics tables, and proves six things.
 4. The Item for each fixture file equals the example under the canonical.mjs
    `differences` rules, with the same key order, and each case in cases.json
    gives the Item or the no Item reason canonical.mjs gave.
-5. Every Item the board builds validates against profile.json at 732983f0
+5. Every Item the board builds validates against profile.json at a2d9d426
    (tools/fixtures/stac/json-schema) and the OpenSensor extension schema.json
-   (tools/stac_opensensor/v0.1.0, the same bytes at 732983f0). The core
+   (tools/stac_opensensor/v0.1.0, the same bytes at a2d9d426). The core
    STAC and the table, file, grid and anonymized-location schemas are remote
    and not vendored. stac-opensensor CI validates the two examples against
    them, and point 4 proves the board Items equal those examples.
@@ -54,7 +54,7 @@ SCHEMAS = ROOT / "tools/stac_opensensor/v0.1.0"
 # profile.json of the pinned builders. The board template and footer gates
 # keep their own copy in SCHEMAS.
 PROFILE = FIXTURES / "json-schema/profile.json"
-CANONICAL_SHA256 = "d79d0d34dd6040ab56abad8decd8dcecc6157f6c8547cca177d9b841f190acc5"
+CANONICAL_SHA256 = "b473dfbe1ae4d364205ace78da50d039abc785880485803807e57bf6440f9688"
 COMMON = ROOT / "firmware/common"
 # The stac-opensensor fixture file of each board, keyed by its board.json alias
 # (#141). The app directory and the template slug come from the registry.
@@ -120,6 +120,8 @@ REASONS = {
     "no located row": "not-located",
     "a cell is not resolution 8": "not-resolution-8",
     "a fixed Thing file holds more than one cell": "fixed-many-cells",
+    "no boot id in the footer": "no-boot-id",
+    "a row has no sequence": "no-sequence",
 }
 # The one reason that names a value, the HHMM the file name should carry.
 WINDOW_REASON = re.compile(
@@ -639,7 +641,7 @@ def main() -> None:
     registry_proofs()
     logger_sidecar_proofs()
     cases = json.loads((FIXTURES / "cases.json").read_text())
-    require(cases["canonical_sha256"] == CANONICAL_SHA256, "cases.json is not from canonical.mjs at 732983f0")
+    require(cases["canonical_sha256"] == CANONICAL_SHA256, "cases.json is not from canonical.mjs at a2d9d426")
     require(cases["h3_js"] == "4.5.0", "cases.json is not from h3-js 4.5.0")
     comparator_proofs(json.loads((FIXTURES / BOARDS["cores3"]["example"]).read_text()))
     validators = schema_validators()

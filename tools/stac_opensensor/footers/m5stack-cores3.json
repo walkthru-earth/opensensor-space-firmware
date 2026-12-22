@@ -30,6 +30,7 @@
   },
   "file": {
     "rotation_interval_s": 900,
+    "counter": 0,
     "row_groups": 1,
     "row_group_rows_max": 90,
     "compression": "LZ4_RAW",

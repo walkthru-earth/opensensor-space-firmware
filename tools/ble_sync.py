@@ -938,7 +938,7 @@ def decode_list_end(frame: bytes) -> dict:
 
 
 ZERO_CURSOR = {"mount_epoch": 0, "day": 0, "boot": "00" * 16, "seq": 0}
-LIST_SINCE_FULL, LIST_SINCE_UNSYNCED_FULL = 0x01, 0x02
+LIST_SINCE_FULL = 0x01
 
 
 def encode_cursor(cursor: dict) -> bytes:
@@ -964,7 +964,7 @@ def decode_list_since_end(frame: bytes) -> dict:
     count, partials, sd_kib, used_kib = struct.unpack_from("<IHII", frame, 1)
     flags = frame[15]
     return {"count": count, "partials": partials, "sd_kib": sd_kib, "sd_used_kib": used_kib,
-            "full": bool(flags & LIST_SINCE_FULL), "unsynced_full": bool(flags & LIST_SINCE_UNSYNCED_FULL),
+            "full": bool(flags & LIST_SINCE_FULL),
             "cursor": decode_cursor(frame[16:48])}
 
 
@@ -1134,7 +1134,7 @@ async def cmd_list(args):
 
 
 def archive_path(name: str) -> str:
-    return name if name.startswith("legacy-parquet/") else "output/" + name
+    return "output/" + name
 
 
 def publish(payload: bytes, name: str, out: Path, transfer: dict, source_info: dict) -> dict:

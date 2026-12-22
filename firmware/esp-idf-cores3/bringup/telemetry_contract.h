@@ -42,7 +42,7 @@ namespace contract {
 constexpr std::int32_t kSchemaVersion = 6;
 constexpr const char *kSchemaName = "cores3-telemetry-v6";
 constexpr const char *kDictionaryVersion = "cores3-telemetry-v9";
-constexpr const char *kFirmware = "idf-cores3-parquet-v6.45";
+constexpr const char *kFirmware = "idf-cores3-parquet-v6.46";
 constexpr const char *kCreatedBy = "opensensor-space-firmware version 0.3";
 // Raw telemetry_fields.inc at a pinned commit on main (#89), so the bytes at
 // the URI hash to kDictionarySha256. It is also the template describedby href.
@@ -212,7 +212,7 @@ inline void prepare_columns(Column *columns, Row *rows) {
 
 // `clock_status` codes. The anchor pairs an external UTC estimate with a
 // device monotonic instant; the code says where that pairing came from.
-//   0  no anchor: UTC fields null, rows go to the `unsynced` tree
+//   0  no anchor: UTC fields null, no row is stored
 //   1  host estimate supplied on this boot (serial `parquet time`, BLE/LAN
 //      SET_TIME); the same value is written to the BM8563 RTC
 //   2  restored at boot from the BM8563 RTC, which only ever holds a value a

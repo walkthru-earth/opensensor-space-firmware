@@ -41,7 +41,7 @@ v0.1.0 splits the metadata into three layers, as its [PROFILE.md](https://github
 | Role values (measurement, quality, state and others) | Core `roles` with ACDD values `physicalMeasurement`, `auxiliaryInformation`, `qualityInformation`, `referenceInformation`, `coordinate`, and `modelResult` for derived columns |
 | `cube:dimensions`, `cube:variables` | Not used. Cadence is `opensensor:sample_interval_s` |
 | Shared `urn:opensensor:property:<id>` | `opensensor:property` with a shared URI such as NERC P07 where one fits, otherwise a per board URI |
-| Footer `stac:collection_href`, `stac:descriptor_sha256`, `urn:opensensor:collection:` | One `opensensor` footer key whose `template` group holds `href` and `sha256`, per stac-opensensor `footer.json` v0.1.0 (now commit `732983f0f65a3cb23614c0c589c1886455d420cb`, #88, #83) |
+| Footer `stac:collection_href`, `stac:descriptor_sha256`, `urn:opensensor:collection:` | One `opensensor` footer key whose `template` group holds `href` and `sha256`, per stac-opensensor `footer.json` v0.1.0 (now commit `a2d9d4267afa41b8eb1f6498c1799d0b839344d2`, #88, #83) |
 | `opensensor:field_id`, `opensensor:procedure`, `opensensor:property` | Unchanged |
 
 `opensensor:settle_s` and `opensensor:derived` are new in v0.1.0. Upstream proposals may move some fields later, see stac-extensions/table#16 (`field_id`), table#17 (common metadata in columns), classification#55 (classes in table columns) and cf#11 (CF fields in table columns).
@@ -57,5 +57,5 @@ The owner decided these points after both audits were written. They supersede th
 - The footer keys were frozen as `opensensor:template_href` and `opensensor:template_sha256` (#88). The owner then superseded this with stac-opensensor a56dfb0. Each file the firmware finalizes now has one `opensensor` key holding versioned JSON, and the template link and digest sit in its `template` group. A partial file rebuilt by `tools/rebuild_partial.py` has no `opensensor` key (see the #88 entry in `../mobile-migration.md`).
 - Station becomes Thing with a required `mobility`, and the location moves to a
   native `geometry` column with a `geo` footer key (#83, bridge decisions 31 to
-  35). The firmware follows stac-opensensor commit `732983f0f65a3cb23614c0c589c1886455d420cb`. See the
+  35). The firmware follows stac-opensensor commit `a2d9d4267afa41b8eb1f6498c1799d0b839344d2`. See the
   Thing entry in `../mobile-migration.md`.

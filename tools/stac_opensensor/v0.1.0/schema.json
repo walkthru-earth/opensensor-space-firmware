@@ -105,6 +105,26 @@
             "fixed",
             "moving"
           ]
+        },
+        "opensensor:boot_id": {
+          "description": "Random id of the boot that wrote the file, 32 lower case hex characters.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "opensensor:sequence_range": {
+          "description": "Smallest and largest row sequence number of the file. The numbers count samples within one boot.",
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "opensensor:file_counter": {
+          "description": "Number of the file within its boot, from 0. A gap is a file the reader has not seen, or one that was started and never finished.",
+          "type": "integer",
+          "minimum": 0
         }
       },
       "patternProperties": {

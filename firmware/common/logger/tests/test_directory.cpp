@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstring>
 #include <dirent.h>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -443,6 +444,24 @@ void check_same_boot_quarantine() {
   // A missing source fails and creates nothing beyond the directory.
   assert(!opensensor::logger::detail::quarantine_partial(
       io, root.c_str(), relative, "b1", 2, moved, sizeof(moved)));
+  // A slot with no number left. Each closed file moves out at once, so the
+  // next one opens under the same name and both keep their rows.
+  const std::string full =
+      "thing=abc/year=2026/month=10/day=11/data_1200_full.partial";
+  std::ofstream(root / "thing=abc/year=2026/month=10/day=11/data_1200.parquet")
+      << "finished";
+  for (const std::string rows : {"first", "next one"}) {
+    const int fd =
+        ::open((root / full).c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+    assert(fd >= 0);
+    assert(::write(fd, rows.data(), rows.size()) ==
+           static_cast<ssize_t>(rows.size()));
+    assert(::close(fd) == 0);
+    assert(opensensor::logger::detail::quarantine_partial(
+        io, root.c_str(), full.c_str(), "b1", rows == "first" ? 3 : 4, moved,
+        sizeof(moved)));
+    assert(!fs::exists(root / full) && fs::file_size(moved) == rows.size());
+  }
   fs::remove_all(temporary);
 }
 

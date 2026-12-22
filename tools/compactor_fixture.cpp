@@ -9,10 +9,10 @@
 //                     start_utc_us files rotation_s cell_hex|none
 //                     lon_e7 lat_e7 seed footer.json
 // Rows are 10 s apart from start_utc_us (whole seconds). Each file holds the
-// rows of one rotation window (600, 900, 1800 or 3600 s) in row groups of at
+// rows of one rotation window (900 s on a board) in row groups of at
 // most 90 rows, so a boot that starts mid window opens with a short file, as
 // on the board. Writes root/thing=<uuid>/year=YYYY/month=MM/day=DD/
-// data_HHMM_<boot>_<first>-<last>-0.parquet and prints one JSON line with the
+// data_HHMM.parquet and prints one JSON line with the
 // file count, rows and bytes.
 //
 // Columns follow prepare_columns() in the shared logger, as in
@@ -394,8 +394,8 @@ write_window(std::size_t first, const Plan &plan, State &state,
   if (ec)
     return std::unexpected(WriteError::Directory);
   std::array<char, 128> name{};
-  std::snprintf(name.data(), name.size(), "/data_%02d%02d_%s_%zu-%zu-0.parquet",
-                tm.tm_hour, tm.tm_min, plan.boot, first, last);
+  std::snprintf(name.data(), name.size(), "/data_%02d%02d.parquet", tm.tm_hour,
+                tm.tm_min);
   const std::string path = partition + name.data();
   FILE *file = std::fopen(path.c_str(), "wb");
   if (!file)

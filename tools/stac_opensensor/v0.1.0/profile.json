@@ -355,6 +355,7 @@
       "type": "object",
       "required": [
         "type",
+        "id",
         "stac_extensions",
         "collection",
         "geometry",
@@ -366,6 +367,11 @@
       "properties": {
         "type": {
           "const": "Feature"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])_data_(?:[01][0-9]|2[0-3])(?:00|15|30|45)(?:_(?:0[2-9]|[1-9][0-9]))?$",
+          "description": "The UTC date of the file window, then the file name without its extension."
         },
         "stac_extensions": {
           "allOf": [
@@ -398,7 +404,10 @@
             "end_datetime",
             "opensensor:mobility",
             "anon:size",
-            "anon:warning"
+            "anon:warning",
+            "opensensor:boot_id",
+            "opensensor:sequence_range",
+            "opensensor:file_counter"
           ],
           "properties": {
             "datetime": {
@@ -458,12 +467,14 @@
                 "roles",
                 "table:row_count",
                 "file:size",
-                "file:checksum"
+                "file:checksum",
+                "title",
+                "description"
               ],
               "properties": {
                 "href": {
                   "type": "string",
-                  "pattern": "^\\./data_[0-9]{4}_[0-9a-f]{32}_[0-9]+-[0-9]+-[0-9]+\\.parquet$",
+                  "pattern": "^\\./data_(?:[01][0-9]|2[0-3])(?:00|15|30|45)(?:_(?:0[2-9]|[1-9][0-9]))?\\.parquet$",
                   "description": "Relative to the Item, the Parquet file next to it."
                 },
                 "type": {
@@ -509,9 +520,48 @@
           }
         },
         "links": {
+          "$comment": "The parent is the month Catalog and no other document.",
           "type": "array",
           "items": {
-            "$ref": "#/definitions/catalogLink"
+            "allOf": [
+              {
+                "$ref": "#/definitions/catalogLink"
+              },
+              {
+                "if": {
+                  "properties": {
+                    "rel": {
+                      "const": "parent"
+                    }
+                  },
+                  "required": [
+                    "rel"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "href": {
+                      "const": "../catalog.json"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "contains": {
+            "type": "object",
+            "required": [
+              "rel",
+              "href"
+            ],
+            "properties": {
+              "rel": {
+                "const": "parent"
+              },
+              "href": {
+                "const": "../catalog.json"
+              }
+            }
           }
         }
       },
@@ -553,101 +603,7 @@
             }
           }
         }
-      },
-      "allOf": [
-        {
-          "$comment": "The current form, whose parent is the month Catalog, has a data asset title and description. The earlier form, whose parent is the Collection, has neither, see scripts/checks.mjs ITEM_PARENTS.",
-          "if": {
-            "properties": {
-              "links": {
-                "contains": {
-                  "type": "object",
-                  "required": [
-                    "rel",
-                    "href"
-                  ],
-                  "properties": {
-                    "rel": {
-                      "const": "parent"
-                    },
-                    "href": {
-                      "const": "../catalog.json"
-                    }
-                  }
-                }
-              }
-            },
-            "required": [
-              "links"
-            ]
-          },
-          "then": {
-            "properties": {
-              "assets": {
-                "properties": {
-                  "data": {
-                    "required": [
-                      "title",
-                      "description"
-                    ]
-                  }
-                }
-              }
-            }
-          }
-        },
-        {
-          "$comment": "The earlier form, whose parent is the Collection, has no data asset title and no description, so an Item cannot mix the two forms. See scripts/checks.mjs ITEM_PARENTS.",
-          "if": {
-            "properties": {
-              "links": {
-                "contains": {
-                  "type": "object",
-                  "required": [
-                    "rel",
-                    "href"
-                  ],
-                  "properties": {
-                    "rel": {
-                      "const": "parent"
-                    },
-                    "href": {
-                      "const": "../../../collection.json"
-                    }
-                  }
-                }
-              }
-            },
-            "required": [
-              "links"
-            ]
-          },
-          "then": {
-            "properties": {
-              "assets": {
-                "properties": {
-                  "data": {
-                    "not": {
-                      "anyOf": [
-                        {
-                          "required": [
-                            "title"
-                          ]
-                        },
-                        {
-                          "required": [
-                            "description"
-                          ]
-                        }
-                      ]
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      ]
+      }
     },
     "hasTable": {
       "contains": {

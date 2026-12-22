@@ -9,7 +9,7 @@
     "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/schema.json",
     "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/profile.json"
   ],
-  "id": "data_0900_c81d4e2f9a3b47d6b0e5f1a2c7d93e48_1-90-0",
+  "id": "2026-11-14_data_0900",
   "collection": "b4d9e2a7-5c31-4f08-9e6a-1a7c3f2d8e54",
   "geometry": {
     "type": "Polygon",
@@ -58,6 +58,12 @@
     "end_datetime": "2026-11-14T09:14:53.218407Z",
     "opensensor:mobility": "fixed",
     "opensensor:sample_interval_s": 10,
+    "opensensor:boot_id": "c81d4e2f9a3b47d6b0e5f1a2c7d93e48",
+    "opensensor:sequence_range": [
+      1,
+      90
+    ],
+    "opensensor:file_counter": 0,
     "grid:code": "H3-887576942dfffff",
     "anon:size": 0.01,
     "anon:warning": "The geometry is the H3 cell chosen by the owner, not the device position."
@@ -81,7 +87,7 @@
   ],
   "assets": {
     "data": {
-      "href": "./data_0900_c81d4e2f9a3b47d6b0e5f1a2c7d93e48_1-90-0.parquet",
+      "href": "./data_0900.parquet",
       "type": "application/vnd.apache.parquet",
       "roles": [
         "data"

@@ -38,7 +38,7 @@ the window that holds the earliest row.
   `profile.json` and extension `schema.json`. A new profile commit means copying
   the fixtures again and regenerating `cases.json`, never editing them here.
   The copies come from stac-opensensor commit
-  `732983f0f65a3cb23614c0c589c1886455d420cb`. Move them with
+  `a2d9d4267afa41b8eb1f6498c1799d0b839344d2`. Move them with
   `contract-copies-update`, see `tools/AGENTS.md`. The values of the 88
   column Waveshare fixture are synthetic, not measurements (#292). When a
   board gains a statistics column, the gate fails until the fixture rows hold it. stac-opensensor
@@ -153,7 +153,7 @@ and the box are the union of every uploaded File Item.
 
 `src/os_stac_markdown.*` renders the README.md and AGENTS.md a host puts next
 to a Thing Collection, the text of `scripts/portolan.mjs`
-`renderCollectionReadme` and `renderCollectionAgents` at commit `732983f0`,
+`renderCollectionReadme` and `renderCollectionAgents` at commit `a2d9d426`,
 byte for byte. The storage worker renders both from the Collection bytes
 for the uploader (#144).
 

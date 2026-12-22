@@ -2,17 +2,17 @@
   "sources": [
     {
       "repo": "https://github.com/walkthru-earth/stac-opensensor",
-      "commit": "732983f0f65a3cb23614c0c589c1886455d420cb",
+      "commit": "a2d9d4267afa41b8eb1f6498c1799d0b839344d2",
       "folder": "tools/stac_opensensor",
       "files": {
         "PROFILE.md": {
           "from": "PROFILE.md",
-          "sha256": "a3455c9678aa896ad87eded40b54e367277d7f10989b11e9927ba49130b2d0f5",
+          "sha256": "28569e0bf32f5c539631cb087ea8c69812bab55a235652654854bfc4e06fd249",
           "links_rewritten": true
         },
         "footers/m5stack-cores3.json": {
           "from": "footers/m5stack-cores3.json",
-          "sha256": "eed798429a15ff6119d90123a903681ec8e19800a3ad6845dcb44fbea8f6c673",
+          "sha256": "dd3bc747fb8f6cab0ebd76f9c9c95ec4ed4413e3350927c89ac1501e0c006f74",
           "same_as": [
             "tools/fixtures/stac/footers/m5stack-cores3.json"
           ]
@@ -30,11 +30,11 @@
         },
         "v0.1.0/footer.json": {
           "from": "json-schema/footer.json",
-          "sha256": "0ae54f3bb0a034a2bd6b3f604c7025ebf11a6b1bbc0f4fe68f2cda28cdbfee86"
+          "sha256": "85c8596bc375c9c097cb3687259fab3fd5bcec99afd7ba18e6b8f6df15bd8729"
         },
         "v0.1.0/profile.json": {
           "from": "json-schema/profile.json",
-          "sha256": "7811e126330766a6a90a71f685acef40197c704eb275f5746c0910d733de7259",
+          "sha256": "2d02758aa0ad1a823ca51908353c550e2f863b69236e72128a1ffaac0f57278c",
           "same_as": [
             "tools/fixtures/stac/json-schema/profile.json"
           ]
@@ -45,7 +45,7 @@
         },
         "v0.1.0/schema.json": {
           "from": "json-schema/schema.json",
-          "sha256": "61246a25eeb073ffd1c171efd560722fed778a8a168a31d1757ad13536648138"
+          "sha256": "948c0e9054f50711e9cf79568c4dd15c3f415488eaad86f404fb5ebb93b4f9b7"
         },
         "v0.1.0/template.json": {
           "from": "json-schema/template.json",
