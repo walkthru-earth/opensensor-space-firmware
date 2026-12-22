@@ -128,7 +128,8 @@ example.
    `<alias>-flash` Pixi tasks, the CI build, reproducible path and release
    legs, the
    `tools/stack_budget.json` images, with `exact` board task rules for the
-   sensor module table and its `Sources` reads (#254), and one `.clangd`
+   sensor module table and its `Sources` reads (#254), see
+   [Stack check of a new board](#stack-check-of-a-new-board), and one `.clangd`
    fragment per variant that points at
    `firmware/esp-idf-<board>/build/<variant>`. `pixi run boards-test`
    fails until each of them lists exactly the registry boards. Run
@@ -151,6 +152,39 @@ example.
    reconnect, power or durability. Add the board to the docs router and README.
    Add its row and command to [First flash](first-flash.md),
    `pixi run first-flash-test` fails without them.
+
+## Stack check of a new board
+
+The board build job runs `pixi run stack-budget --check`, which compares the
+deepest call path of each task with its stack. Everything it knows about a
+board is one entry under `images` in `tools/stack_budget.json`. Make that entry
+in these steps. The key is `<board>/<variant>`.
+
+1. Copy the image entry of the board closest to yours. Change `build`, and the
+   file paths and function names in the `indirect` rules of the `board` task to
+   your own. Set `stack_bytes` to the stack in your `xTaskCreate` calls. Remove
+   every `measured` and `budget`, and set `unmatched` to `[]`.
+2. Build the board.
+3. `pixi run stack-budget --write-unmatched --image <board>/<variant>`
+4. `pixi run stack-budget --check --image <board>/<variant>`. The findings come
+   in groups, and each group says which file to change. Repeat until only `no
+   budget` is left.
+5. `pixi run stack-budget --write-budgets --image <board>/<variant>`, then
+   `pixi run stack-budget-test`.
+
+**What `unmatched` is.** All boards share one set of rules, and a rule names
+functions by a pattern. A pattern that matches nothing is normally a mistake,
+because a renamed function would leave the figure without a word. But a board
+without a GNSS receiver has no GNSS functions. `unmatched` is the list of
+patterns this image has no function for, and step 3 writes it. Read the list
+once. Every name in it should be a part your board does not have. If you see a
+function your board does have, its name changed, so correct the pattern and run
+step 3 again. `stack-budget-test` fails when a pattern is unmatched on every
+board.
+
+A callback you give to the event loop, to `esp_timer` or to `esp_ipc_call`
+needs its name in the `dispatch` rule of that task. The rules and what the
+check cannot see are in [Task stacks](development.md#task-stacks).
 
 ## Room for more sensors
 

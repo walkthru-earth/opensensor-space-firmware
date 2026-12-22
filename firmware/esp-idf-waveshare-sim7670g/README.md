@@ -1,7 +1,7 @@
 # Waveshare V2 native ESP-IDF / PMS5003T logger
 
 The current source is pure **ESP-IDF 6.1.1**, firmware identity
-**`idf-waveshare-parquet-v2.38`**, with **88-column** schema
+**`idf-waveshare-parquet-v2.39`**, with **88-column** schema
 `waveshare-sim7670g-telemetry-v7` and dictionary `waveshare-sim7670g-telemetry-v10`.
 The original 52 columns retain their order and types, with four nullable
 location fields (`h3_cell_id`, `h3_resolution`, `location_source` and the WKB

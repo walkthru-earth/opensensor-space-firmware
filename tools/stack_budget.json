@@ -5,51 +5,380 @@
     "stack_round_bytes": 64,
     "section_headroom_percent": 2,
     "section_round_bytes": 256,
-    "reserve_bytes": 512
+    "reserve_bytes": 608,
+    "reserve_sdk": "051e4c4eb20346e043cdd47bc388fde75ff8af63",
+    "reserve_parts": [
+      {
+        "name": "stack top alignment",
+        "bytes": 16,
+        "source": "FreeRTOS-Kernel/tasks.c:1055 rounds the last byte of the stack down to 16. The heap returns 4 byte aligned blocks, so this takes 4 to 16"
+      },
+      {
+        "name": "coprocessor save area",
+        "bytes": 320,
+        "source": "XT_CP_SIZE is 316 for the FPU and the PIE unit (xtensa/include/xtensa_context.h:336-344, esp32s3/include/xtensa/config/tie.h:43-72), rounded down to 16 by portable/xtensa/port.c:196"
+      },
+      {
+        "name": "thread local data",
+        "bytes": 16,
+        "source": "portable/xtensa/port.c:252-256, the size is read from each ELF"
+      },
+      {
+        "name": "task wrapper",
+        "bytes": 32,
+        "source": "vPortTaskWrapper calls the entry, portable/xtensa/port.c:145 and :356, its entry instruction takes 32"
+      },
+      {
+        "name": "interrupt frame",
+        "bytes": 208,
+        "source": "XT_STK_FRMSZ is 192, xtensa/include/xtensa_context.h:195. The exception entry also writes at 12 and 16 bytes below it, xtensa/xtensa_vectors.S:746 and :755, and :1011 and :1020 for the FPU. One is enough, a nested interrupt runs on the interrupt stack (:108). Its last 32 bytes hold the window spill of the deepest function. SPILL_ALL_WINDOWS in xtensa/xtensa_context.S:205 spills every other window into the save areas GCC counts in each frame"
+      },
+      {
+        "name": "overflow canary",
+        "bytes": 16,
+        "source": "include/freertos/stack_macros.h:95-101 reports an overflow when one of the lowest 4 words changed"
+      }
+    ]
   },
   "shared_indirect": [
     {
       "about": "picolibc printf writes through the FILE put hook, and stdio buffers call the POSIX file functions.",
       "from": [
         "__d_vfprintf",
-        "__i_vfprintf",
-        "fputs",
         "puts",
-        "fputc",
-        "putc",
-        "putchar"
+        "fputc"
       ],
       "to": [
         "__file_str_put",
         "__bufio_put"
-      ]
+      ],
+      "exact": true
     },
     {
+      "about": "The functions that print to a string fill in a FILE on their own stack with the string hook, so their output cannot reach a file. The check looks for that hook in their code (#297).",
+      "called_by": [
+        "snprintf",
+        "vsnprintf",
+        "sprintf"
+      ],
       "from": [
-        "__bufio_*"
+        "__d_vfprintf"
       ],
       "to": [
-        "read",
+        "__file_str_put"
+      ],
+      "exact": true
+    },
+    {
+      "about": "Each stdio function calls one or two of the POSIX functions fdopen stores (read, write, lseek, close at 60 to 72 of the FILE in the linked code).",
+      "from": [
+        "__bufio_flush_locked"
+      ],
+      "to": [
         "write",
-        "lseek",
-        "close"
-      ]
+        "lseek"
+      ],
+      "exact": true
     },
     {
-      "about": "The VFS layer dispatches to the FAT, console and socket drivers.",
       "from": [
-        "esp_vfs_*",
-        "get_vfs_for_*"
+        "__bufio_fill_locked"
       ],
       "to": [
-        "vfs_fat_*",
-        "console_*",
+        "read"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "__bufio_seek"
+      ],
+      "to": [
+        "lseek"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "__bufio_close"
+      ],
+      "to": [
+        "close"
+      ],
+      "exact": true
+    },
+    {
+      "about": "The VFS layer calls one member of the driver table, CHECK_AND_CALL in vfs/private_include/esp_vfs_utils.h:20 reads the member named after the operation. So fstat cannot reach a write (#297).",
+      "from": [
+        "esp_vfs_access"
+      ],
+      "to": [
+        "vfs_fat_access",
+        "console_access",
+        "uart_access"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_close"
+      ],
+      "to": [
+        "vfs_fat_close",
+        "console_close",
+        "uart_close",
+        "usb_serial_jtag_close",
+        "vfs_null_close",
+        "event_close",
+        "lwip_close_r_wrapper"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_closedir"
+      ],
+      "to": [
+        "vfs_fat_closedir"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_fstat"
+      ],
+      "to": [
+        "vfs_fat_fstat",
+        "console_fstat",
+        "uart_fstat",
+        "usb_serial_jtag_fstat",
+        "vfs_null_fstat",
+        "lwip_fstat"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_fsync"
+      ],
+      "to": [
+        "vfs_fat_fsync",
+        "console_fsync",
+        "uart_fsync",
+        "usb_serial_jtag_fsync",
+        "vfs_null_fsync"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_ftruncate"
+      ],
+      "to": [
+        "vfs_fat_ftruncate"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_ioctl"
+      ],
+      "to": [
+        "vfs_null_ioctl",
+        "lwip_ioctl_r_wrapper"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_link"
+      ],
+      "to": [
+        "vfs_fat_link"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_lseek"
+      ],
+      "to": [
+        "vfs_fat_lseek",
+        "vfs_null_lseek"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_mkdir"
+      ],
+      "to": [
+        "vfs_fat_mkdir"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_open"
+      ],
+      "to": [
+        "vfs_fat_open",
+        "console_open",
+        "uart_open",
+        "usb_serial_jtag_open",
+        "vfs_null_open"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_opendir"
+      ],
+      "to": [
+        "vfs_fat_opendir"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_pread"
+      ],
+      "to": [
+        "vfs_fat_pread",
+        "vfs_null_pread"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_pwrite"
+      ],
+      "to": [
+        "vfs_fat_pwrite",
+        "vfs_null_pwrite"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_read"
+      ],
+      "to": [
+        "vfs_fat_read",
+        "console_read",
         "uart_read",
-        "uart_write",
         "usb_serial_jtag_read",
+        "vfs_null_read",
+        "event_read",
+        "lwip_read_r_wrapper"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_readdir"
+      ],
+      "to": [
+        "vfs_fat_readdir"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_readdir_r"
+      ],
+      "to": [
+        "vfs_fat_readdir_r"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_rename"
+      ],
+      "to": [
+        "vfs_fat_rename"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_rmdir"
+      ],
+      "to": [
+        "vfs_fat_rmdir"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_seekdir"
+      ],
+      "to": [
+        "vfs_fat_seekdir"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_stat"
+      ],
+      "to": [
+        "vfs_fat_stat",
+        "vfs_null_stat"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_telldir"
+      ],
+      "to": [
+        "vfs_fat_telldir"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_truncate"
+      ],
+      "to": [
+        "vfs_fat_truncate"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_unlink"
+      ],
+      "to": [
+        "vfs_fat_unlink"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_utime"
+      ],
+      "to": [
+        "vfs_fat_utime"
+      ],
+      "exact": true
+    },
+    {
+      "from": [
+        "esp_vfs_write"
+      ],
+      "to": [
+        "vfs_fat_write",
+        "console_write",
+        "uart_write",
         "usb_serial_jtag_write",
-        "lwip_*_r_wrapper"
-      ]
+        "vfs_null_write",
+        "event_write",
+        "lwip_write_r_wrapper"
+      ],
+      "exact": true
     },
     {
       "about": "FatFs disk I/O goes to the SD card driver, which calls the host transaction hook, or to the wear levelling driver of the internal flash volume.",
@@ -102,16 +431,3350 @@
       "about": "Our code reaches the log sinks through Print and the DebugLog ring hook.",
       "from": [
         "firmware/common/*::*",
-        "firmware/esp-idf-*/bringup/*::*",
-        "firmware/esp-idf-*/components/*::*"
+        "firmware/esp-idf-*/bringup/*::*"
       ],
       "to": [
         "*DebugLog::*write*",
         "*RingOutput::write(*",
         "firmware/common/runtime/*::*::_FUN(*"
       ]
+    },
+    {
+      "about": "esp_log prints through esp_log_vprint_func, vprintf unless someone calls esp_log_set_vprintf, which our code does not (log/src/os/log_write.c:17).",
+      "exact": true,
+      "from": [
+        "esp_log",
+        "esp_log_va",
+        "print_buffer"
+      ],
+      "to": [
+        "vprintf"
+      ]
+    },
+    {
+      "about": "The console driver passes each operation to the same one of the UART or USB Serial/JTAG driver (esp_stdio/stdio_vfs.c:177).",
+      "exact": true,
+      "from": [
+        "console_write"
+      ],
+      "to": [
+        "uart_write",
+        "usb_serial_jtag_write"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "console_read"
+      ],
+      "to": [
+        "uart_read",
+        "usb_serial_jtag_read"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "console_open"
+      ],
+      "to": [
+        "uart_open",
+        "usb_serial_jtag_open"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "console_close"
+      ],
+      "to": [
+        "uart_close",
+        "usb_serial_jtag_close"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "console_fstat"
+      ],
+      "to": [
+        "uart_fstat",
+        "usb_serial_jtag_fstat"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "console_fcntl"
+      ],
+      "to": [
+        "uart_fcntl",
+        "usb_serial_jtag_fcntl"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "console_fsync"
+      ],
+      "to": [
+        "uart_fsync",
+        "usb_serial_jtag_fsync"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "console_access"
+      ],
+      "to": [
+        "uart_access"
+      ]
+    },
+    {
+      "about": "The console sends and receives one byte through tx_func and rx_func, polled or through the driver (esp_driver_uart/src/uart_vfs.c:1147, esp_driver_usb_serial_jtag/src/usb_serial_jtag_vfs.c:117).",
+      "exact": true,
+      "from": [
+        "esp-idf/components/esp_driver_uart/src/uart_vfs.c::uart_write"
+      ],
+      "to": [
+        "uart_tx_char",
+        "uart_tx_char_via_driver"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "esp-idf/components/esp_driver_uart/src/uart_vfs.c::uart_read_char"
+      ],
+      "to": [
+        "uart_rx_char",
+        "uart_rx_char_via_driver"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "esp-idf/components/esp_driver_usb_serial_jtag/src/usb_serial_jtag_vfs.c::usb_serial_jtag_write"
+      ],
+      "to": [
+        "esp-idf/components/esp_driver_usb_serial_jtag/src/usb_serial_jtag_vfs.c::usb_serial_jtag_tx_char*"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "esp-idf/components/esp_driver_usb_serial_jtag/src/usb_serial_jtag_vfs.c::usb_serial_jtag_read_char"
+      ],
+      "to": [
+        "esp-idf/components/esp_driver_usb_serial_jtag/src/usb_serial_jtag_vfs.c::usb_serial_jtag_rx_char*"
+      ]
+    },
+    {
+      "about": "nvs_api.cpp and the locked handle call the handle through NVSHandle.",
+      "exact": true,
+      "from": [
+        "esp-idf/components/nvs_flash/src/nvs_api.cpp::*",
+        "esp-idf/components/nvs_flash/src/nvs_handle*.cpp::*",
+        "esp-idf/components/nvs_flash/include/*::*"
+      ],
+      "to": [
+        "virtual *nvs::NVSHandleSimple::*"
+      ]
+    },
+    {
+      "about": "Pages, storage and the partition manager read and write through the Partition interface.",
+      "exact": true,
+      "from": [
+        "esp-idf/components/nvs_flash/src/nvs_page*.cpp::*",
+        "esp-idf/components/nvs_flash/src/nvs_storage.cpp::*",
+        "esp-idf/components/nvs_flash/src/nvs_partition*.cpp::*"
+      ],
+      "to": [
+        "virtual *nvs::NVSPartition::*"
+      ]
+    },
+    {
+      "about": "esp_flash_api.c calls the chip driver, the host driver and the OS functions through tables.",
+      "exact": true,
+      "from": [
+        "esp-idf/components/spi_flash/esp_flash_api.c::*"
+      ],
+      "to": [
+        "esp-idf/components/spi_flash/spi_flash_chip_*.c::spi_flash_chip_*",
+        "spi_flash_hal_device_config",
+        "spi_flash_hal_common_command",
+        "spi_flash_hal_erase_chip",
+        "spi_flash_hal_erase_sector",
+        "spi_flash_hal_erase_block",
+        "spi_flash_hal_set_write_protect",
+        "spi_flash_hal_supports_direct_write",
+        "spi_flash_hal_supports_direct_read",
+        "spi_flash_hal_program_page",
+        "spi_flash_hal_read",
+        "spi_flash_hal_check_status",
+        "spi_flash_hal_configure_host_io_mode",
+        "spi_flash_hal_poll_cmd_done",
+        "spi_flash_hal_resume",
+        "spi_flash_hal_suspend",
+        "spi_flash_hal_setup_read_suspend",
+        "memspi_host_read_id_hs",
+        "memspi_host_read_status_hs",
+        "memspi_host_write_data_slicer",
+        "memspi_host_read_data_slicer",
+        "memspi_host_flush_cache",
+        "esp-idf/components/spi_flash/spi_flash_os_func_app.c::spi1_start",
+        "esp-idf/components/spi_flash/spi_flash_os_func_app.c::spi1_end",
+        "esp-idf/components/spi_flash/spi_flash_os_func_app.c::spi23_start",
+        "esp-idf/components/spi_flash/spi_flash_os_func_app.c::spi23_end",
+        "esp-idf/components/spi_flash/spi_flash_os_func_app.c::main_flash_region_protected",
+        "esp-idf/components/spi_flash/spi_flash_os_func_app.c::get_buffer_malloc",
+        "esp-idf/components/spi_flash/spi_flash_os_func_app.c::release_buffer_malloc"
+      ]
+    },
+    {
+      "about": "A chip driver calls the host and the OS functions through tables.",
+      "exact": true,
+      "from": [
+        "esp-idf/components/spi_flash/spi_flash_chip_*.c::*"
+      ],
+      "to": [
+        "spi_flash_hal_device_config",
+        "spi_flash_hal_common_command",
+        "spi_flash_hal_erase_chip",
+        "spi_flash_hal_erase_sector",
+        "spi_flash_hal_erase_block",
+        "spi_flash_hal_set_write_protect",
+        "spi_flash_hal_supports_direct_write",
+        "spi_flash_hal_supports_direct_read",
+        "spi_flash_hal_program_page",
+        "spi_flash_hal_read",
+        "spi_flash_hal_check_status",
+        "spi_flash_hal_configure_host_io_mode",
+        "spi_flash_hal_poll_cmd_done",
+        "spi_flash_hal_resume",
+        "spi_flash_hal_suspend",
+        "spi_flash_hal_setup_read_suspend",
+        "memspi_host_read_id_hs",
+        "memspi_host_read_status_hs",
+        "memspi_host_write_data_slicer",
+        "memspi_host_read_data_slicer",
+        "memspi_host_flush_cache",
+        "esp-idf/components/spi_flash/spi_flash_os_func_app.c::delay_us",
+        "esp-idf/components/spi_flash/spi_flash_os_func_app.c::main_flash_op_status",
+        "esp-idf/components/spi_flash/spi_flash_os_func_app.c::spi_flash_os_check_yield",
+        "esp-idf/components/spi_flash/spi_flash_os_func_app.c::spi_flash_os_yield"
+      ]
+    },
+    {
+      "about": "Erase, write and mode changes wait for the chip and set the write protection through its own table. write_encrypted writes each block with write, and write calls page_program.",
+      "exact": true,
+      "from": [
+        "esp-idf/components/spi_flash/spi_flash_chip_*.c::spi_flash_chip_*_erase_chip",
+        "esp-idf/components/spi_flash/spi_flash_chip_*.c::spi_flash_chip_*_erase_sector",
+        "esp-idf/components/spi_flash/spi_flash_chip_*.c::spi_flash_chip_*_erase_block",
+        "esp-idf/components/spi_flash/spi_flash_chip_*.c::spi_flash_chip_*_write",
+        "esp-idf/components/spi_flash/spi_flash_chip_*.c::spi_flash_chip_*_write_encrypted",
+        "esp-idf/components/spi_flash/spi_flash_chip_*.c::spi_flash_chip_*_page_program",
+        "esp-idf/components/spi_flash/spi_flash_chip_*.c::spi_flash_chip_*_set_io_mode",
+        "esp-idf/components/spi_flash/spi_flash_chip_*.c::spi_flash_chip_*_read_unique_id",
+        "esp-idf/components/spi_flash/spi_flash_chip_*.c::spi_flash_chip_*_reset",
+        "esp-idf/components/spi_flash/spi_flash_chip_*.c::spi_flash_command_*",
+        "esp-idf/components/spi_flash/spi_flash_chip_*.c::spi_flash_common_*"
+      ],
+      "to": [
+        "esp-idf/components/spi_flash/spi_flash_chip_*.c::spi_flash_chip_*_wait_idle",
+        "esp-idf/components/spi_flash/spi_flash_chip_*.c::spi_flash_chip_*_set_write_protect"
+      ]
+    },
+    {
+      "about": "write calls program_page of the table.",
+      "exact": true,
+      "from": [
+        "esp-idf/components/spi_flash/spi_flash_chip_*.c::spi_flash_chip_*_write"
+      ],
+      "to": [
+        "esp-idf/components/spi_flash/spi_flash_chip_*.c::spi_flash_chip_*_page_program"
+      ]
+    },
+    {
+      "about": "set_write_protect waits for the chip and reads the protection back.",
+      "exact": true,
+      "from": [
+        "esp-idf/components/spi_flash/spi_flash_chip_*.c::spi_flash_chip_*_set_write_protect"
+      ],
+      "to": [
+        "esp-idf/components/spi_flash/spi_flash_chip_*.c::spi_flash_chip_*_wait_idle",
+        "esp-idf/components/spi_flash/spi_flash_chip_*.c::spi_flash_chip_*_get_write_protect"
+      ]
+    },
+    {
+      "about": "The wait and the protection read the status register.",
+      "exact": true,
+      "from": [
+        "esp-idf/components/spi_flash/spi_flash_chip_*.c::spi_flash_chip_*_wait_idle",
+        "esp-idf/components/spi_flash/spi_flash_chip_*.c::spi_flash_chip_*_get_write_protect"
+      ],
+      "to": [
+        "esp-idf/components/spi_flash/spi_flash_chip_*.c::spi_flash_chip_*_read_reg"
+      ]
+    },
+    {
+      "about": "The memory SPI host driver sends its own commands through the same table (spi_flash/include/memspi_host_driver.h:16).",
+      "exact": true,
+      "from": [
+        "esp-idf/components/spi_flash/memspi_host_driver.c::*"
+      ],
+      "to": [
+        "spi_flash_hal_common_command"
+      ]
+    },
+    {
+      "about": "The transport API calls the member named after the operation (tcp_transport/transport.c:120-172). esp_transport_ssl_init and esp_transport_tcp_init set them.",
+      "exact": true,
+      "from": [
+        "esp_transport_connect"
+      ],
+      "to": [
+        "esp-idf/components/tcp_transport/transport_ssl.c::ssl_connect",
+        "esp-idf/components/tcp_transport/transport_ssl.c::tcp_connect"
+      ]
+    },
+    {
+      "about": "The transport API calls the member named after the operation (tcp_transport/transport.c:120-172). esp_transport_ssl_init and esp_transport_tcp_init set them.",
+      "exact": true,
+      "from": [
+        "esp_transport_connect_async"
+      ],
+      "to": [
+        "esp-idf/components/tcp_transport/transport_ssl.c::ssl_connect_async",
+        "esp-idf/components/tcp_transport/transport_ssl.c::tcp_connect_async"
+      ]
+    },
+    {
+      "about": "The transport API calls the member named after the operation (tcp_transport/transport.c:120-172). esp_transport_ssl_init and esp_transport_tcp_init set them.",
+      "exact": true,
+      "from": [
+        "esp_transport_read"
+      ],
+      "to": [
+        "esp-idf/components/tcp_transport/transport_ssl.c::ssl_read",
+        "esp-idf/components/tcp_transport/transport_ssl.c::tcp_read"
+      ]
+    },
+    {
+      "about": "The transport API calls the member named after the operation (tcp_transport/transport.c:120-172). esp_transport_ssl_init and esp_transport_tcp_init set them.",
+      "exact": true,
+      "from": [
+        "esp_transport_write"
+      ],
+      "to": [
+        "esp-idf/components/tcp_transport/transport_ssl.c::ssl_write",
+        "esp-idf/components/tcp_transport/transport_ssl.c::tcp_write"
+      ]
+    },
+    {
+      "about": "The transport API calls the member named after the operation (tcp_transport/transport.c:120-172). esp_transport_ssl_init and esp_transport_tcp_init set them.",
+      "exact": true,
+      "from": [
+        "esp_transport_close"
+      ],
+      "to": [
+        "esp-idf/components/tcp_transport/transport_ssl.c::base_close"
+      ]
+    },
+    {
+      "about": "The transport API calls the member named after the operation (tcp_transport/transport.c:120-172). esp_transport_ssl_init and esp_transport_tcp_init set them.",
+      "exact": true,
+      "from": [
+        "esp_transport_destroy"
+      ],
+      "to": [
+        "esp-idf/components/tcp_transport/transport_ssl.c::base_destroy"
+      ]
+    },
+    {
+      "about": "The transport API calls the member named after the operation (tcp_transport/transport.c:120-172). esp_transport_ssl_init and esp_transport_tcp_init set them.",
+      "exact": true,
+      "from": [
+        "esp_transport_poll_read"
+      ],
+      "to": [
+        "esp-idf/components/tcp_transport/transport_ssl.c::base_poll_read"
+      ]
+    },
+    {
+      "about": "The transport API calls the member named after the operation (tcp_transport/transport.c:120-172). esp_transport_ssl_init and esp_transport_tcp_init set them.",
+      "exact": true,
+      "from": [
+        "esp_transport_poll_write"
+      ],
+      "to": [
+        "esp-idf/components/tcp_transport/transport_ssl.c::base_poll_write"
+      ]
+    },
+    {
+      "about": "A print writes to stdout, which is the console, and the console passes the call to the UART or USB driver (esp_stdio/stdio_vfs.c). It has no seek. No code of this image calls freopen, and files are written through fopen, not through a print.",
+      "under": [
+        "vprintf",
+        "printf",
+        "puts"
+      ],
+      "from": [
+        "esp_vfs_close"
+      ],
+      "to": [
+        "console_close",
+        "uart_close",
+        "usb_serial_jtag_close"
+      ],
+      "exact": true
+    },
+    {
+      "under": [
+        "vprintf",
+        "printf",
+        "puts"
+      ],
+      "from": [
+        "esp_vfs_fstat"
+      ],
+      "to": [
+        "console_fstat",
+        "uart_fstat",
+        "usb_serial_jtag_fstat"
+      ],
+      "exact": true
+    },
+    {
+      "under": [
+        "vprintf",
+        "printf",
+        "puts"
+      ],
+      "from": [
+        "esp_vfs_lseek"
+      ],
+      "to": [],
+      "exact": true
+    },
+    {
+      "under": [
+        "vprintf",
+        "printf",
+        "puts"
+      ],
+      "from": [
+        "esp_vfs_read"
+      ],
+      "to": [
+        "console_read",
+        "uart_read",
+        "usb_serial_jtag_read"
+      ],
+      "exact": true
+    },
+    {
+      "under": [
+        "vprintf",
+        "printf",
+        "puts"
+      ],
+      "from": [
+        "esp_vfs_write"
+      ],
+      "to": [
+        "console_write",
+        "uart_write",
+        "usb_serial_jtag_write"
+      ],
+      "exact": true
+    },
+    {
+      "about": "The start and the end of an operation call the OS functions and the host, never the chip driver (spi_flash/esp_flash_api.c:205).",
+      "under": [
+        "esp-idf/components/spi_flash/esp_flash_api.c::spiflash_start_core"
+      ],
+      "from": [
+        "esp-idf/components/spi_flash/esp_flash_api.c::spiflash_start_core"
+      ],
+      "to": [
+        "esp-idf/components/spi_flash/spi_flash_os_func_app.c::spi1_start",
+        "esp-idf/components/spi_flash/spi_flash_os_func_app.c::spi23_start",
+        "spi_flash_hal_device_config"
+      ],
+      "exact": true
+    },
+    {
+      "about": "mbedTLS wipes memory through a volatile pointer to memset (tf-psa-crypto/platform/platform_util.c), inlined in most of its files.",
+      "exact": true,
+      "from": [
+        "esp-idf/components/mbedtls/*::*"
+      ],
+      "to": [
+        "rom:memset"
+      ]
+    },
+    {
+      "about": "The allocation functions of esp_mem.c.",
+      "exact": true,
+      "from": [
+        "mbedtls_calloc"
+      ],
+      "to": [
+        "esp_mbedtls_mem_calloc"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "mbedtls_free"
+      ],
+      "to": [
+        "esp_mbedtls_mem_free"
+      ]
+    },
+    {
+      "about": "The mutex functions are the pthread ones (tf-psa-crypto/platform/threading.c).",
+      "exact": true,
+      "from": [
+        "mbedtls_mutex_lock"
+      ],
+      "to": [
+        "threading_mutex_lock_pthread"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "mbedtls_mutex_unlock"
+      ],
+      "to": [
+        "threading_mutex_unlock_pthread"
+      ]
+    },
+    {
+      "about": "The handshake checksum follows the hash of the cipher suite.",
+      "exact": true,
+      "from": [
+        "esp-idf/components/mbedtls/mbedtls/library/ssl_client.c::*",
+        "esp-idf/components/mbedtls/mbedtls/library/ssl_msg.c::*",
+        "esp-idf/components/mbedtls/mbedtls/library/ssl_tls.c::*",
+        "esp-idf/components/mbedtls/mbedtls/library/ssl_tls12_client.c::*"
+      ],
+      "to": [
+        "ssl_update_checksum_*"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "mbedtls_ssl_parse_finished",
+        "mbedtls_ssl_write_finished"
+      ],
+      "to": [
+        "ssl_calc_finished_tls_sha*"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "mbedtls_ssl_derive_keys"
+      ],
+      "to": [
+        "tls_prf_sha*",
+        "ssl_calc_verify_tls_sha*"
+      ]
+    },
+    {
+      "about": "The certificate bundle is the verify callback (esp-tls/esp_tls_mbedtls.c calls esp_crt_bundle_attach).",
+      "exact": true,
+      "from": [
+        "mbedtls_ssl_verify_certificate"
+      ],
+      "to": [
+        "esp_crt_verify_callback"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "esp-idf/components/esp-tls/esp_tls_mbedtls.c::set_client_config"
+      ],
+      "to": [
+        "esp_crt_bundle_attach"
+      ]
+    },
+    {
+      "about": "esp-tls reads and writes through mbedTLS, set by the connect.",
+      "exact": true,
+      "from": [
+        "esp_tls_conn_read"
+      ],
+      "to": [
+        "esp_mbedtls_read",
+        "tcp_read"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "esp_tls_conn_write"
+      ],
+      "to": [
+        "esp_mbedtls_write",
+        "tcp_write"
+      ]
+    },
+    {
+      "about": "Random numbers of PSA.",
+      "exact": true,
+      "from": [
+        "esp-idf/components/mbedtls/mbedtls/tf-psa-crypto/drivers/builtin/src/bignum_core.c::*",
+        "esp-idf/components/mbedtls/mbedtls/tf-psa-crypto/drivers/builtin/src/ecp.c::*"
+      ],
+      "to": [
+        "mbedtls_psa_get_random"
+      ]
+    },
+    {
+      "about": "The field reduction of the curve.",
+      "exact": true,
+      "from": [
+        "esp-idf/components/mbedtls/mbedtls/tf-psa-crypto/drivers/builtin/src/ecp.c::*"
+      ],
+      "to": [
+        "ecp_mod_*"
+      ]
+    },
+    {
+      "about": "Ciphers go through mbedtls_cipher_base_t.",
+      "exact": true,
+      "from": [
+        "esp-idf/components/mbedtls/mbedtls/tf-psa-crypto/drivers/builtin/src/cipher.c::*"
+      ],
+      "to": [
+        "esp-idf/components/mbedtls/mbedtls/tf-psa-crypto/drivers/builtin/src/cipher_wrap.c::*",
+        "add_pkcs_padding",
+        "get_no_padding"
+      ]
+    },
+    {
+      "about": "Keys go through mbedtls_pk_info_t.",
+      "exact": true,
+      "from": [
+        "mbedtls_pk_can_do"
+      ],
+      "to": [
+        "esp-idf/components/mbedtls/mbedtls/tf-psa-crypto/extras/pk_wrap.c::*_can_do"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "mbedtls_pk_verify_restartable"
+      ],
+      "to": [
+        "esp-idf/components/mbedtls/mbedtls/tf-psa-crypto/extras/pk_wrap.c::*_verify_wrap"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "mbedtls_pk_sign_restartable"
+      ],
+      "to": [
+        "esp-idf/components/mbedtls/mbedtls/tf-psa-crypto/extras/pk_wrap.c::*_sign_wrap"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "psa_status_to_mbedtls"
+      ],
+      "to": [
+        "psa_generic_status_to_mbedtls"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "mbedtls_asn1_traverse_sequence_of"
+      ],
+      "to": [
+        "asn1_get_sequence_of_cb"
+      ]
+    },
+    {
+      "about": "A finished write of the HTTP client and the header hooks. Our config has no event handler (os_upload_device.cpp).",
+      "exact": true,
+      "from": [
+        "esp-idf/components/esp_http_client/*::*"
+      ],
+      "to": [
+        "esp-idf/components/esp_http_client/esp_http_client.c::http_on_*"
+      ]
+    },
+    {
+      "about": "The DMA layer calls the AHB functions of this chip.",
+      "exact": true,
+      "from": [
+        "esp-idf/components/esp_hal_dma/gdma_hal_top.c::*"
+      ],
+      "to": [
+        "gdma_ahb_hal_*"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "esp-idf/components/esp_driver_dma/src/gdma.c::gdma_try_alloc_group_handle"
+      ],
+      "to": [
+        "gdma_ahb_hal_init"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "gdma_del_channel"
+      ],
+      "to": [
+        "gdma_del_tx_channel",
+        "gdma_del_rx_channel"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rmt_del_channel"
+      ],
+      "to": [
+        "rmt_del_tx_channel",
+        "rmt_del_rx_channel"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rmt_del_encoder"
+      ],
+      "to": [
+        "rmt_del_*_encoder"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "sd_host_slot_do_transaction"
+      ],
+      "to": [
+        "sd_host_slot_sdmmc_do_transaction"
+      ]
+    },
+    {
+      "about": "The flash commands wait through the host table.",
+      "exact": true,
+      "from": [
+        "esp-idf/components/esp_hal_mspi/*::*"
+      ],
+      "to": [
+        "spi_flash_hal_poll_cmd_done",
+        "spi_flash_hal_configure_host_io_mode"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "systimer_hal_*",
+        "esp_timer_impl_get_time"
+      ],
+      "to": [
+        "systimer_us_to_ticks",
+        "systimer_ticks_to_us"
+      ]
+    },
+    {
+      "about": "The SPI bus lock turns the background interrupt of the driver on and off (esp_driver_spi/src/gpspi/spi_master.c).",
+      "exact": true,
+      "from": [
+        "esp-idf/components/esp_hw_support/spi_bus_lock.c::*"
+      ],
+      "to": [
+        "spi_bus_intr_enable",
+        "spi_bus_intr_disable"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "spi_bus_free"
+      ],
+      "to": [
+        "spi_master_deinit_driver",
+        "spi_*_deinit*"
+      ]
+    },
+    {
+      "about": "Ring buffers call the functions of their kind.",
+      "exact": true,
+      "from": [
+        "esp-idf/components/esp_ringbuf/ringbuf.c::*"
+      ],
+      "to": [
+        "prvGetItem*",
+        "prvReturnItem*",
+        "prvCopyItem*",
+        "prvCheckItem*",
+        "prvGetCurMaxSize*"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "esp_netif_attach"
+      ],
+      "to": [
+        "wifi_driver_start"
+      ]
+    },
+    {
+      "about": "Sockets get events through event_callback (lwip/src/api/sockets.c).",
+      "exact": true,
+      "from": [
+        "esp-idf/components/lwip/lwip/src/api/*::*"
+      ],
+      "to": [
+        "event_callback"
+      ]
+    },
+    {
+      "about": "An interface sends through the ARP and neighbour layers.",
+      "exact": true,
+      "from": [
+        "esp-idf/components/lwip/lwip/src/core/ipv4/*::*",
+        "esp-idf/components/lwip/lwip/src/core/ipv6/*::*"
+      ],
+      "to": [
+        "etharp_output",
+        "ethip6_output"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "igmp_start",
+        "netif_add",
+        "mld6_*"
+      ],
+      "to": [
+        "wlanif_init*"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "netif_invoke_ext_callback"
+      ],
+      "to": [
+        "netif_callback_fn"
+      ]
+    },
+    {
+      "about": "",
+      "exact": false,
+      "from": [
+        "tcp_abandon",
+        "esp-idf/components/lwip/lwip/src/core/tcp*.c::*"
+      ],
+      "to": [
+        "err_tcp"
+      ]
+    },
+    {
+      "about": "The FAT mount calls the host it is given.",
+      "exact": true,
+      "from": [
+        "esp_vfs_fat_sdspi_sdcard_init"
+      ],
+      "to": [
+        "sdspi_host_init",
+        "sdspi_host_deinit"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "esp_vfs_fat_sdmmc_sdcard_init"
+      ],
+      "to": [
+        "sdmmc_host_init",
+        "sdmmc_host_deinit"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "esp-idf/components/fatfs/vfs/vfs_fat_sdmmc.c::call_host_deinit"
+      ],
+      "to": [
+        "sdspi_host_deinit",
+        "sdspi_host_remove_device",
+        "sdmmc_host_deinit*"
+      ]
+    },
+    {
+      "about": "Flash reads and writes of fcntl and select go to the socket or console driver.",
+      "exact": true,
+      "from": [
+        "esp_vfs_fcntl*"
+      ],
+      "to": [
+        "lwip_fcntl_r_wrapper",
+        "console_fcntl",
+        "uart_fcntl",
+        "usb_serial_jtag_fcntl"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "esp-idf/components/vfs/vfs_calls.c::esp_vfs_select"
+      ],
+      "to": [
+        "lwip_select",
+        "lwip_get_socket_select_semaphore",
+        "uart_start_select",
+        "console_start_select",
+        "event_start_select",
+        "usb_serial_jtag_start_select"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "esp-idf/components/vfs/vfs_calls.c::call_end_selects"
+      ],
+      "to": [
+        "uart_end_select",
+        "console_end_select",
+        "event_end_select",
+        "usb_serial_jtag_end_select"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "esp-idf/components/vfs/vfs_calls.c::esp_vfs_select_triggered"
+      ],
+      "to": [
+        "lwip_stop_socket_select"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "esp-idf/components/vfs/vfs_calls.c::esp_vfs_select_triggered_isr"
+      ],
+      "to": [
+        "lwip_stop_socket_select_isr"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "console_start_select"
+      ],
+      "to": [
+        "uart_start_select",
+        "usb_serial_jtag_start_select"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "console_end_select"
+      ],
+      "to": [
+        "uart_end_select",
+        "usb_serial_jtag_end_select"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "uart_read"
+      ],
+      "to": [
+        "uart_get_avail_data_len*"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "esp-idf/components/esp_driver_usb_serial_jtag/src/usb_serial_jtag_vfs.c::usb_serial_jtag_fsync"
+      ],
+      "to": [
+        "usb_serial_jtag_wait_tx_done*"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "tlsf_walk_pool"
+      ],
+      "to": [
+        "*tlsf*walker*",
+        "multi_heap_get_info_tlsf",
+        "multi_heap_dump_tlsf",
+        "default_walker"
+      ]
+    },
+    {
+      "about": "An eFuse field is walked with one of the utility functions.",
+      "exact": true,
+      "from": [
+        "esp_efuse_utility_process"
+      ],
+      "to": [
+        "esp_efuse_utility_fill_buff",
+        "esp_efuse_utility_count_once",
+        "esp_efuse_utility_write_*"
+      ]
+    },
+    {
+      "about": "Shutdown handlers of the restart.",
+      "exact": false,
+      "from": [
+        "esp_restart"
+      ],
+      "to": [
+        "esp_wifi_stop",
+        "*shutdown_handler*"
+      ]
+    },
+    {
+      "about": "printf takes a lock through the buffered FILE, which has no function of its own for the rest.",
+      "exact": true,
+      "from": [
+        "libc.a(*::fclose"
+      ],
+      "to": [
+        "__bufio_close",
+        "__bufio_flush"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "libc.a(*::fread",
+        "libc.a(*::getc_unlocked",
+        "libc.a(*::fgetc"
+      ],
+      "to": [
+        "__bufio_get"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "libc.a(*::fwrite",
+        "libc.a(*::putc_unlocked"
+      ],
+      "to": [
+        "__bufio_put"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "libc.a(*::fflush"
+      ],
+      "to": [
+        "__bufio_flush"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "libc.a(*::fseek",
+        "libc.a(*::fseeko",
+        "libc.a(*::ftell"
+      ],
+      "to": [
+        "__bufio_seek"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "libc.a(*::setvbuf"
+      ],
+      "to": [
+        "__wrap___bufio_setvbuf"
+      ]
+    },
+    {
+      "about": "The bond store of the worker, which clears bonds.",
+      "exact": true,
+      "from": [
+        "ble_store_delete"
+      ],
+      "to": [
+        "ble_store_config_delete"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "ble_store_read"
+      ],
+      "to": [
+        "ble_store_config_read"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "ble_store_iterate"
+      ],
+      "to": [
+        "ble_store_util_iter_*"
+      ]
+    },
+    {
+      "about": "NimBLE calls FreeRTOS through npl_funcs in each task that uses it.",
+      "exact": true,
+      "from": [
+        "esp-idf/components/bt/host/nimble/nimble/*::*",
+        "firmware/esp-idf-*/build/*/os_nimble_patch/*::*"
+      ],
+      "to": [
+        "npl_freertos_callout_*",
+        "npl_freertos_event_init",
+        "npl_freertos_event_deinit",
+        "npl_freertos_event_get_arg",
+        "npl_freertos_event_set_arg",
+        "npl_freertos_event_is_queued",
+        "npl_freertos_event_reset",
+        "npl_freertos_eventq_*",
+        "npl_freertos_get_*",
+        "npl_freertos_hw_*",
+        "npl_freertos_mutex_*",
+        "npl_freertos_os_started",
+        "npl_freertos_sem_*",
+        "npl_freertos_time_*"
+      ]
+    },
+    {
+      "about": "The curve code of TinyCrypt has one curve.",
+      "exact": true,
+      "from": [
+        "esp-idf/components/bt/common/tinycrypt/src/*::*"
+      ],
+      "to": [
+        "double_jacobian_default",
+        "x_side_default",
+        "vli_mmod_fast_secp256r1",
+        "ble_sm_alg_rand"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call calloc_internal_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "net80211_funcs_init",
+        "pm_funcs_init",
+        "wdev_funcs_init"
+      ],
+      "to": [
+        "calloc_internal_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call clear_intr_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "ic_clear_interrupt_handler"
+      ],
+      "to": [
+        "clear_intr_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call coex_disable_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "wifi_hw_stop"
+      ],
+      "to": [
+        "coex_disable_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call coex_enable_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "wifi_hw_start"
+      ],
+      "to": [
+        "coex_enable_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call coex_event_duration_get_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pp_coex_tx_request"
+      ],
+      "to": [
+        "coex_event_duration_get_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call coex_pti_get_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "hal_init",
+        "mac_tx_set_pti",
+        "pm_coex_update_rx_beacon_pti",
+        "pp_coex_tx_request"
+      ],
+      "to": [
+        "coex_pti_get_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call coex_register_start_cb_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "ic_init"
+      ],
+      "to": [
+        "coex_register_start_cb_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call coex_schm_curr_period_get_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pm_coex_recalculate_wifi_time_slice",
+        "pm_coex_schm_overall_period_get"
+      ],
+      "to": [
+        "coex_schm_curr_period_get_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call coex_schm_flexible_period_get_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pm_coex_schm_overall_period_get"
+      ],
+      "to": [
+        "coex_schm_flexible_period_get_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call coex_schm_flexible_period_set_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pm_coex_pwr_update"
+      ],
+      "to": [
+        "coex_schm_flexible_period_set_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call coex_schm_get_phase_by_idx_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pm_coex_recalculate_wifi_time_slice"
+      ],
+      "to": [
+        "coex_schm_get_phase_by_idx_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call coex_schm_interval_get_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pm_coex_recalculate_wifi_time_slice"
+      ],
+      "to": [
+        "coex_schm_interval_get_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call coex_schm_interval_set_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pm_coex_tbtt_process",
+        "pm_on_coex_schm_status_config",
+        "pm_on_probe_resp_rx",
+        "pm_parse_beacon"
+      ],
+      "to": [
+        "coex_schm_interval_set_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call coex_schm_process_restart_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pm_coex_schm_process_restart"
+      ],
+      "to": [
+        "coex_schm_process_restart_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call coex_schm_register_cb_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "ic_init"
+      ],
+      "to": [
+        "coex_schm_register_cb_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call coex_schm_status_bit_clear_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pm_on_coex_schm_status_config"
+      ],
+      "to": [
+        "coex_schm_status_bit_clear_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call coex_schm_status_bit_set_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pm_on_coex_schm_status_config"
+      ],
+      "to": [
+        "coex_schm_status_bit_set_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call coex_status_get_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "cnx_sta_scan_cmd",
+        "pm_check_state",
+        "pm_coex_go_to_sleep",
+        "pm_coex_pwr_update",
+        "pm_coex_recalculate_wifi_time_slice",
+        "pm_coex_restart_timeout_process",
+        "pm_coex_set_reconnect_policy",
+        "pm_coex_tbtt_process",
+        "pm_coex_update_wifi_time_slice_state",
+        "pm_connectionless_wake_window_timeout_process",
+        "pm_disconnected_sleep",
+        "pm_disconnected_start",
+        "pm_dream",
+        "pm_get_null_max_tx_time",
+        "pm_is_in_wifi_slice_threshold",
+        "pm_off_channel",
+        "pm_on_probe_resp_rx",
+        "pm_parse_beacon",
+        "pm_set_next_tbtt",
+        "pm_set_sleep_type",
+        "pm_sleep",
+        "pm_tbtt_process",
+        "pm_update_by_connectionless_status",
+        "pm_update_params"
+      ],
+      "to": [
+        "coex_status_get_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call coex_wifi_channel_set_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "ieee80211_update_channel"
+      ],
+      "to": [
+        "coex_wifi_channel_set_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call coex_wifi_release_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pm_beacon_monitor_timeout_process",
+        "pm_coex_update_wifi_time_slice_state",
+        "pm_disconnected_sleep",
+        "pm_rx_beacon_process",
+        "pm_sleep",
+        "pm_tx_null_data_done_quick_wake_process",
+        "pp_coex_tx_release"
+      ],
+      "to": [
+        "coex_wifi_release_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call coex_wifi_request_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pm_coex_customized_wifi_time_slice",
+        "pm_coex_tbtt_process",
+        "pm_coex_update_wifi_time_slice_state",
+        "pm_process_tim",
+        "pp_coex_tx_request"
+      ],
+      "to": [
+        "coex_wifi_request_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_coex_common_clk_slowclk_cal_get_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "hal_init",
+        "pm_update_params"
+      ],
+      "to": [
+        "esp_coex_common_clk_slowclk_cal_get_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_coex_common_env_is_chip_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "chm_set_current_channel",
+        "wifi_hw_start",
+        "wifi_hw_stop"
+      ],
+      "to": [
+        "esp_coex_common_env_is_chip_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_coex_common_int_disable_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pp_post",
+        "wDev_AppendRxBlocks"
+      ],
+      "to": [
+        "esp_coex_common_int_disable_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_coex_common_int_restore_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pp_post",
+        "wDev_AppendRxBlocks"
+      ],
+      "to": [
+        "esp_coex_common_int_restore_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_coex_common_malloc_internal_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "misc_nvs_load",
+        "wDev_Rxbuf_Init"
+      ],
+      "to": [
+        "esp_coex_common_malloc_internal_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_coex_common_semphr_create_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pp_create_task",
+        "pp_delete_task"
+      ],
+      "to": [
+        "esp_coex_common_semphr_create_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_coex_common_semphr_delete_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pp_create_task",
+        "pp_delete_task"
+      ],
+      "to": [
+        "esp_coex_common_semphr_delete_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_coex_common_semphr_take_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "ieee80211_ioctl",
+        "pp_create_task",
+        "pp_delete_task"
+      ],
+      "to": [
+        "esp_coex_common_semphr_take_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_coex_common_spin_lock_create_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "wifi_init_in_caller_task"
+      ],
+      "to": [
+        "esp_coex_common_spin_lock_create_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_coex_common_task_yield_from_isr_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pp_post"
+      ],
+      "to": [
+        "esp_coex_common_task_yield_from_isr_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_coex_common_timer_arm_us_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pm_coex_customized_wifi_time_slice",
+        "pm_coex_go_to_sleep",
+        "pm_coex_recalculate_wifi_time_slice",
+        "pm_dream",
+        "pm_enable_active_timer",
+        "pm_enable_disconnected_sleep_delay_timer",
+        "pm_enable_dream_timer",
+        "pm_enable_keep_alive_timer",
+        "pm_update_by_connectionless_status"
+      ],
+      "to": [
+        "esp_coex_common_timer_arm_us_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_coex_common_timer_disarm_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "ap_sa_query_timeout_process",
+        "ap_try_sa_query_process",
+        "chm_end_op_timeout_process",
+        "cnx_connect_next_ap",
+        "cnx_node_leave",
+        "cnx_softap_csa",
+        "cnx_sta_connect_cmd",
+        "create_new_bss_for_sa_query_failed_sta",
+        "ftm_free_resp_session",
+        "ftm_initiator_negotiate_session",
+        "ftm_initiator_session_abort",
+        "ftm_initiator_session_end",
+        "ftm_responder_cleanup",
+        "hostap_auth_open",
+        "ieee80211_ampdu_request",
+        "ieee80211_sta_disconnect",
+        "mgd_probe_send_timeout_process",
+        "pm_coex_customized_wifi_time_slice",
+        "pm_coex_go_to_sleep",
+        "pm_coex_recalculate_wifi_time_slice",
+        "pm_coex_tbtt_process",
+        "pm_disable_beacon_monitor_timer",
+        "pm_disable_disconnected_sleep_delay_timer",
+        "pm_disable_keep_alive_timer",
+        "pm_disconnected_stop",
+        "pm_dream",
+        "pm_enable_active_timer",
+        "pm_enable_disconnected_sleep_delay_timer",
+        "pm_enable_dream_timer",
+        "pm_enable_keep_alive_timer",
+        "pm_sleep",
+        "pm_tbtt_process",
+        "pm_update_by_connectionless_status",
+        "scan_cancel",
+        "scan_start",
+        "send_ap_probe",
+        "sta_reset_beacon_timeout",
+        "sta_rx_csa",
+        "sta_sa_query_process_timeout",
+        "sta_try_sa_query_process",
+        "wifi_deinit"
+      ],
+      "to": [
+        "esp_coex_common_timer_disarm_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_coex_common_timer_done_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "ap_sa_query_timeout_process",
+        "ap_try_sa_query_process",
+        "chm_deinit",
+        "cnx_beacon_timeout_process",
+        "cnx_connect_next_ap",
+        "cnx_node_leave",
+        "cnx_softap_csa",
+        "cnx_sta_connect_cmd",
+        "create_new_bss_for_sa_query_failed_sta",
+        "ftm_free_resp_session",
+        "ftm_initiator_negotiate_session",
+        "ftm_initiator_session_abort",
+        "ftm_initiator_session_end",
+        "ftm_responder_cleanup",
+        "hostap_auth_open",
+        "ieee80211_ampdu_request",
+        "ieee80211_ht_deattach",
+        "ieee80211_scan_deattach",
+        "ieee80211_sta_disconnect",
+        "mgd_probe_send_timeout_process",
+        "pm_deattach",
+        "scan_start",
+        "sta_rx_csa",
+        "sta_sa_query_process_timeout",
+        "sta_try_sa_query_process",
+        "wifi_deinit"
+      ],
+      "to": [
+        "esp_coex_common_timer_done_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_coex_common_timer_setfn_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "ap_try_sa_query_process",
+        "chm_init",
+        "cnx_beacon_timeout_process",
+        "cnx_connect_next_ap",
+        "cnx_softap_csa",
+        "cnx_sta_connect_cmd",
+        "cnx_start_obss_scan",
+        "create_new_bss_for_sa_query_failed_sta",
+        "ftm_initiator_negotiate_session",
+        "hostap_auth_open",
+        "ieee80211_ampdu_request",
+        "ieee80211_ht_attach",
+        "ieee80211_scan_attach",
+        "mgd_probe_send_timeout_process",
+        "pm_attach",
+        "sta_rx_csa",
+        "sta_try_sa_query_process"
+      ],
+      "to": [
+        "esp_coex_common_timer_setfn_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_cpu_intr_disable through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "ic_clear_interrupt_handler"
+      ],
+      "to": [
+        "esp_cpu_intr_disable"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_cpu_intr_enable through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "ic_set_interrupt_handler"
+      ],
+      "to": [
+        "esp_cpu_intr_enable"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_event_post_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "wifi_event_post",
+        "wifi_mesh_event_post"
+      ],
+      "to": [
+        "esp_event_post_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_log_timestamp through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "wifi_log"
+      ],
+      "to": [
+        "esp_log_timestamp"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_log_write through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "wifi_log"
+      ],
+      "to": [
+        "esp_log_write"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_log_writev through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "wifi_log"
+      ],
+      "to": [
+        "esp_log_writev"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_phy_disable_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "wifi_hw_stop"
+      ],
+      "to": [
+        "esp_phy_disable_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_phy_enable_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "wifi_hw_start"
+      ],
+      "to": [
+        "esp_phy_enable_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_phy_update_country_info through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "ieee80211_update_phy_country"
+      ],
+      "to": [
+        "esp_phy_update_country_info"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_random through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "cnx_bss_init",
+        "wifi_sta_change_mac_internal"
+      ],
+      "to": [
+        "esp_random"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_read_mac through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "wifi_init_process",
+        "wifi_sta_restore_default_mac"
+      ],
+      "to": [
+        "esp_read_mac"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call esp_timer_get_time through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pm_coex_go_to_sleep",
+        "pm_dream",
+        "pm_get_null_max_tx_time",
+        "pm_go_to_wake",
+        "pm_process_tim",
+        "pm_sleep",
+        "pm_tbtt_process",
+        "pm_tx_data_done_process",
+        "pm_tx_null_data_done_process",
+        "pm_update_by_connectionless_status",
+        "wdev_record_rx_linked_list"
+      ],
+      "to": [
+        "esp_timer_get_time"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call free through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "clear_ic_key",
+        "cnx_add_to_blacklist",
+        "cnx_clear_blacklist",
+        "cnx_node_alloc",
+        "cnx_remove_all_rc",
+        "cnx_remove_from_blacklist",
+        "cnx_remove_rc",
+        "cnx_remove_rc_except",
+        "esf_buf_free_static",
+        "esf_buf_recycle",
+        "esp_wifi_ipc_internal",
+        "esp_wifi_set_ap_key_internal",
+        "esp_wifi_stop",
+        "esp_wifi_unregister_wpa_cb_internal",
+        "esp_wifi_vnd_lora_disable",
+        "free_bss_info",
+        "ftm_free_resp_session",
+        "ftm_initiator_session_abort",
+        "ftm_initiator_session_end",
+        "ftm_parse_data",
+        "ftm_responder_cleanup",
+        "hostap_auth_open",
+        "ieee80211_ioctl",
+        "ieee80211_set_appie",
+        "ieee80211_set_key",
+        "ieee80211_setup_ratetable",
+        "ieee80211_timer_process",
+        "misc_nvs_deinit",
+        "net80211_funcs_deinit",
+        "offchan_roc_req",
+        "pm_funcs_deinit",
+        "sta_auth_shared",
+        "trc_deinit",
+        "wDev_IndicateCtrlFrame",
+        "wDev_Rxbuf_Deinit",
+        "wDev_SnifferRxAmpdu",
+        "wDev_SnifferRxData",
+        "wdev_funcs_deinit",
+        "wifi_create_softap",
+        "wifi_create_sta",
+        "wifi_deinit_in_caller_task",
+        "wifi_destroy_softap",
+        "wifi_destroy_sta",
+        "wifi_nvs_compare_cfg_diff",
+        "wifi_nvs_deinit"
+      ],
+      "to": [
+        "free"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call mutex_create_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "wifi_init_in_caller_task"
+      ],
+      "to": [
+        "mutex_create_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call mutex_delete_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "wifi_deinit_in_caller_task"
+      ],
+      "to": [
+        "mutex_delete_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call mutex_lock_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "check_bss_queue",
+        "chm_set_current_channel",
+        "chm_set_home_channel",
+        "clear_bss_queue",
+        "esf_buf_alloc",
+        "esf_buf_alloc_dynamic",
+        "esf_buf_free_static",
+        "esf_buf_recycle",
+        "esp_wifi_scan_start",
+        "esp_wifi_set_storage",
+        "esp_wifi_vnd_lora_disable",
+        "esp_wifi_vnd_lora_enable",
+        "hostap_add_in_mac_list",
+        "hostap_del_mac_info_from_list",
+        "hostap_query_mac_in_list",
+        "ic_set_sta",
+        "ieee80211_empty_txq",
+        "ieee80211_encap_amsdu",
+        "ieee80211_output_do",
+        "ieee80211_set_hmac_stop",
+        "ppClearAlldataTxq_ifx",
+        "scan_get_scan_id",
+        "scan_set_scan_id",
+        "wifi_api_lock",
+        "wifi_destroy_softap",
+        "wifi_destroy_sta",
+        "wifi_get_ap_list_process",
+        "wifi_txq_empty"
+      ],
+      "to": [
+        "mutex_lock_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call mutex_unlock_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "check_bss_queue",
+        "chm_set_current_channel",
+        "chm_set_home_channel",
+        "clear_bss_queue",
+        "esf_buf_alloc",
+        "esf_buf_alloc_dynamic",
+        "esf_buf_free_static",
+        "esf_buf_recycle",
+        "esp_wifi_scan_start",
+        "esp_wifi_set_storage",
+        "esp_wifi_vnd_lora_disable",
+        "esp_wifi_vnd_lora_enable",
+        "hostap_add_in_mac_list",
+        "hostap_del_mac_info_from_list",
+        "hostap_query_mac_in_list",
+        "ic_set_sta",
+        "ieee80211_empty_txq",
+        "ieee80211_encap_amsdu",
+        "ieee80211_output_do",
+        "ieee80211_set_hmac_stop",
+        "ppClearAlldataTxq_ifx",
+        "scan_get_scan_id",
+        "scan_set_scan_id",
+        "wifi_api_unlock",
+        "wifi_destroy_softap",
+        "wifi_destroy_sta",
+        "wifi_get_ap_list_process",
+        "wifi_txq_empty"
+      ],
+      "to": [
+        "mutex_unlock_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call nvs_close through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "misc_nvs_deinit",
+        "wifi_nvs_deinit"
+      ],
+      "to": [
+        "nvs_close"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call nvs_commit through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "wifi_nvs_commit"
+      ],
+      "to": [
+        "nvs_commit"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call nvs_get_blob through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "wifi_nvs_compare_cfg_diff"
+      ],
+      "to": [
+        "nvs_get_blob"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call nvs_get_i8 through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "wifi_nvs_compare_cfg_diff"
+      ],
+      "to": [
+        "nvs_get_i8"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call nvs_get_u16 through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "wifi_nvs_compare_cfg_diff"
+      ],
+      "to": [
+        "nvs_get_u16"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call nvs_get_u8 through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "wifi_nvs_compare_cfg_diff"
+      ],
+      "to": [
+        "nvs_get_u8"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call nvs_open through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "misc_nvs_load",
+        "wifi_nvs_init"
+      ],
+      "to": [
+        "nvs_open"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call os_get_random through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "ap_try_sa_query_process",
+        "sta_try_sa_query_process",
+        "wifi_get_rand_macaddr"
+      ],
+      "to": [
+        "os_get_random"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call os_random through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "cnx_bss_init"
+      ],
+      "to": [
+        "os_random"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call queue_send_from_isr_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pp_post"
+      ],
+      "to": [
+        "queue_send_from_isr_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call queue_send_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pp_post"
+      ],
+      "to": [
+        "queue_send_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call recursive_mutex_create_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "wifi_api_lock",
+        "wifi_init_in_caller_task"
+      ],
+      "to": [
+        "recursive_mutex_create_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call set_intr_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "ic_set_interrupt_handler"
+      ],
+      "to": [
+        "set_intr_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call set_isr_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "ic_clear_interrupt_handler",
+        "ic_set_interrupt_handler"
+      ],
+      "to": [
+        "set_isr_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call task_create_pinned_to_core_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pp_create_task"
+      ],
+      "to": [
+        "task_create_pinned_to_core_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call task_get_max_priority_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pp_create_task"
+      ],
+      "to": [
+        "task_get_max_priority_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call task_ms_to_tick_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "esp_wifi_scan_start",
+        "esp_wifi_stop",
+        "pp_post"
+      ],
+      "to": [
+        "task_ms_to_tick_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call timer_arm_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "ap_try_sa_query_process",
+        "cnx_connect_next_ap",
+        "cnx_softap_csa",
+        "cnx_sta_connect_cmd",
+        "cnx_start_obss_scan",
+        "create_new_bss_for_sa_query_failed_sta",
+        "ftm_initiator_negotiate_session",
+        "hostap_auth_open",
+        "ieee80211_ampdu_request",
+        "mgd_probe_send_timeout_process",
+        "scan_inter_channel_timeout_process",
+        "send_ap_probe",
+        "sta_reset_beacon_timeout",
+        "sta_rx_csa",
+        "sta_try_sa_query_process"
+      ],
+      "to": [
+        "timer_arm_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call uxQueueMessagesWaiting through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pp_post"
+      ],
+      "to": [
+        "uxQueueMessagesWaiting"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call vTaskDelay through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "esp_wifi_scan_start",
+        "esp_wifi_stop",
+        "pp_create_task",
+        "pp_delete_task"
+      ],
+      "to": [
+        "vTaskDelay"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call vTaskDelete through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pp_create_task"
+      ],
+      "to": [
+        "vTaskDelete"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call wifi_clock_disable_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pm_attach",
+        "wifi_hw_stop"
+      ],
+      "to": [
+        "wifi_clock_disable_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call wifi_clock_enable_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pm_attach",
+        "wifi_hw_start"
+      ],
+      "to": [
+        "wifi_clock_enable_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call wifi_create_queue_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pp_create_task"
+      ],
+      "to": [
+        "wifi_create_queue_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call wifi_delete_queue_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "pp_create_task"
+      ],
+      "to": [
+        "wifi_delete_queue_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call wifi_malloc through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "cnx_add_to_blacklist",
+        "esf_buf_alloc_dynamic",
+        "esp_wifi_set_ap_key_internal",
+        "esp_wifi_stop",
+        "esp_wifi_vnd_lora_enable",
+        "hal_crypto_set_key_entry",
+        "ieee80211_alloc_challenge",
+        "ieee80211_set_appie",
+        "ieee80211_timer_process",
+        "wDev_IndicateCtrlFrame",
+        "wDev_SnifferRxAmpdu",
+        "wDev_SnifferRxData"
+      ],
+      "to": [
+        "wifi_malloc"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call wifi_pm_sleep_lock_acquire_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "wifi_hw_start"
+      ],
+      "to": [
+        "wifi_pm_sleep_lock_acquire_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call wifi_pm_sleep_lock_release_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "wifi_hw_stop"
+      ],
+      "to": [
+        "wifi_pm_sleep_lock_release_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call wifi_reset_mac_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "wifi_reset_mac"
+      ],
+      "to": [
+        "wifi_reset_mac_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call wifi_rtc_disable_iso_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "wifi_hw_start"
+      ],
+      "to": [
+        "wifi_rtc_disable_iso_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call wifi_rtc_enable_iso_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "wifi_hw_stop"
+      ],
+      "to": [
+        "wifi_rtc_enable_iso_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call wifi_thread_semphr_get_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "ieee80211_ioctl"
+      ],
+      "to": [
+        "wifi_thread_semphr_get_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call wifi_zalloc_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "cnx_node_alloc",
+        "esp_mesh_get_running_active_duty_cycle",
+        "esp_mesh_map_deauth",
+        "esp_wifi_ap_deauth_internal",
+        "esp_wifi_ap_notify_node_sae_auth_done",
+        "esp_wifi_clear_ap_list",
+        "esp_wifi_connect_internal",
+        "esp_wifi_deinit_internal",
+        "esp_wifi_disconnect_internal",
+        "esp_wifi_init_internal",
+        "esp_wifi_internal_reg_rxcb",
+        "esp_wifi_ipc_internal",
+        "esp_wifi_register_mgmt_frame_internal",
+        "esp_wifi_scan_get_ap_records",
+        "esp_wifi_scan_start",
+        "esp_wifi_scan_stop",
+        "esp_wifi_send_mgmt_frm_internal",
+        "esp_wifi_set_appie_internal",
+        "esp_wifi_set_config",
+        "esp_wifi_set_mode",
+        "esp_wifi_set_ps",
+        "esp_wifi_sta_get_ap_info",
+        "esp_wifi_start",
+        "hostap_add_in_mac_list",
+        "ieee80211_ampdu_request",
+        "ieee80211_setup_ratetable",
+        "offchan_roc_req",
+        "rc_enable_trc",
+        "trc_init",
+        "wifi_create_softap",
+        "wifi_create_sta",
+        "wifi_nvs_cfg_init",
+        "wifi_nvs_compare_cfg_diff"
+      ],
+      "to": [
+        "wifi_zalloc_wrapper"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call xTaskGetCurrentTaskHandle through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "current_task_is_wifi_task"
+      ],
+      "to": [
+        "xTaskGetCurrentTaskHandle"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call zalloc_internal_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "wDev_Rxbuf_Init"
+      ],
+      "to": [
+        "zalloc_internal_wrapper"
+      ]
+    },
+    {
+      "about": "The functions with the table offsets of the radio calls. The two receive functions may use another structure there.",
+      "exact": true,
+      "from": [
+        "wifi_hw_start",
+        "wifi_hw_stop",
+        "hostap_recv_mgmt",
+        "sta_recv_mgmt"
+      ],
+      "to": [
+        "esp_phy_enable_wrapper",
+        "esp_phy_disable_wrapper"
+      ]
+    },
+    {
+      "about": "The coexistence library calls the SDK through g_coex_adapter_funcs (esp_coex/esp32s3/esp_coex_adapter.c).",
+      "exact": true,
+      "from": [
+        "libcoexist.a(*::*"
+      ],
+      "to": [
+        "esp_coex_common_task_yield_from_isr_wrapper",
+        "esp_coex_internal_semphr_create_wrapper",
+        "esp_coex_internal_semphr_delete_wrapper",
+        "esp_coex_internal_semphr_take_from_isr_wrapper",
+        "esp_coex_internal_semphr_give_from_isr_wrapper",
+        "esp_coex_internal_semphr_take_wrapper",
+        "esp_coex_internal_semphr_give_wrapper",
+        "esp_coex_is_in_isr_wrapper",
+        "esp_coex_common_malloc_internal_wrapper",
+        "free",
+        "esp_timer_get_time",
+        "esp_coex_common_timer_disarm_wrapper",
+        "esp_coex_common_timer_done_wrapper",
+        "esp_coex_common_timer_setfn_wrapper",
+        "esp_coex_common_timer_arm_us_wrapper",
+        "esp_coexist_debug_matrix_init_wrapper"
+      ]
+    },
+    {
+      "about": "The Bluetooth controller calls the SDK through its osi_funcs (bt/controller/esp32c3/bt.c).",
+      "exact": true,
+      "from": [
+        "libbtdm_app.a(*::[!ABbr]*",
+        "libbtdm_app.a(*::ble_*",
+        "libbtdm_app.a(*::bt_*",
+        "libbtdm_app.a(*::btdm_controller_*",
+        "libbtdm_app.a(*::btdm_funcs_*",
+        "libbtdm_app.a(*::btdm_sleep_*",
+        "libbtdm_app.a(*::r_intc_*"
+      ],
+      "to": [
+        "assert_wrapper",
+        "btdm_backup_dma_copy_wrapper",
+        "btdm_funcs_table_ready_wrapper",
+        "btdm_hus_2_lpcycles",
+        "btdm_hw_mac_power_down_wrapper",
+        "btdm_hw_mac_power_up_wrapper",
+        "btdm_lpcycles_2_hus",
+        "btdm_sleep_check_duration",
+        "btdm_sleep_enter_phase1_wrapper",
+        "btdm_sleep_enter_phase2_wrapper",
+        "btdm_sleep_exit_phase3_wrapper",
+        "coex_bt_wakeup_request",
+        "coex_bt_wakeup_request_end",
+        "coex_schm_curr_period_get_wrapper",
+        "coex_schm_curr_phase_get_wrapper",
+        "coex_schm_interval_get_wrapper",
+        "coex_schm_register_btdm_callback_wrapper",
+        "coex_schm_status_bit_clear_wrapper",
+        "coex_schm_status_bit_set_wrapper",
+        "coex_wifi_sleep_set_hook",
+        "get_time_us_wrapper",
+        "global_interrupt_disable",
+        "global_interrupt_restore",
+        "interrupt_alloc_wrapper",
+        "interrupt_disable_wrapper",
+        "interrupt_enable_wrapper",
+        "interrupt_free_wrapper",
+        "is_in_isr_wrapper",
+        "malloc_internal_wrapper",
+        "malloc_retention_wrapper",
+        "mutex_create_wrapper",
+        "mutex_delete_wrapper",
+        "mutex_lock_wrapper",
+        "mutex_unlock_wrapper",
+        "queue_create_wrapper",
+        "queue_delete_wrapper",
+        "queue_recv_from_isr_wrapper",
+        "queue_recv_wrapper",
+        "queue_send_from_isr_wrapper",
+        "queue_send_wrapper",
+        "rand_wrapper",
+        "read_mac_wrapper",
+        "semphr_create_wrapper",
+        "semphr_delete_wrapper",
+        "semphr_give_from_isr_wrapper",
+        "semphr_give_wrapper",
+        "semphr_take_from_isr_wrapper",
+        "semphr_take_wrapper",
+        "srand_wrapper",
+        "task_create_wrapper",
+        "task_delete_wrapper",
+        "task_yield_from_isr",
+        "vPortYield",
+        "malloc"
+      ]
+    },
+    {
+      "about": "The library functions the host calls. They use the lock, the queue, the interrupt mask and the clock of osi_funcs, read from the table offsets in the code.",
+      "exact": true,
+      "from": [
+        "API_vhci_host_*",
+        "btdm_wakeup_request",
+        "btdm_in_wakeup_requesting_set",
+        "r_btdm_vnd_offload_post"
+      ],
+      "to": [
+        "global_interrupt_disable",
+        "global_interrupt_restore",
+        "semphr_take_wrapper",
+        "semphr_give_wrapper",
+        "semphr_delete_wrapper",
+        "interrupt_disable_wrapper",
+        "queue_send_from_isr_wrapper",
+        "btdm_lpcycles_2_hus"
+      ]
+    },
+    {
+      "about": "The wpa timers and blocking calls.",
+      "exact": true,
+      "from": [
+        "esp-idf/components/wpa_supplicant/port/eloop.c::*"
+      ],
+      "to": [
+        "esp-idf/components/esp_wifi/*esp_adapter.c::*",
+        "esp_coex_common_timer_*_wrapper"
+      ]
+    },
+    {
+      "about": "The sensor drivers use the I2C functions of the board (logger/main.cpp).",
+      "exact": true,
+      "from": [
+        "firmware/esp-idf-*/managed_components/walkthru-earth__embedded-sensor-codecs/*::*",
+        "firmware/esp-idf-*/logger/sensor_bringup.h::*"
+      ],
+      "to": [
+        "*board::sensor_write(*",
+        "*board::sensor_read(*",
+        "*board::sensor_delay_ms(*"
+      ]
+    },
+    {
+      "about": "The LED strip calls its RMT device.",
+      "exact": true,
+      "from": [
+        "led_strip_refresh"
+      ],
+      "to": [
+        "led_strip_rmt_refresh"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "led_strip_set_pixel"
+      ],
+      "to": [
+        "led_strip_rmt_set_pixel"
+      ]
+    },
+    {
+      "about": "M5Unified and M5GFX use virtual calls of their own classes.",
+      "exact": false,
+      "from": [
+        "firmware/esp-idf-cores3/managed_components/m5stack__m5*::*"
+      ],
+      "to": [
+        "*lgfx::v1::Panel_*",
+        "*lgfx::v1::Bus_SPI::*",
+        "*lgfx::v1::Light_*",
+        "*lgfx::v1::Touch_FT5x06::*",
+        "*m5::AXP2101_Class::*",
+        "*m5::RTC_*::*",
+        "*m5::BMI270_Class::*",
+        "*m5::BMM150_Class::*"
+      ]
+    },
+    {
+      "about": "The Wi-Fi functions in ROM call through tables the libraries fill at the start (wdev_funcs_init, net80211_funcs_init) and through g_wifi_osi_funcs. Each target is read from the table offset in the ROM code.",
+      "exact": true,
+      "from": [
+        "rom:TRC_PER_IS_GOOD"
+      ],
+      "to": [
+        "rom:rssi_margin"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:ampdu_dispatch"
+      ],
+      "to": [
+        "hostap_input",
+        "sta_input"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:ampdu_dispatch_all"
+      ],
+      "to": [
+        "rom:ampdu_dispatch"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:ampdu_dispatch_as_many_as_possible"
+      ],
+      "to": [
+        "rom:ampdu_dispatch",
+        "rom:ampdu_dispatch_movement"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:ampdu_dispatch_upto"
+      ],
+      "to": [
+        "rom:ampdu_dispatch",
+        "rom:ampdu_dispatch_movement"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:cnx_node_is_existing"
+      ],
+      "to": [
+        "wifi_softap_cur_max_ap_bss_num"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:cnx_node_search"
+      ],
+      "to": [
+        "wifi_softap_cur_max_ap_bss_num"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:ic_ebuf_alloc"
+      ],
+      "to": [
+        "esf_buf_alloc"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:ic_ebuf_recycle_rx"
+      ],
+      "to": [
+        "rom:ppRecycleRxPkt"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:ic_ebuf_recycle_tx"
+      ],
+      "to": [
+        "esf_buf_recycle"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:ic_get_trc"
+      ],
+      "to": [
+        "rom:rc_get_trc_by_index"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:ieee80211_ampdu_start_age_timer"
+      ],
+      "to": [
+        "esp_coex_common_timer_arm_us_wrapper"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:ieee80211_crypto_encap"
+      ],
+      "to": [
+        "ccmp_encap",
+        "tkip_encap",
+        "wep_encap"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:ieee80211_output_pending_eb"
+      ],
+      "to": [
+        "rom:chm_is_at_home_channel",
+        "ppTxPkt"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:ieee80211_recycle_cache_eb"
+      ],
+      "to": [
+        "rom:ic_ebuf_recycle_tx",
+        "esp_netif_netstack_buf_free"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:ieee80211_search_node"
+      ],
+      "to": [
+        "rom:cnx_node_search",
+        "rom:ieee80211_is_tx_allowed",
+        "rom:wifi_is_started"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:ieee80211_set_tx_desc"
+      ],
+      "to": [
+        "rom:ic_get_trc"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:ieee80211_set_tx_pti"
+      ],
+      "to": [
+        "coex_pti_get_wrapper"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:is_lmac_idle"
+      ],
+      "to": [
+        "rom:lmacIsIdle"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:pm_disable_sleep_delay_timer"
+      ],
+      "to": [
+        "esp_coex_common_timer_disarm_wrapper"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:pm_enable_sleep_delay_timer"
+      ],
+      "to": [
+        "esp_coex_common_timer_arm_us_wrapper",
+        "esp_coex_common_timer_disarm_wrapper"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:pm_mac_sleep"
+      ],
+      "to": [
+        "rom:wdev_mac_sleep"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:pm_mac_wakeup"
+      ],
+      "to": [
+        "rom:wdev_mac_wakeup"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:ppCalFrameTimes"
+      ],
+      "to": [
+        "rom:RC_GetBlockAckTime"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:ppDisableQueue"
+      ],
+      "to": [
+        "rom:ppProcessWaitingQueue"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:ppProcessWaitingQueue"
+      ],
+      "to": [
+        "ppMapWaitTxq"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:ppRecycleRxPkt"
+      ],
+      "to": [
+        "esf_buf_recycle",
+        "wDev_AppendRxBlocks"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:pp_process_hmac_waiting_txq"
+      ],
+      "to": [
+        "rom:config_is_cache_tx_buf_enabled",
+        "ieee80211_output_process"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:rcClearCurSched"
+      ],
+      "to": [
+        "rom:rcClearCurStat"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:rcLowerSched"
+      ],
+      "to": [
+        "rom:rcClearCurSched"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:rcUpSched"
+      ],
+      "to": [
+        "rom:rcClearCurSched"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:trc_onAmpduOp"
+      ],
+      "to": [
+        "rom:trc_SetTxAmpduState",
+        "rom:trcAmpduSetState"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:wdev_mac_reg_load"
+      ],
+      "to": [
+        "rom:wdev_bank_load"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:wdev_mac_reg_store"
+      ],
+      "to": [
+        "rom:wdev_bank_store"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:wdev_mac_sleep"
+      ],
+      "to": [
+        "rom:wdev_is_data_in_rxlist",
+        "rom:wdev_mac_reg_store",
+        "rom:wdev_mac_special_reg_store",
+        "wifi_rtc_enable_iso_wrapper"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:wdev_mac_wakeup"
+      ],
+      "to": [
+        "rom:wdev_mac_reg_load",
+        "rom:wdev_mac_special_reg_load",
+        "wifi_rtc_disable_iso_wrapper"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:wifi_rf_phy_disable"
+      ],
+      "to": [
+        "esp_coex_common_env_is_chip_wrapper",
+        "esp_phy_disable_wrapper",
+        "ic_mac_deinit",
+        "rom:pm_mac_sleep",
+        "wifi_clock_disable_wrapper",
+        "wifi_pm_sleep_lock_release_wrapper"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rom:wifi_rf_phy_enable"
+      ],
+      "to": [
+        "esp_coex_common_env_is_chip_wrapper",
+        "esp_phy_enable_wrapper",
+        "ic_mac_init",
+        "rom:pm_mac_wakeup",
+        "wifi_clock_enable_wrapper",
+        "wifi_pm_sleep_lock_acquire_wrapper"
+      ]
+    },
+    {
+      "about": "The coexistence functions in ROM.",
+      "exact": true,
+      "from": [
+        "rom:coex_*"
+      ],
+      "to": [
+        "libcoexist.a(*::coex_core_*",
+        "esp_coex_common_task_yield_from_isr_wrapper",
+        "esp_coex_internal_semphr_create_wrapper",
+        "esp_coex_internal_semphr_delete_wrapper",
+        "esp_coex_internal_semphr_take_from_isr_wrapper",
+        "esp_coex_internal_semphr_give_from_isr_wrapper",
+        "esp_coex_internal_semphr_take_wrapper",
+        "esp_coex_internal_semphr_give_wrapper",
+        "esp_coex_is_in_isr_wrapper",
+        "esp_coex_common_malloc_internal_wrapper",
+        "free",
+        "esp_timer_get_time",
+        "esp_coex_common_timer_disarm_wrapper",
+        "esp_coex_common_timer_done_wrapper",
+        "esp_coex_common_timer_setfn_wrapper",
+        "esp_coex_common_timer_arm_us_wrapper",
+        "esp_coexist_debug_matrix_init_wrapper"
+      ]
+    },
+    {
+      "about": "The radio library calls the ROM through g_phyFuns, a table of ROM functions.",
+      "exact": true,
+      "from": [
+        "libphy.a(*::*"
+      ],
+      "to": [
+        "rom:rom_*"
+      ]
+    },
+    {
+      "about": "The ROM cache functions call helpers of their own table.",
+      "exact": true,
+      "from": [
+        "rom:Cache_Suspend_*",
+        "rom:Cache_Resume_*",
+        "rom:Cache_Disable_*",
+        "rom:Cache_Invalidate_Addr",
+        "rom:Cache_WriteBack_Addr",
+        "rom:Cache_Get_Mode"
+      ],
+      "to": [
+        "rom:Cache_Freeze_*",
+        "rom:Cache_Op_Addr",
+        "rom:Cache_Enable_*",
+        "rom:Cache_Invalidate_?Cache_All"
+      ]
+    },
+    {
+      "about": "ROM printf writes one character to the UART or the USB port.",
+      "exact": true,
+      "from": [
+        "rom:ets_printf",
+        "rom:ets_vprintf"
+      ],
+      "to": [
+        "rom:ets_write_char_uart"
+      ]
+    },
+    {
+      "about": "The lock of the ROM backup copy (esp_hw_support/apb_backup_dma.c).",
+      "exact": true,
+      "from": [
+        "rom:ets_backup_dma_copy_by_bitmap"
+      ],
+      "to": [
+        "apb_backup_dma_lock",
+        "apb_backup_dma_unlock"
+      ]
+    },
+    {
+      "about": "The ROM abort is ours (esp_libc/src/newlib_init.c:62).",
+      "exact": true,
+      "from": [
+        "rom:abort"
+      ],
+      "to": [
+        "abort"
+      ]
+    },
+    {
+      "about": "The sorts of the bond store and of H3.",
+      "exact": true,
+      "from": [
+        "rom:qsort",
+        "rom:med3*"
+      ],
+      "to": [
+        "ble_store_config_compare_bond_count",
+        "cmp_uint64",
+        "cmp_SortableLoop",
+        "cmp_SortablePoly"
+      ]
+    },
+    {
+      "about": "Text checks call a predicate of one character.",
+      "exact": true,
+      "from": [
+        "*std::ranges::__all_of_fn::operator*",
+        "*std::__find_if_not*"
+      ],
+      "to": [
+        "*::hex_digit(char)",
+        "*::lower_hex(char)",
+        "*::lower_alnum(char)",
+        "*::is_*(char)",
+        "*::*_char(char)",
+        "*::*server*(const char (&*"
+      ]
+    },
+    {
+      "about": "The H3 conversion of the location module.",
+      "exact": true,
+      "from": [
+        "*_Callable = embedded_h3::location::E7*"
+      ],
+      "to": [
+        "*embedded_h3::location::*to_e7(*"
+      ]
+    },
+    {
+      "about": "The destructors of the M5 classes held by smart pointers, and the move of the display object.",
+      "exact": false,
+      "from": [
+        "*unique_ptr<_Tp, _Dp>::~unique_ptr*",
+        "*std::_Sp_counted_*",
+        "*std::__uniq_ptr_impl*",
+        "*std::__relocate_object_a*"
+      ],
+      "to": [
+        "*lgfx::v1::*::~*",
+        "*lgfx::v1::Panel_*",
+        "*m5::RTC_*"
+      ]
+    },
+    {
+      "about": "The CoreS3 light sensor uses the I2C class of M5Unified (bringup/ltr553.h).",
+      "exact": true,
+      "from": [
+        "embedded_sensor_codecs::Ltr553*",
+        "*embedded_sensor_codecs::Ltr553::*"
+      ],
+      "to": [
+        "*Ltr553::read_register(*",
+        "*Ltr553::write_register(*",
+        "*Ltr553::wait(*",
+        "*Ltr553::now(*"
+      ]
+    },
+    {
+      "about": "The terminate handler is abort.",
+      "exact": true,
+      "from": [
+        "_ZN10__cxxabiv111__terminateEPFvvE"
+      ],
+      "to": [
+        "abort"
+      ]
+    },
+    {
+      "about": "Only the ACL pool of the transport has a hook, for a returned block (nimble/transport/src/transport.c:596).",
+      "exact": true,
+      "from": [
+        "os_memblock_put",
+        "os_memblock_put_from_cb"
+      ],
+      "to": [
+        "ble_transport_acl_put"
+      ]
+    },
+    {
+      "about": "Packets that wrap a Wi-Fi buffer go back through esp_pbuf_free (esp_netif/lwip/netif/esp_pbuf_ref.c:56).",
+      "exact": true,
+      "from": [
+        "pbuf_free"
+      ],
+      "to": [
+        "esp_pbuf_free"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "ethernet_output"
+      ],
+      "to": [
+        "low_level_output"
+      ]
+    },
+    {
+      "about": "The Wi-Fi driver of esp_netif (esp_wifi/src/wifi_netif.c).",
+      "exact": true,
+      "from": [
+        "esp_netif_transmit_wrap"
+      ],
+      "to": [
+        "wifi_transmit_wrap",
+        "wifi_transmit"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "esp_netif_free_rx_buffer"
+      ],
+      "to": [
+        "wifi_free",
+        "esp_wifi_internal_free_rx_buffer"
+      ]
+    },
+    {
+      "about": "The two pthread keys of the SDK (lwip/port/freertos/sys_arch.c:430, pthread/pthread.c:84).",
+      "exact": true,
+      "from": [
+        "pthread_cleanup_thread_specific_data_callback"
+      ],
+      "to": [
+        "sys_thread_sem_free",
+        "esp_pthread_cfg_key_destructor"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rmt_encode_led_strip"
+      ],
+      "to": [
+        "rmt_encode_bytes",
+        "rmt_encode_copy"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "sd_host_del_controller"
+      ],
+      "to": [
+        "sd_host_del_sdmmc_controller"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "sd_host_remove_slot"
+      ],
+      "to": [
+        "sd_host_controller_remove_sdmmc_slot"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "esp-idf/components/esp_driver_sdmmc/src/sd_trans_sdmmc.c::handle_voltage_switch_stage2"
+      ],
+      "to": [
+        "sdmmc_init_sd_uhs1_volt_sw_cb"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rmt_enable"
+      ],
+      "to": [
+        "rmt_tx_enable",
+        "rmt_rx_enable"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rmt_disable"
+      ],
+      "to": [
+        "rmt_tx_disable",
+        "rmt_rx_disable"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rmt_encoder_reset"
+      ],
+      "to": [
+        "rmt_*_encoder_reset"
+      ]
+    },
+    {
+      "about": "",
+      "exact": true,
+      "from": [
+        "rmt_encode_check_result"
+      ],
+      "to": [
+        "rmt_encode_bytes",
+        "rmt_encode_copy",
+        "rmt_encode_led_strip"
+      ]
+    },
+    {
+      "about": "A deleted task frees its pthread keys (pthread/pthread_local_storage.c).",
+      "exact": true,
+      "from": [
+        "esp-idf/components/freertos/FreeRTOS-Kernel/portable/xtensa/port.c::vPortTLSPointersDelCb"
+      ],
+      "to": [
+        "pthread_cleanup_thread_specific_data_callback"
+      ]
+    },
+    {
+      "about": "These Wi-Fi library functions call malloc_internal_wrapper through g_wifi_osi_funcs, read from the table offset in their code (esp_wifi/esp32s3/esp_adapter.c).",
+      "exact": true,
+      "from": [
+        "esf_buf_alloc_dynamic"
+      ],
+      "to": [
+        "malloc_internal_wrapper"
+      ]
+    },
+    {
+      "about": "The network buffer reference that wifi_start registers (esp_wifi/src/wifi_default.c:66).",
+      "exact": true,
+      "from": [
+        "ieee80211_alloc_tx_buf"
+      ],
+      "to": [
+        "esp_netif_netstack_buf_ref"
+      ]
+    },
+    {
+      "about": "The one function ieee80211_ioctl_init gives to ic_register_timer_post_cb.",
+      "exact": true,
+      "from": [
+        "pp_timer_process"
+      ],
+      "to": [
+        "ieee80211_timer_process"
+      ]
     }
   ],
+  "no_frame": {
+    "block_absorb_post_hook": "a weak hook of the heap that no image defines, tlsf_control_functions.h:506 tests it for null.",
+    "tlsf_check_hook": "a weak hook of the heap for the poisoning build, tlsf.c:117 tests it for null."
+  },
   "tasks": {
     "parquet-sd": {
       "about": "Storage worker. Owns the card, the writer, control requests from BLE and LAN, and NVS writes for codec, thing and config.",
@@ -120,9 +3783,22 @@
       ],
       "indirect": [
         {
-          "about": "Archive and control session hooks the logger hands to the shared sync code.",
+          "about": "Control replies go out through the hooks of ControlReplies (os_logger.cpp:2519, os_logger_provision.cpp:118).",
+          "exact": true,
           "from": [
-            "firmware/common/connectivity/*::*"
+            "firmware/common/connectivity/src/control_sync.cpp::*"
+          ],
+          "to": [
+            "*oslogger::*<lambda(void[*], ble::Link)>::_FUN(*",
+            "*oslogger::*<lambda(void[*], ble::Link, const uint8_t[*], std::size_t)>::_FUN(*",
+            "*oslogger::*<lambda(void[*], ble::Link, ble::Op, ble::Error, const char[*])>::_FUN(*",
+            "*oslogger::*<lambda(void[*])>::_FUN(*"
+          ]
+        },
+        {
+          "about": "The archive session calls the hooks of its config (os_logger.cpp:2449).",
+          "from": [
+            "firmware/common/connectivity/src/archive*.cpp::*"
           ],
           "to": [
             "firmware/common/logger/*::*::_FUN(*"
@@ -148,7 +3824,6 @@
           ],
           "to": [
             "firmware/esp-idf-*/bringup/*::*::_FUN(*",
-            "firmware/esp-idf-*/components/*::*::_FUN(*",
             "firmware/esp-idf-*/logger/*::*::_FUN(*"
           ]
         }
@@ -161,49 +3836,294 @@
       ],
       "indirect": [
         {
-          "about": "Host task events, callouts and HCI and L2CAP dispatch inside NimBLE.",
+          "about": "NimBLE calls FreeRTOS through npl_funcs (porting/npl/freertos/src/npl_os_freertos.c). Running an event is separate.",
+          "exact": true,
           "from": [
-            "ble_*",
-            "nimble_*",
-            "npl_*"
+            "esp-idf/components/bt/host/nimble/nimble/*::*",
+            "firmware/common/connectivity/src/ble_sync.cpp::*"
+          ],
+          "to": [
+            "npl_freertos_callout_*",
+            "npl_freertos_event_init",
+            "npl_freertos_event_deinit",
+            "npl_freertos_event_get_arg",
+            "npl_freertos_event_set_arg",
+            "npl_freertos_event_is_queued",
+            "npl_freertos_event_reset",
+            "npl_freertos_eventq_*",
+            "npl_freertos_get_*",
+            "npl_freertos_hw_*",
+            "npl_freertos_mutex_*",
+            "npl_freertos_os_started",
+            "npl_freertos_sem_*",
+            "npl_freertos_time_*"
+          ]
+        },
+        {
+          "about": "The port loop runs one event.",
+          "exact": true,
+          "from": [
+            "nimble_port_run"
+          ],
+          "to": [
+            "npl_freertos_event_run"
+          ]
+        },
+        {
+          "about": "An event runs the function given to ble_npl_event_init or ble_npl_callout_init.",
+          "exact": true,
+          "from": [
+            "npl_freertos_event_run"
           ],
           "to": [
             "ble_hs_event_*",
             "ble_hs_timer_exp",
-            "ble_hs_hci_evt_*",
-            "ble_l2cap_sig_rx",
+            "ble_gap_deferred_drain_ev",
+            "ble_hs_stop_terminate_timeout_cb",
+            "*ble::{anonymous}::refresh_advert(*",
+            "*ble::{anonymous}::clear_bonds_on_host(*",
+            "*ble::{anonymous}::drain_responses(*",
+            "*ble::{anonymous}::notify_snapshots(*",
+            "*ble::{anonymous}::wake_on_host(*",
+            "*ble::{anonymous}::relax_on_host(*",
+            "*ble::{anonymous}::advertise_on_host(*",
+            "*ble::{anonymous}::link_on_host(*",
+            "*ble::{anonymous}::auth_deadline_on_host(*"
+          ]
+        },
+        {
+          "about": "HCI events go through the tables of ble_hs_hci_evt.c.",
+          "exact": true,
+          "from": [
+            "ble_hs_hci_evt_process"
+          ],
+          "to": [
+            "ble_hs_hci_evt_*"
+          ]
+        },
+        {
+          "about": "LE meta events have their own table.",
+          "exact": true,
+          "from": [
+            "ble_hs_hci_evt_le_meta"
+          ],
+          "to": [
+            "ble_hs_hci_evt_le_*"
+          ]
+        },
+        {
+          "about": "Each L2CAP channel has one receive function.",
+          "exact": true,
+          "from": [
+            "ble_l2cap_rx*"
+          ],
+          "to": [
             "ble_att_rx",
             "ble_sm_rx",
+            "ble_l2cap_sig_rx"
+          ]
+        },
+        {
+          "about": "ATT opcodes go through a table.",
+          "exact": true,
+          "from": [
+            "ble_att_rx*"
+          ],
+          "to": [
             "ble_att_svr_rx_*",
-            "ble_att_clt_rx_*",
-            "ble_sm_*_rx",
-            "ble_store_config_*",
-            "ble_store_util_status_rr",
-            "ble_gattc_*_cb*",
-            "ble_gattc_*_rx*",
-            "ble_l2cap_sig_*_rx",
-            "ble_hs_flow_*"
+            "ble_att_clt_rx_*"
           ]
         },
         {
-          "about": "Our GAP event, GATT access, sync, reset and on-host closures.",
+          "about": "Security manager opcodes and states go through tables.",
+          "exact": true,
           "from": [
-            "ble_*",
-            "nimble_*",
-            "npl_*"
+            "ble_sm_rx"
           ],
           "to": [
-            "*ble::{anonymous}::*"
+            "ble_sm_*_rx"
           ]
         },
         {
-          "about": "The control request handler the logger passes to the BLE and LAN links.",
+          "about": "",
+          "exact": true,
           "from": [
-            "*ble::{anonymous}::access(*",
-            "*lan::{anonymous}::handle_client_bytes(*"
+            "ble_sm_exec"
           ],
           "to": [
-            "*oslogger::enqueue_request(*"
+            "ble_sm_*_exec"
+          ]
+        },
+        {
+          "about": "L2CAP signals go through a table.",
+          "exact": true,
+          "from": [
+            "ble_l2cap_sig_rx"
+          ],
+          "to": [
+            "ble_l2cap_sig_*_rx"
+          ]
+        },
+        {
+          "about": "The bond store has one function per operation, and ble_sync.cpp sets the full store handler.",
+          "exact": true,
+          "from": [
+            "ble_store_read"
+          ],
+          "to": [
+            "ble_store_config_read"
+          ]
+        },
+        {
+          "about": "The bond store has one function per operation, and ble_sync.cpp sets the full store handler.",
+          "exact": true,
+          "from": [
+            "ble_store_write"
+          ],
+          "to": [
+            "ble_store_config_write"
+          ]
+        },
+        {
+          "about": "The bond store has one function per operation, and ble_sync.cpp sets the full store handler.",
+          "exact": true,
+          "from": [
+            "ble_store_delete"
+          ],
+          "to": [
+            "ble_store_config_delete"
+          ]
+        },
+        {
+          "about": "The bond store has one function per operation, and ble_sync.cpp sets the full store handler.",
+          "exact": true,
+          "from": [
+            "ble_store_status"
+          ],
+          "to": [
+            "ble_store_util_status_rr"
+          ]
+        },
+        {
+          "about": "The walks over the bond store count or collect peers.",
+          "exact": true,
+          "from": [
+            "ble_store_iterate"
+          ],
+          "to": [
+            "ble_store_util_iter_*"
+          ]
+        },
+        {
+          "about": "GAP events go to the handler of the link, which is ours, and to the listeners of the host.",
+          "exact": true,
+          "from": [
+            "esp-idf/components/bt/host/nimble/nimble/nimble/host/src/ble_gap.c::*"
+          ],
+          "to": [
+            "*ble::{anonymous}::gap_event(*",
+            "ble_hs_stop_gap_event"
+          ]
+        },
+        {
+          "about": "Reset and sync.",
+          "exact": true,
+          "from": [
+            "ble_hs_reset",
+            "ble_hs_sync"
+          ],
+          "to": [
+            "*ble::{anonymous}::on_reset(*",
+            "*ble::{anonymous}::on_sync(*"
+          ]
+        },
+        {
+          "about": "Attribute reads and writes call the access function of the table.",
+          "exact": true,
+          "from": [
+            "ble_att_svr_read",
+            "ble_att_svr_write",
+            "ble_att_svr_insert_prep_entry"
+          ],
+          "to": [
+            "ble_gatts_*_access"
+          ]
+        },
+        {
+          "about": "The value access calls the function of the service. ble_sync.cpp registers GAP, GATT and ours.",
+          "exact": true,
+          "from": [
+            "ble_gatts_val_access"
+          ],
+          "to": [
+            "ble_svc_gap_access",
+            "ble_svc_gatt_access",
+            "*ble::{anonymous}::access(*"
+          ]
+        },
+        {
+          "about": "GATT client procedures go through tables. A response goes to the entry of its procedure.",
+          "exact": true,
+          "from": [
+            "ble_gattc_rx_*_rsp",
+            "ble_gattc_rx_*_adata",
+            "ble_gattc_rx_*_complete",
+            "ble_gattc_rx_*_idata"
+          ],
+          "to": [
+            "esp-idf/components/bt/host/nimble/nimble/nimble/host/src/ble_gattc.c::ble_gattc_*_rx_*"
+          ]
+        },
+        {
+          "about": "",
+          "exact": true,
+          "from": [
+            "ble_gattc_rx_err",
+            "esp-idf/components/bt/host/nimble/nimble/nimble/host/src/ble_gattc.c::ble_gattc_fail_procs"
+          ],
+          "to": [
+            "esp-idf/components/bt/host/nimble/nimble/nimble/host/src/ble_gattc.c::ble_gattc_*_err"
+          ]
+        },
+        {
+          "about": "",
+          "exact": true,
+          "from": [
+            "esp-idf/components/bt/host/nimble/nimble/nimble/host/src/ble_gattc.c::ble_gattc_proc_timeout"
+          ],
+          "to": [
+            "esp-idf/components/bt/host/nimble/nimble/nimble/host/src/ble_gattc.c::ble_gattc_*_tmo"
+          ]
+        },
+        {
+          "about": "",
+          "exact": true,
+          "from": [
+            "esp-idf/components/bt/host/nimble/nimble/nimble/host/src/ble_gattc.c::ble_gattc_resume_procs"
+          ],
+          "to": [
+            "esp-idf/components/bt/host/nimble/nimble/nimble/host/src/ble_gattc.c::ble_gattc_*_resume"
+          ]
+        },
+        {
+          "about": "",
+          "exact": true,
+          "from": [
+            "esp-idf/components/bt/host/nimble/nimble/nimble/host/src/ble_gattc.c::ble_gattc_extract"
+          ],
+          "to": [
+            "esp-idf/components/bt/host/nimble/nimble/nimble/host/src/ble_gattc.c::ble_gattc_proc_matches_*"
+          ]
+        },
+        {
+          "about": "Walks over the links.",
+          "exact": true,
+          "from": [
+            "ble_hs_conn_foreach"
+          ],
+          "to": [
+            "ble_hs_stop_terminate_conn",
+            "ble_gap_conn_foreach_handle_callback"
           ]
         },
         {
@@ -217,7 +4137,29 @@
           ]
         }
       ],
-      "stack_sdkconfig": "CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE"
+      "stack_sdkconfig": "CONFIG_BT_NIMBLE_HOST_TASK_STACK_SIZE",
+      "dispatch": [
+        {
+          "about": "The control request handler the logger passes to the BLE and LAN links.",
+          "from": [
+            "*ble::{anonymous}::access(*",
+            "*lan::{anonymous}::handle_client_bytes(*"
+          ],
+          "through": [
+            "*ossync::begin(*"
+          ],
+          "callers": {
+            "*oslogger::start_links(*": [
+              "*oslogger::enqueue_request(*"
+            ]
+          },
+          "elsewhere": {
+            "*oslogger::start_links(*": [
+              "*oslogger::start_links(bool)::<lambda()>::_FUN()"
+            ]
+          }
+        }
+      ]
     },
     "os_ble_error": {
       "about": "Sends ERROR responses that NimBLE callbacks defer.",
@@ -244,16 +4186,6 @@
       ],
       "indirect": [
         {
-          "about": "The control request handler the logger passes to the BLE and LAN links.",
-          "from": [
-            "*ble::{anonymous}::access(*",
-            "*lan::{anonymous}::handle_client_bytes(*"
-          ],
-          "to": [
-            "*oslogger::enqueue_request(*"
-          ]
-        },
-        {
           "about": "Wait steps the logger passes with each frame it delivers.",
           "from": [
             "*WaitStep*"
@@ -262,6 +4194,28 @@
             "*oslogger::{anonymous}::error_wait_step(*",
             "*oslogger::{anonymous}::data_wait_step(*"
           ]
+        }
+      ],
+      "dispatch": [
+        {
+          "about": "The control request handler the logger passes to the BLE and LAN links.",
+          "from": [
+            "*ble::{anonymous}::access(*",
+            "*lan::{anonymous}::handle_client_bytes(*"
+          ],
+          "through": [
+            "*ossync::begin(*"
+          ],
+          "callers": {
+            "*oslogger::start_links(*": [
+              "*oslogger::enqueue_request(*"
+            ]
+          },
+          "elsewhere": {
+            "*oslogger::start_links(*": [
+              "*oslogger::start_links(bool)::<lambda()>::_FUN()"
+            ]
+          }
         }
       ]
     },
@@ -272,17 +4226,74 @@
       ],
       "indirect": [
         {
-          "about": "The Engine reaches its ports, the body sources, the hash and the transport through virtual calls.",
+          "about": "The Engine calls its port, target, hash, transport and body through virtual calls.",
+          "exact": true,
           "from": [
-            "firmware/common/upload/*::*"
+            "firmware/common/upload/src/os_upload_engine.cpp::*opensensor::upload::Engine::*"
           ],
           "to": [
             "*oslogger::upload_port::{anonymous}::WorkerPort::*",
             "*oslogger::upload_port::{anonymous}::NoTarget::*",
-            "*opensensor::upload::HttpsTransport::*",
             "*opensensor::upload::PsaSha256::*",
+            "*opensensor::upload::HttpsTransport::*",
             "*opensensor::upload::{anonymous}::FileBody::*",
             "*opensensor::upload::{anonymous}::SpanBody::*"
+          ]
+        },
+        {
+          "about": "A file body reads through the port.",
+          "exact": true,
+          "from": [
+            "*opensensor::upload::{anonymous}::FileBody::read(*"
+          ],
+          "to": [
+            "*oslogger::upload_port::{anonymous}::WorkerPort::*"
+          ]
+        },
+        {
+          "about": "Signing calls only the hash.",
+          "exact": true,
+          "from": [
+            "firmware/common/upload/src/os_upload_sigv4.cpp::*"
+          ],
+          "to": [
+            "*opensensor::upload::PsaSha256::*"
+          ]
+        },
+        {
+          "about": "The token request of refresh sends a body from memory (os_upload_engine.cpp:337).",
+          "under": [
+            "*opensensor::upload::Engine::refresh(*"
+          ],
+          "exact": true,
+          "from": [
+            "*opensensor::upload::HttpsTransport::send(*"
+          ],
+          "to": [
+            "*opensensor::upload::{anonymous}::SpanBody::*"
+          ]
+        },
+        {
+          "about": "The transport reads the body it sends.",
+          "exact": true,
+          "from": [
+            "*opensensor::upload::HttpsTransport::send(*"
+          ],
+          "to": [
+            "*opensensor::upload::{anonymous}::FileBody::*",
+            "*opensensor::upload::{anonymous}::SpanBody::*"
+          ]
+        },
+        {
+          "about": "The planner lists and reads through the port. Its choice asks the ledger.",
+          "exact": true,
+          "from": [
+            "firmware/common/upload/src/os_upload_planner.cpp::*",
+            "firmware/common/upload/src/os_upload_policy.cpp::*"
+          ],
+          "to": [
+            "*oslogger::upload_port::{anonymous}::WorkerPort::*",
+            "*opensensor::upload::{anonymous}::DayLedger::*"
           ]
         },
         {
@@ -294,18 +4305,9 @@
           "to": [
             "*oslogger::upload_port::{anonymous}::network_up(*",
             "*oslogger::upload_port::{anonymous}::clock(*",
-            "*oslogger::upload_port::{anonymous}::storage_ready(*",
+            "*oslogger::upload_port::{anonymous}::card_ready_probe(*",
             "*oslogger::upload_port::{anonymous}::owner(*",
             "*oslogger::upload_port::{anonymous}::log_line(*"
-          ]
-        },
-        {
-          "about": "The end of the task calls its probe, which wakes the storage worker (#297).",
-          "from": [
-            "*opensensor::upload::{anonymous}::upload_task(*"
-          ],
-          "to": [
-            "*oslogger::upload_port::{anonymous}::task_ended(*"
           ]
         },
         {
@@ -315,8 +4317,65 @@
             "*oslogger::upload_port::{anonymous}::task_ended(*"
           ],
           "to": [
-            "firmware/common/logger/src/os_logger.cpp::*oslogger::*::_FUN(*"
+            "*oslogger::start_links(bool)::<lambda()>::_FUN(*"
+          ],
+          "exact": true
+        },
+        {
+          "about": "esp-tls sets the socket functions with mbedtls_ssl_set_bio.",
+          "exact": true,
+          "from": [
+            "esp-idf/components/mbedtls/mbedtls/library/ssl_msg.c::*"
+          ],
+          "to": [
+            "mbedtls_net_send",
+            "mbedtls_net_recv"
           ]
+        },
+        {
+          "about": "The certificate bundle checks the chain (mbedtls/esp_crt_bundle/esp_crt_bundle.c).",
+          "exact": true,
+          "from": [
+            "esp-idf/components/mbedtls/mbedtls/library/x509_crt.c::*"
+          ],
+          "to": [
+            "esp_crt_verify_callback"
+          ]
+        },
+        {
+          "about": "The HTTP parser calls the hooks of esp_http_client.c.",
+          "exact": true,
+          "from": [
+            "http_parser_execute"
+          ],
+          "to": [
+            "esp-idf/components/esp_http_client/esp_http_client.c::http_on_*"
+          ]
+        }
+      ],
+      "dispatch": [
+        {
+          "about": "The end of the task calls its probe, which wakes the storage worker (#297). The other probes in TaskConfig have their rule above.",
+          "from": [
+            "*opensensor::upload::{anonymous}::upload_task(*"
+          ],
+          "through": [
+            "*opensensor::upload::configure_task(*"
+          ],
+          "callers": {
+            "*oslogger::upload_port::{anonymous}::start_enabled(*": [
+              "*oslogger::upload_port::{anonymous}::task_ended(*"
+            ]
+          },
+          "elsewhere": {
+            "*oslogger::upload_port::{anonymous}::start_enabled(*": [
+              "*oslogger::upload_port::{anonymous}::network_up(*",
+              "*oslogger::upload_port::{anonymous}::card_ready_probe(*",
+              "*oslogger::upload_port::{anonymous}::clock(*",
+              "*oslogger::upload_port::{anonymous}::owner(*",
+              "*oslogger::upload_port::{anonymous}::log_line(*"
+            ]
+          }
         }
       ]
     },
@@ -334,6 +4393,19 @@
           "to": [
             "*opensensor::gnss::SimcomDialect::*"
           ]
+        },
+        {
+          "about": "parse_line makes one pointer call, the virtual parse_fix of the dialect (gnss_reader/src/os_gnss_reader.cpp). It never reaches a log sink.",
+          "under": [
+            "*opensensor::gnss::{anonymous}::parse_line(*"
+          ],
+          "from": [
+            "*opensensor::gnss::{anonymous}::parse_line(*"
+          ],
+          "to": [
+            "*opensensor::gnss::SimcomDialect::parse_fix(*"
+          ],
+          "exact": true
         },
         {
           "about": "The board power on callback from ReaderConfig.",
@@ -370,7 +4442,6 @@
             "*{anonymous}::rtc_read(int64_t&, void*)",
             "*{anonymous}::rtc_write(int64_t, void*)",
             "firmware/esp-idf-*/bringup/*::*::_FUN(*",
-            "firmware/esp-idf-*/components/*::*::_FUN(*",
             "firmware/esp-idf-*/logger/*::*::_FUN(*"
           ]
         }
@@ -383,41 +4454,182 @@
       ]
     },
     "esp_timer": {
-      "about": "esp_timer task. Runs the worker watchdog supervisor.",
+      "about": "esp_timer task. Runs every timer callback, ours, the mDNS one and those of the Wi-Fi, PHY and Bluetooth code.",
       "entry": [
         "timer_task"
       ],
-      "indirect": [
+      "indirect": [],
+      "stack_sdkconfig": "CONFIG_ESP_TIMER_TASK_STACK_SIZE",
+      "dispatch": [
         {
+          "about": "Only timer_process_alarm calls the timer callbacks (esp_timer/src/esp_timer.c). The Wi-Fi library sets its own through the OS table, read by hand at each call of _timer_setfn in libnet80211.a and libpp.a, and wpa_supplicant/port/eloop.c:383 sets eloop_run_timer. The check sees only the wrapper, so a missing one stays silent. 21 of them have no symbol, 32 bytes each that call ieee80211_timer_process or pp_timer_process as the named ones do.",
           "from": [
-            "timer_task",
-            "esp_timer_*",
             "timer_process_alarm"
           ],
-          "to": [
-            "*oslogger::{anonymous}::supervise_worker(*"
-          ]
+          "through": [
+            "esp_timer_create",
+            "ets_timer_setfn"
+          ],
+          "callers": {
+            "*oslogger::watchdog::prepare(*": [
+              "*oslogger::supervise_worker(*"
+            ],
+            "*{anonymous}::start_key_scan(*": [
+              "*{anonymous}::scan_keys(*"
+            ],
+            "firmware/esp-idf-*/managed_components/espressif__mdns/*::start_timer": [
+              "firmware/esp-idf-*/managed_components/espressif__mdns/*::timer_cb"
+            ],
+            "btdm_low_power_mode_init": [
+              "btdm_slp_tmr_callback"
+            ],
+            "npl_freertos_callout_init": [
+              "ble_npl_event_fn_wrapper"
+            ],
+            "phy_track_pll_init": [
+              "phy_track_pll_timer_callback"
+            ],
+            "esp_coex_common_timer_setfn_wrapper": [
+              "cnx_assoc_timeout",
+              "cnx_auth_timeout",
+              "cnx_connect_next_ap_timeout",
+              "cnx_csa_fn",
+              "cnx_handshake_timeout",
+              "cnx_obss_scan_timeout",
+              "cnx_sta_connect_led_timer_cb",
+              "eloop_run_timer",
+              "ftm_request_timeout",
+              "hostap_handle_timer",
+              "send_wake_null_timeout",
+              "ieee80211_timer_process",
+              "pp_timer_process"
+            ],
+            "os_timer_setfn": [
+              "ieee80211_timer_process"
+            ]
+          },
+          "elsewhere": {
+            "btdm_low_power_mode_init": [
+              "btdm_sleep_exit_phase0"
+            ]
+          }
         }
-      ],
-      "stack_sdkconfig": "CONFIG_ESP_TIMER_TASK_STACK_SIZE"
+      ]
     },
     "sys_evt": {
-      "about": "Default event loop task. Runs the Wi-Fi and IP station event handler.",
+      "about": "Default event loop task. Runs every handler registered for an event, the Wi-Fi and IP ones of ESP-IDF, ours and the one of mDNS.",
       "entry": [
         "esp_event_loop_run_task"
       ],
-      "indirect": [
+      "indirect": [],
+      "stack_sdkconfig": "CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE",
+      "dispatch": [
         {
+          "about": "The event loop calls the registered handlers (esp_event/esp_event.c, handler_execute).",
           "from": [
-            "esp_event_*",
+            "esp_event_loop_run*",
             "handler_execute"
           ],
-          "to": [
-            "*lan::{anonymous}::station_event(*"
-          ]
+          "through": [
+            "esp_event_handler_register",
+            "esp_event_handler_register_with",
+            "esp_event_handler_instance_register",
+            "esp_event_handler_instance_register_with",
+            "esp_event_handler_register_with_internal"
+          ],
+          "callers": {
+            "set_default_wifi_handlers": [
+              "esp-idf/components/esp_wifi/src/wifi_default.c::wifi_default_action_*"
+            ],
+            "*lan::begin(*": [
+              "*lan::{anonymous}::station_event(*"
+            ],
+            "mdns_priv_netif_init": [
+              "firmware/esp-idf-*/managed_components/espressif__mdns/*::handle_system_event_for_preset"
+            ],
+            "esp_netif_sntp_init": [
+              "esp_netif_sntp_renew_servers"
+            ]
+          },
+          "elsewhere": {
+            "set_default_wifi_handlers": [
+              "esp_wifi_stop"
+            ],
+            "*lan::begin(*": [
+              "*lan::{anonymous}::lan_task(*"
+            ],
+            "esp_netif_sntp_init": [
+              "sntp_init_api"
+            ]
+          }
+        }
+      ]
+    },
+    "ipc": {
+      "about": "The ipc0 and ipc1 tasks. ESP-IDF runs a function on a chosen core in them (#297).",
+      "entry": [
+        "ipc_task"
+      ],
+      "stack_sdkconfig": "CONFIG_ESP_IPC_TASK_STACK_SIZE",
+      "dispatch": [
+        {
+          "from": [
+            "ipc_task"
+          ],
+          "through": [
+            "esp_ipc_call",
+            "esp_ipc_call_blocking",
+            "esp_ipc_call_nonblocking"
+          ],
+          "callers": {
+            "interrupt_alloc_wrapper": [
+              "btdm_intr_alloc"
+            ],
+            "spi_master_init_driver": [
+              "ipc_isr_reg_to_core"
+            ],
+            "esp_intr_free": [
+              "intr_free_for_other_cpu"
+            ],
+            "gpio_isr_register": [
+              "gpio_isr_register_on_core_static"
+            ],
+            "spi_flash_disable_interrupts_caches_and_other_cpu": [
+              "spi_flash_op_block_func"
+            ]
+          },
+          "elsewhere": {
+            "spi_master_init_driver": [
+              "spi_bus_intr_enable",
+              "spi_bus_intr_disable",
+              "spi_intr",
+              "spi_master_deinit_driver"
+            ]
+          }
         }
       ],
-      "stack_sdkconfig": "CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE"
+      "skip": [
+        {
+          "from": [
+            "*"
+          ],
+          "to": [
+            "esp_log",
+            "__assert_func",
+            "abort",
+            "ets_printf",
+            "esp_rom_printf"
+          ],
+          "reason": "ESP-IDF logs an error or asserts on this path when something already failed, such as no free interrupt."
+        }
+      ]
+    },
+    "main": {
+      "about": "The main task. Runs app_main, which starts the console, the log and the board task, then ends.",
+      "entry": [
+        "main_task"
+      ],
+      "stack_sdkconfig": "CONFIG_ESP_MAIN_TASK_STACK_SIZE"
     }
   },
   "images": {
@@ -426,27 +4638,27 @@
       "tasks": {
         "parquet-sd": {
           "stack_bytes": 24576,
-          "measured": 11280,
-          "budget": 12416
+          "measured": 12032,
+          "budget": 13248
         },
         "nimble_host": {
-          "measured": 5744,
-          "budget": 6336
+          "measured": 6944,
+          "budget": 7584
         },
         "os_ble_error": {
           "stack_bytes": 4096,
-          "measured": 2576,
-          "budget": 2880
+          "measured": 2768,
+          "budget": 3072
         },
         "os-lan": {
           "stack_bytes": 8192,
-          "measured": 4832,
-          "budget": 5376
+          "measured": 5792,
+          "budget": 6400
         },
         "os-upload": {
           "stack_bytes": 12288,
-          "measured": 10080,
-          "budget": 11136
+          "measured": 11280,
+          "budget": 11680
         },
         "board": {
           "task_name": "cores3-board",
@@ -543,61 +4755,81 @@
               ]
             }
           ],
-          "measured": 4800,
-          "budget": 5312
+          "measured": 6160,
+          "budget": 6784
         },
         "esp_timer": {
-          "measured": 592,
-          "budget": 704
+          "measured": 3632,
+          "budget": 3872
         },
         "sys_evt": {
-          "measured": 1040,
-          "budget": 1152
+          "measured": 2128,
+          "budget": 2368
+        },
+        "ipc": {
+          "measured": 736,
+          "budget": 832
+        },
+        "main": {
+          "measured": 2912,
+          "budget": 2976
         }
       },
       "sections": {
-        ".iram0.text": 131328,
+        ".iram0.text": 131072,
         ".dram0.data": 36352,
-        ".dram0.bss": 63232,
-        ".flash.text": 1622528,
+        ".dram0.bss": 62976,
+        ".flash.text": 1622784,
         ".flash.rodata": 535296,
         ".noinit": 256
       },
       "sections_measured": {
-        ".iram0.text": 128511,
-        ".dram0.data": 35429,
-        ".dram0.bss": 61752,
-        ".flash.text": 1590706,
-        ".flash.rodata": 524696,
+        ".iram0.text": 128347,
+        ".dram0.data": 35445,
+        ".dram0.bss": 61736,
+        ".flash.text": 1590914,
+        ".flash.rodata": 524632,
         ".noinit": 3
-      }
+      },
+      "unmatched": [
+        "*board::sensor_delay_ms(*",
+        "*board::sensor_read(*",
+        "*board::sensor_write(*",
+        "firmware/esp-idf-*/logger/*::*::_FUN(*",
+        "firmware/esp-idf-*/logger/sensor_bringup.h::*",
+        "led_strip_refresh",
+        "led_strip_rmt_refresh",
+        "led_strip_rmt_set_pixel",
+        "led_strip_set_pixel",
+        "rmt_encode_led_strip"
+      ]
     },
     "waveshare/logger": {
       "build": "firmware/esp-idf-waveshare-sim7670g/build/logger",
       "tasks": {
         "parquet-sd": {
           "stack_bytes": 24576,
-          "measured": 11056,
-          "budget": 12224
+          "measured": 12096,
+          "budget": 13312
         },
         "nimble_host": {
-          "measured": 5744,
-          "budget": 6336
+          "measured": 6944,
+          "budget": 7584
         },
         "os_ble_error": {
           "stack_bytes": 4096,
-          "measured": 2576,
-          "budget": 2880
+          "measured": 2768,
+          "budget": 3072
         },
         "os-lan": {
           "stack_bytes": 8192,
-          "measured": 4832,
-          "budget": 5376
+          "measured": 5792,
+          "budget": 6400
         },
         "os-upload": {
           "stack_bytes": 12288,
-          "measured": 10080,
-          "budget": 11136
+          "measured": 11280,
+          "budget": 11680
         },
         "os-gnss": {
           "stack_bytes": 4096,
@@ -689,34 +4921,71 @@
               ]
             }
           ],
-          "measured": 4896,
-          "budget": 5440
+          "measured": 6256,
+          "budget": 6912
         },
         "esp_timer": {
-          "measured": 592,
-          "budget": 704
+          "measured": 3632,
+          "budget": 3872
         },
         "sys_evt": {
-          "measured": 1040,
-          "budget": 1152
+          "measured": 2128,
+          "budget": 2368
+        },
+        "ipc": {
+          "measured": 736,
+          "budget": 832
+        },
+        "main": {
+          "measured": 2400,
+          "budget": 2688
         }
       },
       "sections": {
         ".iram0.text": 123904,
         ".dram0.data": 36864,
         ".dram0.bss": 60416,
-        ".flash.text": 1494784,
+        ".flash.text": 1495040,
         ".flash.rodata": 514560,
         ".noinit": 0
       },
       "sections_measured": {
-        ".iram0.text": 121439,
-        ".dram0.data": 36004,
-        ".dram0.bss": 59064,
-        ".flash.text": 1465298,
-        ".flash.rodata": 504344,
+        ".iram0.text": 121275,
+        ".dram0.data": 36036,
+        ".dram0.bss": 59048,
+        ".flash.text": 1465530,
+        ".flash.rodata": 504280,
         ".noinit": 0
-      }
+      },
+      "unmatched": [
+        "*Ltr553::now(*",
+        "*Ltr553::read_register(*",
+        "*Ltr553::wait(*",
+        "*Ltr553::write_register(*",
+        "*_ArgTypes = {esp_log_level_t, bool, const char?}*",
+        "*embedded_sensor_codecs::Ltr553::*",
+        "*lgfx::v1::*::~*",
+        "*lgfx::v1::Bus_SPI::*",
+        "*lgfx::v1::Light_*",
+        "*lgfx::v1::Panel_*",
+        "*lgfx::v1::Touch_FT5x06::*",
+        "*m5::AXP2101_Class::*",
+        "*m5::BMI270_Class::*",
+        "*m5::BMM150_Class::*",
+        "*m5::RTC_*",
+        "*m5::RTC_*::*",
+        "*std::_Sp_counted_*",
+        "*std::__relocate_object_a*",
+        "*std::__uniq_ptr_impl*",
+        "*{anonymous}::rtc_read(int64_t&, void*)",
+        "*{anonymous}::rtc_write(int64_t, void*)",
+        "embedded_sensor_codecs::Ltr553*",
+        "esp_lcd_panel_io_tx_color",
+        "firmware/esp-idf-*/bringup/*::*",
+        "firmware/esp-idf-*/bringup/*::*::_FUN(*",
+        "firmware/esp-idf-*/logger/*modem_power_on(*",
+        "firmware/esp-idf-cores3/managed_components/m5stack__m5*::*"
+      ]
     },
     "waveshare/diagnostic": {
       "build": "firmware/esp-idf-waveshare-sim7670g/build/diagnostic",
@@ -724,12 +4993,12 @@
         "board": {
           "task_name": "os-diagnostic",
           "stack_bytes": 12288,
-          "measured": 3760,
-          "budget": 4160
+          "measured": 4464,
+          "budget": 4928
         },
-        "esp_timer": {
-          "measured": 592,
-          "budget": 704
+        "ipc": {
+          "measured": 368,
+          "budget": 448
         }
       },
       "sections": {
@@ -747,34 +5016,537 @@
         ".flash.text": 168258,
         ".flash.rodata": 64336,
         ".noinit": 0
-      }
+      },
+      "unmatched": [
+        "*::*server*(const char (&*",
+        "*::hex_digit(char)",
+        "*::lower_alnum(char)",
+        "*::lower_hex(char)",
+        "*Ltr553::now(*",
+        "*Ltr553::read_register(*",
+        "*Ltr553::wait(*",
+        "*Ltr553::write_register(*",
+        "*_ArgTypes = {esp_log_level_t, bool, const char?}*",
+        "*embedded_sensor_codecs::Ltr553::*",
+        "*lgfx::v1::*::~*",
+        "*lgfx::v1::Bus_SPI::*",
+        "*lgfx::v1::Light_*",
+        "*lgfx::v1::Panel_*",
+        "*lgfx::v1::Touch_FT5x06::*",
+        "*m5::AXP2101_Class::*",
+        "*m5::BMI270_Class::*",
+        "*m5::BMM150_Class::*",
+        "*m5::RTC_*",
+        "*m5::RTC_*::*",
+        "*std::_Sp_counted_*",
+        "*std::__relocate_object_a*",
+        "*std::__uniq_ptr_impl*",
+        "*{anonymous}::collect(oslogger::Row&*",
+        "*{anonymous}::rtc_read(int64_t&, void*)",
+        "*{anonymous}::rtc_write(int64_t, void*)",
+        "API_vhci_host_*",
+        "_ZN10__cxxabiv111__terminateEPFvvE",
+        "_Znwj",
+        "ap_sa_query_timeout_process",
+        "ap_try_sa_query_process",
+        "assert_wrapper",
+        "ble_sm_alg_rand",
+        "ble_store_config_compare_bond_count",
+        "ble_store_config_delete",
+        "ble_store_config_read",
+        "ble_store_delete",
+        "ble_store_iterate",
+        "ble_store_read",
+        "ble_store_util_iter_*",
+        "ble_transport_acl_put",
+        "btdm_backup_dma_copy_wrapper",
+        "btdm_funcs_table_ready_wrapper",
+        "btdm_hus_2_lpcycles",
+        "btdm_hw_mac_power_down_wrapper",
+        "btdm_hw_mac_power_up_wrapper",
+        "btdm_in_wakeup_requesting_set",
+        "btdm_lpcycles_2_hus",
+        "btdm_sleep_check_duration",
+        "btdm_sleep_enter_phase1_wrapper",
+        "btdm_sleep_enter_phase2_wrapper",
+        "btdm_sleep_exit_phase3_wrapper",
+        "btdm_wakeup_request",
+        "calloc_internal_wrapper",
+        "ccmp_encap",
+        "check_bss_queue",
+        "chm_cancel_op",
+        "chm_deinit",
+        "chm_end_op",
+        "chm_end_op_timeout_process",
+        "chm_init",
+        "chm_set_current_channel",
+        "chm_set_home_channel",
+        "clear_bss_queue",
+        "clear_ic_key",
+        "clear_intr_wrapper",
+        "cnx_add_to_blacklist",
+        "cnx_beacon_timeout_process",
+        "cnx_bss_init",
+        "cnx_clear_blacklist",
+        "cnx_connect_next_ap",
+        "cnx_node_alloc",
+        "cnx_node_leave",
+        "cnx_remove_all_rc",
+        "cnx_remove_from_blacklist",
+        "cnx_remove_rc",
+        "cnx_remove_rc_except",
+        "cnx_softap_csa",
+        "cnx_sta_connect_cmd",
+        "cnx_sta_scan_cmd",
+        "cnx_start_obss_scan",
+        "coex_bt_wakeup_request",
+        "coex_bt_wakeup_request_end",
+        "coex_disable_wrapper",
+        "coex_enable_wrapper",
+        "coex_event_duration_get_wrapper",
+        "coex_pti_get_wrapper",
+        "coex_register_start_cb_wrapper",
+        "coex_schm_curr_period_get_wrapper",
+        "coex_schm_curr_phase_get_wrapper",
+        "coex_schm_flexible_period_get_wrapper",
+        "coex_schm_flexible_period_set_wrapper",
+        "coex_schm_get_phase_by_idx_wrapper",
+        "coex_schm_interval_get_wrapper",
+        "coex_schm_interval_set_wrapper",
+        "coex_schm_process_restart_wrapper",
+        "coex_schm_register_btdm_callback_wrapper",
+        "coex_schm_register_cb_wrapper",
+        "coex_schm_status_bit_clear_wrapper",
+        "coex_schm_status_bit_set_wrapper",
+        "coex_status_get_wrapper",
+        "coex_wifi_channel_set_wrapper",
+        "coex_wifi_release_wrapper",
+        "coex_wifi_request_wrapper",
+        "coex_wifi_sleep_set_hook",
+        "create_new_bss_for_sa_query_failed_sta",
+        "current_task_is_wifi_task",
+        "double_jacobian_default",
+        "embedded_sensor_codecs::Ltr553*",
+        "esf_buf_alloc",
+        "esf_buf_alloc_dynamic",
+        "esf_buf_free_static",
+        "esf_buf_recycle",
+        "esp-idf/components/bt/common/tinycrypt/src/*::*",
+        "esp-idf/components/bt/host/nimble/nimble/*::*",
+        "esp-idf/components/esp-tls/esp_tls_mbedtls.c::esp_create_mbedtls_handle",
+        "esp-idf/components/esp-tls/esp_tls_mbedtls.c::set_client_config",
+        "esp-idf/components/esp_http_client/*::*",
+        "esp-idf/components/esp_http_client/esp_http_client.c::http_on_*",
+        "esp-idf/components/esp_wifi/*esp_adapter.c::*",
+        "esp-idf/components/tcp_transport/transport_ssl.c::base_close",
+        "esp-idf/components/tcp_transport/transport_ssl.c::base_destroy",
+        "esp-idf/components/tcp_transport/transport_ssl.c::base_poll_read",
+        "esp-idf/components/tcp_transport/transport_ssl.c::base_poll_write",
+        "esp-idf/components/tcp_transport/transport_ssl.c::ssl_connect",
+        "esp-idf/components/tcp_transport/transport_ssl.c::ssl_connect_async",
+        "esp-idf/components/tcp_transport/transport_ssl.c::ssl_read",
+        "esp-idf/components/tcp_transport/transport_ssl.c::ssl_write",
+        "esp-idf/components/tcp_transport/transport_ssl.c::tcp_connect",
+        "esp-idf/components/tcp_transport/transport_ssl.c::tcp_connect_async",
+        "esp-idf/components/tcp_transport/transport_ssl.c::tcp_read",
+        "esp-idf/components/tcp_transport/transport_ssl.c::tcp_write",
+        "esp-idf/components/wpa_supplicant/port/eloop.c::*",
+        "esp_coex_common_clk_slowclk_cal_get_wrapper",
+        "esp_coex_common_env_is_chip_wrapper",
+        "esp_coex_common_int_disable_wrapper",
+        "esp_coex_common_int_restore_wrapper",
+        "esp_coex_common_malloc_internal_wrapper",
+        "esp_coex_common_semphr_create_wrapper",
+        "esp_coex_common_semphr_delete_wrapper",
+        "esp_coex_common_semphr_take_wrapper",
+        "esp_coex_common_spin_lock_create_wrapper",
+        "esp_coex_common_task_yield_from_isr_wrapper",
+        "esp_coex_common_timer_*_wrapper",
+        "esp_coex_common_timer_arm_us_wrapper",
+        "esp_coex_common_timer_disarm_wrapper",
+        "esp_coex_common_timer_done_wrapper",
+        "esp_coex_common_timer_setfn_wrapper",
+        "esp_coex_internal_semphr_create_wrapper",
+        "esp_coex_internal_semphr_delete_wrapper",
+        "esp_coex_internal_semphr_give_from_isr_wrapper",
+        "esp_coex_internal_semphr_give_wrapper",
+        "esp_coex_internal_semphr_take_from_isr_wrapper",
+        "esp_coex_internal_semphr_take_wrapper",
+        "esp_coex_is_in_isr_wrapper",
+        "esp_coexist_debug_matrix_init_wrapper",
+        "esp_cpu_intr_disable",
+        "esp_cpu_intr_enable",
+        "esp_create_mbedtls_handle",
+        "esp_event_post_wrapper",
+        "esp_lcd_panel_io_tx_color",
+        "esp_mbedtls_read",
+        "esp_mbedtls_write",
+        "esp_mesh_get_running_active_duty_cycle",
+        "esp_mesh_map_deauth",
+        "esp_phy_disable_wrapper",
+        "esp_phy_enable_wrapper",
+        "esp_phy_update_country_info",
+        "esp_tls_conn_read",
+        "esp_tls_conn_write",
+        "esp_transport_close",
+        "esp_transport_connect",
+        "esp_transport_connect_async",
+        "esp_transport_destroy",
+        "esp_transport_poll_read",
+        "esp_transport_poll_write",
+        "esp_transport_read",
+        "esp_transport_write",
+        "esp_wifi_ap_deauth_internal",
+        "esp_wifi_ap_notify_node_sae_auth_done",
+        "esp_wifi_clear_ap_list",
+        "esp_wifi_connect_internal",
+        "esp_wifi_deinit_internal",
+        "esp_wifi_disconnect_internal",
+        "esp_wifi_init_internal",
+        "esp_wifi_internal_free_rx_buffer",
+        "esp_wifi_internal_reg_rxcb",
+        "esp_wifi_ipc_internal",
+        "esp_wifi_register_mgmt_frame_internal",
+        "esp_wifi_scan_get_ap_records",
+        "esp_wifi_scan_start",
+        "esp_wifi_scan_stop",
+        "esp_wifi_send_mgmt_frm_internal",
+        "esp_wifi_set_ap_key_internal",
+        "esp_wifi_set_appie_internal",
+        "esp_wifi_set_config",
+        "esp_wifi_set_mode",
+        "esp_wifi_set_ps",
+        "esp_wifi_set_storage",
+        "esp_wifi_sta_get_ap_info",
+        "esp_wifi_start",
+        "esp_wifi_stop",
+        "esp_wifi_unregister_wpa_cb_internal",
+        "esp_wifi_vnd_lora_disable",
+        "esp_wifi_vnd_lora_enable",
+        "firmware/common/logger/*::*",
+        "firmware/esp-idf-*/bringup/*::*",
+        "firmware/esp-idf-*/bringup/*::*::_FUN(*",
+        "firmware/esp-idf-*/build/*/os_nimble_patch/*::*",
+        "firmware/esp-idf-*/logger/*::*::_FUN(*",
+        "firmware/esp-idf-*/logger/sensor_bringup.h::*",
+        "firmware/esp-idf-cores3/managed_components/m5stack__m5*::*",
+        "fputc",
+        "free_bss_info",
+        "ftm_free_resp_session",
+        "ftm_initiator_negotiate_session",
+        "ftm_initiator_session_abort",
+        "ftm_initiator_session_end",
+        "ftm_parse_data",
+        "ftm_responder_cleanup",
+        "get_time_us_wrapper",
+        "global_interrupt_disable",
+        "global_interrupt_restore",
+        "hal_crypto_set_key_entry",
+        "hal_init",
+        "hostap_add_in_mac_list",
+        "hostap_auth_open",
+        "hostap_del_mac_info_from_list",
+        "hostap_input",
+        "hostap_query_mac_in_list",
+        "hostap_recv_mgmt",
+        "ic_clear_interrupt_handler",
+        "ic_init",
+        "ic_mac_deinit",
+        "ic_mac_init",
+        "ic_set_interrupt_handler",
+        "ic_set_sta",
+        "ieee80211_alloc_challenge",
+        "ieee80211_alloc_tx_buf",
+        "ieee80211_ampdu_request",
+        "ieee80211_empty_txq",
+        "ieee80211_encap_amsdu",
+        "ieee80211_ht_attach",
+        "ieee80211_ht_deattach",
+        "ieee80211_ioctl",
+        "ieee80211_output_do",
+        "ieee80211_output_process",
+        "ieee80211_scan_attach",
+        "ieee80211_scan_deattach",
+        "ieee80211_set_appie",
+        "ieee80211_set_hmac_stop",
+        "ieee80211_set_key",
+        "ieee80211_setup_ratetable",
+        "ieee80211_sta_disconnect",
+        "ieee80211_timer_process",
+        "ieee80211_update_channel",
+        "ieee80211_update_phy_country",
+        "interrupt_alloc_wrapper",
+        "interrupt_disable_wrapper",
+        "interrupt_enable_wrapper",
+        "interrupt_free_wrapper",
+        "is_in_isr_wrapper",
+        "libbtdm_app.a(*::[!ABbr]*",
+        "libbtdm_app.a(*::ble_*",
+        "libbtdm_app.a(*::bt_*",
+        "libbtdm_app.a(*::btdm_controller_*",
+        "libbtdm_app.a(*::btdm_funcs_*",
+        "libbtdm_app.a(*::btdm_sleep_*",
+        "libbtdm_app.a(*::r_intc_*",
+        "libc.a(*::fclose",
+        "libc.a(*::fgetc",
+        "libc.a(*::fread",
+        "libc.a(*::fseek",
+        "libc.a(*::fseeko",
+        "libc.a(*::ftell",
+        "libc.a(*::fwrite",
+        "libc.a(*::putc_unlocked",
+        "libc.a(*::setvbuf",
+        "libcoexist.a(*::*",
+        "libcoexist.a(*::coex_core_*",
+        "libphy.a(*::*",
+        "mac_tx_set_pti",
+        "malloc_internal_wrapper",
+        "malloc_retention_wrapper",
+        "mgd_probe_send_timeout_process",
+        "misc_nvs_deinit",
+        "misc_nvs_load",
+        "mutex_create_wrapper",
+        "mutex_delete_wrapper",
+        "mutex_lock_wrapper",
+        "mutex_unlock_wrapper",
+        "net80211_funcs_deinit",
+        "net80211_funcs_init",
+        "npl_freertos_callout_*",
+        "npl_freertos_event_deinit",
+        "npl_freertos_event_get_arg",
+        "npl_freertos_event_init",
+        "npl_freertos_event_is_queued",
+        "npl_freertos_event_reset",
+        "npl_freertos_event_set_arg",
+        "npl_freertos_eventq_*",
+        "npl_freertos_get_*",
+        "npl_freertos_hw_*",
+        "npl_freertos_mutex_*",
+        "npl_freertos_os_started",
+        "npl_freertos_sem_*",
+        "npl_freertos_time_*",
+        "offchan_roc_req",
+        "os_get_random",
+        "os_memblock_get",
+        "os_memblock_put",
+        "os_memblock_put_from_cb",
+        "os_random",
+        "pm_attach",
+        "pm_beacon_monitor_timeout_process",
+        "pm_check_state",
+        "pm_coex_customized_wifi_time_slice",
+        "pm_coex_go_to_sleep",
+        "pm_coex_pwr_update",
+        "pm_coex_recalculate_wifi_time_slice",
+        "pm_coex_restart_timeout_process",
+        "pm_coex_schm_overall_period_get",
+        "pm_coex_schm_process_restart",
+        "pm_coex_set_reconnect_policy",
+        "pm_coex_tbtt_process",
+        "pm_coex_update_rx_beacon_pti",
+        "pm_coex_update_wifi_time_slice_state",
+        "pm_connectionless_wake_window_timeout_process",
+        "pm_deattach",
+        "pm_disable_beacon_monitor_timer",
+        "pm_disable_disconnected_sleep_delay_timer",
+        "pm_disable_keep_alive_timer",
+        "pm_disconnected_sleep",
+        "pm_disconnected_start",
+        "pm_disconnected_stop",
+        "pm_dream",
+        "pm_enable_active_timer",
+        "pm_enable_disconnected_sleep_delay_timer",
+        "pm_enable_dream_timer",
+        "pm_enable_keep_alive_timer",
+        "pm_funcs_deinit",
+        "pm_funcs_init",
+        "pm_get_null_max_tx_time",
+        "pm_go_to_wake",
+        "pm_is_in_wifi_slice_threshold",
+        "pm_off_channel",
+        "pm_offchan_execute_ready_cb",
+        "pm_on_coex_schm_status_config",
+        "pm_on_probe_resp_rx",
+        "pm_parse_beacon",
+        "pm_process_tim",
+        "pm_rx_beacon_process",
+        "pm_send_nullfunc",
+        "pm_set_next_tbtt",
+        "pm_set_sleep_type",
+        "pm_sleep",
+        "pm_tbtt_process",
+        "pm_tx_data_done_process",
+        "pm_tx_null_data_done_process",
+        "pm_tx_null_data_done_quick_wake_process",
+        "pm_update_by_connectionless_status",
+        "pm_update_params",
+        "ppClearAlldataTxq_ifx",
+        "ppMapWaitTxq",
+        "ppTxPkt",
+        "pp_coex_tx_release",
+        "pp_coex_tx_request",
+        "pp_create_task",
+        "pp_delete_task",
+        "pp_post",
+        "pp_timer_process",
+        "puts",
+        "queue_create_wrapper",
+        "queue_delete_wrapper",
+        "queue_recv_from_isr_wrapper",
+        "queue_recv_wrapper",
+        "queue_send_from_isr_wrapper",
+        "queue_send_wrapper",
+        "r_btdm_vnd_offload_post",
+        "rand_wrapper",
+        "rc_enable_trc",
+        "read_mac_wrapper",
+        "recursive_mutex_create_wrapper",
+        "rom:TRC_PER_IS_GOOD",
+        "rom:ampdu_dispatch_all",
+        "rom:ampdu_dispatch_as_many_as_possible",
+        "rom:ampdu_dispatch_upto",
+        "rom:cnx_node_is_existing",
+        "rom:coex_*",
+        "rom:ic_ebuf_alloc",
+        "rom:ic_ebuf_recycle_rx",
+        "rom:ieee80211_ampdu_start_age_timer",
+        "rom:ieee80211_crypto_encap",
+        "rom:ieee80211_output_pending_eb",
+        "rom:ieee80211_recycle_cache_eb",
+        "rom:ieee80211_search_node",
+        "rom:ieee80211_set_tx_desc",
+        "rom:ieee80211_set_tx_pti",
+        "rom:is_lmac_idle",
+        "rom:pm_disable_sleep_delay_timer",
+        "rom:pm_enable_sleep_delay_timer",
+        "rom:ppCalFrameTimes",
+        "rom:ppDisableQueue",
+        "rom:pp_process_hmac_waiting_txq",
+        "rom:rcLowerSched",
+        "rom:rcUpSched",
+        "rom:trc_onAmpduOp",
+        "rom:wifi_rf_phy_disable",
+        "rom:wifi_rf_phy_enable",
+        "scan_cancel",
+        "scan_get_scan_id",
+        "scan_inter_channel_timeout_process",
+        "scan_pm_offchan",
+        "scan_set_scan_id",
+        "scan_start",
+        "semphr_create_wrapper",
+        "semphr_delete_wrapper",
+        "semphr_give_from_isr_wrapper",
+        "semphr_give_wrapper",
+        "semphr_take_from_isr_wrapper",
+        "semphr_take_wrapper",
+        "send_ap_probe",
+        "set_intr_wrapper",
+        "set_isr_wrapper",
+        "sprintf",
+        "srand_wrapper",
+        "sta_auth_shared",
+        "sta_input",
+        "sta_recv_mgmt",
+        "sta_reset_beacon_timeout",
+        "sta_rx_csa",
+        "sta_sa_query_process_timeout",
+        "sta_try_sa_query_process",
+        "task_create_pinned_to_core_wrapper",
+        "task_create_wrapper",
+        "task_delete_wrapper",
+        "task_get_max_priority_wrapper",
+        "task_ms_to_tick_wrapper",
+        "task_yield_from_isr",
+        "tcp_read",
+        "timer_arm_wrapper",
+        "tkip_encap",
+        "trc_deinit",
+        "trc_init",
+        "vli_mmod_fast_secp256r1",
+        "wDev_AppendRxBlocks",
+        "wDev_IndicateCtrlFrame",
+        "wDev_Rxbuf_Deinit",
+        "wDev_Rxbuf_Init",
+        "wDev_SnifferRxAmpdu",
+        "wDev_SnifferRxData",
+        "wdev_funcs_deinit",
+        "wdev_funcs_init",
+        "wdev_record_rx_linked_list",
+        "wep_encap",
+        "wifi_api_lock",
+        "wifi_api_unlock",
+        "wifi_clock_disable_wrapper",
+        "wifi_clock_enable_wrapper",
+        "wifi_create_queue_wrapper",
+        "wifi_create_softap",
+        "wifi_create_sta",
+        "wifi_deinit",
+        "wifi_deinit_in_caller_task",
+        "wifi_delete_queue_wrapper",
+        "wifi_destroy_softap",
+        "wifi_destroy_sta",
+        "wifi_driver_start",
+        "wifi_event_post",
+        "wifi_free",
+        "wifi_get_ap_list_process",
+        "wifi_get_rand_macaddr",
+        "wifi_gpio_debug",
+        "wifi_hw_start",
+        "wifi_hw_stop",
+        "wifi_init_in_caller_task",
+        "wifi_init_process",
+        "wifi_log",
+        "wifi_malloc",
+        "wifi_mesh_event_post",
+        "wifi_nvs_cfg_init",
+        "wifi_nvs_commit",
+        "wifi_nvs_compare_cfg_diff",
+        "wifi_nvs_deinit",
+        "wifi_nvs_init",
+        "wifi_pm_sleep_lock_acquire_wrapper",
+        "wifi_pm_sleep_lock_release_wrapper",
+        "wifi_reset_mac",
+        "wifi_reset_mac_wrapper",
+        "wifi_rtc_disable_iso_wrapper",
+        "wifi_rtc_enable_iso_wrapper",
+        "wifi_softap_cur_max_ap_bss_num",
+        "wifi_sta_change_mac_internal",
+        "wifi_sta_restore_default_mac",
+        "wifi_thread_semphr_get_wrapper",
+        "wifi_transmit",
+        "wifi_transmit_wrap",
+        "wifi_txq_empty",
+        "wifi_zalloc_wrapper",
+        "x_side_default",
+        "zalloc_internal_wrapper"
+      ]
     },
     "crowpanel/logger": {
       "build": "firmware/esp-idf-crowpanel-epaper/build/logger",
       "tasks": {
         "parquet-sd": {
           "stack_bytes": 24576,
-          "measured": 10816,
-          "budget": 11904
+          "measured": 11632,
+          "budget": 12800
         },
         "nimble_host": {
-          "measured": 5744,
-          "budget": 6336
+          "measured": 6944,
+          "budget": 7584
         },
         "os_ble_error": {
           "stack_bytes": 4096,
-          "measured": 2576,
-          "budget": 2880
+          "measured": 2768,
+          "budget": 3072
         },
         "os-lan": {
           "stack_bytes": 8192,
-          "measured": 4832,
-          "budget": 5376
+          "measured": 5792,
+          "budget": 6400
         },
         "os-upload": {
           "stack_bytes": 12288,
-          "measured": 10080,
-          "budget": 11136
+          "measured": 11280,
+          "budget": 11680
         },
         "board": {
           "task_name": "os-board",
@@ -811,21 +5583,29 @@
               ]
             }
           ],
-          "measured": 4896,
-          "budget": 5440
+          "measured": 6256,
+          "budget": 6912
         },
         "os-ui": {
           "stack_bytes": 8192,
-          "measured": 3456,
-          "budget": 3840
+          "measured": 3728,
+          "budget": 4160
         },
         "esp_timer": {
-          "measured": 592,
-          "budget": 704
+          "measured": 3632,
+          "budget": 3872
         },
         "sys_evt": {
-          "measured": 1040,
-          "budget": 1152
+          "measured": 2128,
+          "budget": 2368
+        },
+        "ipc": {
+          "measured": 736,
+          "budget": 832
+        },
+        "main": {
+          "measured": 2400,
+          "budget": 2688
         }
       },
       "sections": {
@@ -840,37 +5620,87 @@
         ".iram0.text": 126459,
         ".dram0.data": 35313,
         ".dram0.bss": 58968,
-        ".flash.text": 1497290,
+        ".flash.text": 1497294,
         ".flash.rodata": 491952,
         ".noinit": 3
-      }
+      },
+      "unmatched": [
+        "*Ltr553::now(*",
+        "*Ltr553::read_register(*",
+        "*Ltr553::wait(*",
+        "*Ltr553::write_register(*",
+        "*_ArgTypes = {esp_log_level_t, bool, const char?}*",
+        "*embedded_sensor_codecs::Ltr553::*",
+        "*lgfx::v1::*::~*",
+        "*lgfx::v1::Bus_SPI::*",
+        "*lgfx::v1::Light_*",
+        "*lgfx::v1::Panel_*",
+        "*lgfx::v1::Touch_FT5x06::*",
+        "*m5::AXP2101_Class::*",
+        "*m5::BMI270_Class::*",
+        "*m5::BMM150_Class::*",
+        "*m5::RTC_*",
+        "*m5::RTC_*::*",
+        "*std::_Sp_counted_*",
+        "*std::__relocate_object_a*",
+        "*std::__uniq_ptr_impl*",
+        "*{anonymous}::rtc_read(int64_t&, void*)",
+        "*{anonymous}::rtc_write(int64_t, void*)",
+        "embedded_sensor_codecs::Ltr553*",
+        "esp_lcd_panel_io_tx_color",
+        "firmware/esp-idf-*/bringup/*::*",
+        "firmware/esp-idf-*/bringup/*::*::_FUN(*",
+        "firmware/esp-idf-*/logger/sensor_bringup.h::*",
+        "firmware/esp-idf-cores3/managed_components/m5stack__m5*::*",
+        "led_strip_refresh",
+        "led_strip_rmt_refresh",
+        "led_strip_rmt_set_pixel",
+        "led_strip_set_pixel",
+        "rmt_*_encoder_reset",
+        "rmt_del_*_encoder",
+        "rmt_del_channel",
+        "rmt_del_encoder",
+        "rmt_del_rx_channel",
+        "rmt_del_tx_channel",
+        "rmt_disable",
+        "rmt_enable",
+        "rmt_encode_bytes",
+        "rmt_encode_check_result",
+        "rmt_encode_copy",
+        "rmt_encode_led_strip",
+        "rmt_encoder_reset",
+        "rmt_rx_disable",
+        "rmt_rx_enable",
+        "rmt_tx_disable",
+        "rmt_tx_enable"
+      ]
     },
     "epaper397/logger": {
       "build": "firmware/esp-idf-waveshare-epaper-397/build/logger",
       "tasks": {
         "parquet-sd": {
           "stack_bytes": 24576,
-          "measured": 10560,
-          "budget": 11648
+          "measured": 11664,
+          "budget": 12864
         },
         "nimble_host": {
-          "measured": 5744,
-          "budget": 6336
+          "measured": 6944,
+          "budget": 7584
         },
         "os_ble_error": {
           "stack_bytes": 4096,
-          "measured": 2576,
-          "budget": 2880
+          "measured": 2768,
+          "budget": 3072
         },
         "os-lan": {
           "stack_bytes": 8192,
-          "measured": 4832,
-          "budget": 5376
+          "measured": 5792,
+          "budget": 6400
         },
         "os-upload": {
           "stack_bytes": 12288,
-          "measured": 10080,
-          "budget": 11136
+          "measured": 11280,
+          "budget": 11680
         },
         "board": {
           "task_name": "os-board",
@@ -907,21 +5737,29 @@
               ]
             }
           ],
-          "measured": 4896,
-          "budget": 5440
+          "measured": 6256,
+          "budget": 6912
         },
         "os-ui": {
           "stack_bytes": 8192,
-          "measured": 3440,
-          "budget": 3840
+          "measured": 3712,
+          "budget": 4096
         },
         "esp_timer": {
-          "measured": 592,
-          "budget": 704
+          "measured": 3632,
+          "budget": 3872
         },
         "sys_evt": {
-          "measured": 1040,
-          "budget": 1152
+          "measured": 2128,
+          "budget": 2368
+        },
+        "ipc": {
+          "measured": 736,
+          "budget": 832
+        },
+        "main": {
+          "measured": 2288,
+          "budget": 2560
         }
       },
       "sections": {
@@ -936,10 +5774,307 @@
         ".iram0.text": 126359,
         ".dram0.data": 34912,
         ".dram0.bss": 59040,
-        ".flash.text": 1474250,
+        ".flash.text": 1474254,
         ".flash.rodata": 513804,
         ".noinit": 0
-      }
+      },
+      "unmatched": [
+        "*Ltr553::now(*",
+        "*Ltr553::read_register(*",
+        "*Ltr553::wait(*",
+        "*Ltr553::write_register(*",
+        "*_ArgTypes = {esp_log_level_t, bool, const char?}*",
+        "*embedded_sensor_codecs::Ltr553::*",
+        "*lgfx::v1::*::~*",
+        "*lgfx::v1::Bus_SPI::*",
+        "*lgfx::v1::Light_*",
+        "*lgfx::v1::Panel_*",
+        "*lgfx::v1::Touch_FT5x06::*",
+        "*m5::AXP2101_Class::*",
+        "*m5::BMI270_Class::*",
+        "*m5::BMM150_Class::*",
+        "*m5::RTC_*",
+        "*m5::RTC_*::*",
+        "*std::_Sp_counted_*",
+        "*std::__relocate_object_a*",
+        "*std::__uniq_ptr_impl*",
+        "*{anonymous}::rtc_read(int64_t&, void*)",
+        "*{anonymous}::rtc_write(int64_t, void*)",
+        "embedded_sensor_codecs::Ltr553*",
+        "esp_lcd_panel_io_tx_color",
+        "firmware/esp-idf-*/bringup/*::*",
+        "firmware/esp-idf-*/bringup/*::*::_FUN(*",
+        "firmware/esp-idf-*/logger/sensor_bringup.h::*",
+        "firmware/esp-idf-cores3/managed_components/m5stack__m5*::*",
+        "led_strip_refresh",
+        "led_strip_rmt_refresh",
+        "led_strip_rmt_set_pixel",
+        "led_strip_set_pixel",
+        "rmt_*_encoder_reset",
+        "rmt_del_*_encoder",
+        "rmt_del_channel",
+        "rmt_del_encoder",
+        "rmt_del_rx_channel",
+        "rmt_del_tx_channel",
+        "rmt_disable",
+        "rmt_enable",
+        "rmt_encode_bytes",
+        "rmt_encode_check_result",
+        "rmt_encode_copy",
+        "rmt_encode_led_strip",
+        "rmt_encoder_reset",
+        "rmt_rx_disable",
+        "rmt_rx_enable",
+        "rmt_tx_disable",
+        "rmt_tx_enable"
+      ]
     }
+  },
+  "no_return": {
+    "panic_abort": "stops with an illegal instruction and then loops, esp_system/panic.c.",
+    "esp_system_abort": "ends in panic_abort.",
+    "abort": "ends in esp_system_abort.",
+    "__wrap___cxa_allocate_exception": "C++ exceptions are off, so it calls abort, cxx/cxx_exception_stubs.cpp:182."
+  },
+  "impossible": [
+    {
+      "from": [
+        "uart_write_bytes",
+        "uart_enable_tx_intr"
+      ],
+      "to": [
+        "esp_log"
+      ],
+      "under": [
+        "uart_tx_char_via_driver"
+      ],
+      "reason": "The logs report a bad port, a missing driver, a null buffer or a bad threshold (esp_driver_uart/src/uart.c:808, :1789). A print sends one local byte to the constant console port with threshold -1, after os_console.cpp:43 installed the driver, which nothing removes."
+    },
+    {
+      "from": [
+        "ensure_partitions_loaded"
+      ],
+      "to": [
+        "load_partitions"
+      ],
+      "under": [
+        "esp_partition_read",
+        "esp_partition_read_raw",
+        "esp_partition_write",
+        "esp_partition_write_raw",
+        "esp_partition_erase_range"
+      ],
+      "reason": "The table is read only while the list is empty (esp_partition/partition.c:271). These calls take a partition of that list, and only the start of the chip empties it (efuse/src/esp_efuse_startup.c:76)."
+    },
+    {
+      "from": [
+        "esp_partition_write"
+      ],
+      "to": [
+        "esp_flash_write_encrypted"
+      ],
+      "reason": "Flash encryption is off in all images (CONFIG_SECURE_FLASH_ENC_ENABLED), so no partition is encrypted (esp_partition/partition_target.c:77)."
+    },
+    {
+      "from": [
+        "psa_finish_key_creation"
+      ],
+      "to": [
+        "psa_save_persistent_key"
+      ],
+      "reason": "The same, only volatile keys are created (tf-psa-crypto/core/psa_crypto.c:1891)."
+    },
+    {
+      "from": [
+        "mbedtls_ssl_handshake_step"
+      ],
+      "to": [
+        "mbedtls_ssl_handshake_server_step"
+      ],
+      "reason": "The endpoint is a client. set_client_config of esp-tls/esp_tls_mbedtls.c passes MBEDTLS_SSL_IS_CLIENT, and no code of these images opens a TLS server (mbedtls/library/ssl_tls.c:4253)."
+    },
+    {
+      "from": [
+        "psa_get_and_lock_key_slot"
+      ],
+      "to": [
+        "psa_load_persistent_key_into_slot",
+        "psa_load_persistent_key"
+      ],
+      "reason": "TLS and our hash code import volatile keys only. A volatile id is looked up in its slot (tf-psa-crypto/core/psa_crypto_slot_management.c:369), and no code sets a persistent lifetime."
+    },
+    {
+      "from": [
+        "ieee80211_ioctl"
+      ],
+      "to": [
+        "ieee80211_ioctl_process"
+      ],
+      "reason": "It runs the request in place only in the Wi-Fi task, which is not measured. For any other task it sets bit 0 of the request (after current_task_is_wifi_task) and posts it to the Wi-Fi task, read from the code of libnet80211.a."
+    },
+    {
+      "from": [
+        "psa_verify_hash_builtin"
+      ],
+      "to": [
+        "mbedtls_psa_rsa_verify_hash"
+      ],
+      "under": [
+        "ecdsa_verify_psa"
+      ],
+      "reason": "ecdsa_verify_psa asks for ECDSA only (tf-psa-crypto/extras/pk_wrap.c:160), and the RSA branch needs an RSA key and algorithm."
+    },
+    {
+      "from": [
+        "mbedtls_psa_rsa_verify_hash"
+      ],
+      "to": [
+        "mbedtls_rsa_rsassa_pss_verify_ext"
+      ],
+      "under": [
+        "esp_crt_verify_callback"
+      ],
+      "reason": "The certificate bundle asks for PKCS1 v1.5 only (esp_crt_bundle.c:204), and the PSS branch needs a PSS algorithm (psa_crypto_rsa.c:452)."
+    },
+    {
+      "from": [
+        "mbedtls_rsa_pkcs1_verify"
+      ],
+      "to": [
+        "mbedtls_rsa_rsassa_pss_verify_ext"
+      ],
+      "reason": "Only mbedtls_psa_rsa_verify_hash calls it, right after it sets the PKCS1 v1.5 padding (tf-psa-crypto/drivers/builtin/src/psa_crypto_rsa.c:440)."
+    },
+    {
+      "from": [
+        "esp_cache_get_alignment"
+      ],
+      "to": [
+        "esp_log",
+        "esp_log_*"
+      ],
+      "reason": "The one log of esp_cache_get_alignment reports a null out pointer (esp_mm/esp_cache_msync.c:166). Its callers pass the address of their own variable (esp_hw_support/heap_align_hw.c:55) or of a field of a block they just checked (esp_driver_spi/src/gpspi/spi_common.c:103), never null."
+    }
+  ],
+  "no_target": [
+    {
+      "from": [
+        "esp_netif_lwip_ipc_call_msg"
+      ],
+      "reason": "it calls the function itself only in the tcpip task, which is not measured. Every other task sends it there (esp_netif/lwip/esp_netif_lwip.c, CONFIG_LWIP_TCPIP_CORE_LOCKING is off)."
+    },
+    {
+      "from": [
+        "esp-idf/components/esp_system/esp_ipc.c::esp_ipc_call_and_wait"
+      ],
+      "reason": "it calls the function itself only when the ipc task is the caller (esp_system/esp_ipc.c:135). No function ipc0 or ipc1 runs calls it."
+    },
+    {
+      "from": [
+        "os_memblock_get"
+      ],
+      "reason": "no memory pool sets a get hook, os_mempool_ext_init leaves it null."
+    },
+    {
+      "from": [
+        "esp-idf/components/heap/heap_caps.c::heap_caps_alloc_failed"
+      ],
+      "reason": "no code registers a failed allocation callback, the pointer stays null."
+    },
+    {
+      "from": [
+        "sd_pwr_ctrl_set_io_voltage"
+      ],
+      "reason": "no board sets a card power control, a null handle returns before the call."
+    },
+    {
+      "from": [
+        "esp-idf/components/esp_driver_spi/src/gpspi/spi_master.c::spi_new_trans",
+        "esp-idf/components/esp_driver_spi/src/gpspi/spi_master.c::spi_post_trans"
+      ],
+      "reason": "no SPI device of the boards sets a pre or post callback."
+    },
+    {
+      "from": [
+        "esp_lcd_panel_io_tx_color"
+      ],
+      "reason": "no panel IO driver is linked, so no handle exists."
+    },
+    {
+      "from": [
+        "esp-idf/components/esp-tls/esp_tls_mbedtls.c::esp_create_mbedtls_handle",
+        "esp_create_mbedtls_handle"
+      ],
+      "reason": "the pointer sets up a TLS server and every connection is a client."
+    },
+    {
+      "from": [
+        "firmware/esp-idf-*/managed_components/espressif__mdns/mdns_querier.c::search_finish"
+      ],
+      "reason": "the firmware starts no mDNS search, so there is no notifier."
+    },
+    {
+      "from": [
+        "mdns_priv_set_global_hostname"
+      ],
+      "reason": "no code registers a hostname change callback."
+    },
+    {
+      "from": [
+        "*_ArgTypes = {esp_log_level_t, bool, const char?}*"
+      ],
+      "reason": "the log callback of M5Unified, which the firmware never sets."
+    },
+    {
+      "from": [
+        "_Znwj"
+      ],
+      "reason": "no code sets a new handler."
+    },
+    {
+      "from": [
+        "rom:Cache_Enable_*",
+        "rom:Cache_Invalidate_?Cache_All",
+        "rom:Cache_Op_Addr"
+      ],
+      "reason": "ROM cache functions that call each other through one table. Each is counted on its own when another ROM cache function or the image calls it, and none is deeper than 48 bytes."
+    },
+    {
+      "from": [
+        "esp_netif_free_rx_buffer"
+      ],
+      "reason": "only the diagnostic image lists it. It links no Wi-Fi driver, so nothing sets the pointer. The logger images have a rule for it."
+    },
+    {
+      "from": [
+        "rom:usb_*"
+      ],
+      "reason": "the callbacks of the USB CDC driver in ROM. CONFIG_ESP_CONSOLE_USB_CDC is off, so it never starts."
+    },
+    {
+      "from": [
+        "rom:rom_*"
+      ],
+      "reason": "ROM radio functions that call each other through rom_phyFuns. A radio library call to each of them is counted with its direct calls."
+    },
+    {
+      "from": [
+        "wifi_gpio_debug"
+      ],
+      "reason": "a debug hook of the Wi-Fi library. Only this function names its pointer, so nothing sets it."
+    },
+    {
+      "from": [
+        "chm_cancel_op",
+        "chm_end_op",
+        "pm_offchan_execute_ready_cb",
+        "pm_send_nullfunc",
+        "scan_pm_offchan"
+      ],
+      "reason": "NOT COUNTED, not impossible. They run callbacks of the scan and channel code of libnet80211.a, some without a symbol, which reach most of the driver. In a measured task only the background scan that an access point can ask for gets here (cnx_obss_scan_timeout in esp_timer). See what the check does not cover in docs/shared/development.md."
+    }
+  ],
+  "moves_stack": {
+    "_frxt_dispatch": "it loads the stack pointer of the next task and pushes nothing on this one. Its call of vTaskSwitchContext is counted (freertos/FreeRTOS-Kernel/portable/xtensa/portasm.S:443)."
   }
 }

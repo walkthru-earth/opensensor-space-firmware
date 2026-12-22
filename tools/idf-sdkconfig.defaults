@@ -62,3 +62,18 @@ CONFIG_MDNS_TX_QUEUE_MAX=32
 # calls mdns_browse_* or mdns_query_*, so the browse APIs and their cache
 # (mdns_browser.c, mdns_cache.c) stay out of the image.
 CONFIG_MDNS_ENABLE_BROWSE=n
+# The Bluetooth controller allocates its interrupt from ipc0. That path leaves
+# no room in the static worst case with the 1280 byte default, see the ipc
+# task in tools/stack_budget.json (#297). Both cores have an ipc task, so this
+# costs 1536 bytes of internal heap. ESP-IDF error logs on that path need more
+# and stay uncovered.
+CONFIG_ESP_IPC_TASK_STACK_SIZE=2048
+# The default event loop task runs the Wi-Fi and IP handlers of ESP-IDF, the
+# one of mDNS and ours. The deepest needs 2736 bytes with the reserve, so the
+# 2304 byte default is too small in the static worst case (#297).
+CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=3072
+# An access point can ask for a background scan, and the Wi-Fi library starts
+# it from a timer callback. That needs 4240 bytes with the reserve in the
+# static worst case, 656 more than the 3584 byte default (#297). See "What
+# the stack check does not cover" in docs/shared/development.md.
+CONFIG_ESP_TIMER_TASK_STACK_SIZE=4480
