@@ -9,7 +9,9 @@ the CrowPanel at the 800 x 480 layout, and turns the picture with the device
 when Rotation is Auto. **The owner unit flashed, booted and logged SEN63C rows
 on 2026-11-20.** The shared UI on this board is built and host tested, not yet
 seen on the glass. On 2026-12-21 `main` at `21ca104` logged for 75 minutes with
-no lost row and every display refresh reported ok. BLE, LAN, upload and power
+no lost row and every display refresh reported ok. On 2026-12-22 the upload
+memory fix (#311) raised the lowest free DMA memory from 5,507 to 27,851 bytes
+with upload off. BLE, LAN, upload and power
 cuts are not qualified yet, see the [bench record](bench-verified.md).
 
 ## Board

@@ -1068,7 +1068,8 @@ wrote four regions and esptool verified each hash. The board ran
 failed. No floor has been agreed yet, so this is flagged and not judged. The
 value adds up the lowest free size of each heap region, and those lows need
 not happen at the same moment, so the real low is this or higher. The
-ePaper-3.97 record of the same night measured that difference.
+ePaper-3.97 record of the same night measured that difference. #311 changed
+this on 2026-12-22, see the next entry.
 
 **Files.** 109 Parquet files of 2026-12-20 and 2026-12-21, copied over BLE and
 LAN, open in DuckDB, 9,504 rows. Each STAC sidecar matches its Parquet on file
@@ -1086,3 +1087,62 @@ window read 0.62 s and 0.14 s.
 Not tested. The `os-upload` stack high water mark, which no log line prints.
 The screen was not looked at. No endurance, power cut or phone run. Logs are in
 ignored `firmware/esp-idf-cores3/artifacts/2026-12-22-bench-21ca104/`.
+
+## 2026-12-22, upload memory fix (#311)
+
+Board 1 ran three heads of #311 before its merge as `98c2b8f`, 02:16 to 04:26
+UTC. #311 moves the upload request buffer to PSRAM, runs the `os-upload` task
+only while it is needed, sets a memory floor before its start and reads the
+flash volume through 512 static bytes.
+
+There were five writes, each after the full pre-flash sequence with its own
+16,777,216 byte backup and a confirmed `parquet flush`, two of them temporary
+images for the low memory step. The backup before the first write is
+`backup/m5stack-cores3-flash-20261222T021803Z.bin`, SHA-256
+`bc2f156cae4bb1d0d7572ba41d7753a1531e30e4622fdb974a66f3fcf6c783c0`. The stored
+upload target was not changed. `up.on` was switched, set back to 1 and read
+back. The board ends on `73cee970`.
+
+| Head | Used for | Image SHA-256 |
+| :--- | :--- | :--- |
+| `0d95c5f1` | First round | `c6764596d533772a5117d21b10cd887dfe97b0ef189b60a196b7ba65c9da6aa5` |
+| `34c23980` | All steps below, the load and the long run | `fa749ab787713ee9f1ffc26ea57d5fb8f635475ab79b1cddb63ecb16146bc72a` |
+| `73cee970` | Short run | `1e5797c07db35650cec353e765aa50c3583d49ad6b8670e193ddd23f3177a52e` |
+
+| Check | Head | Result |
+| :--- | :--- | :--- |
+| Clean boot, `up.on=0` | `34c23980` | `UPLOAD task=ready`, no start, `os-upload=-1`, `dma_low=28807` |
+| Upload on | `34c23980` | `UPLOAD task=started stack=12288`, every upload `http=200`, 3,240 to 3,436 bytes of its stack never used |
+| `up.on=0` during a transfer | `34c23980` | Answer in 119 ms, the PUT ended, then `UPLOAD task=stopped`. No file was sent twice |
+| Ten off and on turns | `34c23980` | `dma_free` 29,131 after the first stop and 28,999 after the last, moving between these two. No leak |
+| `up.test=1` with upload off | `34c23980`, `73cee970` | `running`, then `ok`. A second test was refused with `ERROR` 7 `up-test` |
+| Low memory, temporary image | `34c23980` | `reason=low-memory` at `dma_free` 13,011, `retry_s` 30, 60, 120, rows 10 s apart. `up.retry=1` started the task once memory was free |
+| Long run | `34c23980` | 66 minutes beside the ePaper-3.97, 400 rows, sequence 25 to 424 with none missing, 9.98 to 10.02 s, `dropped=0`, no watchdog line |
+| Short run | `73cee970` | Healthy boot, one window uploaded with `http=200`, 11 minutes of rows with none missing, `dma_low=11507` |
+
+**Free DMA memory.** `dma_min` and `dma_low` are two measures. `dma_min` adds
+the lowest free size of each heap region. `dma_low` is the lowest total seen
+right after an allocation since the logger started. Only `dma_min` exists for
+the older image.
+
+| Moment, upload on | `21ca104` `dma_min` | `34c23980` `dma_min` | `34c23980` `dma_low` |
+| :--- | ---: | ---: | ---: |
+| 62 s after boot | 7,348 | 11,572 | 11,579 |
+| After BLE, LAN and upload load | 5,972 | 11,232 | 11,239, largest block 10,752 |
+
+Before a task start 28,999 to 29,399 bytes were free, so the floor of 18,432
+left about 10,500. No `low-memory` or `no-room` line showed in normal use.
+
+**Load.** The BLE copy of 30 files took 29.3 s. The LAN copy of 192 files took
+80.2 s and 76.9 s alone. Across a window upload it took 172.8 s once and 88.5 s
+in a repeat 30 minutes later, against 83.7 s on `21ca104`. The slow copy had
+pauses of 4 to 5 s until its end, long after that upload was over. It had no
+error and lost no row. The cause is not known.
+
+**Flash reads.** In the temporary image a 4,096 byte sector took about 0.79 ms
+through the 512 byte buffer and 0.51 ms without it. The boot read 24 sectors in
+21 ms.
+
+Not tested. A new prefix, `up.forget`, a boot without the card, the `no-room`
+result, a power cut and the screen. Logs are in ignored
+`firmware/esp-idf-cores3/artifacts/2026-12-22-bench-pr311/`.
