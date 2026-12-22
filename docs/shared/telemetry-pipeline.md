@@ -47,6 +47,10 @@ controller ownership and mount policy stay in each adapter.
 
 ## Measurement contract
 
+Most of the columns below will go, and the rest get the same names on every board,
+by [record 0008](decisions/0008-lean-columns.md), accepted and not built. This table
+says what boards write today.
+
 Every sample has an identity independent of wall-clock quality. Never turn a timeout, bad checksum or stale value into a zero measurement.
 
 | Field | Requirement |

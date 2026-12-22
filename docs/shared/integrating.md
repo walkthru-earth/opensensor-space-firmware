@@ -26,6 +26,7 @@ network, and can upload them to one bucket its owner picks.
 | Thing Collection, `README.md` and `AGENTS.md` | Built. They need the owner fields in [step 5](#join-with-a-supported-board) |
 | Year, month and root Catalogs | The job that writes them is built in stac-opensensor ([guide](https://github.com/walkthru-earth/stac-opensensor/blob/a2d9d4267afa41b8eb1f6498c1799d0b839344d2/docs/catalog-host.md)). The bucket owner runs it, so a bucket without it has none |
 | File names you can work out from the time | Built on all four boards, bench tests still open ([how it works](#find-a-file-from-the-time), [record 0007](decisions/0007-predictable-names-and-day-index.md)). A board on older firmware still writes names with a boot id, and readers ignore those |
+| The same column names on every board | Accepted, **not built** ([record 0008](decisions/0008-lean-columns.md), [how it will work](#coming-names)). Today use the names below |
 | A public network catalog that lists every Thing | Planned, same issue. Today you need the bucket address from the owner |
 | Published firmware images | Planned ([#45](https://github.com/walkthru-earth/opensensor-space-firmware/issues/45)). No release is published, so today you build from source |
 | First flash of a factory board | Built, not bench proven on any board. The release build makes one file per board, see [First flash](first-flash.md) |
@@ -79,6 +80,29 @@ FROM read_parquet('s3://<bucket>/<prefix>/thing=*/year=*/month=*/day=*/*.parquet
 GROUP BY ALL ORDER BY ALL;
 ```
 
+### Coming names
+
+**Not built yet.** No board writes these names today.
+
+PM2.5 will be `pm25_ug_m3` on every board, and one `boot_id` replaces the two
+halves. A second sensor on one board keeps its own names, such as
+`sen6x_pm25_ug_m3`. The query above becomes this.
+
+```sql
+WITH samples AS (
+  SELECT DISTINCT ON (thing, boot_id, sequence) *
+  FROM read_parquet('s3://<bucket>/<prefix>/thing=*/year=*/month=*/day=*/*.parquet',
+                    hive_partitioning = true, union_by_name = true,
+                    hive_types = {'year': 'INTEGER', 'month': 'INTEGER', 'day': 'INTEGER'}))
+SELECT thing, date_trunc('hour', event_time_utc_us) AS hour, avg(pm25_ug_m3) AS pm25_ug_m3
+FROM samples WHERE sensor_status = 4
+GROUP BY ALL ORDER BY ALL;
+```
+
+Old files are not converted, so a query over both needs both forms. The
+[rules for readers](decisions/0008-lean-columns.md#rules-for-readers) tell how to
+find the sensor model and how to mix sensors.
+
 ### Find a file from the time
 
 A slot is 15 minutes on every board, so `HHMM` ends in 00, 15, 30 or 45.
@@ -103,7 +127,8 @@ allows it, and never continue it from the last key.
 
 ### Compare Things
 
-Know these seven things before you compare Things.
+Know these seven things before you compare Things. Points 1, 2 and 6 change with
+the [coming names](#coming-names).
 
 1. **Column names differ between boards.** PM2.5 is `pm25_atmospheric_ug_m3`
    on CoreS3 and Waveshare V2, and `pm25_mass_ug_m3` on the two e-paper

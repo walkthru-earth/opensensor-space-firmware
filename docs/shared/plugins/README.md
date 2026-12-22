@@ -579,6 +579,8 @@ What stays fixed under either option.
 - `desc` stays the SHA-256 of the template bytes `tools/board_template.h`
   builds from those same files.
 - `field_id` stays the 1-based position, append only from the Thing baseline.
+  [Record 0008](../decisions/0008-lean-columns.md), accepted and not built,
+  replaces it with one id list for all boards and needs a new lock baseline.
 - NVS namespaces, keys, types and partition offsets do not move.
 - Moving an existing board to manifests must reproduce today's bytes. If a
   value cannot round trip, such as a plausible range spelled `0.5` against
