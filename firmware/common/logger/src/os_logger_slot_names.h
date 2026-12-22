@@ -45,24 +45,25 @@ using Slot = std::uint32_t;
 }
 
 inline constexpr std::size_t kMaxRuns = 8;
-inline constexpr std::size_t kMaxCounts = 17;
+inline constexpr std::size_t kMaxCounts = 33;
 inline constexpr std::size_t kThingBytes = 16;
 using ThingBytes = std::array<std::uint8_t, kThingBytes>;
 
 // NVS blob `slots` in namespace `parquet`, little endian: version, run count,
 // entry count, the floor number (0 without a floor), the floor as u32, 8 runs
-// of two u24, 17 entries of a u24 slot and its u8 number, and a CRC-32. The CRC
+// of two u24, 33 entries of a u24 slot and its u8 number, and a CRC-32. The CRC
 // covers all before it and then the 16 bytes of the Thing id, so the record of
 // another Thing reads as damaged. A u24 slot lasts past the year 2400.
 //
-// The size is 4 NVS data entries, 6 with their two headers. NVS is nearly full
+// The size is 6 NVS data entries, 8 with their two headers. NVS is nearly full
 // on a CoreS3 (ble-sync-protocol.md "NVS budget"), and one byte more costs an
-// entry. Fewer entries here only skip numbers of old slots, never repeat one.
+// entry. Never cut the 33. After a lost record a dropped slot takes a random
+// number again, so fewer entries repeat more names.
 inline constexpr char kKey[] = "slots";
 inline constexpr std::uint8_t kVersion = 1;
 inline constexpr std::size_t kBlobBytes =
     4 + 4 + kMaxRuns * 6 + kMaxCounts * 4 + 4;
-static_assert(kBlobBytes == 128);
+static_assert(kBlobBytes == 192);
 
 // The 16 bytes of a Thing id text. The caller checked it with
 // thing_id::valid().

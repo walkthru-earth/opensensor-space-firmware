@@ -1077,13 +1077,13 @@ sdkconfig.
 | Namespace | Keys at their largest | Entries |
 | --- | --- | --- |
 | `oscfg` | `cfg` 829 B, `owner` 433 B, `setup` 20 B | 48 |
-| `parquet` | `thing` 37 B string, `codec` u8, `boots` 260 B, which this firmware leaves unread, `slots` 128 B, the used names (#145) | 22 |
+| `parquet` | `thing` 37 B string, `codec` u8, `boots` 260 B, which this firmware leaves unread, `slots` 192 B, the used names (#145) | 24 |
 | `osflash` | `formatted` u8, `copies` u32 | 3 |
 | `osdump` | `reported` 37 B | 5 |
 | `ospanel` | `ui` 13 B, e-paper boards only | 4 |
 | `nimble_bond` | `CONFIG_BT_NIMBLE_MAX_BONDS=3`, so `our_sec` and `peer_sec` 88 B each per bond, 12 `cccd_sec` of 16 B, 3 `csfc_sec`, `local_irk`, 3 `rpa_rec` | 88 |
 | `phy` | `cal_version`, `cal_mac` 6 B, `cal_data` 1904 B | 67 |
-| **Firmware model** | | **237** |
+| **Firmware model** | | **239** |
 
 Each board also holds entries that this firmware does not write and that
 nothing may erase, because NVS is never erased during a migration. The
@@ -1119,17 +1119,17 @@ same time. That is 91 more.
 
 | Board | Model plus legacy | With a target | During a commit | Commit, `oscfg` rewrite and PHY recalibration | Free of 504 |
 | --- | --- | --- | --- | --- | --- |
-| CoreS3 | 237 + 57 = 294 | 346 | 390 | 481 | 23 |
-| Waveshare ePaper-3.97 | 237 + 48 = 285 | 337 | 381 | 472 | 32 |
-| Waveshare V2 | 237 + 34 = 271 | 323 | 367 | 458 | 46 |
-| CrowPanel | 237 + 1 = 238 | 290 | 334 | 425 | 79 |
+| CoreS3 | 239 + 57 = 296 | 348 | 392 | 483 | 21 |
+| Waveshare ePaper-3.97 | 239 + 48 = 287 | 339 | 383 | 474 | 30 |
+| Waveshare V2 | 239 + 34 = 273 | 325 | 369 | 460 | 44 |
+| CrowPanel | 239 + 1 = 240 | 292 | 336 | 427 | 77 |
 
-So the fullest board, the CoreS3, keeps 23 entries free in the
-worst case, and 158 with a committed target in normal use. This is arithmetic, no
+So the fullest board, the CoreS3, keeps 21 entries free in the
+worst case, and 156 with a committed target in normal use. This is arithmetic, no
 board was measured. A blob needs its entries in one page, so NVS can refuse a
-write a little before the last free entry. `slots` and `put` are packed to 4 and
+write a little before the last free entry. `slots` and `put` are packed to 6 and
 1 data entries for this reason, one byte more in either costs an entry. A full
-NVS never repeats a file name. The file then takes a random number, see
+NVS makes the file take a random number, see
 [0007](decisions/0007-predictable-names-and-day-index.md). That fit is also why
 `up.endpoint` and `up.prefix` stop at 128 bytes, `up.source_url` at 96
 bytes (the `owner.url` limit) and `up.az.sas` at 512 bytes. A container SAS
@@ -1154,7 +1154,7 @@ erased, before a commit, during it with every field at its widest, and
 after it.
 
 The CA stays out of NVS because a 4096 byte CA in two slots would add about
-262 entries, more than the 158 the CoreS3 has free with a target. A session token for `s3` is
+262 entries, more than the 156 the CoreS3 has free with a target. A session token for `s3` is
 not offered for the same reason and because it cannot last (see
 [0006](decisions/0006-upload-to-any-object-storage.md#options-not-taken)).
 

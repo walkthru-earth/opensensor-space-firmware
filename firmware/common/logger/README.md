@@ -168,7 +168,7 @@ board (`cadence::kRotationSeconds`), and no command changes it.
 Files are named `data_HHMM`, then `data_HHMM_02` up to `_99` (decision record
 [0007](../../../docs/shared/decisions/0007-predictable-names-and-day-index.md)).
 The rule and the record of used names are in `os_logger_slot_names.h`, the name
-parser in `firmware/common/src/data_file_name.h`. The record is one 128 byte
+parser in `firmware/common/src/data_file_name.h`. The record is one 192 byte
 blob, `slots`, in the `parquet` NVS namespace. `finalize_file()` saves it first
 and renames the `.partial` second, so a cut between the two skips a number and
 never repeats one. Log lines of the record.

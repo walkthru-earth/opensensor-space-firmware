@@ -46,8 +46,8 @@ reader rule. The page keeps its file name so links still work.
 ## The record of used names
 
 The owner can swap the card, so it cannot tell which names are used. The board
-keeps one NVS blob of 128 bytes in the namespace `parquet`, bound to the
-Thing id. It holds up to 8 **runs** of used slots, up to 17 **counts** of slots
+keeps one NVS blob of 192 bytes in the namespace `parquet`, bound to the
+Thing id. It holds up to 8 **runs** of used slots, up to 33 **counts** of slots
 with more than one file, and a **floor**, the newest slot whose count was dropped,
 with the **highest number** ever dropped.
 
@@ -98,16 +98,15 @@ twice. A smaller record gave 58,599 random numbers, which a quick look misses. N
 slot ran out of numbers.
 
 **Size.** The build first had 32 counts in 252 bytes, 10 NVS entries. A CoreS3 has
-too few free entries for that ([NVS budget](../ble-sync-protocol.md#nvs-budget)),
-so it has 17 counts in 128 bytes, 6 entries. On the real header with an intact
-record both sizes gave no name twice, 376,461 plain names and 241 random ones in
-448,223 files. The smaller one skipped a number 31,502 times and not 23,545, only
-in slots the clock came back to. With the record lost at random both gave 14
-names twice, and the smaller one about 8,800 random numbers and not 5,707. With
-faults ten times rarer they were equal.
+few free entries ([NVS budget](../ble-sync-protocol.md#nvs-budget)), so the blob
+is packed to 33 counts in 192 bytes, 8 entries. Fewer counts would save two more
+and were refused. On a new Thing they repeat no name, but after a lost record a
+dropped slot takes a random number again. One day passed twice on two cards then
+repeated a name in 2,002 of 3,000 model runs with 17 counts, 1,836 with 32 and
+1,824 with 33.
 
-**Cost.** About 96 saves a day of 6 of the 630 NVS entries, about one
-erase a day for each page, by arithmetic.
+**Cost.** About 96 saves a day of 8 of the 630 NVS entries, one or two
+erases a day for each page, by arithmetic.
 
 ## When the store already has the name
 
