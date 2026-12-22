@@ -33,6 +33,15 @@ case "${retired_rc}" in
   1) exit 1 ;;
   *) printf '!!! retired name check failed to run (exit %s)\n' "${retired_rc}" >&2; exit 1 ;;
 esac
+# No firmware code may run inside the allocations of other tasks, a heap walk
+# there overflowed the ipc0 stack (#297). Same exit code contract.
+hook_rc=0
+python tools/check_allocation_hooks.py || hook_rc=$?
+case "${hook_rc}" in
+  0) ;;
+  1) exit 1 ;;
+  *) printf '!!! allocation hook check failed to run (exit %s)\n' "${hook_rc}" >&2; exit 1 ;;
+esac
 # No path under secrets/ and no PEM private key may be tracked by git (#45).
 # The app signing key stays on the owner machine. Same exit code contract.
 secrets_rc=0
@@ -81,7 +90,6 @@ common_sources=(
   firmware/common/runtime/src/debug_log.cpp
   firmware/common/runtime/src/os_console.cpp
   firmware/common/runtime/src/coredump_report.cpp
-  firmware/common/runtime/src/heap_low.cpp
   firmware/common/src/parquet_writer.cpp
   firmware/common/src/parquet_reader.cpp
   firmware/common/src/parquet_columns.cpp

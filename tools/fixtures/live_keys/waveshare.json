@@ -6,7 +6,7 @@
       "note": "Dictionary waveshare-sim7670g-telemetry-v10 (#292). It adds the SEN63C keys sen, m1, m25, m4, m10 and co2 and the SPS30 keys sps and s25 after the keys of waveshare-sim7670g-telemetry-v9. t and rh stay the PMS5003T climate, the SEN63C climate is not in LIVE. Older digests are retired and no longer listed.",
       "builds": [
         {
-          "firmware": "idf-waveshare-parquet-v2.37",
+          "firmware": "idf-waveshare-parquet-v2.38",
           "emitter": "board field table through oslogger::format_live",
           "fields": {
             "seq": "sequence",

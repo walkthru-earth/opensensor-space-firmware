@@ -36,8 +36,8 @@ initialization and each board's schema/provenance remain in its own trial.
   `parquet mem` command, which `poll()` answers itself without the worker.
   The minimums add the lowest free size of each heap region, which need not
   happen at the same moment, so they read at or below the real low.
-  `dma_low` and `dma_low_largest` are the lowest total of free DMA memory
-  seen after an allocation and the largest block read just after it (#297, `heap_low.h`).
+  Never hook allocations to get closer, that code runs on the stack of any
+  task and overflowed `ipc0` (#297). `check_allocation_hooks.py` refuses it.
   Append new fields at the end of those lines. A task stack change updates
   `tools/stack_budget.json` (`pixi run stack-budget --write-budgets`).
 - The worker is a task watchdog user (`CONFIG_OS_LOGGER_WORKER_WDT`, 60 s).

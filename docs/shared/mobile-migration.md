@@ -9,6 +9,28 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Boot crash of the allocation hook fixed (yharby/cli-heap-hook, #297)
+
+**All four boards need a reflash. No app change.** Firmware moves to
+`idf-cores3-parquet-v6.44`, `idf-waveshare-parquet-v2.38`,
+`idf-crowpanel-parquet-v0.13` and `idf-epaper397-parquet-v0.13`. No column,
+field id, LIVE key, STATUS key, config key, decimals, dictionary, digest,
+schema string, template, footer key, opcode or frame layout changes. `proto`
+stays 3.
+
+**What changed.** `DIAG heap` loses `dma_low` and `dma_low_largest`, which came
+with `idf-cores3-parquet-v6.41`, `idf-waveshare-parquet-v2.35`,
+`idf-crowpanel-parquet-v0.9` and `idf-epaper397-parquet-v0.9`. `dma_min` stays,
+it reads at or below the real low.
+
+**Why.** Their value came from code that ran inside the allocations of every
+task. In `ipc0`, with a stack of 1,280 bytes, it overflowed the stack and
+damaged the heap. The ePaper-3.97 crashed in 4 of 9 starts about 2 s after boot
+and then started again by itself. All boards on those images or later have the
+same code, and an overflow can also do damage without a crash.
+
+**What the app must do.** Accept the new firmware strings. Nothing else changes.
+
 ## Room for more sensors (yharby/cli-column-room, #292)
 
 **All four boards. No app change needed.** Firmware moves to

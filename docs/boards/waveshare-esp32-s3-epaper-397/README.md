@@ -297,3 +297,5 @@ as on the CrowPanel, and measures 3,408 bytes static worst case. Its logical
 frame, the panel frame, the frame on the glass (48,000 bytes each) and the
 chart history live in PSRAM. CI fails the board leg when a task or section grows past
 [tools/stack_budget.json](../../../tools/stack_budget.json).
+The ESP-IDF tasks `ipc0` and `ipc1` are not covered, see
+`pixi run stack-budget --help` (#297).
