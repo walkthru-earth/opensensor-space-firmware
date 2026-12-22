@@ -157,6 +157,8 @@ void upload_task(void *) {
     const auto turn = Locked()->turn();
     if (!turn.run)
       break;
+    // Before the step too, so DIAG shows a task inside its first one.
+    stack_free.store(static_cast<long>(uxTaskGetStackHighWaterMark(nullptr)));
     if (turn.retry)
       c.engine.request_retry();
     if (turn.test)

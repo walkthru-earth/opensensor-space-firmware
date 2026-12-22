@@ -13,6 +13,10 @@ location rules are the shared ones the other boards use.
 gets a dated entry for each physical check. Wiring and first flash steps are in
 the [board guide](../../docs/boards/elecrow-crowpanel-epaper-42/README.md).
 
+**Upload does not start on this board yet.** The two display frames leave too
+little internal memory for the upload task, by estimate. See the
+[board guide](../../docs/boards/elecrow-crowpanel-epaper-42/README.md#upload-does-not-start-on-this-board-yet).
+
 ## Columns
 
 The SEN63C columns are `sen6x_status` (0 absent, 1 warming, 2 stale, 3 sensor

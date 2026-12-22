@@ -51,13 +51,16 @@ void Lifecycle::start_failed(std::uint64_t mono_ms, std::int64_t utc_s) {
                               .result = TestResult::Failed,
                               .err = ErrClass::Io,
                               .at = utc_s};
+    lost_test_ = status_.test;
   }
   if (!upload_wanted())
     return;
   if (failures_ < std::numeric_limits<std::uint32_t>::max())
     ++failures_;
   retry_at_ms_ = mono_ms + backoff_ms(failures_);
-  status_.last_err = utc_s;
+  // Without a trusted clock the time of the error before it stays.
+  if (utc_s != 0)
+    status_.last_err = start_err_ = utc_s;
 }
 
 void Lifecycle::reaped() {
@@ -94,12 +97,22 @@ Lifecycle::Turn Lifecycle::turn() {
   turn_generation_ = settings_.generation;
   turn_reloads_ = settings_.reloads;
   const Turn out{.run = true, .retry = retry_, .test = test_pending_};
+  turn_test_ = test_pending_;
   retry_ = test_pending_ = false;
   return out;
 }
 
 void Lifecycle::publish(const Status &status) {
+  if (turn_test_)
+    lost_test_.reset();
+  if (status.last_err != engine_err_)
+    start_err_ = 0;
+  engine_err_ = status.last_err;
   status_ = status;
+  if (lost_test_)
+    status_.test = *lost_test_;
+  if (start_err_ != 0)
+    status_.last_err = start_err_;
   // A test asked for after this turn began still waits.
   if (!test_pending_)
     test_active_ = false;

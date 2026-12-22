@@ -23,6 +23,9 @@ Never borrow a sibling trial's settings.
   and keeps it for the whole boot, also after a failed mount (#168). `OS TF`
   reports `dma_buffer=0|1`. A failed remount logs `reason=spi_bus_unavailable`
   or `reason=dma_buffer_unavailable` once each, by the stage that failed.
+- `display/epd_uc8276c.cpp` keeps two 15,000 byte frames in internal DMA
+  memory, so by estimate the upload task never passes its memory floor here
+  (#297). Do not claim upload on this board until the frames move to PSRAM.
 - The UI task (`os-ui`, core 1) alone owns SPI2 and the panel (`display/`).
   Panel pins are in `opensensor::epd::Pins`, GPIO7 panel power stays high.
   It reads a copy of the latest row and the pairing passkey through the UI

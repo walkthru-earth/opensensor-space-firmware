@@ -1299,7 +1299,8 @@ device never deletes probes. The owner may delete `_probe/` at any time.
 `test.result` is `ok` when step 2 passed, `create_only` is `honoured`,
 `ignored` or `off`, and `overwrite` is `ok`. Otherwise it is `failed`, with
 `err` `rejected` for a rejected header and `auth` for a denied overwrite.
-A test that found no memory to start the upload task ends with `err` `io`.
+A test that found no memory to start the upload task ends with `err` `io`, and
+that result stays until a newer test ends.
 Fields a test did not reach read `untested`. `test.state` is `idle` before
 the first test of a boot, then `running` or `done`. `test.at` is the Unix
 second the test ended, null without UTC.

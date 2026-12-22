@@ -217,6 +217,9 @@ from the source and `GLUE_MUTATIONS` breaks each one and requires
   little memory shows as `backoff` with `io` on page 11, a pending test fails
   with `io`, and the worker tries again after 30 s, doubling to 1 h. Sampling
   never waits for it.
+- A test or a start that failed for memory is known to the lifecycle alone.
+  `publish()` lays its `test` and `last_err` over the engine status until the
+  engine has a newer one.
 - A forget or a commit that ends the task clears `err` and `code` in
   `Lifecycle::turn()`, because the engine takes no more step to do it.
 - The PSRAM block with the engine is allocated at the first start and kept. It

@@ -16,6 +16,7 @@
 #include "os_upload_status.h"
 
 #include <cstdint>
+#include <optional>
 
 namespace opensensor::upload {
 
@@ -93,7 +94,8 @@ public:
   // ---- Upload task ----
 
   [[nodiscard]] Turn turn();
-  // The engine status after a turn.
+  // The engine status after a turn. A failed test or start that the engine
+  // does not know of stays until the engine has a newer one.
   void publish(const Status &status);
   // False when the next turn would end the task, so it must not sleep first.
   [[nodiscard]] bool wanted() const;
@@ -125,6 +127,14 @@ private:
   // A test waits for a turn, and a test waits or runs.
   bool test_pending_ = false;
   bool test_active_ = false;
+  // The turn in progress runs a test.
+  bool turn_test_ = false;
+  // What start_failed() told page 11 and the engine never heard of. Each lies
+  // over the engine status until the engine has a newer one.
+  std::optional<TestStatus> lost_test_{};
+  std::int64_t start_err_ = 0;
+  // last_err of the last engine status, so a newer one shows.
+  std::int64_t engine_err_ = 0;
   std::uint32_t failures_ = 0;
   std::uint64_t retry_at_ms_ = 0;
 };

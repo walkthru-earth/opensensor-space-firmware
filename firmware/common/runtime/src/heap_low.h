@@ -4,7 +4,7 @@
 // minimum per heap region, and heap_caps_get_minimum_free_size adds them up.
 // Those minimums need not happen together, so that sum reads too low. This
 // adds up the free bytes of every region after each allocation instead, and
-// keeps the lowest total with the largest free block right then.
+// keeps the lowest total with the largest free block read just after it.
 
 #include <cstdint>
 
@@ -13,7 +13,8 @@ namespace opensensor::heap {
 struct DmaLow {
   // Both 0 before arm_dma_low().
   std::uint32_t free = 0;
-  // The largest free DMA block when `free` was reached.
+  // The largest free DMA block, read just after `free`. The other core may
+  // allocate or free in between, so the two are no exact pair.
   std::uint32_t largest = 0;
 };
 

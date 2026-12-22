@@ -236,16 +236,17 @@ row. The fix cell is written only to the row, never to the location snapshot,
 so a GNSS cell change never splits a batch or file. A change of mobility, cell
 or country still does.
 
-`DIAG heap` has three numbers for the low of free internal DMA memory (#297).
-`dma_min` adds the minimum of each heap region since boot. Those minimums need not
-happen together, so it reads at or below the real low. `dma_low` is the lowest total
-seen right after an allocation since the logger started, so it stays close to
-the real low. It can read a little high, as an allocation inside an interrupt is not
-seen. The regions are read one after another without a lock, so a free and an
-allocation on the other core in between can also make it a little low. `dma_low_largest` is the largest free DMA block at the
-moment of `dma_low`, the biggest single allocation that could still work. `dma_min`
-stays because it covers the boot before the logger and never reads above the
-real low. `os-upload` at the end of `DIAG tasks` is `-1` while no upload task runs.
+`DIAG heap` has three numbers for the low of free internal DMA memory (#297). `dma_min`
+adds the minimum of each heap region since boot. Those minimums need not happen
+together, so it reads at or below the real low. `dma_low` is the lowest total seen right
+after an allocation since the logger started, so it stays close to the real low. It can
+read a little high, as an allocation inside an interrupt is not seen. The regions are
+read one after another without a lock, so a free and an allocation on the other core in
+between can also make it a little low. `dma_low_largest` is the largest free DMA block,
+read just after `dma_low`. The other core may allocate or free in between, so take it as
+about the biggest single allocation that could still work then. `dma_min` stays because
+it covers the boot before the logger and never reads above the real low. `os-upload` at
+the end of `DIAG tasks` is `-1` while no upload task runs.
 
 Serial commands remain `parquet status`, `schema`, `list`, `get`, `time`, `flush`,
 `interval` (600/900/1800/3600), `codec none`, `codec lz4`, `codec-test` and `mem`.

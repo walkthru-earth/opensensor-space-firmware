@@ -121,8 +121,8 @@ the build, and the measured high water mark comes from the board.
   `parquet-sd`, `os-lan`, `os_ble_error`, `nimble_host`, `tcpip`, `esp_timer`,
   `sys_evt` and `os-upload`, with `-1` for a task that is not running). `DIAG heap` gives
   free, minimum free and largest free block for internal, DMA capable and PSRAM
-  heap, then `dma_low` and `dma_low_largest`, the real low of DMA memory and the
-  largest block at that moment, see
+  heap, then `dma_low` and `dma_low_largest`, about the real low of DMA memory and the
+  largest block just after it, see
   [the logger README](../../../firmware/common/logger/README.md). Nothing new crosses BLE or LAN except these lines in `LOG_TAIL`.
 
 Bench recipe, about 75 min.

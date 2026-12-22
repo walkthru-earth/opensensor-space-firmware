@@ -28,7 +28,8 @@ stays 3.
   a free block of 4,096 bytes left after its stack. Below that, page 11 shows `state`
   `backoff`, `err` `io` and `retry_s`. The device tries again after 30 s,
   doubling to 1 h. `up.retry` or a new commit tries at once. An `up.test`
-  that cannot start ends with `result` `failed` and `err` `io`. Sampling and
+  that cannot start ends with `result` `failed` and `err` `io`, and that result
+  stays until a newer test ends. Sampling and
   storage go on.
 - `test.state` now reads `running` from the reply to `up.test` until the test
   ends, and a second `up.test` in that time answers `ERROR` 7 `up-test`.
@@ -41,7 +42,7 @@ stays 3.
 - `DIAG heap` gains `dma_low=<bytes>` and `dma_low_largest=<bytes>` at the end.
   `dma_low` is the lowest total of free internal DMA memory seen after an
   allocation since the logger started. `dma_low_largest` is the largest free
-  block at that moment. `dma_min` stays and keeps its meaning, the sum of the
+  block, read just after it. `dma_min` stays and keeps its meaning, the sum of the
   minimum of each heap region. The real low lies at or above `dma_min` and
   close to `dma_low`.
 - `DIAG tasks` gains `os-upload=<bytes>` at the end, `-1` while the task does
@@ -54,6 +55,10 @@ stays 3.
   is less than 18,432 bytes free, `no-room` is no 4,096 byte block left beside
   the stack, `no-task` is no block for the stack and `no-memory` is full
   PSRAM.
+
+- The CrowPanel will stay in `backoff` with `io`. Its display frames leave by
+  estimate only 2,000 to 7,000 bytes of DMA memory free. A separate change
+  moves them to PSRAM.
 
 **Why.** With upload off the task and its request buffer held about 18 KB of
 internal memory on every board. On the ePaper-3.97 only 5,507 bytes were left

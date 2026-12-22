@@ -4562,6 +4562,72 @@ void test_end_clears_error() {
   }
 }
 
+// A test or a start that failed for memory stays on page 11 when the task runs
+// later, until the engine has a newer test or error.
+void test_failed_start_is_remembered() {
+  Lifecycle l;
+  (void)l.update(kOff);
+  CHECK(l.request_test() && l.next(0) == Action::Start);
+  l.start_failed(0, 55);
+  (void)l.update(kOn);
+  CHECK(l.next(0) == Action::Start);
+  l.start_failed(0, 77);
+  CHECK(l.snapshot(0).last_err == 77);
+  // Without a clock the known time stays.
+  l.request_retry();
+  CHECK(l.next(0) == Action::Start);
+  l.start_failed(0, 0);
+  CHECK(l.snapshot(0).last_err == 77);
+
+  l.request_retry();
+  CHECK(l.next(0) == Action::Start);
+  Status s = engine_status(State::Idle);
+  for (int i = 0; i < 3; ++i) {
+    CHECK(l.turn().run);
+    l.publish(s);
+    const Status seen = l.snapshot(0);
+    CHECK(seen.test.state == TestState::Done &&
+          seen.test.result == TestResult::Failed &&
+          seen.test.err == ErrClass::Io && seen.test.at == 55);
+    CHECK(seen.last_err == 77 && seen.done == 7);
+  }
+  // A newer error of the engine takes over, the test stays.
+  s.last_err = 90;
+  CHECK(l.turn().run);
+  l.publish(s);
+  CHECK(l.snapshot(0).last_err == 90 && l.snapshot(0).test.at == 55);
+  CHECK(l.turn().run);
+  l.publish(s);
+  CHECK(l.snapshot(0).last_err == 90);
+  // A test asked for inside a turn is not run by that turn.
+  CHECK(l.turn().run && l.request_test());
+  l.publish(s);
+  CHECK(l.snapshot(0).test.state == TestState::Running);
+  // A test that ran replaces the lost one for good.
+  CHECK(l.turn().test);
+  s.test =
+      TestStatus{.state = TestState::Done, .result = TestResult::Ok, .at = 99};
+  l.publish(s);
+  CHECK(l.snapshot(0).test.result == TestResult::Ok);
+  CHECK(l.turn().run);
+  l.publish(s);
+  CHECK(l.snapshot(0).test.at == 99);
+
+  // A later failed test covers the engine's older result, and a later failed
+  // start its older error.
+  CHECK(l.update(kOff) && !l.turn().run && l.next(0) == Action::Reap);
+  l.reaped();
+  CHECK(l.request_test() && l.next(0) == Action::Start);
+  l.start_failed(0, 120);
+  (void)l.update(kOn);
+  CHECK(l.next(0) == Action::Start);
+  l.start_failed(0, 121);
+  l.request_retry();
+  CHECK(l.next(0) == Action::Start && l.turn().run);
+  l.publish(s);
+  CHECK(l.snapshot(0).test.at == 120 && l.snapshot(0).last_err == 121);
+}
+
 // The floor of a start, at its edges and against the bench records.
 void test_memory_floor() {
   CHECK(start_has_free(18432) && !start_has_free(18431) && !start_has_free(0));
@@ -4732,6 +4798,11 @@ void test_engine_park() {
   CHECK(c.has_credentials() && coop_holds(coop.sc_key));
   c.park();
   CHECK(!c.has_credentials() && !coop_holds(coop.sc_key));
+  // Nor in the request or the response buffer.
+  CHECK(!coop_holds("AQoDYXdzEE0a8ANXXXXXXXXNO1ewxE5TijQyp") &&
+        !coop_holds("wJalrXUtnFEMI/K7MDENG"));
+  CHECK(!coop_holds("AWS4-HMAC-SHA256") && !coop_holds("example--board"));
+  CHECK(c.status().state == State::Off);
   // The next task takes a new session and goes on.
   CHECK(put_step(c, running()).verdict == Verdict::Created);
   CHECK(c.has_credentials());
@@ -5804,6 +5875,7 @@ int main(int argc, char **argv) {
   lifetest::test_no_memory();
   lifetest::test_settings_clear_error();
   lifetest::test_end_clears_error();
+  lifetest::test_failed_start_is_remembered();
   lifetest::test_memory_floor();
   lifetest::test_random_orders();
   lifetest::test_engine_park();

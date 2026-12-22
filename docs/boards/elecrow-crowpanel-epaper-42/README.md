@@ -30,6 +30,19 @@ Each OTA slot is 0x3C0000 bytes (3.75 MiB). With upload on every board
 50 % limit. `tools/ota_slot_check.py` holds the decision and fails the build
 above 60 %, and also when the slot size changes.
 
+## Upload does not start on this board yet
+
+The upload task needs 18,432 bytes of free internal DMA memory (#297). The
+panel driver keeps two frames of 15,000 bytes each in that memory for the
+whole run, so by estimate only 2,000 to 7,000 bytes are free. This is a sum
+from the link maps and the ePaper-3.97 bench, not a measurement on this board.
+
+- Page 11 shows `backoff` with `err` `io` and `retry_s` up to 3,600. An
+  `up.test` ends `failed` with `io`. The log shows `reason=low-memory`.
+- Sampling, the card, BLE and LAN do not depend on the upload task.
+- A separate change moves the frames to PSRAM. Until then collect the files
+  over BLE or LAN.
+
 ## Internal flash archive
 
 With 8 MB flash the `spiffs` data partition sits at 0x7a0000 and is only
