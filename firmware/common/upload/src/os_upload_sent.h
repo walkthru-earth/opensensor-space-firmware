@@ -7,8 +7,11 @@
 // `osup/put` keeps it over a restart, the storage worker reads and writes it.
 //
 // Pure, so the format is a host test. Little endian
-//   "OSP1" | ledger u32 | crc32 u32 | bytes u64 | name size u16 | name |
-//   CRC-32 of all before it u32
+//   "OSP1" | ledger u32 | crc32 u32 | bytes u32 | object u32 | CRC-32 u32
+// `object` packs the name, from bit 30 down: File Item 1, year from 2000
+// 7, month 4, day 5, slot of the day 7, number 7. The Thing is the own one. The
+// CRC covers all before it and then the Thing id, so an entry of another Thing
+// reads as damaged. 24 bytes are one NVS data entry, 3 with its two headers.
 
 #include "os_upload_policy.h"
 
@@ -42,19 +45,21 @@ struct SentPut {
   }
 };
 
-inline constexpr std::size_t kSentPutHeader = 4 + 4 + 4 + 8 + 2;
-inline constexpr std::size_t kSentPutMax = kSentPutHeader + kMaxArchiveName + 4;
+inline constexpr std::size_t kSentPutBytes = 6 * 4;
 
 enum class [[nodiscard]] SentPutError : std::uint8_t {
-  Overflow,
-  // Not this format, a bad CRC or a name the uploader never sends.
+  // A name the uploader never sends, a year past 2127 or 4 GiB and more.
+  Unfit,
+  // Not this format, a bad CRC, another Thing or no name of a data file.
   Damaged,
 };
 
-[[nodiscard]] std::expected<std::size_t, SentPutError>
-encode_sent_put(const SentPut &put, std::span<std::uint8_t> out);
-
 [[nodiscard]] std::expected<void, SentPutError>
-decode_sent_put(std::span<const std::uint8_t> data, SentPut &out);
+encode_sent_put(const SentPut &put, std::span<std::uint8_t, kSentPutBytes> out);
+
+// `own_thing` is the Thing id, without "thing=".
+[[nodiscard]] std::expected<void, SentPutError>
+decode_sent_put(std::span<const std::uint8_t> data, std::string_view own_thing,
+                SentPut &out);
 
 } // namespace opensensor::upload

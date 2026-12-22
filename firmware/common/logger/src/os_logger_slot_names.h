@@ -45,19 +45,24 @@ using Slot = std::uint32_t;
 }
 
 inline constexpr std::size_t kMaxRuns = 8;
-inline constexpr std::size_t kMaxCounts = 32;
+inline constexpr std::size_t kMaxCounts = 17;
 inline constexpr std::size_t kThingBytes = 16;
 using ThingBytes = std::array<std::uint8_t, kThingBytes>;
 
 // NVS blob `slots` in namespace `parquet`, little endian: version, run count,
-// entry count, the floor number (0 without a floor), the 16 bytes of the Thing
-// id, the floor, 8 runs of two u32,
-// 32 slots as u32, their 32 numbers as u8, and a CRC-32 of all before it.
+// entry count, the floor number (0 without a floor), the floor as u32, 8 runs
+// of two u24, 17 entries of a u24 slot and its u8 number, and a CRC-32. The CRC
+// covers all before it and then the 16 bytes of the Thing id, so the record of
+// another Thing reads as damaged. A u24 slot lasts past the year 2400.
+//
+// The size is 4 NVS data entries, 6 with their two headers. NVS is nearly full
+// on a CoreS3 (ble-sync-protocol.md "NVS budget"), and one byte more costs an
+// entry. Fewer entries here only skip numbers of old slots, never repeat one.
 inline constexpr char kKey[] = "slots";
 inline constexpr std::uint8_t kVersion = 1;
 inline constexpr std::size_t kBlobBytes =
-    4 + kThingBytes + 4 + kMaxRuns * 8 + kMaxCounts * 5 + 4;
-static_assert(kBlobBytes == 252);
+    4 + 4 + kMaxRuns * 6 + kMaxCounts * 4 + 4;
+static_assert(kBlobBytes == 128);
 
 // The 16 bytes of a Thing id text. The caller checked it with
 // thing_id::valid().
@@ -150,18 +155,16 @@ public:
     blob[1] = static_cast<std::uint8_t>(run_count_);
     blob[2] = static_cast<std::uint8_t>(count_count_);
     blob[3] = floor_number_;
-    std::ranges::copy(thing, blob.begin() + 4);
     put_u32(blob.data() + kFloorAt, floor_);
     for (std::size_t i = 0; i < run_count_; ++i) {
-      put_u32(blob.data() + kRunsAt + 8 * i, runs_[i].first);
-      put_u32(blob.data() + kRunsAt + 8 * i + 4, runs_[i].last);
+      put_slot(blob, kRunsAt + 6 * i, runs_[i].first);
+      put_slot(blob, kRunsAt + 6 * i + 3, runs_[i].last);
     }
     for (std::size_t i = 0; i < count_count_; ++i) {
-      put_u32(blob.data() + kSlotsAt + 4 * i, counts_[i].slot);
-      blob[kNumbersAt + i] = counts_[i].number;
+      put_slot(blob, kCountsAt + 4 * i, counts_[i].slot);
+      blob[kCountsAt + 4 * i + 3] = counts_[i].number;
     }
-    put_u32(blob.data() + kCrcAt,
-            opensensor::crc::crc32({blob.data(), kCrcAt}));
+    put_u32(blob.data() + kCrcAt, seal(thing, blob.first<kCrcAt>()));
   }
 
   // nullopt for a blob of another size, version or Thing, a wrong CRC and
@@ -172,9 +175,7 @@ public:
     if (blob.size() != kBlobBytes || blob[0] != kVersion ||
         blob[1] > kMaxRuns || blob[2] > kMaxCounts ||
         (blob[3] > data_name::kMaxNumber && blob[3] != kUnknown) ||
-        get_u32(blob.data() + kCrcAt) !=
-            opensensor::crc::crc32({blob.data(), kCrcAt}) ||
-        !std::ranges::equal(thing, blob.subspan(4, kThingBytes)))
+        get_u32(blob.data() + kCrcAt) != seal(thing, blob.first<kCrcAt>()))
       return std::nullopt;
     Record out;
     out.run_count_ = blob[1];
@@ -182,15 +183,15 @@ public:
     out.floor_number_ = blob[3];
     out.floor_ = get_u32(blob.data() + kFloorAt);
     for (std::size_t i = 0; i < out.run_count_; ++i) {
-      out.runs_[i] = {.first = get_u32(blob.data() + kRunsAt + 8 * i),
-                      .last = get_u32(blob.data() + kRunsAt + 8 * i + 4)};
+      out.runs_[i] = {.first = get_slot(blob, kRunsAt + 6 * i),
+                      .last = get_slot(blob, kRunsAt + 6 * i + 3)};
       if (out.runs_[i].first > out.runs_[i].last ||
           (i != 0 && out.runs_[i].first <= out.runs_[i - 1].last))
         return std::nullopt;
     }
     for (std::size_t i = 0; i < out.count_count_; ++i) {
-      out.counts_[i] = {.slot = get_u32(blob.data() + kSlotsAt + 4 * i),
-                        .number = blob[kNumbersAt + i]};
+      out.counts_[i] = {.slot = get_slot(blob, kCountsAt + 4 * i),
+                        .number = blob[kCountsAt + 4 * i + 3]};
       if (out.counts_[i].number < 2 ||
           out.counts_[i].number > data_name::kMaxNumber ||
           !out.used(out.counts_[i].slot))
@@ -200,12 +201,27 @@ public:
   }
 
 private:
-  static constexpr std::size_t kFloorAt = 4 + kThingBytes;
+  static constexpr std::size_t kFloorAt = 4;
   static constexpr std::size_t kRunsAt = kFloorAt + 4;
-  static constexpr std::size_t kSlotsAt = kRunsAt + kMaxRuns * 8;
-  static constexpr std::size_t kNumbersAt = kSlotsAt + kMaxCounts * 4;
-  static constexpr std::size_t kCrcAt = kNumbersAt + kMaxCounts;
+  static constexpr std::size_t kCountsAt = kRunsAt + kMaxRuns * 6;
+  static constexpr std::size_t kCrcAt = kCountsAt + kMaxCounts * 4;
   static_assert(kCrcAt + 4 == kBlobBytes);
+
+  static constexpr void put_slot(std::span<std::uint8_t> blob, std::size_t at,
+                                 Slot slot) {
+    for (std::size_t i = 0; i < 3; ++i)
+      blob[at + i] = static_cast<std::uint8_t>(slot >> (8 * i));
+  }
+  [[nodiscard]] static constexpr Slot
+  get_slot(std::span<const std::uint8_t> blob, std::size_t at) {
+    return blob[at] | static_cast<Slot>(blob[at + 1]) << 8 |
+           static_cast<Slot>(blob[at + 2]) << 16;
+  }
+  [[nodiscard]] static std::uint32_t seal(const ThingBytes &thing,
+                                          std::span<const std::uint8_t> body) {
+    using namespace opensensor::crc;
+    return crc32_finish(crc32_update(crc32_update(kCrc32Init, body), thing));
+  }
 
   constexpr void add_count(Slot slot, std::uint8_t taken) {
     const auto held = std::span(counts_).first(count_count_);

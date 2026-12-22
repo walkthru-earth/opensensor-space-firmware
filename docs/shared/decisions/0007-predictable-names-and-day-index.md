@@ -46,8 +46,8 @@ reader rule. The page keeps its file name so links still work.
 ## The record of used names
 
 The owner can swap the card, so it cannot tell which names are used. The board
-keeps one NVS blob of about 250 bytes in the namespace `parquet`, bound to the
-Thing id. It holds up to 8 **runs** of used slots, up to 32 **counts** of slots
+keeps one NVS blob of 128 bytes in the namespace `parquet`, bound to the
+Thing id. It holds up to 8 **runs** of used slots, up to 17 **counts** of slots
 with more than one file, and a **floor**, the newest slot whose count was dropped,
 with the **highest number** ever dropped.
 
@@ -97,8 +97,17 @@ twice and 1,247 were random. With faults ten times as frequent 931 were used
 twice. A smaller record gave 58,599 random numbers, which a quick look misses. No
 slot ran out of numbers.
 
-**Cost.** About 96 saves a day of about 10 of the 630 NVS entries, one or two
-erases a day for each page, by arithmetic.
+**Size.** The build first had 32 counts in 252 bytes, 10 NVS entries. A CoreS3 has
+too few free entries for that ([NVS budget](../ble-sync-protocol.md#nvs-budget)),
+so it has 17 counts in 128 bytes, 6 entries. On the real header with an intact
+record both sizes gave no name twice, 376,461 plain names and 241 random ones in
+448,223 files. The smaller one skipped a number 31,502 times and not 23,545, only
+in slots the clock came back to. With the record lost at random both gave 14
+names twice, and the smaller one about 8,800 random numbers and not 5,707. With
+faults ten times rarer they were equal.
+
+**Cost.** About 96 saves a day of 6 of the 630 NVS entries, about one
+erase a day for each page, by arithmetic.
 
 ## When the store already has the name
 
@@ -129,7 +138,7 @@ hides a lost file. The build tells two cases apart. Azure 409
 
 A 412 is our own retry only when the store may hold the bytes we sent. The
 board remembers one PUT, as object name, size, CRC-32 and `ledger_id()`. A 412
-must match all four.
+must match all four. In NVS the name is packed to 4 bytes and the entry to 24.
 
 - **Remembered**, when the whole body was written and then no answer came, or a
   5xx that is not throttling, or a 2xx whose ledger line is not written yet.

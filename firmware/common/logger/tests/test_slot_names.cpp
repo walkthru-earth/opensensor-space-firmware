@@ -172,7 +172,7 @@ void test_full_runs_join_the_nearest() {
 
 void test_full_counts_raise_the_floor() {
   sn::Record record;
-  // 32 slots with two files, but the oldest one has three.
+  // All slots with two files, but the oldest one has three.
   for (Slot slot = 1000; slot < 1000 + sn::kMaxCounts; ++slot)
     record.add(slot, slot == 1000 ? 3 : 2);
   CHECK(record.counts().size() == sn::kMaxCounts && record.floor_number() == 0);
@@ -217,23 +217,34 @@ void test_blob() {
   CHECK(!sn::Record::decode(thing, std::span(blob).first(blob.size() - 1)));
   CHECK(!sn::Record::decode(sn::thing_bytes(kOther), blob));
   // Content add() cannot produce is damage too, with a good CRC.
+  const auto seal = [&](const auto &bytes) {
+    std::vector<std::uint8_t> all(bytes.begin(), bytes.end() - 4);
+    all.insert(all.end(), thing.begin(), thing.end());
+    return opensensor::crc::crc32(all);
+  };
+  CHECK(opensensor::sync::get_u32(blob.data() + blob.size() - 4) == seal(blob));
   const auto sealed = [&](std::size_t at, std::uint8_t value) {
     auto bad = blob;
     bad[at] = value;
-    opensensor::sync::put_u32(
-        bad.data() + bad.size() - 4,
-        opensensor::crc::crc32({bad.data(), bad.size() - 4}));
+    opensensor::sync::put_u32(bad.data() + bad.size() - 4, seal(bad));
     return sn::Record::decode(thing, bad).has_value();
   };
+  // The CRC also covers the Thing id, so seal with it.
   CHECK(sealed(4, blob[4]));
-  CHECK(!sealed(0, 2));                      // version
-  CHECK(!sealed(1, sn::kMaxRuns + 1));       // run count
-  CHECK(!sealed(2, sn::kMaxCounts + 1));     // entry count
-  CHECK(!sealed(3, 100));                    // floor number
-  CHECK(!sealed(sn::kBlobBytes - 5, 1));     // number 1 is never counted
-  CHECK(!sealed(sn::kBlobBytes - 5, 100));   // past 99
-  CHECK(!sealed(4 + 16 + 4 + 3, 0xff));      // first run after its end
-  CHECK(!sealed(4 + 16 + 4 + 64 + 3, 0xff)); // counted slot in no run
+  CHECK(!sealed(0, 2));                    // version
+  CHECK(!sealed(1, sn::kMaxRuns + 1));     // run count
+  CHECK(!sealed(2, sn::kMaxCounts + 1));   // entry count
+  CHECK(!sealed(3, 100));                  // floor number
+  CHECK(!sealed(sn::kBlobBytes - 5, 1));   // number 1 is never counted
+  CHECK(!sealed(sn::kBlobBytes - 5, 100)); // past 99
+  CHECK(!sealed(4 + 4 + 2, 0xff));         // first run after its end
+  CHECK(!sealed(4 + 4 + 48 + 2, 0xff));    // counted slot in no run
+  // The largest slot the 3 bytes hold comes back whole.
+  sn::Record last;
+  last.add(0xffffff, 2);
+  last.encode(thing, blob);
+  const auto far = sn::Record::decode(thing, blob);
+  CHECK(far && far->highest(0xffffff) == 2 && far->highest(0xfffffe) == 0);
   std::array<std::uint8_t, sn::kThingBytes> want = {
       0x0f, 0x1e, 0x2d, 0x3c, 0x4b, 0x5a, 0x49, 0x78,
       0x86, 0x95, 0xa4, 0xb3, 0xc2, 0xd1, 0xe0, 0xf0};

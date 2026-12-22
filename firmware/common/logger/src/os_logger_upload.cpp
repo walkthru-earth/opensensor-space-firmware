@@ -292,20 +292,22 @@ std::expected<void, up::StorageError> append(const up::LedgerEntry &entry,
 constexpr const char *kPutNamespace = "osup";
 constexpr const char *kPutKey = "put";
 
-std::expected<bool, up::StorageError> load_put(up::SentPut &out) {
+std::expected<bool, up::StorageError> load_put(std::string_view own_thing,
+                                               up::SentPut &out) {
   nvs_handle_t handle;
   const esp_err_t opened = nvs_open(kPutNamespace, NVS_READONLY, &handle);
   if (opened == ESP_ERR_NVS_NOT_FOUND)
     return false;
   if (opened != ESP_OK)
     return std::unexpected(up::StorageError::Io);
-  std::array<std::uint8_t, up::kSentPutMax> blob{};
+  std::array<std::uint8_t, up::kSentPutBytes> blob{};
   std::size_t size = blob.size();
   const esp_err_t got = nvs_get_blob(handle, kPutKey, blob.data(), &size);
   nvs_close(handle);
   if (got == ESP_ERR_NVS_NOT_FOUND)
     return false;
-  if (got == ESP_OK && up::decode_sent_put(std::span(blob).first(size), out))
+  if (got == ESP_OK &&
+      up::decode_sent_put(std::span(blob).first(size), own_thing, out))
     return true;
   if (got != ESP_OK && got != ESP_ERR_NVS_INVALID_LENGTH)
     return std::unexpected(up::StorageError::Io);
@@ -318,9 +320,9 @@ std::expected<void, up::StorageError> save_put(const up::SentPut *put) {
   bool ok = nvs_open(kPutNamespace, NVS_READWRITE, &handle) == ESP_OK;
   if (ok) {
     if (put) {
-      std::array<std::uint8_t, up::kSentPutMax> blob{};
-      const auto size = up::encode_sent_put(*put, blob);
-      ok = size && nvs_set_blob(handle, kPutKey, blob.data(), *size) == ESP_OK;
+      std::array<std::uint8_t, up::kSentPutBytes> blob{};
+      ok = up::encode_sent_put(*put, blob).has_value() &&
+           nvs_set_blob(handle, kPutKey, blob.data(), blob.size()) == ESP_OK;
     } else {
       const esp_err_t erased = nvs_erase_key(handle, kPutKey);
       ok = erased == ESP_OK || erased == ESP_ERR_NVS_NOT_FOUND;
@@ -338,7 +340,7 @@ void run(Job &j, bool storage_ready) {
   // NVS needs no card, and the ledger write that failed because the card left
   // is what SavePut is for.
   if (j.kind == Kind::LoadPut) {
-    j.loaded = load_put(*j.load);
+    j.loaded = load_put(start_config.thing, *j.load);
     return;
   }
   if (j.kind == Kind::SavePut) {
@@ -456,7 +458,8 @@ public:
       return std::unexpected(up::RenderError::NotReady);
     return j.render;
   }
-  std::expected<bool, up::StorageError> load_put(up::SentPut &out) override {
+  std::expected<bool, up::StorageError> load_put(std::string_view,
+                                                 up::SentPut &out) override {
     Job j{.kind = Kind::LoadPut, .load = &out};
     if (!call(j))
       return std::unexpected(up::StorageError::NotReady);
