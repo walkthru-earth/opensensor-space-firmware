@@ -13,7 +13,7 @@ Run with ``pixi run reader-test`` (ASan + UBSan) or
    metrics must match values recomputed from the rows themselves.
 2. Hand-built footers cover the limits and the hostile shapes: oversized
    bool lists and maps, field id delta wrap, deep nesting, varint overflow,
-   97 columns, 9 row groups, missing statistics and field ids, inconsistent
+   129 columns, 9 row groups, missing statistics and field ids, inconsistent
    counts and unsupported annotations. Every run has a timeout.
 3. A seeded mutation loop corrupts and truncates real footers.
 4. parquet_reader.cpp and parquet_columns.cpp must compile with every stack
@@ -318,7 +318,7 @@ def check_columns(tools: Tools, path: Path, refused: dict[str, str] | None = Non
 
 
 def writer_files(tools: Tools, directory: Path) -> None:
-    for rows, columns, groups in ((9, 9, 1), (9, 9, 3), (9, 9, 8), (0, 8, 1), (90, 96, 1), (90, 77, 4)):
+    for rows, columns, groups in ((9, 9, 1), (9, 9, 3), (9, 9, 8), (0, 8, 1), (90, 128, 1), (90, 77, 4)):
         for codec in ("none", "lz4"):
             path = directory / f"writer-{rows}x{columns}x{groups}-{codec}.parquet"
             subprocess.run([str(tools.writer), str(path), str(rows), str(columns), codec, str(groups)],
@@ -746,9 +746,9 @@ def crafted(tools: Tools, directory: Path) -> None:
     for label, fields in refuse_cases.items():
         refuse(label, build_file(BASE_COLUMNS, base_groups(), extra=fields))
 
-    many = [{"name": f"c{i:02}", "type": 1, "field_id": i + 1} for i in range(97)]
-    accept("96-columns", build_file(many[:96], [{"rows": 1}]))
-    refuse("97-columns", build_file(many, [{"rows": 1}]))
+    many = [{"name": f"c{i:02}", "type": 1, "field_id": i + 1} for i in range(129)]
+    accept("128-columns", build_file(many[:128], [{"rows": 1}]))
+    refuse("129-columns", build_file(many, [{"rows": 1}]))
     accept("8-groups", build_file(BASE_COLUMNS, base_groups(8)))
     refuse("9-groups", build_file(BASE_COLUMNS, base_groups(9)))
     accept("no-groups", build_file(BASE_COLUMNS, []))

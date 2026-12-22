@@ -87,6 +87,7 @@
 2 boards-test 7
 2 capture-serial-test 3
 2 gate-shards-test 1
+2 document-room-test 25
 
 # Shard 3
 3 common-test 6

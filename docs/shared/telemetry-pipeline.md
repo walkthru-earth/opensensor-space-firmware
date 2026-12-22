@@ -305,7 +305,7 @@ The current implementation in the active C/C++ trial uses:
 - row-group metadata `file_offset`, `total_compressed_size`, `ordinal` and `sorting_columns` (ascending `sequence`); `ColumnChunk.file_offset` stays 0 as the 2.14 thrift now asks;
 - LZ4_RAW by default using pinned LZ4 1.11.0, or UNCOMPRESSED, chosen with `parquet codec` and saved in NVS across reboots;
 - bounded page-codec buffers and correct compressed/original byte counts; no Parquet page CRC32 yet (deferred on 2026-09-17), while serial/BLE readback has a separate whole-file CRC32;
-- a fixed 90-row logger batch and bounded streaming buffers; footer records for eight row groups × 96 columns live in the PSRAM workspace (about 50 KB per open file);
+- a fixed 90-row logger batch and bounded streaming buffers; footer records for eight row groups × the column limit of the board (at most 128) live in the PSRAM workspace (at most about 65 KB per open file);
 - a minimal writer-only Thrift Compact implementation in `parquet_writer.cpp` (streaming `Writer` class; `write_parquet()` wraps one group), without Arrow or Carquet dependencies; `tools/parquet_footer.py` is the matching host-side decoder used by the tests;
 - `.partial` -> row group -> sync (repeat) -> footer -> sync -> close -> footer validation -> final rename.
 

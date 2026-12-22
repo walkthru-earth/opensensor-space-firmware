@@ -188,6 +188,27 @@ def check_compile_dialect(commands: list[dict], firmware_std: str) -> int:
     return checked
 
 
+def check_column_limit(commands: list[dict], fields: Path) -> int:
+    """Every repo-owned C++ file of a telemetry image gets one OS_MAX_COLUMNS,
+    the FIELD rows of the board rounded up to 8 (os_column_limit.cmake)."""
+    count = sum(line.startswith("FIELD(") for line in fields.read_text().splitlines())
+    limit = (count + 7) // 8 * 8
+    checked = 0
+    for entry in commands:
+        source = Path(entry["file"]).resolve()
+        if source.suffix != ".cpp" or not source.is_relative_to(ROOT) or "managed_components" in source.parts:
+            continue
+        checked += 1
+        directory = Path(entry.get("directory", "."))
+        arguments = expand_response_files(entry.get("arguments") or shlex.split(entry["command"]), directory)
+        found = {argument for argument in arguments if argument.startswith("-DOS_MAX_COLUMNS")}
+        require(found == {f"-DOS_MAX_COLUMNS={limit}"},
+                f"{source.relative_to(ROOT)} builds with {sorted(found) or 'no OS_MAX_COLUMNS'}, expected {limit}. "
+                "Call os_set_column_limit() in the board CMakeLists.txt")
+    require(checked > 0, "no repo C++ file to check for OS_MAX_COLUMNS")
+    return limit
+
+
 def check_fixture_dialect(build: Path) -> int:
     """Per-file dialect check for an SDK fixture build, which has no board target to verify."""
     commands = json.loads(build_file(build, "compile_commands.json").read_text())
@@ -376,6 +397,8 @@ def check_target(build: Path, board: boards.Board, variant: str) -> tuple[str, d
         require(not re.search(r"(?:^|\s)-D\s*ARDUINO(?:\b|_)", command) and
                 "/arduino-esp32/" not in command.lower(), "native compiler includes Arduino")
     check_compile_dialect(commands, check_cxx_dialect_sources())
+    if telemetry:
+        check_column_limit(commands, trial / variant / "telemetry_fields.inc")
     description = json.loads(build_file(build, "project_description.json").read_text())
     require(Path(description["project_path"]).resolve() == trial,
             "build belongs to a different board project")

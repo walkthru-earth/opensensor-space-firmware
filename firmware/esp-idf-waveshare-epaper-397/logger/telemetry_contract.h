@@ -28,7 +28,7 @@ namespace contract {
 constexpr std::int32_t kSchemaVersion = 1;
 constexpr const char *kSchemaName = "waveshare-epaper-397-telemetry-v1";
 constexpr const char *kDictionaryVersion = "waveshare-epaper-397-telemetry-v2";
-constexpr const char *kFirmware = "idf-epaper397-parquet-v0.11";
+constexpr const char *kFirmware = "idf-epaper397-parquet-v0.12";
 constexpr const char *kCreatedBy = "opensensor-space-firmware version 0.3";
 // Footer thing.board, the board slug of the template path. The free text name
 // is the template title (stac-opensensor 83787768).
@@ -157,7 +157,9 @@ constexpr Definition kFields[] = {
 #undef FIELD
 };
 static_assert(field_count == 39, "Version the schema when changing fields");
-static_assert(field_count <= kMaxColumns, "Parquet schema capacity exceeded");
+static_assert(field_count <= kMaxColumns,
+              "More columns than OS_MAX_COLUMNS. The board CMakeLists.txt sets "
+              "it with os_set_column_limit(), kColumnCeiling is the most");
 static_assert(
     decimals_fit(kFields),
     "decimals is 0 for integer fields and at most kMaxLiveDecimals for Float");

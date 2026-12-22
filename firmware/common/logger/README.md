@@ -355,7 +355,7 @@ form of stac-opensensor commit `dbcc4a41050c13460b0f7c129f6e66f6e74c52be` as
   failure never stops logging.
 - The JSON streams through the 4 KiB internal stdio buffer of the closed
   telemetry file, so the SD host reads it without a bounce buffer. The Item
-  is capped at 426,832 bytes (`stac::kMaxItemBytes`).
+  is capped at 435,024 bytes (`stac::kMaxItemBytes`).
 - The worker stamps its heartbeat after the geometry is traced, after each
   chunk reaches the card and after the rename.
 - Success prints

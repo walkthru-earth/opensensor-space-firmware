@@ -36,6 +36,7 @@ import pyarrow.parquet as pq
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compact_archive as ca  # noqa: E402
 from host_cxx import CXX_STD  # noqa: E402
+import wide_board  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 BOARDS = {
@@ -244,6 +245,29 @@ def check_refusals(raw: Path, work: Path) -> None:
     expect_error("empty tree", lambda: ca.compact(empty, work / "o-empty"), "no dated Thing")
 
 
+def check_wide(work: Path, sanitize: bool) -> None:
+    """A board with 128 columns, field ids 1 to 128, compacts as the others do."""
+    app = work / "wide-app"
+    wide_board.write(app)
+    executable = work / "fixture-wide"
+    compile_fixture(app / "telemetry_fields.inc", executable, sanitize)
+    thing, _, _, boot, start, _, rotation, cell = THINGS[0]
+    footer = work / "footer-wide.json"
+    footer.write_text(json.dumps({"version": "0.1.0", "thing": {"id": thing, "device_id": f"{74886896839488:012x}",
+                                                                "board": "wide-board"},
+                                  "dictionary": {"sha256": "fixture"}, "template": {"sha256": "fixture"}}))
+    raw = work / "raw-wide"
+    subprocess.run([str(executable), str(raw), "lz4", thing, boot, str(74886896839488),
+                    str(int(start.timestamp()) * 1_000_000), "3", str(rotation), cell, "312345678", "300456789", "7",
+                    str(footer)], check=True, capture_output=True)
+    report = ca.compact(raw, work / "out-wide")
+    for output in report["outputs"]:
+        path = work / "out-wide" / output["path"]
+        check_output_file(path, "wide-board")
+        require(len(pq.ParquetFile(path).schema_arrow) == wide_board.COLUMNS + 1, "128 columns and thing_id")
+    require(ca.verify(raw, Path(report["manifest"]))["ok"], "verify the 128 column run")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--sanitize", action="store_true", help="build the fixture with ASan and UBSan")
@@ -257,6 +281,7 @@ def main() -> None:
         raw, rows = build_tree(work, fixtures)
         check_compact(raw, rows, work)
         check_refusals(raw, work)
+        check_wide(work, args.sanitize)
     suffix = " (ASan + UBSan fixture)" if args.sanitize else ""
     print(f"PASS compact archive, {len(THINGS)} Things on {len(BOARDS)} boards, {rows} rows, "
           f"month and day partitions, verify and refusals{suffix}")

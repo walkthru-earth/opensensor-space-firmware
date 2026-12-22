@@ -29,9 +29,13 @@ include("${CMAKE_CURRENT_LIST_DIR}/../cmake/os_cxx_standard.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/../cmake/os_source_paths.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/../cmake/os_nimble_patches.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/../cmake/os_stack_usage.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../cmake/os_column_limit.cmake")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 os_enable_stack_usage()
 os_map_debug_paths()
+if(OS_VARIANT STREQUAL "logger")
+    os_set_column_limit("${CMAKE_CURRENT_LIST_DIR}/logger/telemetry_fields.inc")
+endif()
 # The diagnostic variant pulls different component manifests, so it keeps its
 # own lock and building it never rewrites the logger's manifest_hash.
 if(OS_VARIANT STREQUAL "diagnostic")

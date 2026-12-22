@@ -248,10 +248,10 @@ from the source and `GLUE_MUTATIONS` breaks each one and requires
   `osup/ext` stands in as one `FileSummary`, and the providers are the owner
   settings plus the data host. README.md and AGENTS.md are rendered from the
   Collection bytes with `stac::render_markdown`. The buffers are one PSRAM
-  block of about 121 KiB, 96 of them for the Collection
-  (`stac::kMaxCollectionBytes`), allocated at the first render and kept. A render
-  without that block or without a readable `osup/ext` is `Unavailable`, the
-  engine backs off and the batch stays due.
+  block whose size follows the column limit of the board, about 131 KiB for 88
+  columns and 86 KiB for 40 (`stac::collection_limit()`), allocated at the
+  first render and kept. A render without that block or without a readable
+  `osup/ext` is `Unavailable`, the engine backs off and the batch stays due.
 - Whether the data host is the owner, for the page 11 `no_source_url`
   reason and the `up.commit` refusal of an empty `up.source_url`, is
   `js::same_provider_name` in `firmware/common/src/os_js_text.h`, the

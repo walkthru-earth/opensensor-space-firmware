@@ -223,10 +223,13 @@ struct CollectionInputs {
 [[nodiscard]] std::expected<void, CollectionError>
 check_collection(const CollectionInputs &inputs);
 
-// The largest Collection a board publishes. It holds every column of the board
-// template, so it grows with each sensor. `pixi run stac-collection-test`
-// builds the largest one of every board with the template of its image.
-inline constexpr std::size_t kMaxCollectionBytes = 96 * 1024;
+// Largest Collection of an image with `columns` columns. A sensor set takes
+// 700 to 1,100 bytes per column with the escaped template of an image
+// (measured 2026-12-22, docs/shared/board-porting.md). `pixi run
+// document-room-test` fails when a board comes within 10 percent of it.
+[[nodiscard]] constexpr std::size_t collection_limit(std::size_t columns) {
+  return 16 * 1024 + 960 * columns;
+}
 
 // Streams the Collection through `sink`, at most `limit` bytes. Returns the
 // document length.

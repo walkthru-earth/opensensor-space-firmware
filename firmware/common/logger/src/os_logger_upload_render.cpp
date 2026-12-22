@@ -52,10 +52,11 @@ std::uint32_t held_ledger = 0;
 
 namespace stac = opensensor::stac;
 
-// The Waveshare V2 has the most columns. With the longest owner texts its
-// Collection takes about 69 KB and its README.md about 12 KB.
-constexpr std::size_t kCollectionLimit = stac::kMaxCollectionBytes;
-constexpr std::size_t kMarkdownLimit = 16 * 1024;
+// `pixi run document-room-test` builds the largest documents of every board
+// and fails when one comes within 10 percent of its limit.
+constexpr std::size_t kCollectionLimit =
+    stac::collection_limit(telemetry::kMaxColumns);
+constexpr std::size_t kMarkdownLimit = stac::kMaxMarkdownBytes;
 constexpr std::size_t kStagingBytes = 4096;
 
 // One PSRAM block, allocated at the first render, never freed.

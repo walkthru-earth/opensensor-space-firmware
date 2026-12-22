@@ -102,6 +102,14 @@ struct IcebergDataFileMetrics {
   IcebergColumnMetrics columns[kMaxColumns]{};
 };
 
+// Scratch that holds the footer of any file an image with `columns` columns
+// writes, kMaxRowGroups groups, the longest names the reader takes, a full
+// metadata value and the `geo` key. tools/test_footer_capacity.cpp writes the
+// largest one.
+[[nodiscard]] constexpr size_t footer_capacity(size_t columns) {
+  return 16 * 1024 + 1216 * columns;
+}
+
 // Check both PAR1 magics and decode the footer of an in-memory file.
 [[nodiscard]] Result read_parquet_footer(const uint8_t *file_bytes,
                                          size_t file_size,

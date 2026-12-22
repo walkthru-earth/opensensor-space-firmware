@@ -848,8 +848,10 @@ Result Writer::begin(Sink sink, void *context, Workspace &workspace,
   if (integers != IntegerEncoding::Plain &&
       integers != IntegerEncoding::DeltaBinaryPacked)
     return {false, 0, "invalid integer encoding"};
-  if (!sink || !columns || !column_count || column_count > kMaxColumns)
-    return {false, 0, "invalid argument or capacity exceeded"};
+  if (column_count > kMaxColumns)
+    return {false, 0, "more columns than kMaxColumns"};
+  if (!sink || !columns || !column_count)
+    return {false, 0, "invalid argument"};
   for (size_t i = 0; i < column_count; ++i) {
     const Column &column = columns[i];
     if (!bounded_string(column.name, 255) ||
@@ -991,7 +993,7 @@ Result Writer::finish(const KeyValue *metadata, size_t metadata_count,
     return fail("invalid metadata or build identity");
   for (size_t i = 0; i < metadata_count; ++i) {
     if (!bounded_string(metadata[i].key, 255) ||
-        !bounded_string(metadata[i].value, 4096, true))
+        !bounded_string(metadata[i].value, kMaxMetadataValue, true))
       return fail("invalid metadata key or value");
   }
   Output out(sink_, context_, *workspace_, used_, position_, accepted_);

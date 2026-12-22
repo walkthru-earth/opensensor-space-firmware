@@ -63,6 +63,7 @@ SCALES = Path("tools/stac_opensensor/registry/scales.json")
 TEMPLATES = Path("docs/shared/templates")
 MIGRATION = Path("docs/shared/mobile-migration.md")
 WRITER = Path("firmware/common/src/parquet_writer.h")
+COLUMN_LIMIT = Path("firmware/cmake/os_column_limit.cmake")
 SYSTEM_MODULE = Path("firmware/common/logger/system.module.json")
 COMMON_MODULES = Path("firmware/common/sensors/modules")
 BOARD_GLOB = "firmware/esp-idf-*/*/board.json"
@@ -585,9 +586,25 @@ def expand(board: Board, common: dict[str, Module]) -> list[Column]:
 
 
 def max_columns(root: Path) -> int:
-    found = re.search(r"\bkMaxColumns\s*=\s*(\d+)\s*;", (root / WRITER).read_text())
-    require(found is not None, f"{WRITER}: kMaxColumns not found")
+    """The most columns the writer accepts. CMake must know the same number."""
+    found = re.search(r"\bkColumnCeiling\s*=\s*(\d+)\s*;", (root / WRITER).read_text())
+    require(found is not None, f"{WRITER}: kColumnCeiling not found")
+    cmake = re.search(r"^set\(OS_COLUMN_CEILING (\d+)\)$", (root / COLUMN_LIMIT).read_text(), re.M)
+    require(cmake is not None and cmake.group(1) == found.group(1),
+            f"{COLUMN_LIMIT}: OS_COLUMN_CEILING differs from kColumnCeiling {found.group(1)} in {WRITER}")
     return int(found.group(1))
+
+
+def column_limit_call(root: Path, app: Path) -> None:
+    """The board project takes its column limit from its own field table, or
+    its image pays internal RAM for 128 columns."""
+    project = app.parent / "CMakeLists.txt"
+    if not project.exists():
+        return  # write mode, the maker has not added the project yet
+    call = f'os_set_column_limit("${{CMAKE_CURRENT_LIST_DIR}}/{app.name}/telemetry_fields.inc")'
+    lines = [line.strip() for line in project.read_text().splitlines()]
+    require(call in lines, f"{project.relative_to(root)}: add {call} after os_map_debug_paths(), "
+                           f"see {COLUMN_LIMIT}")
 
 
 def cross_rules(label: str, columns: list[Column], board: Board, cap: int, root: Path) -> None:
@@ -596,7 +613,7 @@ def cross_rules(label: str, columns: list[Column], board: Board, cap: int, root:
     reserved = CONTRACT_NAMES | board_code_names(board.path.parent) | host_code_names(root) | reserved_macros(root)
     for name in names:
         column_name(name, f"{label} column", reserved)
-    require(len(columns) <= cap, f"{label}: {len(columns)} columns, over kMaxColumns {cap}")
+    require(len(columns) <= cap, f"{label}: {len(columns)} columns, over the {cap} the writer accepts (kColumnCeiling)")
     # One observed property may have a column per procedure, so sensors of
     # different models can sit side by side (SensorThings, one Datastream per
     # column). Two columns of one procedure never share a property.
@@ -1390,6 +1407,8 @@ def check(root: Path = ROOT, base_lock: BaseLock | None = None,
             "every board app with telemetry_fields.inc has a board.json and the reverse, "
             f"{sorted(str(p.relative_to(root)) for p in with_fields ^ {p.parent for p in board_paths})}")
     boards = [load_board(root, path, checks, common) for path in board_paths]
+    for path in board_paths:
+        column_limit_call(root, path.parent)
     slugs = [b.manifest["board"] for b in boards]
     require(len(slugs) == len(set(slugs)), "a board slug repeats")
     expanded = {}
@@ -1565,7 +1584,8 @@ def main() -> None:
         for relative in written:
             print(f"WROTE {relative}", flush=True)
         digest = hashlib.sha256((args.root.resolve() / written[0]).read_bytes()).hexdigest()
-        print(f"dict {digest}. These files are now frozen. Next add telemetry_contract.h, the digest headers, "
+        print(f"dict {digest}. These files are now frozen. Next call os_set_column_limit() with the new "
+              f"telemetry_fields.inc in the board CMakeLists.txt, then add telemetry_contract.h, the digest headers, "
               f"the published template, a mobile migration entry naming the dict, the LIVE fixture and the "
               f"pinned URIs, as docs/shared/board-porting.md lists. Run `pixi run plugin-headers` when the board "
               f"has local modules, then `pixi run plugin-contract`", flush=True)

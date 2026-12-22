@@ -100,7 +100,11 @@ example.
    declare the required components. A logger uses
    `REQUIRES common sensors runtime logger stac upload`. `logger` itself
    requires `connectivity`, `location`, `power` and `gnss`, and a board with a
-   GNSS receiver adds `gnss gnss_reader`. A board with a
+   GNSS receiver adds `gnss gnss_reader`. In the same `CMakeLists.txt` include
+   `../cmake/os_column_limit.cmake` and call `os_set_column_limit()` with the
+   board's `telemetry_fields.inc`, after the include of `project.cmake` and
+   before `project()`. Step 3 writes that file. It sets the memory the board
+   uses for its columns, see [Room for more sensors](#room-for-more-sensors). A board with a
    Plantower PMS module selects the model explicitly. Preserve each board's
    schema and provenance.
 3. Add the board to the board registry, Pixi tasks and board contract
@@ -147,6 +151,67 @@ example.
    reconnect, power or durability. Add the board to the docs router and README.
    Add its row and command to [First flash](first-flash.md),
    `pixi run first-flash-test` fails without them.
+
+## Room for more sensors
+
+A new sensor adds columns, and columns need room in memory and in the
+documents a board writes. Write the template first, with the contract test and
+`--write-template` ([Contract and publish](#contract-and-publish), step 4). The
+check reads the documents from it. `pixi run document-room-test` prints the room of
+every board and fails when a document comes within 10 percent of its limit. It
+uses the template bytes of the firmware image and the longest owner texts.
+
+| Limit | Value | Room today | Over the limit |
+| --- | --- | --- | --- |
+| Columns | 128 on any board (`kColumnCeiling`) | Waveshare V2 has 88, CoreS3 81, the e-paper boards 39 | The build stops |
+| `collection.json` | 16 KiB plus 960 bytes per allowed column (`collection_limit()`) | Fullest on Waveshare V2, 69 percent | No `collection.json`, `README.md` or `AGENTS.md` in the bucket |
+| `README.md` and `AGENTS.md` | 24 KiB each (`kMaxMarkdownBytes`) | Fullest on Waveshare V2, 49 percent | The file is not written |
+| Footer JSON | 8 KiB (`footer::kMaxJsonBytes`) | Fullest on Waveshare V2, 34 percent | No Parquet file |
+| File Item | 435,024 bytes (`kMaxItemBytes`) | About 50 percent on every board | No Item for that file |
+| LIVE JSON | 480 bytes (`ble::kMaxJson`), fixed by one BLE frame | 113 bytes left on Waveshare V2, 136 on CoreS3, 305 on the e-paper boards | The build test fails |
+
+What two real sensor sets take.
+
+| | SEN63C, 14 columns | SPS30, 12 columns |
+| --- | --- | --- |
+| `collection.json` | 15,134 bytes | 8,637 bytes |
+| `README.md` | 1,371 bytes | 1,224 bytes |
+
+A plain reading takes about 700 bytes in the Collection. A status column with
+named codes or bits takes more, and that is why the SEN63C needs over 1,000
+bytes per column.
+
+Each column also costs memory. The rows that wait for a clock are kept for 24
+hours, which takes 35 KB of PSRAM for a 4 byte column and 70 KB for an 8 byte
+one. The row queue takes 72 bytes of internal RAM per allowed column. Check
+`psram_min` in the `DIAG heap` line on the board after adding a sensor.
+
+**A board needs no number for its own limit.** Its `CMakeLists.txt` calls
+`os_set_column_limit()` with its `telemetry_fields.inc` before `project()`. The
+call counts the columns and rounds up to 8, so a small board does not pay for a
+large one. The rounded limit can be full, a new column raises it. `pixi run
+plugin-contract` fails when the call is missing, and the board build checks
+the number the compiler got.
+
+When a check fails, do this.
+
+- **A document is within 10 percent.** Raise the limit the message names. These
+  buffers are in PSRAM.
+- **More than 128 columns.** Raise `kColumnCeiling` in `parquet_writer.h` and
+  `OS_COLUMN_CEILING` in `firmware/cmake/os_column_limit.cmake` together, to a
+  multiple of 8. Raise `DEVICE_MAX_FIELD_ID` in `tools/compact_archive.py`
+  too. The Item limit grows with it, so change its number in
+  [ble-sync-protocol.md](ble-sync-protocol.md), `sync_codec.h` and
+  `tools/parquet_device.py`. `document-room-test` names a tool that was
+  missed.
+- **LIVE has no room.** Give the new column no LIVE key. It is still stored.
+
+The CrowPanel reads the footers of its own files again after a reset to fill
+its history. That buffer follows the column limit too
+(`telemetry::footer_capacity()`), so it needs no change.
+
+Never lower a queue depth, the 90 row batch or the 24 hours of waiting rows to
+make room.
 
 ## Contract and publish
 

@@ -52,13 +52,14 @@ def scratch_copy(scratch: Path) -> Path:
     for directory in (gate.PLUGINS, gate.STAC, gate.SCALES.parent, gate.TEMPLATES, gate.COMMON_MODULES,
                       gate.RESERVED_MACROS):
         shutil.copytree(ROOT / directory, out / directory)
-    for path in (gate.MIGRATION, gate.WRITER, gate.SYSTEM_MODULE, gate.SENSOR_GLUE):
+    for path in (gate.MIGRATION, gate.WRITER, gate.COLUMN_LIMIT, gate.SYSTEM_MODULE, gate.SENSOR_GLUE):
         (out / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / path, out / path)
     for board in (CORES3, WAVESHARE):
         (out / board).mkdir(parents=True, exist_ok=True)
         for name in BOARD_FILES:
             shutil.copy(ROOT / board / name, out / board / name)
+        shutil.copy(ROOT / board.parent / "CMakeLists.txt", out / board.parent / "CMakeLists.txt")
         shutil.copytree(ROOT / board / "modules", out / board / "modules")
     return out
 
@@ -559,8 +560,16 @@ def main() -> None:
         mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pm1_cf1_ug_m3").update(
             {"opensensor:valid_when": {"column": "nope", "equals": 2}})), "valid_when names an unknown",
                "a valid_when on an unknown column")
-        mutate(scratch, replace_text(gate.WRITER, "kMaxColumns = 96;", "kMaxColumns = 80;"), "over kMaxColumns",
-               "the column cap")
+        mutate(scratch, replace_text(gate.WRITER, "kColumnCeiling = 128;", "kColumnCeiling = 80;"),
+               "OS_COLUMN_CEILING differs", "a column ceiling CMake does not know")
+
+        def lower_ceiling(r: Path) -> None:
+            replace_text(gate.WRITER, "kColumnCeiling = 128;", "kColumnCeiling = 80;")(r)
+            replace_text(gate.COLUMN_LIMIT, "OS_COLUMN_CEILING 128)", "OS_COLUMN_CEILING 80)")(r)
+
+        mutate(scratch, lower_ceiling, "over the 80 the writer accepts", "the column cap")
+        mutate(scratch, replace_text(board.parent.parent / "CMakeLists.txt", "os_set_column_limit(", "# ("),
+               "os_set_column_limit", "a board project without its column limit")
         mutate(scratch, lambda r: (r / board).unlink(), "has a board.json", "a board app without board.json")
 
         # Display hints and the setup manifest (#184).

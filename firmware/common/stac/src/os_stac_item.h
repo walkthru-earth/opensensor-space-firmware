@@ -359,11 +359,13 @@ public:
 // Largest Item, every buffer full. Each point is at most 2 numbers of
 // kRealBytes and 4 punctuation bytes, each ring and polygon 3 bytes, each
 // statistics entry at most 256 bytes with the name and type, and the fixed
-// text under 4 KiB. The logger passes this as the sink limit.
+// text under 4 KiB. The logger passes this as the sink limit. It counts the
+// columns any board may have, not those of this image, because every reader
+// accepts one size (sync::kMaxSidecarBytes).
 inline constexpr std::size_t kMaxItemBytes =
     kGeometryCapacity.points * (2 * json::kRealBytes + 4) +
     (kGeometryCapacity.rings + kGeometryCapacity.polygons) * 3 +
-    kMaxColumns * 256 + 4096;
+    telemetry::kColumnCeiling * 256 + 4096;
 
 // canonical.mjs round2, half away from zero to 2 decimals in doubles.
 [[nodiscard]] double round2(double value);

@@ -359,7 +359,7 @@ private:
         return false;
     } else if (id == 5 && type == kI32) {
       int32_t n = 0;
-      if (!in.i32(n) || n < 1 || static_cast<size_t>(n) > kMaxColumns)
+      if (!in.i32(n) || n < 1)
         return false;
       children = static_cast<size_t>(n);
       has_children = true;
@@ -665,6 +665,8 @@ private:
       if (!in.list(element, count) || element != kStruct || count < 2 ||
           !decode_root(in, children) || children != count - 1)
         return fail("schema is not one flat root group");
+      if (children > kMaxColumns)
+        return fail("more columns than kMaxColumns");
       for (size_t i = 0; i < children; ++i)
         if (!decode_leaf(in, summary.columns[i]))
           return fail("unsupported or corrupt schema leaf");

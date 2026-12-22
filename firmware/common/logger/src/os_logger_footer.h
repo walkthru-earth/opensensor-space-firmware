@@ -40,7 +40,7 @@ inline constexpr std::string_view kGeometryColumn = "geometry";
 inline constexpr std::size_t kMaxGeoJsonBytes = 192;
 // Longest value telemetry::Writer::finish accepts, NUL not counted. A buffer
 // of kMaxJsonBytes + 1 holds any footer the writer can store.
-inline constexpr std::size_t kMaxJsonBytes = 4096;
+inline constexpr std::size_t kMaxJsonBytes = telemetry::kMaxMetadataValue;
 // footer.json caps file.rotation_interval_s at one hour.
 inline constexpr std::uint32_t kMaxRotationSeconds = 3600;
 

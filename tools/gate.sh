@@ -131,6 +131,7 @@ tasks=(
   "stac-item-test"
   "stac-collection-test"
   "stac-markdown-test"
+  "document-room-test"
   "gnss-test"
   # Logger lifecycle, storage and persistence
   "debug-log-test"

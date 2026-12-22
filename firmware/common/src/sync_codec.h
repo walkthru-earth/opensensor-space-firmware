@@ -128,7 +128,7 @@ inline constexpr std::string_view kSidecarSuffix = ".json";
 // The largest sidecar the logger writes, stac::kMaxItemBytes. A copy keeps
 // this header free of the STAC component. os_logger.cpp and
 // tools/test_stac_item.cpp check that the two agree.
-inline constexpr std::uint32_t kMaxSidecarBytes = 426832;
+inline constexpr std::uint32_t kMaxSidecarBytes = 435024;
 // "{}", the smallest object.
 inline constexpr std::uint32_t kMinSidecarBytes = 2;
 

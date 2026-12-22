@@ -71,6 +71,9 @@ inline std::size_t measure(const oslogger::Field *table, std::size_t count,
       oslogger::format_live(table, count, row, json, sizeof(json));
   const auto needed = oslogger::live_size(table, count, row);
   assert(used == 0 || used == needed);
+  std::fprintf(stderr, "LIVE widest %zu bytes, %zu of %zu left\n", needed,
+               needed <= ble::kMaxJson ? ble::kMaxJson - needed : 0,
+               std::size_t{ble::kMaxJson});
   // Every key must be printed, so nothing hides as an omitted value.
   if (used)
     for (const auto &entry : widest) {

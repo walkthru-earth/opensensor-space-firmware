@@ -1,6 +1,6 @@
 """Host gate for the STAC Thing Collection builder in firmware/common/stac (#145).
 
-Builds tools/test_stac_collection.cpp and proves six things.
+Builds tools/test_stac_collection.cpp and proves five things.
 
 1. The vendored stac-opensensor fixtures are the bytes of commit 732983f0
    (tools/fixtures/stac/SHA256SUMS), and collection_cases.json came from
@@ -21,9 +21,7 @@ Builds tools/test_stac_collection.cpp and proves six things.
 5. Each bad input gives its own error before any byte reaches the sink, and an
    overflow or a refusing sink stops the document.
 
-6. The largest Collection of every registered board fits kMaxCollectionBytes,
-   the limit of the device. It uses the template bytes of the firmware image,
-   the longest text of every owner setting and one day of files.
+The largest documents of every board are in test_document_room.py.
 
 Then it applies known bugs to copies of the sources and requires the gate to
 catch each one. Host builds prove nothing about SD or upload behavior, and no
@@ -47,7 +45,6 @@ from pathlib import Path
 
 from host_cxx import CXX_STD
 from h3_library import checkout, compile_library
-import boards as registered
 import sensor_codecs_library
 from test_stac_item import (FIXTURES, SANITIZE, board_dir, differences, key_order, manifest,
                             schema_validators, schema_problems)
@@ -970,7 +967,7 @@ def mutation_proofs(directory: Path, h3_objects: list[str], cases: dict, validat
             print(f"stac collection mutation caught: {name} ({problems[0][:90]})")
 
 
-# ---- the largest Collection of each board ----
+# ---- the largest inputs of a board, for test_document_room.py ----
 
 def constant(path: str, name: str) -> int:
     """An integer the firmware defines, or pins in a static_assert."""
@@ -979,23 +976,23 @@ def constant(path: str, name: str) -> int:
     return int(found.group(1))
 
 
-def image_template(board: registered.Board, directory: Path) -> str:
+def image_template(app: Path, directory: Path, name: str) -> str:
     """kTemplateJson as the compiler reads it, the bytes in the board image."""
-    source = directory / f"template-{board.alias}.cpp"
+    source = directory / f"template-{name}.cpp"
     source.write_text('#include <cstdio>\n#include "telemetry_template.h"\nint main() {\n'
                       "  std::fputs(telemetry::contract::kTemplateJson, stdout);\n}\n")
     executable = source.with_suffix("")
-    subprocess.run(["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror", "-I", str(ROOT / board.app), str(source),
+    subprocess.run(["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror", "-I", str(app), str(source),
                     "-o", str(executable)], check=True)
     text = subprocess.run([str(executable)], check=True, capture_output=True).stdout
-    digest = (ROOT / board.app / "telemetry_descriptor_digest.h").read_text()
-    require(hashlib.sha256(text).hexdigest() in digest, f"{board.alias} template is not its descriptor digest")
+    digest = (app / "telemetry_descriptor_digest.h").read_text()
+    require(hashlib.sha256(text).hexdigest() in digest, f"{name} template is not its descriptor digest")
     return text.decode("ascii")
 
 
 def largest_case(fill: str) -> dict:
     """What os_logger_upload_render.cpp passes with every text at its longest,
-    owner texts of the character `fill`, and one day of files."""
+    owner texts of the character `fill`, and files over ten years."""
     config, target, upload = ("runtime/src/device_config.h", "upload/src/os_upload_target.h",
                               "upload/src/os_upload_config.h")
     thing = "00000000-0000-4000-8000-000000000000"
@@ -1024,38 +1021,9 @@ def largest_case(fill: str) -> dict:
                 {"name": "h" * constant(upload, "kMaxHostName"), "roles": ["host"],
                  "url": url(constant(upload, "kMaxHostUrl"))}],
         },
-        "files": [{"name": "uploaded", "window_us": day, "start_us": day, "end_us": day + 86_399_999_998,
+        "files": [{"name": "uploaded", "window_us": day, "start_us": day, "end_us": 2_082_758_399_999_999,
                    "bbox": [-179.12345678901234, -89.12345678901234, 179.12345678901234, 89.12345678901234]}],
     }
-
-
-def board_problems(executable: Path, directory: Path, validators) -> list[str]:
-    limit = int(subprocess.run([str(executable), "limit"], check=True, capture_output=True, text=True).stdout)
-    problems = []
-    for board in registered.boards():
-        template = image_template(board, directory)
-        largest = 0
-        # A quote takes two bytes in JSON.
-        for fill in ("a", '"'):
-            text = input_text(largest_case(fill), template)
-            free = run(executable, directory, text)
-            require(free.startswith("{"), f"{board.alias} largest Collection does not build, {free[:200]}")
-            size = len(free.encode())
-            largest = max(largest, size)
-            errors = schema_problems(validators, json.loads(free), board.alias)
-            if errors:
-                problems.append(f"{board.alias} largest Collection is not valid, {errors[:3]}")
-            # The exact edge, so the size here is the size the builder counts.
-            if run(executable, directory, text, size) != free:
-                problems.append(f"{board.alias} does not fit its own size {size}")
-            if not run(executable, directory, text, size - 1).startswith("error json-overflow"):
-                problems.append(f"{board.alias} fits in {size - 1} bytes")
-            if run(executable, directory, text, limit) != free:
-                problems.append(f"{board.alias} largest Collection takes {size} bytes and kMaxCollectionBytes in "
-                                f"firmware/common/stac/src/os_stac_collection.h is {limit}, so the board cannot "
-                                "publish collection.json, README.md or AGENTS.md")
-        print(f"stac collection {board.alias}: the largest takes {largest} of {limit} bytes")
-    return problems
 
 
 def main() -> None:
@@ -1090,8 +1058,6 @@ def main() -> None:
         problems, errors = error_problems(executable, directory, base)
         require(not problems, "error paths\n" + "\n".join(problems[:20]))
         print(f"stac collection: {errors} error and edge inputs give their own result")
-        problems = board_problems(executable, directory, validators)
-        require(not problems, "Collection limit\n" + "\n".join(problems))
         if not args.skip_mutations:
             if args.sanitize:
                 # Mutants build without sanitizers, so the library objects
