@@ -907,18 +907,25 @@ void log_name_record(const char *state, bool saved) {
                static_cast<unsigned long>(record.floor()));
 }
 
+// The card, when a name for a file on `target_root` must be checked on it. A
+// probe write goes to the card while the governor is still in Retry, where
+// card_listable() is false, so the root of the file itself always counts.
+const char *card_for_names(const char *target_root) {
+  return target_root == kDirectory || card_listable() ? kDirectory : nullptr;
+}
+
 // Replaces a lost name record. Every slot up to the later of `now` and the
 // newest file on the card and in flash then gets random numbers, and later
 // slots get plain names. A root that cannot be read leaves the record
 // damaged, so every name stays random until the next file tries again.
-void restore_name_record(slot_names::Slot now) {
+void restore_name_record(const char *target_root, slot_names::Slot now) {
   auto &names = writer_state->names;
   if (!names.damaged())
     return;
   auto top = now;
   ArchiveDirectoryIO io;
-  for (const char *root : {card_listable() ? kDirectory : nullptr,
-                           flash_ready ? flash_root : nullptr}) {
+  for (const char *root :
+       {card_for_names(target_root), flash_ready ? flash_root : nullptr}) {
     if (!root)
       continue;
     slot_names::NewestSlot<ArchiveDirectoryIO> search{io};
@@ -938,7 +945,8 @@ void restore_name_record(slot_names::Slot now) {
 
 // Whether `<partition>/data_HHMM[_NN]` is on the card or in flash with any
 // extension. The record already holds the names of a card that is out.
-slot_names::NameState slot_name_state(const char *partition,
+slot_names::NameState slot_name_state(const char *target_root,
+                                      const char *partition,
                                       slot_names::Slot slot,
                                       std::uint8_t piece) {
   char stem[slot_names::kSlotStemBytes]{};
@@ -950,8 +958,8 @@ slot_names::NameState slot_name_state(const char *partition,
     return slot_names::NameState::Unknown;
   ArchiveDirectoryIO io;
   struct stat info{};
-  for (const char *root : {card_listable() ? kDirectory : nullptr,
-                           flash_ready ? flash_root : nullptr}) {
+  for (const char *root :
+       {card_for_names(target_root), flash_ready ? flash_root : nullptr}) {
     if (!root)
       continue;
     const auto state =
@@ -992,7 +1000,7 @@ finish_name(OutputFile &target) {
   const auto name = writer_state->names.finish(
       slot_store, target.slot, *target.name, esp_random(),
       [&](std::uint8_t number) {
-        return slot_name_state(partition, target.slot, number);
+        return slot_name_state(target.root, partition, target.slot, number);
       },
       save_failed);
   if (save_failed)
@@ -1075,10 +1083,10 @@ bool create_file(OutputFile &target, Codec codec, bool benchmark) {
     named =
         length > 0 && static_cast<std::size_t>(length) < sizeof(target.stem);
   } else {
-    restore_name_record(target.slot);
+    restore_name_record(target.root, target.slot);
     const auto name = writer_state->names.choose(
         target.slot, esp_random(), [&](std::uint8_t number) {
-          return slot_name_state(partition, target.slot, number);
+          return slot_name_state(target.root, partition, target.slot, number);
         });
     if (name) {
       target.name = *name;

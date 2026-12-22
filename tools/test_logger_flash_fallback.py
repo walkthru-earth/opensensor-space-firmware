@@ -53,6 +53,10 @@ def check_wiring(source: str) -> None:
             r"\"%s/%s\.partial\", target\.root,",
         "finalize names the Parquet below the file's root":
             r"\"%s/%s\.parquet\", target\.root,",
+        "a name is checked on the card it is written to, also during a probe (#145)":
+            r"return target_root == kDirectory \|\| card_listable\(\) \? kDirectory : nullptr;",
+        "a lost name record looks at the root of the new file (#145)":
+            r"restore_name_record\(target\.root, target\.slot\);",
         "the sidecar is written beside the file, below its root":
             r"const std::string_view root\{target\.root\};",
         "a failed file is quarantined below its own root":
@@ -177,6 +181,14 @@ def check_wiring(source: str) -> None:
     }
     for what, pattern in rules.items():
         assert len(re.findall(pattern, code)) == 1, f"storage worker wiring: {what}"
+    # Both name checks, the restore and the draw, walk the same two roots.
+    name_roots = re.findall(
+        r"for \(const char \*root : \{card_for_names\(target_root\), "
+        r"flash_ready \? flash_root : nullptr\}\)", code)
+    assert len(name_roots) == 2, f"name checks on both roots {len(name_roots)}"
+    draws = re.findall(r"return slot_name_state\(target\.root, partition, "
+                       r"target\.slot, number\);", code)
+    assert len(draws) == 2, f"name draws on the root of the file {len(draws)}"
     # The copier never borrows the STAC writer's hash state.
     stac_uses = re.findall(r"stac_state->sha\b", code)
     assert len(stac_uses) == 2, f"stac_state->sha uses {len(stac_uses)}"
