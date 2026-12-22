@@ -656,6 +656,27 @@ async def runs_every_block_of_the_guide():
                 if saved[3] is not None:
                     os.environ["HOME"] = saved[3]
         assert fake.drop_after is None and fake.sessions == 5, "the copy must resume once"
+    # A new board has no finished file. An older one may still serve only files
+    # from before its first clock (decision record 0005).
+    undated = f"thing={THING}/unsynced/boot={'0f' * 16}/data_unsynced_{'0f' * 16}_1-90-0.parquet"
+    copy = next(source for source in blocks if "Partial" in source).replace("192.168.1.42", "127.0.0.1")
+    for files in ({}, {LEGACY: PARQUET}, {undated: PARQUET}):
+        async with FakeBoard(files=files) as fake:
+            with tempfile.TemporaryDirectory() as folder:
+                (Path(folder) / "lan-token.txt").write_text(TOKEN.hex())
+                os.chdir(folder)
+                os.environ["HOME"], osc.Board = folder, functools.partial(osc.Board, port=fake.port)
+                output = io.StringIO()
+                try:
+                    with contextlib.redirect_stdout(output):
+                        await asyncio.to_thread(exec, compile(copy, "client.md", "exec"), {"__name__": "__main__"})
+                finally:
+                    osc.Board = saved[0]
+                    os.chdir(saved[2])
+                    os.environ.pop("HOME")
+                    if saved[3] is not None:
+                        os.environ["HOME"] = saved[3]
+                assert output.getvalue() == "The board has no finished file yet, try again later\n"
 
 
 @case

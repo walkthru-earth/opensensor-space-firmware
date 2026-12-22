@@ -29,7 +29,7 @@ network, and can upload them to one bucket its owner picks.
 | A public network catalog that lists every Thing | Planned, same issue. Today you need the bucket address from the owner |
 | Published firmware images | Planned ([#45](https://github.com/walkthru-earth/opensensor-space-firmware/issues/45)). No release is published, so today you build from source |
 | First flash of a factory board | Built, not bench proven on any board. The release build makes one file per board, see [First flash](first-flash.md) |
-| Python client for the local network | Built in this repo, read only and host tested, see [the guide](client.md). Not a published package |
+| Python client for the local network | Built in this repo, read only and tried on one CoreS3, see [the guide](client.md). Not a published package |
 | Home Assistant, MQTT, SensorThings service, OpenAQ or Sensor.Community export | None exists |
 
 ## Use the data

@@ -2,7 +2,11 @@
 
 [Router](../README.md) · [Integrating](integrating.md) · For a developer who
 sees OpenSensor for the first time. Checked against the code on 2026-12-22.
-Host tested only. No board has a bench record with this client yet.
+Tried on one CoreS3 on one network on that day, see the
+[trial](https://github.com/walkthru-earth/opensensor-space-firmware/pull/320#issuecomment-7941528500)
+and its
+[discovery part](https://github.com/walkthru-earth/opensensor-space-firmware/pull/320#issuecomment-7942265550).
+No other board has a record of live values or files with it.
 
 An OpenSensor board measures every 10 seconds and keeps its data in Parquet
 files. When it is on your Wi-Fi you can read the newest values and copy the
@@ -137,18 +141,24 @@ These are candidates and nothing more. **Any device can claim to be a board.**
 - `board.info.thing` is known only after the token was sent, so it is too late
   as a check.
 
-**When nothing is found, use the address** from the app or from Bluetooth. An
-empty list does not mean that no board is there. The board must be on Wi-Fi
-with LAN sync on, and on the same network as your computer. Even then Wi-Fi
-can lose the question, because it goes to all devices at once and none of them
-confirms it. `discover()` repeats it six times in 33 seconds. You can run it
-again, or call `discover(first=True)` to stop at the first answer. It asks on
-the default network interface only, so a VPN can get in the way.
+**The address is the sure way. When nothing is found, use it.** An empty list
+does not mean that no board is there. In the trial 17 of 20 calls found both
+boards and 3 found none. The question goes to all devices at once, and there
+it often got no answer. The same question sent straight to the address of the
+board was answered 100 times of 100. The trial did not look for the place where
+the others got lost.
+
+- The board must be on Wi-Fi with LAN sync on, and on the same network as your
+  computer.
+- `discover()` asks six times in 33 seconds. Run it again if it finds nothing.
+- `discover(first=True)` stops at the first answer.
+- It asks on the default network interface only, so a VPN can get in the way.
 
 ## Copy files
 
-This copies the newest dated file into the folder `copies`. It writes to a temporary
-name first, so a stopped program leaves no half file under the real name.
+This copies the newest dated file into the folder `copies`. It writes to a
+temporary name first, so a stopped program leaves no half file under the real
+name. A new board has no finished file yet, and the program then says so.
 
 ```python
 import asyncio
@@ -164,9 +174,12 @@ async def main():
     board = Board(HOST, TOKEN_FILE.read_text())
     async with board:
         listing = await board.list()
-        folder = f"thing={board.info.thing}/"
+        folder = f"thing={board.info.thing}/year="
         names = [file.name for file in listing.files if file.name.startswith(folder)]
-        name = max(name for name in names if name.endswith(".parquet"))
+        name = max((name for name in names if name.endswith(".parquet")), default=None)
+        if name is None:
+            print("The board has no finished file yet, try again later")
+            return
         partial = Partial()
         try:
             file = await board.fetch(name, partial=partial)

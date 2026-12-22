@@ -621,10 +621,15 @@ def cross_rules(label: str, columns: list[Column], board: Board, cap: int, root:
     require(len(names) == len(set(names)), f"{label}: a column name repeats on the board")
     reserved = CONTRACT_NAMES | board_code_names(board.path.parent) | host_code_names(root) | reserved_macros(root)
     longest = max_name(root)
-    for name in names:
+    for column in columns:
+        name = column.name
         column_name(name, f"{label} column", reserved)
+        overrides = f"the overrides of segment {column.module}.{column.segment} in {board.path.name}"
+        where = (f"shorten it in module {column.module}" if column.module == "system"  # takes no overrides
+                 else f"shorten it in {overrides}" if name != column.module_name
+                 else f"shorten it in module {column.module}, or give it a shorter name in {overrides}")
         require(len(name) <= longest, f"{label} column: {name!r} has {len(name)} letters, the firmware reader "
-                                      f"takes {longest} ({READER})")
+                                      f"takes {longest} ({READER}), {where}")
     require(len(columns) <= cap, f"{label}: {len(columns)} columns, over the {cap} the writer accepts (kColumnCeiling)")
     # One observed property may have a column per procedure, so sensors of
     # different models can sit side by side (SensorThings, one Datastream per
