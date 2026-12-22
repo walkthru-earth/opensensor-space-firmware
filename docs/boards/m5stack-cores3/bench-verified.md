@@ -1074,11 +1074,14 @@ ePaper-3.97 record of the same night measured that difference.
 LAN, open in DuckDB, 9,504 rows. Each STAC sidecar matches its Parquet on file
 name, size, SHA-256 and row count. The `ble-sync list`, `fetch` and `sync`
 commands of `21ca104` stop on the first sidecar (#143), so a scratch script
-around the same client did the copy.
+around the same client did the copy. Its output, the script and the check are
+in the `60-*`, `pull.py` and `check.py` files of the artifacts folder.
 
-`write_us` is about 10.1 to 10.5 s for every file closed by a window end, and
-0.5 s after a `parquet flush`. It is the same with and without LAN load, and
-the ePaper-3.97 shows it too. The cause was not looked into.
+`write_us` in `PARQUET READY` is not the time of the write alone. It counts
+from the moment the file is opened. A full 90 row batch opens the file, and the
+window closes about one 10 s sample later, so the four full windows read 10.03
+to 10.47 s here and 10.01 to 10.08 s on the ePaper-3.97. The first, short
+window read 0.62 s and 0.14 s.
 
 Not tested. The `os-upload` stack high water mark, which no log line prints.
 The screen was not looked at. No endurance, power cut or phone run. Logs are in

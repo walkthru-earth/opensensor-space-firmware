@@ -182,7 +182,8 @@ bit 0, as the Waveshare demo does, and logs the register as found in
 `OS POWER` again when VBUS, the battery flag or the read result changes, or
 when a percent appears or goes away. A new percent value alone prints nothing.
 The charging bit is not in that line. On USB the owner unit rose from 3,410 to
-3,661 mV in about two hours on 2026-12-21, so it charges. The icon on the glass
+3,661 mV in about two hours, 2026-12-21 23:03 to 2026-12-22 01:13 UTC, so it
+charges. The icon on the glass
 is not checked, see the bench record.
 
 While logging, each poll also feeds the VBAT ADC to the shared battery

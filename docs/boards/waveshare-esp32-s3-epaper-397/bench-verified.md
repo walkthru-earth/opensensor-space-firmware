@@ -184,7 +184,7 @@ endurance and power-cut durability.
 ## 2026-12-21, main 21ca104, long run, SEN63C product type and free DMA memory
 
 Same owner unit, MAC `44:b1:76:b6:a1:2c`, reflashed from `a662d1a` to `main`
-at `21ca104`. All times are UTC, the work ended on 2026-12-22 at about 01:12.
+at `21ca104`. All times are UTC, the work ended on 2026-12-22 at about 01:14.
 There were ten writes, three of `21ca104` and seven of temporary bench images
 that never merge. Each write had its own `ports`, `chip`, `flash-id`, `efuse`
 and 16,777,216 byte backup after a confirmed `parquet flush`, and esptool
@@ -234,9 +234,11 @@ low, and the largest free DMA block at that moment.
 
 - The steady loss is mostly the `os-upload` task. Its 12,288 byte stack is
   internal RAM and is taken at boot even with no upload target.
-- Static internal RAM also grew by 8,072 bytes in the link maps. 6,221 of them
-  are the `scratch` buffer in `os_upload_device.cpp`.
-- The low itself came 8.4 to 8.9 s after boot in all three images. The
+- Static internal RAM also grew. The heap starts 8,144 bytes later in the link
+  map, `_heap_low_start` 0x3fcb9880 in `a662d1a` and 0x3fcbb850 in `21ca104`.
+  6,221 of them are the `scratch` buffer in `os_upload_device.cpp`. The
+  `a662d1a` map comes from a host build made for this comparison.
+- The low itself came 8.4 to 8.8 s after boot in all three images. The
   `parquet-sd` task reads internal flash through wear levelling into a PSRAM
   buffer, and `esp_flash_read` takes a temporary 4,096 byte internal buffer.
 
