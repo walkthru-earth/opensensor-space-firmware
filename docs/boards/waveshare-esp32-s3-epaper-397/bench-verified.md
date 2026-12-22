@@ -392,3 +392,28 @@ Not tested. The picture on the glass, keys, rotation, the fast refresh, upload,
 BLE and LAN sync and a power cut. Logs are in ignored
 `firmware/esp-idf-waveshare-epaper-397/artifacts/`, folders
 `2026-12-22-bench-pr315`, `2026-12-22-bench-pr319` and `2026-12-22-crash-ipc0`.
+
+## 2026-12-22, boot crash fix (#323)
+
+Same owner unit on the exact head `e3c24945760b44642fe4603d4e9fc66c5f2c8a17`,
+merged as `8279af0c02f98b5e8ce1c124fba54abced5b433c` with the same files. Firmware
+`idf-epaper397-parquet-v0.13`, image SHA-256
+`d0696c7fece258a573b5471c185e4b167bcf05b5e5c21b86e5f771aa4a6eb313`. The flash had
+the full pre-flash sequence, a confirmed `parquet flush` and its own 16,777,216
+byte backup.
+
+- **60 of 60 starts clean**, 13:43 to 13:53 UTC, boot 51 to 110, reset over USB. The
+  images with the hook crashed in 4 of 9. Each start has its own log with one
+  `App version`, `reset=11`, no gap in `boot_seq`, the right ELF, the card and
+  Bluetooth up, and no panic, stack or heap message, core dump or error line. Each
+  start was cut after about 10 s, before row 0.
+- **21 minutes after that**, sequence 0 to 127, none missing, `dropped=0`. Two files
+  closed with their sidecars.
+- **Free stack of the 1,280 bytes**, on a temporary image of the same head with one
+  extra print, five minutes. `ipc0` kept 340 bytes and `ipc1` 568.
+- `dma_free` was 33,159 at 62 s and 32,811 at 1,269 s, `dma_min` 32,040 at both.
+  Upload was off.
+
+Not tested. Upload, BLE and LAN sync, the picture on the glass and a power cut. Logs
+are in ignored
+`firmware/esp-idf-waveshare-epaper-397/artifacts/2026-12-22-bench-hookfix/`.

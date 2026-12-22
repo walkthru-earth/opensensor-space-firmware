@@ -472,3 +472,33 @@ was run, and no UTC reached the board. This short USB readback does not
 establish endurance, SD or power-cut durability, and host tests do not prove
 those either. Logs, image hashes, the erase script and the fetched file are in
 ignored `firmware/esp-idf-waveshare-sim7670g/artifacts/bench-20261026/`.
+
+## Full erase, boot crash fix and v2.38 (#323), 2026-12-22
+
+Same unit, MAC a4:cb:8f:d7:75:00, on the exact head
+`e3c24945760b44642fe4603d4e9fc66c5f2c8a17`, merged as
+`8279af0c02f98b5e8ce1c124fba54abced5b433c` with the same files. Firmware
+`idf-waveshare-parquet-v2.38`, image SHA-256
+`4869dd21d5251551552a497587f938a637b76b31107cef1aef958a975610b467`.
+
+**The owner asked for a full erase of flash and card data without a backup.** The
+port, chip, flash size and eFuse reads came first. Then `erase-flash` with esptool,
+NVS included, and the four checked regions of the build. `parquet erase-archive`
+removed 944 files and 22 folders. The card was not formatted. This waiver covers
+this one time only.
+
+- **60 of 60 starts clean**, 13:46 to 13:50 UTC, by the reset pin. Such a reset reads
+  `rst:0x1 (POWERON)` and `reset=1` and sets `boot_seq` back to 1. So the boot number
+  cannot show a hidden start here. Each log has one start, the right ELF, the card and
+  Bluetooth up, and no panic, stack or heap message, core dump or error line.
+- **First boot, 75 s.** `SELFTEST result=healthy`, `OS GAUGE bus_ready=1`,
+  `OS SEN6X absent`, `OS SPS30 absent`, `PARQUET SCAN files=0` and
+  `PARQUET HOLD state=ready rows=8640 row_bytes=492`. These are the expected lines of
+  step 1 in [the sensor bench steps](i2c-sensors.md#bench-steps).
+- `dma_free` 50,503, `dma_min` 32,040 and `psram_min` 3,547,264 with Wi-Fi off.
+- Samples had `state=setup`. The board stores no row before it is set up, so the row
+  table of step 1 is still open.
+
+Not tested. Stored rows, Wi-Fi, upload, BLE and LAN sync, GNSS, the modem, the SEN63C,
+the SPS30 and a power cut. Logs are in ignored
+`firmware/esp-idf-waveshare-sim7670g/artifacts/2026-12-22-bench-pr323/`.
