@@ -248,6 +248,226 @@
             "mean": 51.03,
             "valid_percent": 98.68
           }
+        },
+        {
+          "name": "pm1_mass_ug_m3",
+          "type": "float",
+          "statistics": {
+            "minimum": 21.055999755859375,
+            "maximum": 23.743999481201172,
+            "mean": 22.41,
+            "valid_percent": 96.05
+          }
+        },
+        {
+          "name": "pm25_mass_ug_m3",
+          "type": "float",
+          "statistics": {
+            "minimum": 29.79800033569336,
+            "maximum": 33.60200119018555,
+            "mean": 31.72,
+            "valid_percent": 96.05
+          }
+        },
+        {
+          "name": "pm4_mass_ug_m3",
+          "type": "float",
+          "statistics": {
+            "minimum": 35.90800094604492,
+            "maximum": 40.492000579833984,
+            "mean": 38.22,
+            "valid_percent": 96.05
+          }
+        },
+        {
+          "name": "pm10_mass_ug_m3",
+          "type": "float",
+          "statistics": {
+            "minimum": 39.38600158691406,
+            "maximum": 44.41400146484375,
+            "mean": 41.92,
+            "valid_percent": 96.05
+          }
+        },
+        {
+          "name": "sen6x_temperature_c",
+          "type": "float",
+          "statistics": {
+            "minimum": 23.82900047302246,
+            "maximum": 26.871000289916992,
+            "mean": 25.33,
+            "valid_percent": 100
+          }
+        },
+        {
+          "name": "sen6x_humidity_percent",
+          "type": "float",
+          "statistics": {
+            "minimum": 47.112998962402344,
+            "maximum": 53.12699890136719,
+            "mean": 50.08,
+            "valid_percent": 100
+          }
+        },
+        {
+          "name": "co2_ppm",
+          "type": "int32",
+          "statistics": {
+            "minimum": 575,
+            "maximum": 649,
+            "mean": 612.18,
+            "valid_percent": 94.74
+          }
+        },
+        {
+          "name": "sen6x_nc05_per_cm3",
+          "type": "float",
+          "statistics": {
+            "minimum": 139.6840057373047,
+            "maximum": 157.51600646972656,
+            "mean": 148.68,
+            "valid_percent": 96.05
+          }
+        },
+        {
+          "name": "sen6x_nc1_per_cm3",
+          "type": "float",
+          "statistics": {
+            "minimum": 165.7220001220703,
+            "maximum": 186.8780059814453,
+            "mean": 176.4,
+            "valid_percent": 96.05
+          }
+        },
+        {
+          "name": "sen6x_nc25_per_cm3",
+          "type": "float",
+          "statistics": {
+            "minimum": 172.86599731445312,
+            "maximum": 194.9340057373047,
+            "mean": 184,
+            "valid_percent": 96.05
+          }
+        },
+        {
+          "name": "sen6x_nc4_per_cm3",
+          "type": "float",
+          "statistics": {
+            "minimum": 173.99400329589844,
+            "maximum": 196.20599365234375,
+            "mean": 185.2,
+            "valid_percent": 96.05
+          }
+        },
+        {
+          "name": "sen6x_nc10_per_cm3",
+          "type": "float",
+          "statistics": {
+            "minimum": 174.2760009765625,
+            "maximum": 196.5240020751953,
+            "mean": 185.5,
+            "valid_percent": 96.05
+          }
+        },
+        {
+          "name": "sps30_pm1_mass_ug_m3",
+          "type": "float",
+          "statistics": {
+            "minimum": 21.731000900268555,
+            "maximum": 24.5049991607666,
+            "mean": 23.13,
+            "valid_percent": 93.42
+          }
+        },
+        {
+          "name": "sps30_pm25_mass_ug_m3",
+          "type": "float",
+          "statistics": {
+            "minimum": 28.634000778198242,
+            "maximum": 32.290000915527344,
+            "mean": 30.48,
+            "valid_percent": 93.42
+          }
+        },
+        {
+          "name": "sps30_pm4_mass_ug_m3",
+          "type": "float",
+          "statistics": {
+            "minimum": 33.75299835205078,
+            "maximum": 38.06100082397461,
+            "mean": 35.93,
+            "valid_percent": 93.42
+          }
+        },
+        {
+          "name": "sps30_pm10_mass_ug_m3",
+          "type": "float",
+          "statistics": {
+            "minimum": 36.323001861572266,
+            "maximum": 40.95899963378906,
+            "mean": 38.67,
+            "valid_percent": 93.42
+          }
+        },
+        {
+          "name": "sps30_nc05_per_cm3",
+          "type": "float",
+          "statistics": {
+            "minimum": 142.14999389648438,
+            "maximum": 160.29600524902344,
+            "mean": 151.33,
+            "valid_percent": 93.42
+          }
+        },
+        {
+          "name": "sps30_nc1_per_cm3",
+          "type": "float",
+          "statistics": {
+            "minimum": 169.5919952392578,
+            "maximum": 191.24200439453125,
+            "mean": 180.54,
+            "valid_percent": 93.42
+          }
+        },
+        {
+          "name": "sps30_nc25_per_cm3",
+          "type": "float",
+          "statistics": {
+            "minimum": 175.82899475097656,
+            "maximum": 198.27499389648438,
+            "mean": 187.18,
+            "valid_percent": 93.42
+          }
+        },
+        {
+          "name": "sps30_nc4_per_cm3",
+          "type": "float",
+          "statistics": {
+            "minimum": 177.03399658203125,
+            "maximum": 199.63400268554688,
+            "mean": 188.47,
+            "valid_percent": 93.42
+          }
+        },
+        {
+          "name": "sps30_nc10_per_cm3",
+          "type": "float",
+          "statistics": {
+            "minimum": 177.3509979248047,
+            "maximum": 199.99099731445312,
+            "mean": 188.8,
+            "valid_percent": 93.42
+          }
+        },
+        {
+          "name": "sps30_typical_particle_size_um",
+          "type": "float",
+          "statistics": {
+            "minimum": 0.5389999747276306,
+            "maximum": 0.6069999933242798,
+            "mean": 0.57,
+            "valid_percent": 93.42
+          }
         }
       ]
     }

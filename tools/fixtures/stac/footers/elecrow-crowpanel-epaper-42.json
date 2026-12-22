@@ -8,18 +8,18 @@
     "mobility": "fixed"
   },
   "firmware": {
-    "version": "idf-crowpanel-parquet-v0.1",
+    "version": "idf-crowpanel-parquet-v0.8",
     "schema": "crowpanel-epaper-telemetry-v1",
     "boot_id": "c81d4e2f9a3b47d6b0e5f1a2c7d93e48"
   },
   "dictionary": {
-    "sha256": "e7279c4edbe87071e4a51889124a43d7ffcd1977c79c8575887ae35bdee10903",
-    "version": "crowpanel-epaper-telemetry-v1",
-    "uri": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/9b1baebb62509349596f3d02f4cbd864133310d8/firmware/esp-idf-crowpanel-epaper/logger/telemetry_fields.inc"
+    "sha256": "c0d0e077186369e6bb68ec598748a538f3d781012cb101ff1d73423ebdd19243",
+    "version": "crowpanel-epaper-telemetry-v2",
+    "uri": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/b2a0f91d110de89c232c42f19e19905762a74b07/firmware/esp-idf-crowpanel-epaper/logger/telemetry_fields.inc"
   },
   "template": {
-    "href": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/f64f5ed2e98470433ddf74bc982e276018c5f581/docs/shared/templates/elecrow-crowpanel-epaper-42/e7279c4edbe87071e4a51889124a43d7ffcd1977c79c8575887ae35bdee10903.json",
-    "sha256": "fe3097b4ca313128e82c15578607accd61e788030f0e2108a7282ffd8f9d7c5c"
+    "href": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/9f6c16ed7f11bd8dd5f4c52bf229dacfa18f17f8/docs/shared/templates/elecrow-crowpanel-epaper-42/c0d0e077186369e6bb68ec598748a538f3d781012cb101ff1d73423ebdd19243.json",
+    "sha256": "838a4e0627abc976a774a7d06a390b42e3d08ab008a2804f09a7959c2c71ecca"
   },
   "acquisition": {
     "sample_interval_ms": 10000,

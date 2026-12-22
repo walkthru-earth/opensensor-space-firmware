@@ -12,7 +12,7 @@
 // Run with Node from the repo root, against a stac-opensensor checkout at the
 // pinned commit with its npm dependencies installed.
 //   node tools/fixtures/stac/generate_collection_cases.mjs <stac-opensensor>/scripts/canonical.mjs tools/fixtures/stac > tools/fixtures/stac/collection_cases.json
-// It refuses any canonical.mjs other than the one at commit dbcc4a41.
+// It refuses any canonical.mjs other than the one at commit 732983f0.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -25,7 +25,7 @@ const CANONICAL_SHA256 =
   "d79d0d34dd6040ab56abad8decd8dcecc6157f6c8547cca177d9b841f190acc5";
 const actual = createHash("sha256").update(readFileSync(canonicalPath)).digest("hex");
 if (actual !== CANONICAL_SHA256)
-  throw new Error(`canonical.mjs is ${actual}, not the dbcc4a41 bytes`);
+  throw new Error(`canonical.mjs is ${actual}, not the 732983f0 bytes`);
 const canonical = await import(pathToFileURL(resolve(canonicalPath)).href);
 
 const read = (path) => JSON.parse(readFileSync(join(root, path), "utf8"));
@@ -33,17 +33,17 @@ const BASES = {
   cores3: {
     thing: "3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13",
     item: "year=2026/month=10/day=24/data_1300_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_2881-2970-0",
-    template: "templates/m5stack-cores3/f4f81218dc80d1a8e6db043197a2f7180c4f075f9e8348df30eaceef44d68370.json",
+    template: "templates/m5stack-cores3/336d7e6c887e32ec5f6c8daf707883a3da584868dae01a9ce310f8745fe50309.json",
   },
   waveshare: {
     thing: "7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46",
     item: "year=2026/month=10/day=24/data_0815_5e9d0c7b31a84f62b8d47a10c3e6f295_412-487-0",
-    template: "templates/waveshare-esp32-s3-sim7670g/a8605aafb6f76b794e9e7fb32927be6d203afeeb14527206c0e49c1eb0436809.json",
+    template: "templates/waveshare-esp32-s3-sim7670g/b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8.json",
   },
   crowpanel: {
     thing: "b4d9e2a7-5c31-4f08-9e6a-1a7c3f2d8e54",
     item: "year=2026/month=11/day=14/data_0900_c81d4e2f9a3b47d6b0e5f1a2c7d93e48_1-90-0",
-    template: "templates/elecrow-crowpanel-epaper-42/e7279c4edbe87071e4a51889124a43d7ffcd1977c79c8575887ae35bdee10903.json",
+    template: "templates/elecrow-crowpanel-epaper-42/c0d0e077186369e6bb68ec598748a538f3d781012cb101ff1d73423ebdd19243.json",
   },
 };
 

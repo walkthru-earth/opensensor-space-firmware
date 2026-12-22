@@ -3,7 +3,7 @@ firmware/common/stac (#144).
 
 Builds tools/test_stac_markdown.cpp and proves four things.
 
-1. The vendored fixtures are the bytes of stac-opensensor commit dbcc4a41
+1. The vendored fixtures are the bytes of stac-opensensor commit 732983f0
    (tools/fixtures/stac/SHA256SUMS), and markdown_cases.json came from
    portolan.mjs at that commit.
 2. render_markdown() gives the bytes of portolan.mjs renderCollectionReadme
@@ -36,7 +36,7 @@ from test_stac_item import FIXTURES, SANITIZE, manifest
 
 ROOT = Path(__file__).resolve().parent.parent
 COMMON = ROOT / "firmware/common"
-PORTOLAN_SHA256 = "33e0aa024b5632f7faf91d63322a41685114c965b0f725d4c0fb29601c682c88"
+PORTOLAN_SHA256 = "fccf94272b3dcd5f9ba4912dae11c3d98402cbb6f1e64c332dde7dc1a6728be0"
 LINE = 4096
 LIMIT = 1 << 20
 CHUNKS = (1, 7, 64, 4096)
@@ -59,7 +59,7 @@ def escape_text(text: str) -> str:
 
 
 def markdown_errors(kind: str, text: str, doc: dict) -> list[str]:
-    """portolan.mjs markdownErrors at dbcc4a41."""
+    """portolan.mjs markdownErrors at 732983f0."""
     errors = []
     lines = text.split("\n")
     first = lines[0] if lines else ""
@@ -403,7 +403,7 @@ def main() -> None:
     args = parser.parse_args()
     manifest()
     cases = json.loads((FIXTURES / "markdown_cases.json").read_text())
-    require(cases["portolan_sha256"] == PORTOLAN_SHA256, "markdown_cases.json is not from portolan.mjs at dbcc4a41")
+    require(cases["portolan_sha256"] == PORTOLAN_SHA256, "markdown_cases.json is not from portolan.mjs at 732983f0")
     resolve_collections(cases)
     names = [case["name"] for case in cases["cases"]]
     require(len(set(names)) == len(names), "markdown case names repeat")

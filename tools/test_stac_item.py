@@ -5,7 +5,7 @@ semantics tables, and proves six things.
 
 1. The vendored stac-opensensor fixtures are the bytes of their pinned commit
    (tools/fixtures/stac/SHA256SUMS and its README), and cases.json came from
-   canonical.mjs at dbcc4a41.
+   canonical.mjs at 732983f0.
 2. The board statistics table equals the measurement columns of the board's
    published template, with the same opensensor:valid_when gates.
 3. round2, rfc3339 and the Item id match canonical.mjs, and every board error
@@ -13,9 +13,9 @@ semantics tables, and proves six things.
 4. The Item for each fixture file equals the example under the canonical.mjs
    `differences` rules, with the same key order, and each case in cases.json
    gives the Item or the no Item reason canonical.mjs gave.
-5. Every Item the board builds validates against profile.json at dbcc4a41
+5. Every Item the board builds validates against profile.json at 732983f0
    (tools/fixtures/stac/json-schema) and the OpenSensor extension schema.json
-   (tools/stac_opensensor/v0.1.0, the same bytes at dbcc4a41). The core
+   (tools/stac_opensensor/v0.1.0, the same bytes at 732983f0). The core
    STAC and the table, file, grid and anonymized-location schemas are remote
    and not vendored. stac-opensensor CI validates the two examples against
    them, and point 4 proves the board Items equal those examples.
@@ -65,15 +65,12 @@ BOARDS = {
         "example": "examples/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=2026/month=10/day=24/"
                    "data_1300_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_2881-2970-0.json",
     },
+    # The values of these rows are synthetic, not measurements (#292).
     "waveshare": {
         "rows": "fixtures/thing=7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46/"
                 "data_0815_5e9d0c7b31a84f62b8d47a10c3e6f295_412-487-0.rows.json",
         "example": "examples/thing=7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46/year=2026/month=10/day=24/"
                    "data_0815_5e9d0c7b31a84f62b8d47a10c3e6f295_412-487-0.json",
-        # Columns the board gained after the pinned fixture (#292), ours and
-        # synthetic. canonical.mjs gave the expected Items in cases.json.
-        # TODO: drop it once stac-opensensor publishes an 88 column fixture.
-        "added": "waveshare_added_rows.json",
     },
     "crowpanel": {
         "rows": "fixtures/thing=b4d9e2a7-5c31-4f08-9e6a-1a7c3f2d8e54/"
@@ -272,29 +269,11 @@ def manifest() -> None:
         require(actual == digest, f"{name} is {actual}, SHA256SUMS says {digest}")
 
 
-def added_rows(board: str) -> dict:
-    """Rows of the columns the pinned stac-opensensor fixture lacks."""
-    name = BOARDS[board].get("added")
-    return json.loads((FIXTURES / name).read_text())["rows"] if name else {}
-
-
-def without_added(board: str, item: dict) -> dict:
-    """The Item with the statistics of the added columns taken out, which must
-    equal the pinned example. Every other column stays compared."""
-    out = json.loads(json.dumps(item))
-    data = out["assets"]["data"]
-    data["table:columns"] = [c for c in data["table:columns"] if c["name"] not in added_rows(board)]
-    return out
-
-
 def load_base(board: str) -> dict:
     fixture = json.loads((FIXTURES / BOARDS[board]["rows"]).read_text())
-    added = added_rows(board)
-    require(not set(added) & set(fixture["rows"]),
-            f"{board} added rows repeat a column of the pinned fixture")
     return {
         "file": dict(fixture["file"]),
-        "rows": {**fixture["rows"], **added},
+        "rows": fixture["rows"],
         "footer": json.loads((FIXTURES / fixture["footer"]).read_text()),
     }
 
@@ -401,9 +380,8 @@ def board_checks(board: str, executable: Path, directory: Path, cases: dict,
         problems.append(f"{board} fixture gave {output}")
     else:
         item = json.loads(output)
-        pinned = without_added(board, item)
-        problems += [f"{board} fixture {d}" for d in differences(pinned, example)]
-        problems += [f"{board} fixture {d}" for d in key_order(pinned, example)]
+        problems += [f"{board} fixture {d}" for d in differences(item, example)]
+        problems += [f"{board} fixture {d}" for d in key_order(item, example)]
         problems += schema_problems(validators, item, f"{board} fixture")
         validated += 1
     for case in cases["cases"]:
@@ -651,7 +629,7 @@ def main() -> None:
     registry_proofs()
     logger_sidecar_proofs()
     cases = json.loads((FIXTURES / "cases.json").read_text())
-    require(cases["canonical_sha256"] == CANONICAL_SHA256, "cases.json is not from canonical.mjs at dbcc4a41")
+    require(cases["canonical_sha256"] == CANONICAL_SHA256, "cases.json is not from canonical.mjs at 732983f0")
     require(cases["h3_js"] == "4.5.0", "cases.json is not from h3-js 4.5.0")
     comparator_proofs(json.loads((FIXTURES / BOARDS["cores3"]["example"]).read_text()))
     validators = schema_validators()

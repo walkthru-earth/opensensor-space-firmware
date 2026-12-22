@@ -18,7 +18,7 @@ and clean under its `markdownErrors`.
 
 Every file in `examples/`, `fixtures/`, `footers/`, `json-schema/`, `registry/` and `templates/` is a byte
 copy from [walkthru-earth/stac-opensensor](https://github.com/walkthru-earth/stac-opensensor)
-at commit `dbcc4a41050c13460b0f7c129f6e66f6e74c52be`, at the same path.
+at commit `732983f0f65a3cb23614c0c589c1886455d420cb`, at the same path.
 `json-schema/profile.json` is the profile schema of that commit, used only by the
 STAC tests. The board template and footer gates keep `tools/stac_opensensor/v0.1.0`.
 Those files are CC-BY-4.0, Copyright (c) 2025-2026 Walkthru.Earth, the license of
@@ -31,14 +31,8 @@ built from the fixture files with a few edits, each with the result that
 and Item id results from the same script. Node is not part of the pixi
 environment, so the results are generated once and checked in.
 
-`waveshare_added_rows.json` belongs to this repository under the same
-license. It holds synthetic rows for the SEN63C and SPS30 columns the
-Waveshare V2 gained after the pinned commit (#292), so the vendored 62 column
-fixture stays untouched. `generate_cases.mjs` adds them to that fixture and
-reads the board template from `docs/shared/templates`, so run it again when
-that template moves. The test still compares every other column with the
-vendored example. Drop the file once stac-opensensor publishes an 88 column
-Waveshare fixture.
+The Waveshare V2 fixture holds all 88 columns of the board (#292). Its values
+are synthetic, not measurements.
 
 `generate_collection_cases.mjs` and the `collection_cases.json` it writes
 also belong to this repository under the same license. Each Collection case
@@ -74,7 +68,7 @@ node tools/fixtures/stac/generate_markdown_cases.mjs \
   > tools/fixtures/stac/markdown_cases.json
 ```
 
-The first two scripts refuse any `canonical.mjs` other than the dbcc4a41
+The first two scripts refuse any `canonical.mjs` other than the 732983f0
 bytes, and the third any `portolan.mjs` other than them. `generate_cases.mjs`
 also refuses any h3-js other than 4.5.0. The output is the same bytes on every run.
 
