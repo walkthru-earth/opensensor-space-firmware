@@ -1169,8 +1169,9 @@ byte backup.
 
 - **60 of 60 starts clean**, 13:42 to 13:47 UTC, reset over USB. Each start has
   its own log with one `App version`, `reset=11`, no gap in `boot_seq`, the right
-  ELF, the card and Bluetooth up, and no panic, stack or heap message, core dump
-  or error line. Each start was cut after about 5 s, before row 0.
+  ELF, the card and Bluetooth up, and no panic, stack or heap message or error
+  line. The core dump in flash is an old one of 25,376 bytes that was there before.
+  Each start was cut after about 5 s, before row 0.
 - **21 minutes after that**, sequence 0 to 127, none missing, `dropped=0`. One
   window closed by itself and four files uploaded with `http=200`.
 - **Free stack of the 1,280 bytes**, on a temporary image of the same head with one

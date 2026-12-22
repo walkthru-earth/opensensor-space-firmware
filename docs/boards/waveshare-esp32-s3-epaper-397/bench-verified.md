@@ -323,7 +323,7 @@ panic in the task `ipc0` about 2 s after the start, while Bluetooth took its
 interrupt. The board restarted by itself and the next start ran, once after two
 crashes in a row. No row was stored yet, so none was lost.
 
-| Core dump | `2835fdb4` | Temporary image |
+| Core dump | `2835fdb4`, boot 45 | `7e278717`, boot 40 |
 | :--- | :--- | :--- |
 | Lowest address of the `ipc0` stack, 1,280 bytes | 0x3fcba8dc | 0x3fcbaacc |
 | Saved stack pointer | 0x3fcba8b0 | 0x3fcbaaa0 |
@@ -355,9 +355,10 @@ on.
 
 ### Long full refreshes and the panel temperature
 
-A full refresh takes about 2.5 s or about 4.5 s. The long one came on every
-image counted, 25 of 55 on `7e278717`, 3 of 14 on `73cee970`, 2 of 26 on
-`34c23980`, none of 11 on `0d95c5f1` and none of 44 on `21ca104`.
+A full refresh takes about 2.5 s or about 4.5 s. The long one came more often
+as the night went on, none of 44 on `21ca104` and the temporary images built on it,
+none of 11 on `0d95c5f1`, 2 of 24 on `34c23980`, 3 of 11 on `73cee970` and 26 of 31
+on `7e278717`. These are all the `refresh=full` lines in the logs of the day.
 
 The temporary image wrote the temperature to the panel controller by hand, six
 full refreshes for each value.
@@ -403,10 +404,11 @@ the full pre-flash sequence, a confirmed `parquet flush` and its own 16,777,216
 byte backup.
 
 - **60 of 60 starts clean**, 13:43 to 13:53 UTC, boot 51 to 110, reset over USB. The
-  images with the hook crashed in 4 of 9. Each start has its own log with one
-  `App version`, `reset=11`, no gap in `boot_seq`, the right ELF, the card and
-  Bluetooth up, and no panic, stack or heap message, core dump or error line. Each
-  start was cut after about 10 s, before row 0.
+  images with the hook crashed in 4 of the 15 starts in the logs, boot 32 to 46, all 4
+  from boot 38 on. Each start has its own log with one `App version`, `reset=11`, no
+  gap in `boot_seq`, the right ELF, the card and Bluetooth up, and no panic, stack or
+  heap message or error line. The core dump in flash is the old one of 21,344 bytes.
+  Each start was cut after about 10 s, before row 0.
 - **21 minutes after that**, sequence 0 to 127, none missing, `dropped=0`. Two files
   closed with their sidecars.
 - **Free stack of the 1,280 bytes**, on a temporary image of the same head with one

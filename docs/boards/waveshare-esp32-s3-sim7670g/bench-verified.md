@@ -491,7 +491,10 @@ this one time only.
   `rst:0x1 (POWERON)` and `reset=1` and sets `boot_seq` back to 1. So the boot number
   cannot show a hidden start here. Each log has one start, the right ELF, the card and
   Bluetooth up, and no panic, stack or heap message, core dump or error line.
-- **First boot, 75 s.** `SELFTEST result=healthy`, `OS GAUGE bus_ready=1`,
+- **First boot after the erase.** `OS FLASH ERROR operation=mount err=ESP_FAIL`, then the
+  empty flash volume was formatted, `OS FLASH mount ok=1 label=spiffs formatted=1`.
+  That is expected once after a full erase. The card wipe ran in this boot.
+- **Next boot, 75 s.** `SELFTEST result=healthy`, `OS GAUGE bus_ready=1`,
   `OS SEN6X absent`, `OS SPS30 absent`, `PARQUET SCAN files=0` and
   `PARQUET HOLD state=ready rows=8640 row_bytes=492`. These are the expected lines of
   step 1 in [the sensor bench steps](i2c-sensors.md#bench-steps).
