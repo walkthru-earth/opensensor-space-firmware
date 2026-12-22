@@ -36,7 +36,7 @@
 1 ble-advert-test 2
 1 stac-collection-test 173
 1 gnss-test 10
-1 client-test 20
+1 client-test 45
 1 logger-watchdog-test 1
 1 logger-codec-store-test 1
 1 logger-encoding-test 11

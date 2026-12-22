@@ -50,6 +50,11 @@ every board. A board with three particle sensors gives three readings.
 
 The published [templates](templates/README.md) list the properties.
 
+The board names its template with the first 16 digits of a SHA-256. That finds
+transfer damage, but it does not prove which template you got. To prove it,
+take the full SHA-256 from [`templates/index.json`](templates/index.json) and
+pass it as `board.template(sha256=...)`.
+
 ## Get the token
 
 1. Put the board on Wi-Fi with the phone app.
