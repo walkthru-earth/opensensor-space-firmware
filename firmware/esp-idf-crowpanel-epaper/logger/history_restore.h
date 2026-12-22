@@ -5,19 +5,13 @@
 // empty. Read only, it opens NVS "parquet" with NVS_READONLY and reads the
 // card, never writes, renames or deletes anything.
 //
-// Where rows come from. Unsynced files of the boots in the NVS boot ring and
-// dated files in the two newest day folders. A ".partial" (a power cut
-// before finalize) and every other non ".parquet" entry are skipped.
+// Where rows come from. The dated files of the two newest day folders. A
+// ".partial" (a power cut before finalize), an Item and every name that is not
+// data_HHMM or data_HHMM_NN are skipped.
 //
-// Boot order. Monotonic time restarts at 0 each boot and the board has no
-// RTC, so the proven cross boot order on the card is the ring (append order
-// of boots whose first file was unsynced) and the UTC in dated folder and
-// file names. Ring boots keep ring order, dated boots keep UTC order, and a
-// boot that is in both bridges the two. Where that proves nothing, the
-// sd_used_bytes footer bounds decide, since card usage only grows while the
-// firmware never deletes files. A boot that still cannot be placed ends the
-// restore there, older boots stay out. A ring boot with no finalized file
-// is left out. The pure ordering is in restore_order.h.
+// Boot order. Monotonic time restarts at 0 each boot, so the file name gives
+// the order between boots and the footer says which boot wrote a file. The
+// pure ordering is in restore_order.h.
 //
 // Budget. At most 24 h of rows in total, newest boot first, each boot's
 // newest rows first, a restart point between boots. About 8 s at most, the
