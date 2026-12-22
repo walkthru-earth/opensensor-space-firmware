@@ -17,6 +17,7 @@
 // volatile stores when they are dropped.
 
 #include "os_upload_engine.h"
+#include "os_upload_lifecycle.h"
 #include "os_upload_sigv4.h"
 #include "os_upload_sts.h"
 #include "os_upload_target.h"
@@ -294,6 +295,14 @@ public:
   [[nodiscard]] std::uint32_t reloads() const { return reloads_; }
   [[nodiscard]] bool on() const { return committed_.on; }
   [[nodiscard]] bool complete() const { return complete_; }
+  // What load() would find, without reading the secrets. The upload task
+  // runs only for Ready (#297).
+  [[nodiscard]] TargetState target_state() const;
+  // The page 11 `collection` of the committed target while no upload task
+  // runs, with owner.provider and owner.url.
+  [[nodiscard]] CollectionState
+  collection_state(std::string_view owner_provider,
+                   std::string_view owner_url) const;
   [[nodiscard]] bool draft_open() const { return draft_open_; }
 
   // TargetSource::load. Reads the secrets from their slots and checks each

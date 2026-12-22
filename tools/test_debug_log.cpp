@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <debug_log.h>
+#include <heap_low.h>
 #include <memory>
 #include <string>
 #include <thread>
@@ -302,6 +303,22 @@ int main() {
   assert(log.tail(tail, sizeof(tail), total) == sizeof(tail));
   assert(std::string(tail, sizeof(tail)) == oversized.substr(256));
   const auto diagnostic_total = total;
+
+  // DIAG heap dma_low (#297). The first reading counts, a higher or equal
+  // total changes nothing, and the largest block belongs to the lowest total.
+  opensensor::heap::LowMark mark;
+  assert(mark.get().free == 0 && mark.lower(UINT32_MAX));
+  mark.take({.free = 20000, .largest = 15000});
+  assert(mark.get().free == 20000 && mark.get().largest == 15000);
+  assert(!mark.lower(20000) && mark.lower(19999));
+  mark.take({.free = 20000, .largest = 1});
+  mark.take({.free = 30000, .largest = 2});
+  assert(mark.get().largest == 15000);
+  mark.take({.free = 5767, .largest = 3328});
+  mark.take({.free = 9000, .largest = 9000});
+  assert(mark.get().free == 5767 && mark.get().largest == 3328);
+  mark.take({.free = 0, .largest = 0});
+  assert(!mark.lower(0) && mark.get().free == 0);
 
   // Serial protocol/list/status paths still forward every byte via normal log.
   console.blocked = false;

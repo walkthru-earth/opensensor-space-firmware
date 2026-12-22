@@ -34,6 +34,8 @@ initialization and each board's schema/provenance remain in its own trial.
   high-water marks and `DIAG heap` (internal, DMA, PSRAM free, minimum and
   largest block) 60 s after begin, then hourly, and at once on the serial
   `parquet mem` command, which `poll()` answers itself without the worker.
+  `dma_low` and `dma_low_largest` are the lowest total of free DMA memory
+  seen after an allocation and the largest block then (#297, `heap_low.h`).
   Append new fields at the end of those lines. A task stack change updates
   `tools/stack_budget.json` (`pixi run stack-budget --write-budgets`).
 - The worker is a task watchdog user (`CONFIG_OS_LOGGER_WORKER_WDT`, 60 s).
@@ -68,6 +70,9 @@ initialization and each board's schema/provenance remain in its own trial.
   sorted `copy_candidates::List` in PSRAM, and every flash commit that
   finalizes or fails, a conflict set aside, a cancel, a mount and a wait clears
   it, so the next step walks again.
+- `upload_port::service_task()` runs at the top of every worker pass and
+  starts or deletes the upload task (#297). It touches no file and never waits
+  for a transfer.
 - Upload jobs (#144, decision record 0006). `src/os_logger_upload.cpp` is
   the only logger code the upload task calls. It holds one job slot (plan,
   read, record or render) that the worker runs in an idle pass, after the

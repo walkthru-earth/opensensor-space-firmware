@@ -15,6 +15,7 @@
 #include "../firmware/common/upload/src/os_upload_engine.h"
 #include "../firmware/common/upload/src/os_upload_extent.h"
 #include "../firmware/common/upload/src/os_upload_ledger.h"
+#include "../firmware/common/upload/src/os_upload_lifecycle.h"
 #include "../firmware/common/upload/src/os_upload_planner.h"
 #include "../firmware/common/upload/src/os_upload_policy.h"
 #include "../firmware/common/upload/src/os_upload_request.h"
@@ -4279,6 +4280,360 @@ void test_scratch_wipe() {
   CHECK(scratch_clean(s));
 }
 
+// ---- When the upload task runs (#297) -------------------------------------
+
+namespace lifetest {
+using Action = Lifecycle::Action;
+constexpr Settings kOn{
+    .on = true, .target = TargetState::Ready, .generation = 1, .reloads = 1};
+constexpr Settings kOff{
+    .on = false, .target = TargetState::Ready, .generation = 1, .reloads = 1};
+
+Status engine_status(State state, ErrClass err = ErrClass::None) {
+  Status s;
+  s.state = state;
+  s.err = err;
+  s.queued = 3;
+  s.done = 7;
+  return s;
+}
+
+// A task runs only for upload on with a complete target.
+void test_when_it_runs() {
+  Lifecycle l;
+  CHECK(l.next(0) == Action::None && !l.running());
+  CHECK(l.snapshot(0).state == State::Off);
+  CHECK(!l.update(kOff));
+  CHECK(l.next(0) == Action::None);
+  // On without a target, or with a damaged one, takes no memory. Page 11
+  // still says why.
+  Settings s = kOn;
+  s.target = TargetState::None;
+  CHECK(!l.update(s) && l.next(0) == Action::None);
+  CHECK(l.snapshot(0).state == State::NoTarget);
+  s.target = TargetState::Damaged;
+  CHECK(!l.update(s) && l.next(0) == Action::None);
+  CHECK(l.snapshot(0).state == State::Stopped &&
+        l.snapshot(0).err == ErrClass::Config);
+
+  CHECK(!l.update(kOn));
+  CHECK(l.next(0) == Action::Start && l.running());
+  CHECK(l.next(0) == Action::None);
+  CHECK(l.turn().run);
+  l.publish(engine_status(State::Uploading));
+  CHECK(l.wanted() && l.snapshot(0).state == State::Uploading);
+  // The same settings again wake nobody.
+  CHECK(!l.update(kOn));
+
+  // Off. The turn in progress keeps its status until it ends.
+  CHECK(l.update(kOff));
+  CHECK(!l.wanted() && l.running());
+  CHECK(l.next(0) == Action::None);
+  l.publish(engine_status(State::Uploading));
+  CHECK(!l.turn().run && !l.running());
+  CHECK(l.snapshot(0).state == State::Off && l.snapshot(0).done == 7 &&
+        l.snapshot(0).queued == 3);
+  CHECK(l.next(0) == Action::Reap);
+  CHECK(l.next(0) == Action::Reap);
+  l.reaped();
+  CHECK(l.next(0) == Action::None);
+}
+
+// On again at every point of the end. Nothing is lost and no second task
+// starts before the first is gone.
+void test_restart() {
+  for (int when = 0; when < 3; ++when) {
+    Lifecycle l;
+    (void)l.update(kOn);
+    CHECK(l.next(0) == Action::Start);
+    CHECK(l.turn().run);
+    CHECK(l.update(kOff));
+    if (when == 0) {
+      // Before the task looked. It stays.
+      CHECK(l.update(kOn));
+      CHECK(l.turn().run && l.running());
+      CHECK(l.next(0) == Action::None);
+      continue;
+    }
+    CHECK(!l.turn().run);
+    if (when == 1)
+      (void)l.update(kOn);
+    CHECK(l.next(0) == Action::Reap);
+    l.reaped();
+    if (when == 2)
+      (void)l.update(kOn);
+    CHECK(l.next(0) == Action::Start);
+    CHECK(l.turn().run);
+  }
+}
+
+// up.test with upload off starts a task for one turn.
+void test_probe() {
+  Lifecycle l;
+  (void)l.update(kOff);
+  CHECK(l.request_test());
+  CHECK(l.snapshot(0).test.state == TestState::Running);
+  CHECK(!l.request_test());
+  CHECK(l.next(0) == Action::Start);
+  const auto turn = l.turn();
+  CHECK(turn.run && turn.test && !turn.retry);
+  // It runs for up to 150 s. Page 11 says so and a second one is busy.
+  CHECK(l.snapshot(0).test.state == TestState::Running);
+  CHECK(!l.request_test());
+  Status done = engine_status(State::Off);
+  done.test = {.state = TestState::Done, .result = TestResult::Ok};
+  l.publish(done);
+  CHECK(l.snapshot(0).test.result == TestResult::Ok);
+  CHECK(!l.wanted());
+  // One more request before the task ends runs on the same task.
+  CHECK(l.request_test() && l.wanted());
+  CHECK(l.turn().test);
+  l.publish(done);
+  CHECK(!l.turn().run);
+  // And one after it ended waits for a new task.
+  CHECK(l.request_test());
+  CHECK(l.next(0) == Action::Reap);
+  l.reaped();
+  CHECK(l.next(0) == Action::Start);
+  CHECK(l.turn().test);
+
+  // A request during a turn that began without it still waits after it.
+  Lifecycle m;
+  (void)m.update(kOn);
+  CHECK(m.next(0) == Action::Start);
+  CHECK(!m.turn().test);
+  CHECK(m.request_test());
+  m.publish(engine_status(State::Uploading));
+  CHECK(m.snapshot(0).test.state == TestState::Running && !m.request_test());
+  CHECK(m.turn().test);
+  m.publish(done);
+  CHECK(m.snapshot(0).test.state == TestState::Done);
+}
+
+// No memory for the stack.
+void test_no_memory() {
+  Lifecycle l;
+  (void)l.update(kOn);
+  CHECK(l.next(1000) == Action::Start);
+  l.start_failed(1000, 77);
+  CHECK(!l.running());
+  Status s = l.snapshot(1000);
+  CHECK(s.state == State::Backoff && s.err == ErrClass::Io && s.retry_s == 30 &&
+        s.last_err == 77);
+  std::array<char, 480> page{};
+  CHECK(format_status_json(s, page));
+  CHECK(std::string_view(page.data())
+            .starts_with("{\"up\":{\"state\":\"backoff\",\"collection\":\"no_"
+                         "target\",\"err\":\"io\""));
+  // No busy loop, the next try waits.
+  CHECK(l.next(1001) == Action::None && l.next(30999) == Action::None);
+  CHECK(l.snapshot(30999).retry_s == 1);
+  CHECK(l.next(31000) == Action::Start);
+  l.start_failed(31000, 0);
+  CHECK(l.snapshot(31000).retry_s == 60 && l.next(90999) == Action::None);
+  std::uint64_t now = 91000;
+  for (int i = 0; i < 12; ++i) {
+    CHECK(l.next(now) == Action::Start);
+    l.start_failed(now, 0);
+    now += std::uint64_t{l.snapshot(now).retry_s} * 1000;
+  }
+  CHECK(l.snapshot(now - 3600000).retry_s == 3600);
+  // up.retry and a new commit try at once, off ends the backoff.
+  CHECK(l.next(now - 1) == Action::None);
+  l.request_retry();
+  CHECK(l.next(now - 1) == Action::Start);
+  l.start_failed(now, 0);
+  Settings next = kOn;
+  next.generation = 2;
+  (void)l.update(next);
+  CHECK(l.next(now) == Action::Start);
+  l.start_failed(now, 0);
+  next.on = false;
+  (void)l.update(next);
+  CHECK(l.snapshot(now).state == State::Off && l.next(now) == Action::None);
+  next.on = true;
+  (void)l.update(next);
+  CHECK(l.next(now) == Action::Start);
+  // The retry is still there for the engine, and a start that worked clears
+  // the count.
+  CHECK(l.turn().retry && l.failures() == 0);
+  CHECK(!l.turn().retry);
+
+  // A test fails at once with io, never hangs in running.
+  Lifecycle t;
+  (void)t.update(kOff);
+  CHECK(t.request_test() && t.next(0) == Action::Start);
+  t.start_failed(0, 55);
+  s = t.snapshot(0);
+  CHECK(s.state == State::Off && s.test.state == TestState::Done &&
+        s.test.result == TestResult::Failed && s.test.err == ErrClass::Io &&
+        s.test.at == 55);
+  CHECK(t.next(0) == Action::None);
+  CHECK(t.request_test() && t.next(0) == Action::Start);
+  // With upload on a test tries inside the backoff.
+  Lifecycle b;
+  (void)b.update(kOn);
+  CHECK(b.next(0) == Action::Start);
+  b.start_failed(0, 0);
+  CHECK(b.next(1) == Action::None);
+  CHECK(b.request_test() && b.next(1) == Action::Start);
+}
+
+// A commit or a forget while no task runs clears the old error.
+void test_settings_clear_error() {
+  Lifecycle l;
+  (void)l.update(kOn);
+  CHECK(l.next(0) == Action::Start);
+  CHECK(l.turn().run);
+  Status s = engine_status(State::Stopped, ErrClass::Auth);
+  s.code.set("AccessDenied");
+  l.publish(s);
+  CHECK(l.snapshot(0).state == State::Stopped);
+  CHECK(l.update(kOff));
+  CHECK(!l.turn().run);
+  CHECK(l.snapshot(0).err == ErrClass::Auth);
+  Settings next = kOff;
+  next.generation = 2;
+  CHECK(!l.update(next));
+  CHECK(l.snapshot(0).err == ErrClass::None && l.snapshot(0).code.size == 0);
+}
+
+// Random orders of the worker, the task, the owner and failed starts, against
+// a plain model. One task at most, every accepted test runs once or fails,
+// and at rest a task is there exactly when it should be.
+void test_random_orders() {
+  std::uint32_t seed = 0x297;
+  const auto roll = [&](std::uint32_t n) {
+    seed = seed * 1664525U + 1013904223U;
+    return (seed >> 16) % n;
+  };
+  for (int round = 0; round < 400; ++round) {
+    Lifecycle l;
+    Settings want{};
+    std::uint64_t now = 0;
+    // 0 no task, 1 between turns, 2 inside a turn, 3 ended and not deleted.
+    int task = 0;
+    bool testing = false;
+    int accepted = 0, ran = 0, failed = 0;
+    const auto worker = [&](bool memory) {
+      switch (l.next(now)) {
+      case Action::None:
+        break;
+      case Action::Start:
+        CHECK(task == 0);
+        if (memory) {
+          task = 1;
+        } else {
+          failed += accepted - ran - failed;
+          l.start_failed(now, 1);
+        }
+        break;
+      case Action::Reap:
+        CHECK(task == 3);
+        task = 0;
+        l.reaped();
+        break;
+      }
+    };
+    const auto step = [&] {
+      if (task == 1) {
+        const auto turn = l.turn();
+        testing = turn.test;
+        task = turn.run ? 2 : 3;
+      } else if (task == 2) {
+        ran += testing ? 1 : 0;
+        Status s = engine_status(State::Idle);
+        s.test.state = TestState::Done;
+        l.publish(s);
+        task = 1;
+      }
+    };
+    for (int i = 0; i < 200; ++i) {
+      now += roll(5000);
+      switch (roll(6)) {
+      case 0:
+        want.on = roll(2) != 0;
+        want.target = static_cast<TargetState>(roll(3));
+        want.generation += roll(2);
+        (void)l.update(want);
+        break;
+      case 1:
+        accepted += l.request_test() ? 1 : 0;
+        break;
+      case 2:
+        l.request_retry();
+        break;
+      case 3:
+        worker(roll(3) != 0);
+        break;
+      default:
+        step();
+      }
+      CHECK(accepted - ran - failed <= 1);
+      CHECK(l.running() == (task == 1 || task == 2));
+      if (accepted != ran + failed)
+        CHECK(l.snapshot(now).test.state == TestState::Running);
+    }
+    for (int i = 0; i < 12; ++i) {
+      now += 3600000;
+      worker(true);
+      step();
+    }
+    const bool wanted = want.on && want.target == TargetState::Ready;
+    CHECK(l.running() == wanted && (task == 0) == !wanted);
+    CHECK(accepted == ran + failed);
+    CHECK(l.snapshot(now).test.state != TestState::Running);
+  }
+}
+
+// The engine between two tasks. park() leaves no secret, keeps the stop, the
+// counters and the probe number, and the next step loads the target again.
+void test_engine_park() {
+  RefSha256 hash;
+  MemFs fs;
+  RecordingCloud cloud;
+  FakeStorage storage(fs);
+  FakeTarget target = static_target(kAwsTarget);
+  Engine e(kRootConfig, target, hash, cloud, storage);
+  const auto holds = [&](std::string_view secret) {
+    const std::string_view bytes(reinterpret_cast<const char *>(&e), sizeof(e));
+    return bytes.contains(secret);
+  };
+  const std::string secret(target.secret);
+  CHECK(secret.size() >= 8);
+  CHECK(e.request_test());
+  CHECK(e.step(running()).tested && holds(secret));
+  CHECK(e.status().test.result == TestResult::Ok);
+  e.park();
+  CHECK(!holds(secret) && !e.has_credentials());
+  CHECK(e.status().state == State::Off);
+  CHECK(e.status().test.result == TestResult::Ok);
+  const int loads = target.loads;
+  CHECK(e.request_test());
+  CHECK(e.step(running()).tested);
+  CHECK(target.loads == loads + 1);
+  CHECK(e.status().test.result == TestResult::Ok);
+  // The probe number goes on, so a create probe is a new key.
+  CHECK(cloud.sent.back().path.contains("-2.json"));
+
+  // A stop holds over a new task. A new commit clears it.
+  sample_archive(fs);
+  cloud.put_status = 403;
+  Environment env = running();
+  for (int i = 0; i < 50 && e.status().state != State::Stopped; ++i)
+    (void)e.step(env);
+  CHECK(e.status().state == State::Stopped);
+  const auto sent = cloud.sent.size();
+  e.park();
+  CHECK(e.step(env).state == State::Stopped && cloud.sent.size() == sent);
+  CHECK(e.status().err == ErrClass::Auth);
+  e.park();
+  ++target.gen;
+  (void)e.step(env);
+  CHECK(e.status().state != State::Stopped || cloud.sent.size() > sent);
+}
+} // namespace lifetest
+
 // ---- up. config keys (#144) ------------------------------------------------
 
 namespace cfgtest {
@@ -4430,6 +4785,17 @@ struct Rig {
   }
   std::string page(std::uint8_t n) {
     std::array<char, conf::kMaxPageJson + 1> out{};
+    // The task starts on target_state() (#297), so it must never say less or
+    // more than load() finds.
+    StoredTarget t;
+    const auto loaded = config->load(t);
+    const auto state = config->target_state();
+    CHECK((state == TargetState::None) ==
+          (!loaded && loaded.error() == LoadError::NoTarget));
+    CHECK(!loaded || state == TargetState::Ready);
+    CHECK(state != TargetState::Damaged || !loaded);
+    CHECK((config->collection_state("Example", "https://example.org") ==
+           CollectionState::NoTarget) == (state != TargetState::Ready));
     const std::size_t size = config->page(n, out, now);
     return std::string(out.data(), size);
   }
@@ -5175,6 +5541,20 @@ void test_config_review_284() {
     rig.store.flash = true;
     CHECK(ok(rig.set(kBle, "up.forget=1")) && rig.store.ca.empty());
   }
+
+  // 5. A CA file that no longer matches leaves a target load() calls damaged,
+  // so no task starts for it (#297).
+  {
+    Rig rig;
+    rig.config->boot();
+    CHECK(ok(rig.set(kBle, kAwsBody + "up.ca=" + base64(pem(1, '\x30', 0)) +
+                               "\nup.commit=1")));
+    CHECK(rig.config->target_state() == TargetState::Ready);
+    for (auto &[slot, bytes] : rig.store.ca)
+      bytes.back() ^= 1;
+    rig.reboot();
+    CHECK(rig.config->target_state() == TargetState::Damaged);
+  }
 }
 
 void test_config_values_and_worst_pages() {
@@ -5314,6 +5694,13 @@ int main(int argc, char **argv) {
   test_engine_flash_source();
   test_engine_own_thing_only();
   test_engine_test_probe();
+  lifetest::test_when_it_runs();
+  lifetest::test_restart();
+  lifetest::test_probe();
+  lifetest::test_no_memory();
+  lifetest::test_settings_clear_error();
+  lifetest::test_random_orders();
+  lifetest::test_engine_park();
   cfgtest::test_config_empty_and_pages();
   cfgtest::test_config_s3_commit_and_secrets();
   cfgtest::test_config_shapes_and_drafts();

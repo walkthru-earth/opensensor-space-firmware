@@ -129,6 +129,19 @@
           ]
         },
         {
+          "about": "The worker starts and deletes the upload task (#297) and calls the clock and log probes of its TaskConfig.",
+          "from": [
+            "*opensensor::upload::*service_task(*",
+            "*opensensor::upload::{anonymous}::start(*",
+            "*opensensor::upload::{anonymous}::reap(*",
+            "*opensensor::upload::{anonymous}::log_line(*"
+          ],
+          "to": [
+            "*oslogger::upload_port::{anonymous}::clock(*",
+            "*oslogger::upload_port::{anonymous}::log_line(*"
+          ]
+        },
+        {
           "about": "Board hooks the logger calls, such as the SD remount and the clock.",
           "from": [
             "firmware/common/logger/*::*"
@@ -287,9 +300,19 @@
           ]
         },
         {
-          "about": "The job call wakes the storage worker through the lambda os_logger.cpp passes.",
+          "about": "The end of the task calls its probe, which wakes the storage worker (#297).",
           "from": [
-            "*oslogger::upload_port::{anonymous}::call(*"
+            "*opensensor::upload::{anonymous}::upload_task(*"
+          ],
+          "to": [
+            "*oslogger::upload_port::{anonymous}::task_ended(*"
+          ]
+        },
+        {
+          "about": "The job call and the end of the task wake the storage worker through the lambda os_logger.cpp passes.",
+          "from": [
+            "*oslogger::upload_port::{anonymous}::call(*",
+            "*oslogger::upload_port::{anonymous}::task_ended(*"
           ],
           "to": [
             "firmware/common/logger/src/os_logger.cpp::*oslogger::*::_FUN(*"

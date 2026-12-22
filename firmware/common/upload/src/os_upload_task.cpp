@@ -4,8 +4,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdio>
 #include <new>
+#include <optional>
 #include <string_view>
 
 #if defined(ESP_PLATFORM)
@@ -51,24 +53,40 @@ struct Context {
   std::array<char, kOwnerUrlMax> url{};
 };
 
-// The status copy and the requests other tasks leave for the task.
+// The lifecycle, its lock and the stack mark. The storage worker alone uses
+// `context`, `handle` and `configured` once `ready` is set, and the task
+// reads `context`, which never changes while one runs.
 struct Shared {
   portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
-  Status status{};
-  bool retry = false;
-  bool test = false;
-  bool started = false;
+  Lifecycle life{};
 };
 Shared shared;
+std::atomic<long> stack_free{-1};
+std::optional<TaskConfig> configured{};
+// Set last by configure_task(), which runs on the main task.
+std::atomic<bool> ready{false};
 Context *context = nullptr;
 TaskHandle_t handle = nullptr;
+
+class Locked {
+public:
+  Locked() { portENTER_CRITICAL(&shared.lock); }
+  ~Locked() { portEXIT_CRITICAL(&shared.lock); }
+  Locked(const Locked &) = delete;
+  Locked &operator=(const Locked &) = delete;
+  Lifecycle *operator->() const { return &shared.life; }
+};
+
+std::uint64_t mono_ms() {
+  return static_cast<std::uint64_t>(esp_timer_get_time() / 1000);
+}
 
 Environment environment(Context &c) {
   const Probes &p = c.config.probes;
   Environment env{};
   env.network_up = p.network_up(p.context);
   env.clock = p.clock(env.utc_s, p.context);
-  env.mono_ms = static_cast<std::uint64_t>(esp_timer_get_time() / 1000);
+  env.mono_ms = mono_ms();
   env.storage_ready = p.storage_ready(p.context);
   if (p.owner) {
     std::size_t provider = 0, url = 0;
@@ -120,94 +138,159 @@ void log_change(Context &c, const Status &before, const Status &after) {
   p.log(line.data(), p.context);
 }
 
+// Ends only between two steps, when the lifecycle says so. The storage
+// worker then deletes it, which frees the stack at once. A task that deletes
+// itself leaves that to the idle task.
 void upload_task(void *) {
   Context &c = *context;
   Status last{};
   for (;;) {
-    bool retry, test;
-    portENTER_CRITICAL(&shared.lock);
-    retry = shared.retry;
-    test = shared.test;
-    shared.retry = shared.test = false;
-    portEXIT_CRITICAL(&shared.lock);
-    if (retry)
+    const auto turn = Locked()->turn();
+    if (!turn.run)
+      break;
+    if (turn.retry)
       c.engine.request_retry();
-    if (test)
+    if (turn.test)
       (void)c.engine.request_test();
     const StepResult step = c.engine.step(environment(c));
     const Status &now = c.engine.status();
-    portENTER_CRITICAL(&shared.lock);
-    shared.status = now;
-    portEXIT_CRITICAL(&shared.lock);
+    Locked()->publish(now);
+    stack_free.store(static_cast<long>(uxTaskGetStackHighWaterMark(nullptr)));
     log_change(c, last, now);
     last = now;
-    (void)ulTaskNotifyTake(pdTRUE, pause_for(step, now));
+    // Without a reason to stay the next turn ends the task, so no sleep.
+    const bool stay = Locked()->wanted();
+    if (stay)
+      (void)ulTaskNotifyTake(pdTRUE, pause_for(step, now));
   }
+  c.config.probes.ended(c.config.probes.context);
+  for (;;)
+    vTaskSuspend(nullptr);
 }
 
-} // namespace
+void log_line(const char *line) {
+  const Probes &p = configured->probes;
+  if (p.log)
+    p.log(line, p.context);
+}
 
-std::expected<void, TaskError> start_task(const TaskConfig &config) {
-  if (!enabled())
-    return std::unexpected(TaskError::Disabled);
-  if (!config.storage || !config.target || !config.probes.network_up ||
-      !config.probes.clock || !config.probes.storage_ready)
-    return std::unexpected(TaskError::BadConfig);
-  portENTER_CRITICAL(&shared.lock);
-  const bool started = shared.started;
-  shared.started = true;
-  portEXIT_CRITICAL(&shared.lock);
-  if (started)
-    return std::unexpected(TaskError::Started);
-  void *memory =
-      heap_caps_malloc(sizeof(Context), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  // A failed start leaves the task unstarted, so a later call may try again
-  // (#281 nit 6).
-  const auto unstarted = [] {
-    portENTER_CRITICAL(&shared.lock);
-    shared.started = false;
-    portEXIT_CRITICAL(&shared.lock);
-  };
-  if (!memory) {
-    unstarted();
-    return std::unexpected(TaskError::NoMemory);
+std::expected<void, TaskError> create() {
+  if (!context) {
+    void *memory =
+        heap_caps_malloc(sizeof(Context), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!memory)
+      return std::unexpected(TaskError::NoMemory);
+    context = new (memory) Context(*configured);
   }
-  context = new (memory) Context(config);
-  const int core = config.core < 0 ? tskNO_AFFINITY : config.core;
+  const int core = configured->core < 0 ? tskNO_AFFINITY : configured->core;
   if (xTaskCreatePinnedToCore(upload_task, "os-upload", kTaskStackBytes,
-                              nullptr, config.priority, &handle,
+                              nullptr, configured->priority, &handle,
                               core) != pdPASS) {
-    // The engine never ran, so it holds no secret yet.
-    context->~Context();
-    heap_caps_free(memory);
-    context = nullptr;
-    unstarted();
+    handle = nullptr;
     return std::unexpected(TaskError::NoTask);
   }
   return {};
 }
 
-Status task_status() {
-  portENTER_CRITICAL(&shared.lock);
-  const Status copy = shared.status;
-  portEXIT_CRITICAL(&shared.lock);
-  return copy;
+void start() {
+  const auto created = create();
+  std::array<char, 112> line{};
+  if (created) {
+    std::snprintf(line.data(), line.size(), "UPLOAD task=started stack=%lu",
+                  static_cast<unsigned long>(kTaskStackBytes));
+    log_line(line.data());
+    return;
+  }
+  const Probes &p = configured->probes;
+  std::int64_t utc_s = 0;
+  if (!utc_trusted(p.clock(utc_s, p.context)))
+    utc_s = 0;
+  const std::uint64_t now = mono_ms();
+  // Read apart from the snprintf below, a Locked lives to the end of its
+  // whole statement.
+  Locked()->start_failed(now, utc_s);
+  const Status status = Locked()->snapshot(now);
+  std::snprintf(
+      line.data(), line.size(),
+      "UPLOAD ERROR operation=start reason=%s stack=%lu internal_largest=%lu "
+      "retry_s=%lu",
+      task_error_name(created.error()),
+      static_cast<unsigned long>(kTaskStackBytes),
+      static_cast<unsigned long>(heap_caps_get_largest_free_block(
+          MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+      static_cast<unsigned long>(status.retry_s));
+  log_line(line.data());
 }
 
+void reap() {
+  // The task only suspends itself from here on. Wait the few ticks that
+  // takes, so vTaskDelete frees the stack now. Deleting it earlier is safe
+  // too, FreeRTOS then frees it in the idle task.
+  for (int i = 0; i < 5 && eTaskGetState(handle) != eSuspended; ++i)
+    vTaskDelay(1);
+  vTaskDelete(handle);
+  handle = nullptr;
+  const long unused = stack_free.exchange(-1);
+  // No secret waits in memory while no task runs.
+  context->engine.park();
+  Locked()->reaped();
+  std::array<char, 64> line{};
+  std::snprintf(line.data(), line.size(), "UPLOAD task=stopped stack_free=%ld",
+                unused);
+  log_line(line.data());
+}
+
+} // namespace
+
+std::expected<void, TaskError> configure_task(const TaskConfig &config) {
+  if (!enabled())
+    return std::unexpected(TaskError::Disabled);
+  if (!config.storage || !config.target || !config.probes.network_up ||
+      !config.probes.clock || !config.probes.storage_ready ||
+      !config.probes.ended)
+    return std::unexpected(TaskError::BadConfig);
+  if (configured)
+    return std::unexpected(TaskError::Started);
+  configured = config;
+  ready.store(true, std::memory_order_release);
+  return {};
+}
+
+void service_task() {
+  if (!ready.load(std::memory_order_acquire))
+    return;
+  switch (Locked()->next(mono_ms())) {
+  case Lifecycle::Action::None:
+    return;
+  case Lifecycle::Action::Start:
+    start();
+    return;
+  case Lifecycle::Action::Reap:
+    reap();
+    return;
+  }
+}
+
+void task_settings(const Settings &settings) {
+  if (Locked()->update(settings))
+    task_wake();
+}
+
+Status task_status() { return Locked()->snapshot(mono_ms()); }
+
+bool task_running() { return Locked()->running(); }
+
+long task_stack_free() { return stack_free.load(); }
+
 void task_retry() {
-  portENTER_CRITICAL(&shared.lock);
-  shared.retry = shared.started;
-  portEXIT_CRITICAL(&shared.lock);
+  Locked()->request_retry();
   task_wake();
 }
 
 bool task_test() {
-  portENTER_CRITICAL(&shared.lock);
-  const bool accepted =
-      handle && !shared.test && shared.status.test.state != TestState::Running;
-  if (accepted)
-    shared.test = true;
-  portEXIT_CRITICAL(&shared.lock);
+  if (!ready.load(std::memory_order_acquire))
+    return false;
+  const bool accepted = Locked()->request_test();
   if (accepted)
     task_wake();
   return accepted;
@@ -220,10 +303,14 @@ void task_wake() {
 
 #else
 
-std::expected<void, TaskError> start_task(const TaskConfig &) {
+std::expected<void, TaskError> configure_task(const TaskConfig &) {
   return std::unexpected(TaskError::Disabled);
 }
+void service_task() {}
+void task_settings(const Settings &) {}
 Status task_status() { return {}; }
+bool task_running() { return false; }
+long task_stack_free() { return -1; }
 void task_retry() {}
 bool task_test() { return false; }
 void task_wake() {}

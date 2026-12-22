@@ -10,8 +10,8 @@ glue is `firmware/common/logger/src/os_logger_upload.*` and
 ## Rules
 
 - `CONFIG_OS_UPLOAD_ENABLE` is on for every board (owner decision
-  2026-12-17). The task starts and stays in state `off` until the owner
-  commits a target and sets `up.on=1`. A build with it off links none of
+  2026-12-17). No task runs and the state is `off` until the owner commits a
+  target and sets `up.on=1` (#297). A build with it off links none of
   the engine, answers page 8 with `ERROR` 1 `detail="page"` and boots with
   `UPLOAD task=off reason=disabled`. `NoTarget` stays the fallback when the
   config block cannot be allocated.
@@ -21,7 +21,7 @@ glue is `firmware/common/logger/src/os_logger_upload.*` and
   signature. The API key is only ever sent in the STS POST body, never in a
   URL, header or log line. A SAS is only ever the PUT query.
 - Pure modules (`sigv4`, `sts`, `policy`, `target`, `request`, `ledger`,
-  `extent`, `status`, `engine`, `planner`, `config`, `text`, `http`) have no IO, heap,
+  `extent`, `status`, `engine`, `planner`, `config`, `lifecycle`, `text`, `http`) have no IO, heap,
   clocks or board names. `os_upload_device.*` (a PSA SHA-256 and an
   esp_http_client transport with the cert bundle) and `os_upload_task.*`
   are the only ESP-IDF code.
@@ -122,8 +122,11 @@ glue is `firmware/common/logger/src/os_logger_upload.*` and
   build with debug logs compiled in would also print every request line and
   header, so the transport keeps the `HTTP_CLIENT` tag at INFO there.
   `tools/test_upload.py` checks both.
-- The transport scratch is static. `ScratchLease` allows one request at a
-  time and wipes host, path, query, header and body buffers on every exit.
+- The transport scratch is a member of `HttpsTransport`, about 6 KiB in the
+  PSRAM block of the upload task (#297). TLS, plain sockets and
+  esp_http_client copy from it, and no hash reads it, see
+  `os_upload_scratch.h`. Never make it static or put a transport on a stack,
+  both are internal RAM. `ScratchLease` allows one request at a time and wipes host, path, query, header and body buffers on every exit.
   The STS body holds the key, so never read or log the scratch outside a
   lease.
 - The transport refuses a header that fails `text::header_safe()` (a token
@@ -196,7 +199,27 @@ from the source and `GLUE_MUTATIONS` breaks each one and requires
 
 ## Upload task (`os_upload_task.*`)
 
-- `start_task` creates `os-upload` with the `kTaskStackBytes` constant, so
+- The task runs only while `up.on` is 1 with a complete target, or for one
+  `up.test` (#297). `os_upload_lifecycle.*` holds every rule and is a host
+  test, `os_upload_task.cpp` only locks it and calls FreeRTOS. The storage
+  worker calls `service_task()` on every pass and is the only one that
+  creates and deletes the task. It also hands over the settings, `up.test`,
+  `up.retry` and each wake, so no other task ever holds the handle.
+- The task ends only between two steps, never inside a PUT, a ledger record or
+  a worker job. It then suspends itself and the worker deletes it, which frees
+  the stack at once. Never call `vTaskDelete(nullptr)` here, the idle task
+  would free the stack later and a restart could miss it.
+- A start needs one free internal block of 12,288 bytes. Without it page 11
+  shows `backoff` with `io`, a pending test fails with `io`, and the worker
+  tries again after 30 s, doubling to 1 h. Sampling never waits for it.
+- The PSRAM block with the engine is allocated at the first start and kept. It
+  holds the counters since boot, the probe number and a stop, which page 11
+  promises across an off and on. `Engine::park()` wipes the stored target, the
+  STS session and the request buffers when the task ends.
+- While no task runs, page 11 takes `state` from the lifecycle and
+  `collection` from `conf::Config::collection_state()`, the same rule the
+  engine uses.
+- `create()` makes `os-upload` with the `kTaskStackBytes` constant, so
   `tools/stack_budget.py` reads it at the call and checks the `os-upload`
   entry of `tools/stack_budget.json`. Priority and core come from
   `CONFIG_OS_UPLOAD_TASK_PRIO` (below the storage worker) and
@@ -207,7 +230,7 @@ from the source and `GLUE_MUTATIONS` breaks each one and requires
   worker runs in its idle step, never during a LIST or a copy back, and the
   task waits for it with a 10 s timeout. A job still pending at the timeout
   is withdrawn and answers `io`.
-- `task_status()` is the page 11 getter, a copy under a spinlock.
+- `task_status()` is the page 11 getter, a copy under a spinlock, any task.
   `task_retry()` and `task_test()` are `up.retry` and `up.test`.
 - The storage worker renders the Thing Collection with
   `stac::write_collection` in `logger/src/os_logger_upload_render.cpp`.
@@ -265,8 +288,11 @@ from the source and `GLUE_MUTATIONS` breaks each one and requires
 - The logger keeps `Config` in PSRAM behind a mutex. Every call but `load()`
   runs on the storage worker, which owns NVS writes and the CA files, and
   `load()` runs on the upload task.
-- The secret scratch of the transport stays in internal bss.
-  `os_upload_scratch.h` already has the static_assert that
+- The secret scratch of the transport lives in PSRAM since #297. That puts
+  no secret in a new kind of memory. The `Engine` with its `StoredTarget` and
+  `Credentials`, the logger's `Config` with its draft, and the TLS buffers
+  (`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC`) were in PSRAM before. Every wipe
+  stays. `os_upload_scratch.h` already has the static_assert that
   `kSessionTokenMax` fits `buffer_size_tx`.
 
 ## Ledger per destination

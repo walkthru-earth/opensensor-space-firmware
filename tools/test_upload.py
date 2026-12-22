@@ -26,6 +26,7 @@ SOURCES = (
     "os_upload_engine.cpp",
     "os_upload_planner.cpp",
     "os_upload_config.cpp",
+    "os_upload_lifecycle.cpp",
 )
 
 # The provider name rule the gate and up.commit used before #287.
@@ -236,8 +237,8 @@ MUTATIONS = (
      "  feed(target.bucket);\n", ""),
     # verify-284 review.
     ("the engine keys its reload on gen alone", "os_upload_engine.cpp",
-     "if (loaded_ && generation == generation_ && reloads == reloads_)",
-     "if (loaded_ && generation == generation_)"),
+     "const bool same = seen_ && generation == generation_ && reloads == reloads_;",
+     "const bool same = seen_ && generation == generation_;"),
     ("a recheck leaves the reload counter", "os_upload_config.cpp",
      "  ++reloads_;\n  complete_ = false;", "  complete_ = false;"),
     ("an endpoint change over LAN keeps the keys", "os_upload_config.cpp",
@@ -252,6 +253,46 @@ MUTATIONS = (
      "before == request && after == request;", "(before | request) != 0 && after == request;"),
     ("a BLE link that changed while read", "os_upload_config.h",
      "before == request && after == request;", "before == request && (after | request) != 0;"),
+    # When the task runs (#297).
+    ("the task runs with upload off", "os_upload_lifecycle.h",
+     "return settings_.on && settings_.target == TargetState::Ready;",
+     "return settings_.target == TargetState::Ready;"),
+    ("the task runs without a complete target", "os_upload_lifecycle.h",
+     "return settings_.on && settings_.target == TargetState::Ready;",
+     "return settings_.on;"),
+    ("a second task starts before the first is deleted", "os_upload_lifecycle.cpp",
+     "  case Phase::Ended:\n    return Action::Reap;\n", "  case Phase::Ended:\n    break;\n"),
+    ("the task ends with a test waiting", "os_upload_lifecycle.cpp",
+     "return upload_wanted() || test_pending_;", "return upload_wanted();"),
+    ("a failed start tries again at once", "os_upload_lifecycle.cpp",
+     "  const bool held = failures_ > 0 && mono_ms < retry_at_ms_;",
+     "  const bool held = false && mono_ms < retry_at_ms_;"),
+    ("a failed start leaves the task running", "os_upload_lifecycle.cpp",
+     "  phase_ = Phase::Idle;\n  if (test_pending_) {", "  if (test_pending_) {"),
+    ("a failed start leaves the test running", "os_upload_lifecycle.cpp",
+     "    test_pending_ = test_active_ = false;\n", "    test_pending_ = false;\n"),
+    ("a failed start shows no state", "os_upload_lifecycle.cpp",
+     "  out.state = State::Backoff;\n", ""),
+    ("a running test reads idle", "os_upload_lifecycle.cpp",
+     "  if (test_active_)\n    out.test =", "  if (test_pending_)\n    out.test ="),
+    ("a turn drops a test asked for meanwhile", "os_upload_lifecycle.cpp",
+     "  if (!test_pending_)\n    test_active_ = false;", "  test_active_ = test_pending_ = false;"),
+    ("an ended task leaves its last state", "os_upload_lifecycle.cpp",
+     "    status_.state = State::Off;\n", ""),
+    ("a new commit keeps the start backoff", "os_upload_lifecycle.cpp",
+     "    // engine clears its own.\n    failures_ = 0;", "    // engine clears its own."),
+    ("up.retry keeps the start backoff", "os_upload_lifecycle.cpp",
+     "  retry_ = true;\n  failures_ = 0;", "  retry_ = true;"),
+    ("a forget keeps the old error", "os_upload_lifecycle.cpp",
+     "    if (phase_ != Phase::Running) {", "    if (false) {"),
+    ("park() keeps the secrets", "os_upload_engine.cpp",
+     "void Engine::park() {\n  wipe_secrets();", "void Engine::park() {"),
+    ("park() never loads the target again", "os_upload_engine.cpp",
+     "  loaded_ = false;\n  status_.state = State::Off;", "  status_.state = State::Off;"),
+    ("a new task forgets a stop", "os_upload_engine.cpp",
+     "  if (!same) {\n", "  {\n"),
+    ("a target with a damaged CA is ready", "os_upload_config.cpp",
+     "return complete_ ? TargetState::Ready", "return true ? TargetState::Ready"),
 )
 
 # The footer thing.board slug in a board's telemetry_contract.h.
@@ -621,6 +662,40 @@ def seek_scanner_proofs() -> None:
             raise SystemExit(f"relative seek sample flagged: {sample!r}")
 
 
+# The device side of the task lifecycle and the transport scratch (#297), (file,
+# text, how often, why).
+TASK_GLUE = (
+    ("firmware/common/logger/src/os_logger.cpp", "    upload_port::service_task();\n", 1,
+     "the storage worker starts and deletes the task on every pass"),
+    ("firmware/common/logger/src/os_logger_upload_config.cpp", "  up::task_settings({", 1,
+     "every change of the config reaches the lifecycle"),
+    ("firmware/common/upload/src/os_upload_task.cpp", "core) != pdPASS) {", 1,
+     "a task without a stack is a failed start"),
+    ("firmware/common/upload/src/os_upload_task.cpp", "->start_failed(", 1,
+     "a failed start backs off"),
+    ("firmware/common/upload/src/os_upload_task.cpp", "vTaskDelete(", 1,
+     "only the storage worker deletes the task"),
+    ("firmware/common/upload/src/os_upload_task.cpp", "  vTaskDelete(handle);\n  handle = nullptr;\n", 1,
+     "no handle outlives its task"),
+    ("firmware/common/upload/src/os_upload_task.cpp", "  context->engine.park();\n", 1,
+     "no secret waits in memory without a task"),
+    ("firmware/common/upload/src/os_upload_device.h", "  TransportScratch scratch_{};\n", 1,
+     "the scratch lives in the PSRAM block of the task"),
+    ("firmware/common/upload/src/os_upload_device.cpp",
+     "  TransportScratch &scratch = scratch_;\n  const ScratchLease lease(scratch);\n", 1,
+     "a lease wipes the scratch on every exit"),
+    ("firmware/common/upload/src/os_upload_device.cpp", "TransportScratch", 1,
+     "no static scratch in internal RAM"),
+)
+
+
+def check_task_glue(root: Path) -> None:
+    for relative, text, count, why in TASK_GLUE:
+        found = (root / relative).read_text(encoding="utf-8").count(text)
+        if found != count:
+            raise SystemExit(f"FAIL {relative}: {text.strip()!r} {found} times, {why} (#297)")
+
+
 def check_glue(root: Path) -> None:
     relative = "firmware/common/logger/src/os_logger_upload_config.cpp"
     source = (root / relative).read_text(encoding="utf-8")
@@ -642,15 +717,34 @@ def check_glue(root: Path) -> None:
         raise SystemExit(f"FAIL {upload}: append() must check ftell() > 0 before seeking with SEEK_SET (#297)")
     if len(GLUE_APPEND_READ_ERROR.findall(upload_text)) != 1:
         raise SystemExit(f"FAIL {upload}: append() must fail on a read error of the last byte (#297)")
+    check_task_glue(root)
     check_relative_seeks(root)
 
 
 GLUE_SOURCES = ("firmware/common/logger/src/os_logger_upload_config.cpp",
                 "firmware/common/logger/src/os_logger_upload_render.cpp",
                 "firmware/common/logger/src/os_logger_upload.cpp",
-                "firmware/common/logger/src/os_logger.cpp")
+                "firmware/common/logger/src/os_logger.cpp",
+                "firmware/common/upload/src/os_upload_task.cpp",
+                "firmware/common/upload/src/os_upload_device.cpp",
+                "firmware/common/upload/src/os_upload_device.h")
 # Each glue guard is load bearing, check_glue fails without it (#285, #297).
 GLUE_MUTATIONS = (
+    ("the worker never starts the upload task",
+     "os_logger.cpp", "    upload_port::service_task();\n", ""),
+    ("a config change never reaches the lifecycle",
+     "os_logger_upload_config.cpp", "  up::task_settings({", "  static_cast<void>(up::Settings{"),
+    ("a failed xTaskCreate counts as started",
+     "os_upload_task.cpp", "core) != pdPASS) {", "core) == pdFAIL + 7) {"),
+    ("the handle outlives the task",
+     "os_upload_task.cpp", "  vTaskDelete(handle);\n  handle = nullptr;\n", "  vTaskDelete(handle);\n"),
+    ("the task deletes itself",
+     "os_upload_task.cpp", "    vTaskSuspend(nullptr);\n", "    vTaskDelete(nullptr);\n"),
+    ("a stopped engine keeps its secrets",
+     "os_upload_task.cpp", "  context->engine.park();\n", ""),
+    ("the scratch is static again",
+     "os_upload_device.cpp", "  TransportScratch &scratch = scratch_;\n",
+     "  static TransportScratch scratch;\n"),
     ("render() checks a held census and never folds it",
      "os_logger_upload_render.cpp", "    adopt(acc, context.ledger);\n  }\n", "  }\n"),
     ("ca_remove succeeds while the flash volume is not mounted",
@@ -690,7 +784,7 @@ def glue_mutation_proofs(root: Path, directory: Path) -> None:
         for relative in GLUE_SOURCES:
             (mutant / relative).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(root / relative, mutant / relative)
-        target = mutant / "firmware/common/logger/src" / file
+        target = mutant / next(s for s in GLUE_SOURCES if s.endswith(f"/{file}"))
         text = target.read_text(encoding="utf-8")
         if text.count(old) != 1:
             raise SystemExit(f"glue mutation '{name}' text is not in {file} once")

@@ -236,6 +236,16 @@ row. The fix cell is written only to the row, never to the location snapshot,
 so a GNSS cell change never splits a batch or file. A change of mobility, cell
 or country still does.
 
+`DIAG heap` has three numbers for the low of free internal DMA memory (#297).
+`dma_min` adds the minimum of each heap region since boot. Those minimums need not
+happen together, so it reads at or below the real low. `dma_low` is the lowest total
+seen right after an allocation since the logger started, so it reads at or above the
+real low. An allocation inside an interrupt, or a free on the other core before the
+reading, is what it can miss. `dma_low_largest` is the largest free DMA block at the
+moment of `dma_low`, the biggest single allocation that could still work. `dma_min`
+stays because it covers the boot before the logger and with `dma_low` it brackets the
+real value. `os-upload` at the end of `DIAG tasks` is `-1` while no upload task runs.
+
 Serial commands remain `parquet status`, `schema`, `list`, `get`, `time`, `flush`,
 `interval` (600/900/1800/3600), `codec none`, `codec lz4`, `codec-test` and `mem`.
 `parquet mem` prints the `DIAG tasks` stack high water marks and the `DIAG heap`

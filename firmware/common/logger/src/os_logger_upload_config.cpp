@@ -299,6 +299,11 @@ void publish() {
   published_on.store(memory->config.on());
   published_generation.store(memory->config.generation());
   published_reloads.store(memory->config.reloads());
+  // After the values above, so a task this wakes or starts reads them.
+  up::task_settings({.on = memory->config.on(),
+                     .target = memory->config.target_state(),
+                     .generation = memory->config.generation(),
+                     .reloads = memory->config.reloads()});
 }
 
 // Storage worker only, under the lock.
@@ -312,7 +317,6 @@ void boot_once() {
                static_cast<unsigned long>(memory->config.generation()),
                memory->config.on() ? 1U : 0U,
                memory->config.complete() ? 1U : 0U);
-  up::task_wake();
 }
 
 std::uint64_t mono_us() {
@@ -338,13 +342,19 @@ public:
 Source source;
 
 std::size_t page(std::uint8_t page_number, std::span<char> out) {
+  Locked locked;
+  boot_once();
   if (page_number == 11) {
-    const auto status = up::task_status();
+    // This is the storage worker, so no task starts or ends in between.
+    auto status = up::task_status();
+    if (!up::task_running()) {
+      const auto owner = ::config::owner_settings();
+      status.collection = memory->config.collection_state(owner.provider.data(),
+                                                          owner.url.data());
+    }
     const auto n = up::format_status_json(status, out);
     return n ? *n : 0;
   }
-  Locked locked;
-  boot_once();
   return memory->config.page(page_number, out, mono_us());
 }
 
