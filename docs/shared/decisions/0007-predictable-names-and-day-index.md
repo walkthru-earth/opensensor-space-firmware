@@ -68,19 +68,25 @@ with more than one file, and a **floor**, the newest slot whose count was droppe
   numbers and new slots plain names. ESP-IDF 6.1.1 says `ESP_ERR_NVS_NOT_FOUND`
   for a damaged entry too, so missing means damaged, unless the Thing id was made
   in this same boot. The first boot after the update takes this path.
-- **No number left up to 99.** The closed file stays `.partial`, with
-  `PARQUET ERROR operation=name reason=slot-full` and one more in the error
-  count, and the next boot moves it to quarantine. Its rows stay on the card and
-  are never uploaded. A slot has 90 samples, so one pass through it cannot need
+- **No number left up to 99.** The closed file keeps `.partial` and **moves to
+  quarantine at once**, as `close_failed` does today, so the next file of the slot
+  can open. It prints `PARQUET ERROR operation=name reason=slot-full` and adds one
+  to the error count. Its rows stay on the card and are never uploaded. A slot has 90 samples, so one pass through it cannot need
   more than 90 files.
 
 **Why 10 to 89.** A slot seldom has ten files, so a random number in practice only
-meets another random one. That needs the record lost or not saved **twice for
-one slot**, the first file on another card, and a 1 in 80 hit. A start at 89
-still leaves ten numbers.
+meets another random one. A start at 89 still leaves ten numbers.
 
-**One hole is left**, an accepted limit. A damaged record, a clock that was ahead
-before, and the file from that time on another card can give one plain name twice.
+**Accepted limits.** In these three cases a name can be used twice.
+
+- **Lost record, random number.** The record is lost or not saved twice for one
+  slot, the first file is on another card, and the draw hits, 1 in 80.
+- **Lost record, plain name.** The record is damaged, the clock was ahead before,
+  and the file from that time is on another card.
+- **Intact record, old day twice.** The clock goes back over the same used slots
+  twice, they are not after the floor both times, more than 32 slots got a number
+  so the first random one was dropped from the counts, and the card was swapped
+  between. Each such slot then has a 1 in 80 chance.
 
 **A [model](https://github.com/walkthru-earth/opensensor-space-firmware/blob/23f25f64447fe8cf1b28835f3abe747ca5394b82/docs/shared/decisions/0007-slot-name-model.py), not a measurement**, with the random number in place of its boot
 name and made-up fault rates set high. In 4.5 million files no name was used
@@ -219,16 +225,22 @@ Tests, fixtures and docs of both repos follow, with an entry in
 `parquet interval`.
 
 **Order.** The spec PR merges. The lead moves the old files off the cards, phones
-and stores. Then app and firmware ship together, with a new firmware identity,
-and every board is flashed again.
+and stores, **and empties the internal flash of each board**. With a card in, the
+firmware of today copies the flash files to it, and the lead checks that none is
+left. After the update nothing copies or serves them, and they take room from the
+fallback. Then app and firmware ship together, with a new firmware identity, and
+every board is flashed again.
 
 ### Host tests the firmware PR must have
 
 - Each row of [Each case](#each-case) that a host test can reach, and a random run
-  like the model on the real header. No name twice while the record is intact.
+  like the model on the real header. No name twice while the record is intact, with
+  **"Intact record, old day twice"** left out by name.
 - A cut before the save, between save and rename, and after the rename.
 - A missing record with an old and a new Thing id, a failed save, and a slot with
   no number left, which keeps every row and prints the error.
+- **After a full slot the next file of that slot opens**, since the closed one is
+  already in quarantine, and its rows are kept too.
 - A lost answer, then a failed connect, then a 412 for the same bytes, gives
   `exists`, also with a restart in between. After a target change it gives `taken`.
 - **A failed connect, a TLS failure, a cut body or a refused PUT, then a 412, gives
