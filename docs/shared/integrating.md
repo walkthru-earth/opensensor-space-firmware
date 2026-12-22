@@ -162,9 +162,9 @@ protects saved settings.
 | Waveshare ESP32-S3-ePaper-3.97 | Built, not bench proven | Refused, its factory image has a 0x6000 byte NVS |
 | ELECROW CrowPanel 4.2" | Built, not bench proven | Not known. We have no confirmed factory image. Check your own backup as shown below |
 
-Any of the four that already runs OpenSensor passes the normal flash task, and
-the first flash command refuses it. Both checks run before anything is
-written. To look earlier, run
+Any of the four that already runs OpenSensor passes the normal flash task. The
+first flash command reads the board itself and refuses one that holds our
+settings or firmware. Both checks run before anything is written. To look earlier, run
 `pixi run backup-partitions backup/<file>.bin` and read the `nvs` row. The
 erase and backup waivers on the two e-paper board pages were given by the
 project owner for the project's own units. They are not instructions for yours.

@@ -6,8 +6,8 @@
 > and any rows kept in flash. Update such a board with its normal flash task,
 > which keeps them, see its [board page](../README.md#boards).
 
-You need one file per board, a full backup of that board and one command. You
-do not need ESP-IDF or a source build. The tasks run on the platforms in
+You need one file per board and one command, which takes the full backup
+itself. You do not need ESP-IDF or a source build. The tasks run on the platforms in
 `pixi.toml`, macOS on Apple silicon and Linux on x86-64.
 
 ## Status
@@ -31,10 +31,11 @@ with the SDK can make the same file from a build, see
 Install [pixi](https://pixi.sh), clone this repository and run `pixi install`.
 Download the file of your board and its `.sha256` from the
 [releases page](https://github.com/walkthru-earth/opensensor-space-firmware/releases)
-into one folder. The flash command checks the file against the `.sha256` when
-both are there.
+into the root folder of the clone, next to `pixi.toml`, and run every command
+there. A path to another folder works too. The flash command checks the file
+against the `.sha256` when both are there.
 
-## 2. Identify the board and back it up
+## 2. Identify the board
 
 Use the port that `pixi run ports` shows for your board and its name from the
 table above.
@@ -44,52 +45,69 @@ pixi run ports
 pixi run chip --port <port>
 pixi run flash-id --port <port>
 pixi run efuse --port <port>
-pixi run backup --board <board> --port <port>
 ```
 
 `flash-id` must report 8 MB for the CrowPanel and 16 MB for the other three.
-The backup is your only way back to the factory firmware. Keep a copy off this
-computer, and keep it private when the board ever joined your Wi-Fi.
+A board with secure boot or flash encryption on is refused. The command never
+writes an eFuse.
 
 ## 3. Flash
 
-Run the one command for your board.
+Run the one command for your board. It first saves a full backup to `backup/`,
+which can take about half an hour for 16 MB. Do not unplug the board.
 
 ```sh
 # M5Stack CoreS3
 pixi run first-flash --board cores3 --port <port> \
-  --backup backup/m5stack-cores3-flash-<stamp>.bin \
   --image opensensor_cores3-bringup-<tag>.first-flash.hex
 
 # Waveshare ESP32-S3-SIM7670G-4G V2
 pixi run first-flash --board waveshare --port <port> \
-  --backup backup/waveshare-sim7670g-v2-flash-<stamp>.bin \
   --image opensensor_waveshare-logger-<tag>.first-flash.hex
 
 # ELECROW CrowPanel 4.2" E-paper
 pixi run first-flash --board crowpanel --port <port> \
-  --backup backup/crowpanel-epaper-42-flash-<stamp>.bin \
   --image opensensor_crowpanel-logger-<tag>.first-flash.hex
 
 # Waveshare ESP32-S3-ePaper-3.97
 pixi run first-flash --board epaper397 --port <port> \
-  --backup backup/waveshare-epaper-397-flash-<stamp>.bin \
   --image opensensor_epaper397-logger-<tag>.first-flash.hex
 ```
+
+The backup is your only way back to the factory firmware. The command prints
+its path and the exact restore command before it erases. Keep a copy off this
+computer, and keep it private when the board ever joined your Wi-Fi.
 
 The board restarts into OpenSensor and waits for setup. From then on, never use
 this command on it again. Later updates go through the normal flash task with a
 new backup.
 
-The command stops before it writes anything when
+### What it checks
 
-- the image is damaged, is for another board or does not fit its partitions
-- the backup has the wrong name or size
-- the backup shows that OpenSensor ran on the board
-- the bootloader or partition table on the port differs from the backup, for
-  example because another board is plugged in
+The board decides, not a file. The command opens the port once and holds the
+board in the esptool loader from the first read to the last write, with no
+restart between. In that one session it does these steps.
 
-There is no option to skip a check.
+1. Read the MAC, chip type and flash size.
+2. Read the partition table, every NVS partition it names and the header of
+   every app on the board. Stop when one shows OpenSensor.
+3. Read the whole flash into a new backup file. Stop when OpenSensor settings
+   or a firmware identity of ours are anywhere in it, an old Arduino image of
+   ours included.
+4. Compare every byte range of the flash with that file, by an MD5 that the
+   board computes. Stop on any difference.
+5. Read the MAC again, then erase and write.
+
+It also stops when the image is damaged, is for another board or does not fit
+its partitions, when a read fails, when the partition table cannot be read and
+when the connection drops. There is no option to skip a check. The search knows
+the settings names and identities that our firmware has used. An image that you
+built under other names is not recognized.
+
+You can pass a backup that you already have with `--backup backup/<file>.bin`.
+It must equal the flash as it is now, byte for byte. Factory firmware can write
+to its flash at each start, so a backup from before a restart may be refused.
+Leave the option out and the command takes a new one.
 
 ## Go back to the factory firmware
 
@@ -97,12 +115,13 @@ There is no option to skip a check.
 pixi run restore --board <board> --port <port> backup/<file>.bin
 ```
 
-This writes the full backup over the whole flash. Use it too when a first flash
-stops halfway, and then start again from step 3. The ESP32-S3 keeps its USB and
+This writes the full backup over the whole flash. When a write stops halfway
+the flash may be empty. The command then prints this line with your port and
+backup path filled in. Run it, and then start again from step 3. The ESP32-S3 keeps its USB and
 UART loader in ROM, so an empty flash can still be written. If esptool cannot
 connect, put the board into download mode the way its vendor describes and try
-again. A restore does not
-bring back an OpenSensor setup made after the backup.
+again. A restore does not bring back an OpenSensor setup made after the backup.
+A restore after a write that stopped halfway has no bench record either.
 
 ## Why the file is Intel HEX
 
@@ -124,8 +143,8 @@ alone therefore cannot wipe settings.
 A factory board still needs those regions blank. The CoreS3 and ePaper-3.97
 factory layouts have a 0x6000 byte NVS that reaches into our otadata, and their
 app or file system lies under our archive partition. Our firmware never erases
-NVS on its own. So the `first-flash` command passes `--erase-all` to esptool,
-after its checks. The destructive step is in the guarded command, where you can
+NVS on its own. So the `first-flash` command erases the whole flash, after its
+checks. The destructive step is in the guarded command, where you can
 see it, and not hidden in the file.
 
 ## Make the image

@@ -10,21 +10,24 @@ file never holds or touches NVS, app1, the core dump or the flash archive.
 
 A factory board still needs an erase. Its old NVS pages sit where ours go and
 an old file system sits where the archive goes. So the erase is a visible step
-of `write` (esptool --erase-all) and never a side effect of the file. `write`
-refuses a board whose backup shows that OpenSensor ran on it.
+of `write` and never a side effect of the file. The board decides, not a file.
+`write` opens the port once and keeps the chip in the esptool stub from the
+first read to the last write, with no reset between. In that one session it
+reads the MAC, refuses a board that holds OpenSensor, proves by on chip MD5
+that every byte of the flash is in the backup, reads the MAC again and only
+then erases. Anything it cannot read or judge is a refusal.
 
   make   merge the four files of a checked board build into one .hex and write
          <image>.sha256 next to it, then run check against the build
   check  parse an image and compare it with the board's partition layout
-  write  check the image and the full backup, compare the start of the flash
-         with the backup, then erase the flash and write the image
+  write  take a full backup of a factory board, or check the one given, then
+         erase the flash and write the image, all in one session
 
 Usage:
   pixi run first-flash-image make --board cores3 \\
       --build firmware/esp-idf-cores3/build/bringup --out dist/<name>.first-flash.hex
   pixi run first-flash-image check --board cores3 <name>.first-flash.hex
-  pixi run first-flash --board cores3 --port <checked port> \\
-      --backup backup/m5stack-cores3-flash-<stamp>.bin --image <name>.first-flash.hex
+  pixi run first-flash --board cores3 --port <checked port> --image <name>.first-flash.hex
 
 See docs/shared/first-flash.md.
 """
@@ -32,16 +35,20 @@ See docs/shared/first-flash.md.
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import shlex
 import stat
 import struct
 import subprocess
 import sys
 import tempfile
 
+from esptool import cmds as flasher
 from intelhex import IntelHex, IntelHexError
 
 import boards
@@ -72,8 +79,11 @@ FORBIDDEN = (
 
 # What an OpenSensor board leaves in flash. Every version stored its settings
 # in the NVS namespace `parquet` and names itself <board>-parquet-v<version>.
-OUR_NAMESPACES = frozenset({b"parquet", b"oscfg"})
-OUR_IDENTITY = re.compile(rb"[a-z0-9]+-parquet-v[0-9]")
+# Every native app has an ESP-IDF project name that starts with opensensor.
+OUR_NAMESPACES = (b"parquet", b"oscfg")
+OUR_IDENTITY = re.compile(rb"[a-z0-9]-parquet-v[0-9]")
+OUR_PROJECT = b"opensensor"
+MD5_CHUNK = target.MIB
 
 
 class FirstFlashError(ValueError):
@@ -216,8 +226,9 @@ def make(board: boards.Board, build: Path, out: Path) -> str:
         merged = Path(scratch) / out.name
         pairs = [text for offset in sorted(files) for text in (hex(offset), str(files[offset]))]
         # No --flash-* option, so merge-bin keeps every header byte of the build.
-        run([*ESPTOOL, "merge-bin", "--format", "hex", "--output", str(merged), *pairs],
-            "merge-bin failed")
+        code = subprocess.run([*ESPTOOL, "merge-bin", "--format", "hex", "--output", str(merged), *pairs],
+                              check=False).returncode
+        require(code == 0, f"esptool merge-bin failed with exit {code}")
         parts = check_image(merged, board)
         for offset, path in files.items():
             require(parts[offset] == path.read_bytes(), f"the image differs from {path.name}")
@@ -228,75 +239,174 @@ def make(board: boards.Board, build: Path, out: Path) -> str:
     return digest
 
 
-def nvs_namespaces(flash: bytes, entries: list[tuple]) -> set[bytes]:
-    """Namespace names in every NVS partition. A namespace is a U8 entry of index 0
-    in a 32 byte slot with its name at byte 8 (nvs_types.hpp in ESP-IDF 6.1.1)."""
-    names = set()
-    for _, kind, subtype, start, size, _ in entries:
-        if (kind, subtype) == (1, 2):
-            for slot in range(start, start + size, 32):
-                if flash[slot:slot + 2] == b"\x00\x01":
-                    names.add(flash[slot + 8:slot + 24].split(b"\0", 1)[0])
-    return names
+def ran_opensensor(data: bytes) -> bool:
+    """Our NVS namespace or firmware identity anywhere in the bytes.
+
+    An NVS namespace is a U8 entry of index 0 in a 32 byte slot with its NUL
+    padded name at byte 8 (nvs_types.hpp in ESP-IDF 6.1.1). The search covers
+    all bytes and not only the NVS partitions of the table, so settings left
+    behind by another table count too. An erased entry counts as well."""
+    if OUR_IDENTITY.search(data):
+        return True
+    for name in OUR_NAMESPACES:
+        padded = name.ljust(16, b"\0")
+        at = data.find(padded)
+        while at >= 0:
+            if at % 32 == 8 and data[at - 8:at - 6] == b"\x00\x01":
+                return True
+            at = data.find(padded, at + 1)
+    return False
+
+
+def refuse_ours(ours: bool, board: boards.Board, where: str) -> None:
+    require(not ours, f"{where} shows that this board already ran OpenSensor. A first flash would destroy its Thing "
+                      "id, pairing PIN, Wi-Fi and upload settings and any rows in flash. Update it with the "
+                      f"{board.alias}-flash task, which keeps them")
+
+
+def flash_table(table: bytes, board: boards.Board) -> list[tuple]:
+    """Entries of a foreign partition table. A blank chip has none, any other unreadable table is refused."""
+    entries = [] if table == b"\xff" * TABLE_BYTES else table_entries(table)
+    require(all(start + size <= board.flash_bytes for _, _, _, start, size, _ in entries),
+            "the partition table does not fit the flash")
+    return entries
 
 
 def check_backup(path: Path, board: boards.Board) -> bytes:
     """The bytes of a full backup of a board that never ran OpenSensor."""
     require(path.name.startswith(f"{board.backup_prefix}-flash-") and path.suffix == ".bin",
-            f"the backup must be named {board.backup_prefix}-flash-*.bin, take one with pixi run backup")
+            f"the backup must be named {board.backup_prefix}-flash-*.bin")
     try:
         flash = path.read_bytes()
     except OSError as error:
         raise FirstFlashError(f"cannot read the backup, {error}") from error
     require(len(flash) == board.flash_bytes, f"the backup must be exactly {board.flash_bytes} bytes")
-    table = flash[TABLE:TABLE + TABLE_BYTES]
-    # A blank chip has no table. Any other unreadable table cannot be judged.
-    entries = [] if table == b"\xff" * TABLE_BYTES else table_entries(table)
-    require(not nvs_namespaces(flash, entries) & OUR_NAMESPACES and OUR_IDENTITY.search(flash) is None,
-            f"this board already ran OpenSensor. A first flash would destroy its Thing id, pairing PIN, Wi-Fi and "
-            f"upload settings and any rows in flash. Nothing was written. Update it with the {board.alias}-flash "
-            "task, which keeps them")
+    flash_table(flash[TABLE:TABLE + TABLE_BYTES], board)
+    refuse_ours(ran_opensensor(flash), board, "the backup")
     return flash
 
 
-def run(command: list[str], failure: str) -> None:
-    code = subprocess.run(command, check=False).returncode
-    require(code == 0, f"esptool exit {code}, {failure}")
+def connect(port: Path, board: boards.Board):
+    """Reset the board into the ROM loader once and start the esptool stub. No later step resets it."""
+    esp = flasher.detect_chip(str(port), 115200, "default-reset")
+    try:
+        require(esp.CHIP_NAME == "ESP32-S3", f"the chip is {esp.CHIP_NAME}, not ESP32-S3")
+        require(not esp.secure_download_mode and not esp.get_secure_boot_enabled()
+                and not esp.get_flash_encryption_enabled(), "secure boot, flash encryption or secure download is on")
+        esp = flasher.run_stub(esp)
+        require(esp.IS_STUB, "the esptool stub did not start")
+        flasher.attach_flash(esp)
+        size = flasher.detect_flash_size(esp)
+        require(size == target.flash_size_name(board),
+                f"the board has {size} flash, {board.alias} needs {target.flash_size_name(board)}")
+    except BaseException:
+        esp._port.close()
+        raise
+    # write_flash reopens the port by name and goes on after a lost connection.
+    # Another board may be there by then, so one lost connection is the end.
+    esp.WRITE_FLASH_ATTEMPTS = 1
+    return esp
 
 
-def write(board: boards.Board, port: Path, backup: Path, image: Path) -> None:
+def check_live(esp, board: boards.Board) -> None:
+    """Refuse a board that holds OpenSensor now, from its own table, NVS partitions and app headers."""
+    for _, kind, subtype, start, size, _ in flash_table(esp.read_flash(TABLE, TABLE_BYTES), board):
+        if (kind, subtype) == (1, 2):
+            refuse_ours(ran_opensensor(esp.read_flash(start, size)), board, "the NVS on the board")
+        if kind == 0:
+            head = esp.read_flash(start, identity.DESC_OFFSET + identity.DESC_BYTES)
+            project = identity.DESC_OFFSET + identity.FIELDS["project_name"][0]
+            refuse_ours(head[project:].startswith(OUR_PROJECT), board, "the app on the board")
+
+
+def take_backup(esp, board: boards.Board, folder: Path) -> Path:
+    """Read the whole flash in this session into a new private file, as tools/backup-flash.sh names it."""
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = folder / f"{board.backup_prefix}-flash-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.bin"
+    # mkstemp makes the file readable by the owner only. A read that fails
+    # leaves nothing under a backup name.
+    handle, partial = tempfile.mkstemp(dir=folder, prefix=".first-flash-")
+    try:
+        with os.fdopen(handle, "wb") as out:
+            for start in range(0, board.flash_bytes, MD5_CHUNK):
+                print(f"Backing up {start // target.MIB} of {board.flash_bytes // target.MIB} MiB", flush=True)
+                out.write(esp.read_flash(start, MD5_CHUNK))
+            out.flush()
+            os.fsync(out.fileno())
+        os.link(partial, path)
+    finally:
+        os.unlink(partial)
+    print(f"Backup {path}\n  SHA-256 {sha256(path)}", flush=True)
+    return path
+
+
+def check_same(esp, flash: bytes) -> None:
+    """Every byte the erase will destroy is in the backup, by an MD5 computed on the chip."""
+    for start in range(0, len(flash), MD5_CHUNK):
+        chunk = flash[start:start + MD5_CHUNK]
+        require(esp.flash_md5sum(start, len(chunk)) == hashlib.md5(chunk).hexdigest(),
+                f"the flash of this board differs from the backup in {start:#x} to {start + len(chunk) - 1:#x}. It is "
+                "another board, or its firmware wrote to flash since. Run the command again without --backup, it "
+                "then takes a new backup in the same session")
+
+
+def write(board: boards.Board, port: Path, backup: Path | None, image: Path, folder: Path) -> None:
     require(port.exists() and stat.S_ISCHR(port.stat().st_mode), f"{port} is not a serial device, see pixi run ports")
-    check_image(image, board)
-    flash = check_backup(backup, board)
-    print(f"First flash of {board.slug} on {port} with {image.name}\n  SHA-256 {sha256(image)}\n"
-          "This erases the whole flash and replaces the factory firmware. To go back, use\n"
-          f"  pixi run restore --board {board.alias} --port {port} {backup}", flush=True)
-    esptool = [*ESPTOOL, "--port", str(port), "--baud", "115200", "--before", "default-reset", "--after", "hard-reset"]
-    with tempfile.TemporaryDirectory(prefix="first-flash-") as scratch:
-        # The bootloader and the partition table do not change while a board
-        # runs. They must equal the backup, so another board on this port,
-        # such as one that runs OpenSensor, stops here before the erase.
-        head = Path(scratch) / "backup-head.bin"
-        head.write_bytes(flash[:TABLE + SECTOR])
-        run([*esptool, "verify-flash", "0x0", str(head)],
-            "the board on this port could not be matched with the backup. Nothing was written")
-    run([*esptool, "write-flash", "--erase-all", "0x0", str(image)],
-        "the write did not finish and the flash may be erased. Restore the backup with the command above, then "
-        "start again")
+    parts = check_image(image, board)
+    if backup is not None:
+        check_backup(backup, board)
+    print(f"First flash of {board.slug} on {port} with {image.name}\n  SHA-256 {sha256(image)}", flush=True)
+    esp, erasing, restore = None, False, ""
+    try:
+        esp = connect(port, board)
+        mac = esp.read_mac("BASE_MAC")
+        print(f"Board MAC {bytes(mac).hex(':')}", flush=True)
+        check_live(esp, board)
+        saved = take_backup(esp, board, folder) if backup is None else backup
+        check_same(esp, check_backup(saved, board))
+        require(esp.read_mac("BASE_MAC") == mac, "the board on the port changed")
+        restore = shlex.join(["pixi", "run", "restore", "--board", board.alias, "--port", str(port),
+                              str(saved.resolve())])
+        print(f"Erasing the whole flash. This replaces the factory firmware. To go back, run\n  {restore}", flush=True)
+        erasing = True
+        flasher.write_flash(esp, sorted(parts.items()), erase_all=True)
+        erasing = False
+        print("OpenSensor is written and verified. The board restarts now, press reset if it does not.", flush=True)
+    except (Exception, KeyboardInterrupt) as error:
+        reason = str(error) or type(error).__name__
+        if erasing:
+            raise FirstFlashError(f"{reason}\nThe write did not finish and the flash may be empty. Put the factory "
+                                  f"firmware back with\n  {restore}\nthen start again") from error
+        raise FirstFlashError(f"{reason}. Nothing was written") from error
+    finally:
+        if esp is not None:
+            try:
+                if not erasing:
+                    flasher.reset_chip(esp, "hard-reset")
+            except Exception as error:  # the result above stands, only the restart failed
+                print(f"The board did not restart, press reset, {error}", file=sys.stderr)
+            finally:
+                esp._port.close()
+
+
+def cli_path(text: str) -> Path:
+    """Pixi runs a task from the repository root and keeps the folder the user typed it in as INIT_CWD."""
+    return Path(os.environ.get("INIT_CWD") or os.getcwd()) / text
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
     make_parser = commands.add_parser("make", help="merge a board build into one checked image")
-    make_parser.add_argument("--build", type=Path, required=True)
-    make_parser.add_argument("--out", type=Path, required=True)
+    make_parser.add_argument("--build", type=cli_path, required=True)
+    make_parser.add_argument("--out", type=cli_path, required=True)
     check_parser = commands.add_parser("check", help="check an image against the board layout")
-    check_parser.add_argument("image", type=Path)
+    check_parser.add_argument("image", type=cli_path)
     write_parser = commands.add_parser("write", help="erase a factory board and write the image")
     write_parser.add_argument("--port", type=Path, required=True)
-    write_parser.add_argument("--backup", type=Path, required=True)
-    write_parser.add_argument("--image", type=Path, required=True)
+    write_parser.add_argument("--backup", type=cli_path,
+                              help="a full backup of this board as it is now, else the command takes one")
+    write_parser.add_argument("--image", type=cli_path, required=True)
     for command in (make_parser, check_parser, write_parser):
         command.add_argument("--board", required=True, help="board name tools/boards.py resolves")
     args = parser.parse_args(argv)
@@ -308,7 +418,7 @@ def main(argv: list[str] | None = None) -> int:
             check_image(args.image, board)
             print(f"{args.image.name} fits {board.slug}, SHA-256 {sha256(args.image)}")
         else:
-            write(board, args.port, args.backup, args.image)
+            write(board, args.port, args.backup, args.image, boards.ROOT / "backup")
     except (boards.BoardError, FirstFlashError) as error:
         print(f"first flash: {error}", file=sys.stderr)
         return 1

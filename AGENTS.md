@@ -217,10 +217,12 @@ The Waveshare ePaper-3.97 was written with esptool directly on 2026-11-20,
 because the helper refuses its factory backup, under an owner waiver for
 that round, see its board docs. The helper gate stays as it is.
 A factory board that never ran OpenSensor has its own path since #45,
-`pixi run first-flash` with the same five commands first, see
-`docs/shared/first-flash.md`. It erases the whole flash, NVS included, so it
-refuses a backup that shows OpenSensor. Never use it to update or migrate a
-board and never add an option that skips its checks. No board has a bench
+`pixi run first-flash` with the first four commands before it, see
+`docs/shared/first-flash.md`. It erases the whole flash, NVS included. So in
+one esptool session with no reset it refuses a board that holds OpenSensor,
+takes the full backup itself and proves by on chip MD5 that the flash equals it
+right before the erase. Never split that session, never use it to update or
+migrate a board and never add an option that skips its checks. No board has a bench
 record for it yet.
 LAN OTA (#40) writes the inactive app slot over an authenticated LAN session,
 and activation rewrites the otadata boot selection (`esp_ota_set_boot_partition`).

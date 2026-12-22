@@ -3,8 +3,8 @@
 For every registry board it builds a fake ESP-IDF output from the committed
 partitions.csv, merges it with the pinned esptool and parses the .hex back.
 It then proves that each broken image, build and backup is refused with its
-own reason, and that `write` calls esptool only after every check passed, on
-a fake esptool.
+own reason. `write` runs on a fake esptool with a real flash image, a MAC and
+a port per board, so a check that reads the wrong bytes or port fails here.
 """
 
 from __future__ import annotations
@@ -12,15 +12,23 @@ from __future__ import annotations
 from collections.abc import Callable
 import contextlib
 import hashlib
+import inspect
 import io
 import json
 import os
 from pathlib import Path
+import shlex
+import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 
+from esptool import cmds as REAL_FLASHER
+from esptool.targets import CHIP_DEFS
+from esptool.util import FatalError
 from intelhex import IntelHex
+from serial import SerialException
 
 import boards
 import check_idf_target as target
@@ -179,102 +187,377 @@ def check_images(board: boards.Board, scratch: Path) -> Path:
         plan["flash_files"]["0x9000"] = PLAN[ff.APP]
         (nvs / "flasher_args.json").write_text(json.dumps(plan))
         refused("the flash plan must hold only", lambda: ff.make(board, nvs, bad))
+        local = scratch / "local"
+        path_leak = {**parts, ff.APP: app_image(board, str(local.resolve()).encode())}
+        refused("the image holds a build path", lambda: ff.make(board, write_build(local, path_leak), bad))
+        real = ff.check_image
+        ff.check_image = lambda path, on: {**real(path, on), ff.APP: app_image(board, b"other")}
+        try:
+            refused("the image differs from", lambda: ff.make(board, build, bad))
+        finally:
+            ff.check_image = real
     refused("must end in", lambda: ff.make(board, build, scratch / "image.bin"))
     assert not list(scratch.glob("bad*")) and not list(scratch.glob(".first-flash-*"))
     return out
 
 
-def factory_flash(board: boards.Board, namespace: bytes = b"uiflow", tail: bytes = b"") -> bytes:
-    """A foreign image with a 0x6000 byte NVS partition, as the factory CoreS3 has."""
-    table = struct.pack("<2sBBII16sI", b"\xaa\x50", 1, 2, 0x9000, 0x6000, b"nvs", 0)
-    slot = b"\x00\x01\x01\xff" + b"\0" * 4 + namespace.ljust(16, b"\0") + b"\x01" + b"\xff" * 7
-    flash = b"factory bootloader".ljust(ff.TABLE, b"\xff") + table.ljust(0x1000, b"\xff")
-    return (flash + b"\xff" * 64 + slot + tail).ljust(board.flash_bytes, b"\xff")
+def nvs_slot(namespace: bytes) -> bytes:
+    return b"\x00\x01\x01\xff" + b"\0" * 4 + namespace.ljust(16, b"\0") + b"\x01" + b"\xff" * 7
 
 
-FAKE_ESPTOOL = """import json, os, sys
-with open(os.environ["OS_FAKE_LOG"], "a") as log:
-    log.write(json.dumps(sys.argv[1:]) + "\\n")
-sys.exit(2 if os.environ["OS_FAKE_FAIL"] in sys.argv else 0)
-"""
+def flash_with(board: boards.Board, *patches: tuple[int, bytes], table: list[tuple] | None = None) -> bytes:
+    """A foreign flash with two NVS partitions, an app and files, plus patches."""
+    end = board.flash_bytes
+    rows = table if table is not None else [
+        (b"nvs", 1, 2, 0x9000, 0x6000), (b"factory", 0, 0, 0x10000, 0x200000),
+        (b"nvs2", 1, 2, 0x210000, 0x4000), (b"ota_1", 0, 0x11, 0x220000, 0x200000),
+        (b"vfs", 1, 0x81, 0x420000, end - 0x420000)]
+    flash = bytearray(b"\xff" * end)
+    packed = b"".join(struct.pack("<2sBBII16sI", b"\xaa\x50", kind, sub, start, size, name, 0)
+                      for name, kind, sub, start, size in rows)
+    for start, data in ((0, b"factory bootloader"), (ff.TABLE, packed), (0x9040, nvs_slot(b"uiflow")),
+                        (0x10000, b"\xe9 factory app"), (end - 64, b"last factory file"), *patches):
+        flash[start:start + len(data)] = data
+    return bytes(flash)
+
+
+class Chip:
+    """One board with a MAC and a real flash image."""
+
+    def __init__(self, flash: bytes, mac: int = 1):
+        self.flash, self.mac, self.boots = bytearray(flash), (2, 0, 0, 0, 0, mac), 0
+        self.name, self.size, self.secure, self.encrypted = "ESP32-S3", f"{len(flash) // target.MIB}MB", 0, 0
+
+
+class Loader:
+    """The part of ESPLoader the tool uses, bound to the chip that was on the port when it opened."""
+
+    WRITE_FLASH_ATTEMPTS = 2
+    IS_STUB = secure_download_mode = False
+
+    def __init__(self, bench: Bench, port: str):
+        self.bench, self.port, self.chip, self._port = bench, port, bench.ports[port], self
+        self.CHIP_NAME = self.chip.name
+
+    def close(self) -> None:
+        self.bench.event("close", self)
+
+    def read_flash(self, offset: int, length: int, progress_fn=None) -> bytes:
+        self.bench.event("read", self)
+        assert self.IS_STUB
+        return bytes(self.chip.flash[offset:offset + length])
+
+    def flash_md5sum(self, addr: int, size: int) -> str:
+        self.bench.event("md5", self)
+        assert self.IS_STUB
+        return hashlib.md5(self.chip.flash[addr:addr + size]).hexdigest()
+
+    def read_mac(self, mac_type: str = "BASE_MAC") -> tuple[int, ...]:
+        self.bench.event("mac", self)
+        assert mac_type == "BASE_MAC"
+        return self.chip.mac
+
+    def get_secure_boot_enabled(self) -> int:
+        return self.chip.secure
+
+    def get_flash_encryption_enabled(self) -> int:
+        return self.chip.encrypted
+
+
+class Bench:
+    """A fake esptool.cmds with boards on ports. hook(name, count, loader) may fail or swap a board."""
+
+    def __init__(self, **ports: Chip):
+        self.ports = {f"/dev/{name}": chip for name, chip in ports.items()}
+        self.events: list[str] = []
+        self.hook: Callable[[str, int, Loader], None] = lambda name, count, loader: None
+
+    def event(self, name: str, loader: Loader) -> None:
+        self.events.append(name)
+        self.hook(name, self.events.count(name), loader)
+
+    def detect_chip(self, port: str, baud: int, connect_mode: str) -> Loader:
+        assert (baud, connect_mode) == (115200, "default-reset")
+        loader = Loader(self, port)
+        self.event("connect", loader)
+        return loader
+
+    def run_stub(self, esp: Loader) -> Loader:
+        self.event("stub", esp)
+        esp.IS_STUB = True
+        return esp
+
+    def attach_flash(self, esp: Loader) -> None:
+        self.event("attach", esp)
+
+    def detect_flash_size(self, esp: Loader) -> str:
+        return esp.chip.size
+
+    def write_flash(self, esp: Loader, addr_data: list[tuple[int, bytes]], erase_all: bool = False) -> None:
+        """As esptool 5.7.0 does it, a lost connection reopens the port by name while attempts are left."""
+        self.event("write", esp)
+        assert erase_all
+        esp.chip.flash[:] = b"\xff" * len(esp.chip.flash)
+        for offset, data in addr_data:
+            for attempt in range(1, esp.WRITE_FLASH_ATTEMPTS + 1):
+                try:
+                    self.event("part", esp)
+                    break
+                except SerialException:
+                    if attempt == esp.WRITE_FLASH_ATTEMPTS:
+                        raise
+                    esp.chip = self.ports[esp.port]
+            esp.chip.flash[offset:offset + len(data)] = data
+
+    def reset_chip(self, esp: Loader, reset_mode: str) -> None:
+        assert reset_mode == "hard-reset"
+        self.event("reset", esp)
+        esp.chip.boots += 1
+
+
+def check_fake() -> None:
+    """The fake has the call shapes of the pinned esptool, so a changed API fails here."""
+    for name, args, extra in (("detect_chip", ("p", 115200, "default-reset"), {}), ("run_stub", (0,), {}),
+                              ("attach_flash", (0,), {}), ("detect_flash_size", (0,), {}),
+                              ("write_flash", (0, []), {"erase_all": True}), ("reset_chip", (0, "hard-reset"), {})):
+        inspect.signature(getattr(REAL_FLASHER, name)).bind(*args, **extra)
+        assert callable(getattr(Bench, name))
+    stub = CHIP_DEFS["esp32s3"].STUB_CLASS
+    for name in ("read_flash", "flash_md5sum", "read_mac", "get_secure_boot_enabled", "get_flash_encryption_enabled"):
+        assert callable(getattr(stub, name)), name
+    assert stub.WRITE_FLASH_ATTEMPTS == Loader.WRITE_FLASH_ATTEMPTS
+    assert "range(1, esp.WRITE_FLASH_ATTEMPTS + 1)" in inspect.getsource(REAL_FLASHER.write_flash)
 
 
 def check_write(board: boards.Board, image: Path, scratch: Path) -> None:
-    """esptool erases only a board whose backup is foreign and matches the port."""
+    """Only a factory board whose every byte is in a backup is erased, in one session."""
+    factory = flash_with(board)
+    parts = good_parts(board)
     stem = f"{board.backup_prefix}-flash-"
-    backup = scratch / f"{stem}20261222T000000Z.bin"
-    log, fake, port = scratch / "log", scratch / "fake.py", Path("/dev/null")
-    fake.write_text(FAKE_ESPTOOL)
-    real = ff.ESPTOOL
-    ff.ESPTOOL = [sys.executable, str(fake), "--chip", "esp32s3"]
+    folder = scratch / "backup"
+    wrote = {"write", "part"}
 
-    def attempt(fail: str = "", path: Path = backup, to: Path = port, hex_file: Path = image) -> list[list[str]]:
-        log.write_text("")
-        with contextlib.redirect_stdout(io.StringIO()) as printed, \
-                contextlib.redirect_stderr(io.StringIO()) as errors, \
-                environment(OS_FAKE_LOG=str(log), OS_FAKE_FAIL=fail or "nothing"):
-            code = ff.main(["write", "--board", board.alias, "--port", str(to), "--backup", str(path),
-                            "--image", str(hex_file)])
-        assert (code == 0) == (not errors.getvalue()), errors.getvalue()
-        attempt.said = printed.getvalue() + errors.getvalue()
-        return [json.loads(line) for line in log.read_text().splitlines()]
+    def attempt(bench: Bench, given: bytes | Path | None = None, port: Path = SerialPort("/dev/a"),
+                file: Path = image) -> tuple[int, str]:
+        shutil.rmtree(folder, ignore_errors=True)
+        backup = given
+        if isinstance(given, bytes):
+            backup = scratch / f"{stem}given.bin"
+            backup.write_bytes(given)
+        ff.flasher = bench
+        try:
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                ff.write(board, port, backup, file, folder)
+        except ff.FirstFlashError as error:
+            return 1, said.getvalue() + str(error)
+        finally:
+            ff.flasher = REAL_FLASHER
+        return 0, said.getvalue()
 
+    def stays(fragment: str, chip: Chip, given: bytes | Path | None = None, hook=None, **kwargs) -> Bench:
+        before, bench = bytes(chip.flash), Bench(a=chip)
+        if hook:
+            bench.hook = hook
+        code, said = attempt(bench, given, **kwargs)
+        assert code == 1 and fragment in said, (fragment, code, said[-600:])
+        assert not wrote & set(bench.events) and bytes(chip.flash) == before, (fragment, bench.events)
+        assert not bench.events or "Nothing was written" in said, said
+        return bench
+
+    # The good case, with a backup taken in the session and with one given.
+    for given in (None, factory):
+        chip, other = Chip(factory), Chip(flash_with(board, (0x9080, nvs_slot(b"parquet"))), mac=2)
+        untouched = bytes(other.flash)
+        bench = Bench(a=chip, b=other)
+        code, said = attempt(bench, given)
+        assert code == 0 and "replaces the factory firmware" in said, said
+        want = bytearray(b"\xff" * board.flash_bytes)
+        for offset, data in parts.items():
+            want[offset:offset + len(data)] = data
+        assert chip.flash == want and chip.boots == 1 and bytes(other.flash) == untouched
+        assert bench.events.count("connect") == bench.events.count("reset") == bench.events.count("close") == 1
+        order = [name for name in bench.events if name not in ("read", "md5")]
+        assert order == ["connect", "stub", "attach", "mac", "mac", "write", *["part"] * len(parts), "reset",
+                         "close"], order
+        saved = list(folder.glob("*"))
+        if given is None:
+            assert len(saved) == 1 and saved[0].name.startswith(stem) and saved[0].read_bytes() == factory
+            assert saved[0].stat().st_mode & 0o777 == 0o600
+        else:
+            assert not saved
+    # A blank chip has no table and is fine.
+    blank = b"\xff" * board.flash_bytes
+    assert attempt(Bench(a=Chip(blank)))[0] == 0
+
+    # Review simulation 1. Our app alone was written after the backup, the
+    # bootloader and table did not change.
+    ours = "already ran OpenSensor"
+    description = bytearray(identity.DESC_BYTES)
+    struct.pack_into("<I", description, 0, identity.DESC_MAGIC)
+    description[48:48 + 17] = b"opensensor_board\0"
+    header = bytes(identity.DESC_OFFSET) + bytes(description)
+    name = b"\0" + identity.board_firmware(board, ROOT).encode() + b"\0"
+    for patches, where in (
+            (((0x9080, nvs_slot(b"parquet")), (0x10000, header + name)), "the NVS on the board"),
+            (((0x9080, nvs_slot(b"oscfg")),), "the NVS on the board"),
+            (((0xEFE0, nvs_slot(b"parquet")),), "the NVS on the board"),       # last slot, past 0xE000
+            (((0x213FE0, nvs_slot(b"parquet")),), "the NVS on the board"),     # second NVS partition
+            (((0x10000, header),), "the app on the board"),
+            (((0x220000, header),), "the app on the board")):                  # second app partition
+        stays(where + " shows", Chip(flash_with(board, *patches)), factory)
+        bench = stays(ours, Chip(flash_with(board, *patches)))
+        assert not list(folder.glob("*")), "refused after a long backup"
+    # An old Arduino image of ours with no settings left has only its identity.
+    arduino = flash_with(board, (0x230000, b"\0cores3-parquet-v6.5\0"))
+    stays("differs from the backup", Chip(arduino), factory)
+    stays("the backup shows", Chip(arduino))
+    stays("the backup shows", Chip(arduino), arduino)
+    # Our namespace outside every NVS partition of the table.
+    hidden = flash_with(board, (0x500000, nvs_slot(b"parquet")))
+    stays("the backup shows", Chip(hidden))
+    stays("the backup shows", Chip(flash_with(board, (0x4FF000, b"parquet" + b"\0" * 9),
+                                              (0x500000, nvs_slot(b"parquet")))))
+    # The text alone, not an NVS slot, does not refuse a factory board.
+    assert attempt(Bench(a=Chip(flash_with(board, (0x500008, b"parquet" + b"\0" * 9)))))[0] == 0
+    # Our own full install, with a backup from before it.
+    installed = bytearray(blank)
+    for offset, data in parts.items():
+        installed[offset:offset + len(data)] = data
+    stays("differs from the backup", Chip(bytes(installed)), factory)
+    stays("the backup shows", Chip(bytes(installed)))
+
+    # Review simulation 2. The backup is of another unit, stale or lost its
+    # tail. One changed byte anywhere is enough, the last one included.
+    lost = factory[:-0x1000] + b"\xff" * 0x1000
+    stays("differs from the backup", Chip(factory), lost)
+    for offset in (1, 0x20, ff.TABLE + 0xC10, 0x9100, 0xF000, 0x10020, 0x3FFFFF, 0x480000, board.flash_bytes - 1):
+        changed = bytearray(factory)
+        changed[offset] ^= 1
+        stays("differs from the backup", Chip(bytes(changed)), factory)
+
+    # Review simulation 3. The board is swapped, or the port moves, after the check.
+    runs_ours = Chip(flash_with(board, (0x9080, nvs_slot(b"parquet"))), mac=2)
+    kept = bytes(runs_ours.flash)
+
+    def swap_on(event: str, count: int) -> Callable[[str, int, Loader], None]:
+        def hook(name: str, seen: int, loader: Loader) -> None:
+            if (name, seen) == (event, count):
+                loader.bench.ports["/dev/a"] = loader.chip = runs_ours
+        return hook
+
+    stays("the board on the port changed", Chip(factory), factory, swap_on("mac", 2))
+    stays("the board on the port changed", Chip(factory), factory, swap_on("md5", 3))
+    # The connection drops in the write and another board takes the port. The
+    # tool must not follow the port name to it.
+    chip = Chip(factory)
+
+    def drop(name: str, seen: int, loader: Loader) -> None:
+        if (name, seen) == ("part", 2):
+            loader.bench.ports["/dev/a"] = runs_ours
+            raise SerialException("device disconnected")
+
+    bench = Bench(a=chip)
+    bench.hook = drop
+    code, said = attempt(bench)
+    assert code == 1 and bytes(runs_ours.flash) == kept and "device disconnected" in said, said
+    assert "flash may be empty" in said and "Nothing was written" not in said and chip.boots == 0, said
+
+    # The printed command really brings the factory flash back.
+    assert bytes(chip.flash) != factory
+    command = shlex.split(said.rpartition("firmware back with\n")[2].splitlines()[0])
+    assert command[:7] == ["pixi", "run", "restore", "--board", board.alias, "--port", "/dev/a"], command
+    assert Path(command[7]).is_absolute() and len(command) == 8, command
+    chip.flash[:] = restore(command[3:], scratch)
+    assert bytes(chip.flash) == factory
+    assert attempt(Bench(a=chip))[0] == 0
+
+    # Every failed or unclear step before the erase is a refusal.
+    def fail_on(event: str, count: int, error: BaseException) -> Callable[[str, int, Loader], None]:
+        def hook(name: str, seen: int, loader: Loader) -> None:
+            if (name, seen) == (event, count):
+                raise error
+        return hook
+
+    for event, count in (("connect", 1), ("stub", 1), ("attach", 1), ("mac", 1), ("mac", 2), ("read", 1),
+                         ("read", 2), ("read", 7), ("md5", 1), ("md5", 8)):
+        stays("lost", Chip(factory), None, fail_on(event, count, FatalError("lost")))
+        assert not list(folder.glob(".*")), "a partial backup stayed behind"
+    stays("KeyboardInterrupt", Chip(factory), None, fail_on("md5", 2, KeyboardInterrupt()))
+    for change, fragment in (({"name": "ESP32-C3"}, "not ESP32-S3"), ({"size": "4MB"}, "the board has 4MB flash"),
+                             ({"secure": 1}, "secure boot"), ({"encrypted": 1}, "secure boot, flash encryption")):
+        chip = Chip(factory)
+        vars(chip).update(change)
+        stays(fragment, chip, factory)
+    stays("partition table", Chip(flash_with(board, (ff.TABLE, b"\0"))))
+    stays("does not fit the flash", Chip(flash_with(board, table=[(b"nvs", 1, 2, 0x9000, board.flash_bytes)])))
+    stays("the backup must be exactly", Chip(factory), factory[:-1])
+    stays("partition table", Chip(factory), flash_with(board, (ff.TABLE, b"\0")))
+    misnamed = scratch / "other-flash-1.bin"
+    misnamed.write_bytes(factory)
+    stays("must be named", Chip(factory), misnamed)
+    stays("cannot read the backup", Chip(factory), scratch / f"{stem}absent.bin")
+    stays("not a serial device", Chip(factory), port=scratch / "build")
+    stays("not Intel HEX", Chip(factory), file=scratch / "padded.bin")
+
+    # A board that wrote and verified but did not restart is still a success.
+    bench = Bench(a=Chip(factory))
+    bench.hook = fail_on("reset", 1, SerialException("gone"))
+    with contextlib.redirect_stderr(io.StringIO()) as errors:
+        assert attempt(bench)[0] == 0
+    assert "press reset" in errors.getvalue()
+
+
+def restore(arguments: list[str], scratch: Path) -> bytes:
+    """Run tools/restore-flash.sh with a fake python that copies the image it is told to write."""
+    fake, out = scratch / "bin", scratch / "restored"
+    fake.mkdir(exist_ok=True)
+    (fake / "python").write_text(
+        '#!/bin/sh\ncase "$1" in */tools/boards.py) exec "$OS_REAL_PYTHON" "$@" ;; esac\n'
+        '[ "$1 $2 $3 $4 $5 $6 $7 $8" = "-m esptool --chip esp32s3 --port /dev/a write-flash 0" ] || exit 9\n'
+        'cp "$9" "$OS_FAKE_OUT"\n')
+    (fake / "python").chmod(0o755)
+    env = dict(os.environ, PATH=f"{fake}{os.pathsep}{os.environ['PATH']}", OS_REAL_PYTHON=sys.executable,
+               OS_FAKE_OUT=str(out))
+    subprocess.run([str(ROOT / "tools/restore-flash.sh"), *arguments], env=env, check=True, capture_output=True)
+    return out.read_bytes()
+
+
+class SerialPort(type(Path())):
+    """A path that passes the serial device check, /dev/a does not exist here."""
+
+    def exists(self, **kwargs) -> bool:
+        return True
+
+    def stat(self, **kwargs) -> os.stat_result:
+        return os.stat("/dev/null")
+
+
+def check_cli(board: boards.Board, image: Path) -> None:
+    """A file name typed in any folder of the repository works, pixi keeps that folder in INIT_CWD."""
+    before = os.environ.get("INIT_CWD")
+    os.environ["INIT_CWD"] = str(image.parent)
     try:
-        for flash in (factory_flash(board), b"\xff" * board.flash_bytes):
-            backup.write_bytes(flash)
-            calls = attempt()
-            assert len(calls) == 2 and "verify-flash" in calls[0], calls
-            assert calls[1][-4:] == ["write-flash", "--erase-all", "0x0", str(image)], calls
-            assert "replaces the factory firmware" in attempt.said and "pixi run restore" in attempt.said
-        # Another board on the port, or no connection, stops before the erase.
-        calls = attempt(fail="verify-flash")
-        assert len(calls) == 1 and "Nothing was written" in attempt.said, (calls, attempt.said)
-        assert len(attempt(fail="write-flash")) == 2 and "Restore the backup" in attempt.said
-
-        ours = identity.board_firmware(board, ROOT).encode()
-        for flash in (factory_flash(board, b"parquet"), factory_flash(board, b"oscfg"),
-                      factory_flash(board, tail=b"\0" + ours + b"\0")):
-            backup.write_bytes(flash)
-            assert attempt() == [] and "already ran OpenSensor" in attempt.said, attempt.said
-        backup.write_bytes(factory_flash(board)[:-1])
-        assert attempt() == [] and "must be exactly" in attempt.said
-        damaged = bytearray(factory_flash(board))
-        damaged[ff.TABLE] = 0
-        backup.write_bytes(damaged)
-        assert attempt() == [] and "partition table" in attempt.said
-        backup.write_bytes(factory_flash(board))
-        misnamed = scratch / "other-flash-1.bin"
-        misnamed.write_bytes(b"")
-        assert attempt(path=misnamed) == [] and "must be named" in attempt.said
-        assert attempt(path=scratch / f"{stem}absent.bin") == [] and "cannot read the backup" in attempt.said
-        assert attempt(to=scratch / "log") == [] and "not a serial device" in attempt.said
-        assert attempt(hex_file=scratch / "padded.bin") == [] and "not Intel HEX" in attempt.said
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            assert ff.main(["check", "--board", board.alias, image.name]) == 0
+        assert board.slug in said.getvalue()
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            assert ff.main(["write", "--board", board.alias, "--port", "/dev/none", "--image", image.name]) == 1
+        assert "not a serial device" in errors.getvalue()
     finally:
-        ff.ESPTOOL = real
+        os.environ.pop("INIT_CWD") if before is None else os.environ.update(INIT_CWD=before)
 
 
 def check_docs(board: boards.Board) -> None:
     """The first flash page has one command per board with its real backup and file names."""
     page = (ROOT / "docs/shared/first-flash.md").read_text(encoding="utf-8")
     command = (f"pixi run first-flash --board {board.alias} --port <port> \\\n"
-               f"  --backup backup/{board.backup_prefix}-flash-<stamp>.bin \\\n"
                f"  --image opensensor_{board.alias}-{board.telemetry_variant}-<tag>{ff.SUFFIX}\n")
     assert page.count(command) == 1, f"docs/shared/first-flash.md needs this command once\n{command}"
     assert page.count(f"| `{board.alias}` |") == 1, f"docs/shared/first-flash.md has no status row for {board.alias}"
 
 
-@contextlib.contextmanager
-def environment(**values: str):
-    before = {name: os.environ.get(name) for name in values}
-    os.environ.update(values)
-    try:
-        yield
-    finally:
-        for name, value in before.items():
-            os.environ.pop(name) if value is None else os.environ.update({name: value})
-
-
 def main() -> int:
+    check_fake()
     every = boards.boards()
     for board in every:
         check_docs(board)
@@ -282,6 +565,7 @@ def main() -> int:
             scratch = Path(raw)
             image = check_images(board, scratch)
             check_write(board, image, scratch)
+            check_cli(board, image)
     print(f"first flash tests passed for {', '.join(board.alias for board in every)}")
     return 0
 

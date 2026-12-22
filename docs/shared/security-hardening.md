@@ -16,8 +16,9 @@ board makes its own PIN, LAN token, Thing id and device id salt on first boot.
 `tools/first_flash.py` fails the build on a key, token or build path shape in
 the bytes. The image is not signed. `SHA256SUMS` and the build attestation are
 its only proof of origin. Writing it erases the whole flash, so the
-`first-flash` task refuses a board whose backup shows an OpenSensor settings
-namespace or firmware identity. That guard stops mistakes. It does not stop a
+`first-flash` task reads the board itself and refuses one whose flash shows an
+OpenSensor settings namespace or firmware identity. The backup, the comparison
+of the whole flash with it and the erase share one connection with no reset. That guard stops mistakes. It does not stop a
 person who holds the cable.
 
 ## Implemented
