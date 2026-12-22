@@ -293,7 +293,7 @@ def main() -> None:
         for label, rows, columns, groups in (
             ("empty", 0, 8, 1),
             ("one", 1, 8, 1),
-            ("wide", 90, 96, 1),
+            ("wide", 90, 128, 1),
             ("large", 65536, 8, 1),
             ("hourly", 90, 77, 4),
             ("max-groups", 3, 9, 8),

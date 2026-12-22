@@ -22,6 +22,7 @@ PINNED = re.search(r"-std=gnu\+\+\d+", (ROOT / "firmware/cmake/os_cxx_standard.c
 # rejects a literal C++ -std in a tools/test_*.py.
 SDK_DEFAULT = "-std=gnu++" + "26"
 REPO_CPP = ROOT / "tools/fixtures/connectivity_compile/main.cpp"
+SECOND_CPP = ROOT / "firmware/common/src/parquet_writer.cpp"
 REPO_C = ROOT / "firmware/common/vendor/lz4/lz4.c"
 OWN_LIBRARY = ROOT / "firmware/esp-idf-cores3/managed_components/walkthru-earth__embedded-sensor-codecs/src/pms_frame.cpp"
 OTHER_MANAGED = ROOT / "firmware/esp-idf-cores3/managed_components/m5stack__m5gfx/src/M5GFX.cpp"
@@ -76,6 +77,30 @@ def entry(source: Path, *flags: str, mapped: bool = True) -> dict[str, str]:
 def run(build: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run([sys.executable, str(SCRIPT), "--compile-dialect", str(build)],
                           capture_output=True, text=True, timeout=60, check=False)
+
+
+def column_limits(folder: Path) -> None:
+    """Every repo C++ file of a telemetry image gets the limit of its board."""
+    import check_idf_target as checker
+    fields = folder / "telemetry_fields.inc"
+    fields.write_text("// FIELD(comment)\n" + "FIELD(a, Int32)\n" * 81)
+    good, wrong = "-DOS_MAX_COLUMNS=88", "-DOS_MAX_COLUMNS=128"
+    cases = {
+        "the count rounded up to 8": ([entry(REPO_CPP, good), entry(REPO_C), entry(OTHER_MANAGED)], True),
+        "no limit": ([entry(REPO_CPP, good), entry(SECOND_CPP)], False),
+        "another limit": ([entry(REPO_CPP, wrong)], False),
+        "two limits": ([entry(REPO_CPP, good, wrong)], False),
+        "no repo C++ file": ([entry(REPO_C)], False),
+    }
+    for name, (commands, ok) in cases.items():
+        try:
+            checker.check_column_limit(commands, fields)
+        except ValueError as error:
+            assert not ok, f"{name}: {error}"
+        else:
+            assert ok, f"{name} passed"
+    fields.write_text("FIELD(a, Int32)\n" * 88)
+    assert checker.check_column_limit([entry(REPO_CPP, good)], fields) == 88
 
 
 def main() -> None:
@@ -154,7 +179,10 @@ def main() -> None:
         result = run(missing)
         assert result.returncode != 0 and "compile_commands.json" in result.stderr, result.stderr
 
-    print("check_idf_target.py --compile-dialect host tests passed")
+    with tempfile.TemporaryDirectory() as raw:
+        column_limits(Path(raw))
+
+    print("check_idf_target.py --compile-dialect and column limit host tests passed")
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ The output is LZ4_RAW Parquet with V2 data pages, sorted by Thing, H3 cell and
 event time, with every device column keeping its field id and its logical
 type, so the UTC columns stay TIMESTAMP(MICROS, UTC). The Thing UUID that the
 device keeps only in the path and footer becomes a `thing_id` UUID column with
-host field id 1001, outside the device range 1 to 96 (`kMaxColumns`) and far
+host field id 1001, outside the device range 1 to 128 (`kColumnCeiling`) and far
 from the ids Iceberg reserves near 2^31. The `geo` key is GeoParquet 2.0 with
 the union of the source boxes, and `opensensor_compaction` records the sources.
 
@@ -67,7 +67,7 @@ import pyarrow.parquet as pq
 
 TOOL_ID = "opensensor-space-firmware compact_archive 0.1.0"
 THING_FIELD_ID = 1001
-DEVICE_MAX_FIELD_ID = 96  # telemetry::kMaxColumns
+DEVICE_MAX_FIELD_ID = 128  # telemetry::kColumnCeiling
 HIVE_TYPES = "{'thing': UUID, 'year': INTEGER, 'month': INTEGER, 'day': INTEGER}"
 SORT_KEYS = ("thing_id", "h3_cell_id", "event_time_utc_us", "device_id", "boot_id_hi", "boot_id_lo", "sequence")
 ROW_KEY = ("device_id", "boot_id_hi", "boot_id_lo", "sequence")

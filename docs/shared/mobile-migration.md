@@ -9,6 +9,29 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Room for more sensors (yharby/cli-column-room, #292)
+
+**All four boards. No app change needed.** Firmware moves to
+`idf-cores3-parquet-v6.43`, `idf-waveshare-parquet-v2.37`,
+`idf-crowpanel-parquet-v0.12` and `idf-epaper397-parquet-v0.12`. No column,
+dictionary digest, template digest, LIVE key, STATUS key, config key or frame
+layout changes. `proto` stays 3. Parquet files, Items, `collection.json`,
+`README.md` and `AGENTS.md` of today's boards keep the same bytes, except for
+the firmware string.
+
+**What changed.**
+
+- A board may have up to 128 columns. The most was 96.
+- A STAC File Item sidecar may be up to 435,024 bytes. The most was 426,832.
+- The `opensensor` footer JSON may be up to 8,192 bytes. The most was 4,096.
+- `collection.json` may be up to 16,384 bytes plus 960 for each allowed column,
+  so 139,264 bytes at most. `README.md` and `AGENTS.md` may be up to 24,576.
+
+**Why.** The Waveshare V2 has 88 columns, so one more sensor set did not fit.
+
+**What the app must do.** Accept the new firmware strings. An app with its own
+limit on columns, footer or sidecar size must allow the numbers above.
+
 ## Display frames of the CrowPanel in PSRAM (yharby/cli-crowpanel-mem, #297)
 
 **CrowPanel and ePaper-3.97 only. No app change.** Firmware moves to

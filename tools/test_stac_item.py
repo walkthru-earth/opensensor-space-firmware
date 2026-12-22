@@ -405,7 +405,9 @@ def board_checks(board: str, executable: Path, directory: Path, cases: dict,
 
 
 def build(board: str, directory: Path, h3_objects: list[str], sanitize: bool,
-          sources: Path = COMMON, name: str = "test") -> Path:
+          sources: Path = COMMON, name: str = "test", app: Path | None = None,
+          extra: list[str] | None = None, capture: bool = False) -> Path:
+    """Links the test binary for a board, or for the board app in `app`."""
     executable = directory / f"{board}-{name}"
     include = ["src", "sensors/modules", "logger/src", "connectivity/src",
                "runtime/src", "location/src", "power/src", "stac/src"]
@@ -413,7 +415,7 @@ def build(board: str, directory: Path, h3_objects: list[str], sanitize: bool,
     # H3 headers the pinned library compiled with.
     library = checkout(ROOT)
     command = ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror", "-ffp-contract=off",
-               "-I", str(board_dir(board)), "-I", str(library / "include"),
+               "-I", str(app or board_dir(board)), "-I", str(library / "include"),
                "-I", str(directory / "embedded-h3-location/include"),
                "-I", str(library / "vendor/h3/h3lib/include"),
                *sensor_codecs_library.include_flags(ROOT)]
@@ -425,8 +427,8 @@ def build(board: str, directory: Path, h3_objects: list[str], sanitize: bool,
         # A mutant may leave a helper unused. Warnings still print.
         command.remove("-Werror")
     command += [str(ROOT / "tools/test_stac_item.cpp"),
-                str(sources / "stac/src/os_stac_item.cpp"), *h3_objects, "-o", str(executable)]
-    subprocess.run(command, check=True)
+                str(sources / "stac/src/os_stac_item.cpp"), *h3_objects, *(extra or []), "-o", str(executable)]
+    subprocess.run(command, check=True, capture_output=capture, text=True)
     return executable
 
 

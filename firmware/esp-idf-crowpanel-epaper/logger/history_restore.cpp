@@ -162,7 +162,8 @@ struct Row {
 // All restore state, in PSRAM for the call only.
 struct Workspace {
   telemetry::FileSummary summary{};
-  std::array<std::uint8_t, 64 * 1024> footer{};
+  std::array<std::uint8_t, telemetry::footer_capacity(telemetry::kMaxColumns)>
+      footer{};
   std::array<std::uint8_t, 32 * 1024> page{};
   std::array<std::int64_t, kFileRows> int64s{};
   std::array<float, kFileRows> floats{};

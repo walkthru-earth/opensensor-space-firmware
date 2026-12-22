@@ -40,7 +40,7 @@ SAFE_COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_=.-]*\Z")
 # dated_parquet_shape and kMin/kMaxSidecarBytes in firmware/common/src/sync_codec.h.
 DATED_PARQUET = re.compile(r"thing=[0-9a-z._=-]+/year=[0-9]{4}/month=[0-9]{2}/day=[0-9]{2}/"
                            r"data_[0-9]{4}_[0-9a-f]{32}_[0-9]+-[0-9]+-[0-9]+\.parquet\Z")
-MIN_SIDECAR_BYTES, MAX_SIDECAR_BYTES = 2, 426832
+MIN_SIDECAR_BYTES, MAX_SIDECAR_BYTES = 2, 435024
 BEGIN = re.compile(r"PARQUET DATA BEGIN name=(\S+) bytes=(\d+)\Z")
 DATA = re.compile(r"PARQUET DATA offset=(\d+) hex=([0-9a-fA-F]+)\Z")
 END = re.compile(r"PARQUET DATA END name=(\S+) bytes=(\d+) crc32=([0-9a-fA-F]{8})\Z")

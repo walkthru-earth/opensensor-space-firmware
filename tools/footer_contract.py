@@ -48,8 +48,9 @@ GEOMETRY = "geometry"
 # The `geo` value a board writes before any row has a location.
 GEO_NO_BBOX = ('{"version":"2.0.0","primary_column":"geometry","columns":'
                '{"geometry":{"encoding":"WKB","geometry_types":["Point"]}}}')
-# telemetry::Writer::finish caps one value at 4096 bytes, NUL not counted.
-MAX_JSON_BYTES = 4096
+WRITER = Path(__file__).resolve().parent.parent / "firmware/common/src/parquet_writer.h"
+# What telemetry::Writer::finish caps one value at, NUL not counted.
+MAX_JSON_BYTES = int(re.search(r"\bkMaxMetadataValue = (\d+);", WRITER.read_text()).group(1))
 
 
 def require(condition: bool, message: str) -> None:

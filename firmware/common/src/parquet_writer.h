@@ -6,7 +6,22 @@
 
 namespace telemetry {
 
-constexpr size_t kMaxColumns = 96;
+// The most columns any file may have. Every board and tool shares it.
+constexpr size_t kColumnCeiling = 128;
+// The most columns this image writes and reads. It sizes the logger row, so
+// the row queue in internal RAM, and the PSRAM workspaces. A board build sets
+// OS_MAX_COLUMNS from its telemetry_fields.inc
+// (firmware/cmake/os_column_limit.cmake). Host tools and an image that does
+// not set it take the ceiling.
+#ifndef OS_MAX_COLUMNS
+#define OS_MAX_COLUMNS 128
+#endif
+constexpr size_t kMaxColumns = OS_MAX_COLUMNS;
+static_assert(kMaxColumns >= 8 && kMaxColumns <= kColumnCeiling &&
+                  kMaxColumns % 8 == 0,
+              "OS_MAX_COLUMNS is a multiple of 8 from 8 to kColumnCeiling");
+// Longest footer metadata value Writer::finish() accepts, NUL not counted.
+constexpr size_t kMaxMetadataValue = 8192;
 // Per row group. Several row groups may share one file (kMaxRowGroups).
 constexpr size_t kMaxRows = 65536;
 constexpr size_t kMaxRowGroups = 8;

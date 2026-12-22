@@ -414,7 +414,7 @@ Real sizes come from one bench Thing on source.coop for UTC day 2026-12-19.
   serial. The firmware PR measures the free entries first.
 - **Stack.** The upload task measured 10,064 of 11,072 bytes in
   `tools/stack_budget.json`, so the new code has about 1,000 bytes.
-- **Limit.** One Item may reach 426,832 bytes for a Thing that crosses many
+- **Limit.** One Item may reach 435,024 bytes for a Thing that crosses many
   cells. An index over a fixed limit, 4 MiB proposed, is skipped and logged.
 
 On a laptop pystac 1.14.1 opens the joined file as 96 Items, and DuckDB and

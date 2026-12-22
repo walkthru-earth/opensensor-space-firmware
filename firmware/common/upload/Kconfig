@@ -11,7 +11,8 @@ config OS_UPLOAD_ENABLE
         for one test, and deletes it when upload goes off. The task stack
         is 12 KiB of internal RAM, held only while the task runs. The
         engine with its request buffers (about 25 KiB), the planner day buffers (about 392 KiB) and the render
-        buffers for the Collection, README.md and AGENTS.md (about 121 KiB)
+        buffers for the Collection, README.md and AGENTS.md (about 86 to 131 KiB,
+        by the column limit of the board)
         are allocated once in PSRAM, at first use. When off, the image links
         none of the engine and the boot log says UPLOAD task=off.
 

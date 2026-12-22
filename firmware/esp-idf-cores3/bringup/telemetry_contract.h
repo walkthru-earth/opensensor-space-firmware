@@ -42,7 +42,7 @@ namespace contract {
 constexpr std::int32_t kSchemaVersion = 6;
 constexpr const char *kSchemaName = "cores3-telemetry-v6";
 constexpr const char *kDictionaryVersion = "cores3-telemetry-v9";
-constexpr const char *kFirmware = "idf-cores3-parquet-v6.42";
+constexpr const char *kFirmware = "idf-cores3-parquet-v6.43";
 constexpr const char *kCreatedBy = "opensensor-space-firmware version 0.3";
 // Raw telemetry_fields.inc at a pinned commit on main (#89), so the bytes at
 // the URI hash to kDictionarySha256. It is also the template describedby href.
@@ -178,7 +178,9 @@ constexpr Definition kFields[] = {
 #undef FIELD
 };
 static_assert(field_count == 81, "Version the schema when changing fields");
-static_assert(field_count <= kMaxColumns, "Parquet schema capacity exceeded");
+static_assert(field_count <= kMaxColumns,
+              "More columns than OS_MAX_COLUMNS. The board CMakeLists.txt sets "
+              "it with os_set_column_limit(), kColumnCeiling is the most");
 static_assert(
     decimals_fit(kFields),
     "decimals is 0 for integer fields and at most kMaxLiveDecimals for Float");

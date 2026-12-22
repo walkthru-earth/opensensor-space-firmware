@@ -5,9 +5,13 @@
 //   test_stac_item unit <numbers>  round2, rfc3339, Item id and error paths
 //   test_stac_item item <input>    builds one Item, prints it or the reason
 #include "numeric_sample.h"
+#include "os_stac_collection.h"
 #include "os_stac_item.h"
+#include "os_stac_markdown.h"
 #include "sync_codec.h"
 #include "telemetry_contract.h"
+// After the board contract it reads.
+#include "footer_fixture.h"
 
 #include <h3api.h>
 
@@ -542,7 +546,8 @@ void geometry_and_sink_errors() {
 
 // The largest document the board can write stays under kMaxItemBytes. 720
 // distinct cells far apart, long coordinates and the longest readings.
-void largest_item() {
+// Returns its length.
+std::size_t largest_item() {
   stac::Accumulator accumulator;
   check(accumulator.configure(board_layout()).has_value(), "configures");
   for (std::size_t i = 0; i < stac::kMaxRows; ++i) {
@@ -563,7 +568,7 @@ void largest_item() {
       stac::ItemBuilder::prepare(accumulator, file, geometry.buffers());
   check(item.has_value(), "720 apart cells build");
   if (!item)
-    return;
+    return 0;
   check(item->geometry.polygons.size() == stac::kMaxRows,
         "720 apart cells are 720 polygons");
   std::array<char, 256> staging{};
@@ -579,9 +584,35 @@ void largest_item() {
                   out.text.size(), static_cast<std::uint8_t>(out.text.front()),
                   static_cast<std::uint8_t>(out.text.back())),
           "largest Item passes the sidecar completion check");
-    std::printf("largest Item %zu bytes, limit %zu\n", *length,
-                stac::kMaxItemBytes);
   }
+  return length.value_or(0);
+}
+
+// The largest Item and footer of this board and every document limit of its
+// image, for tools/test_document_room.py.
+int room() {
+  static char json[oslogger::footer::kMaxJsonBytes + 1];
+  const std::string deployment(::config::kDeploymentIdMax, 'd');
+  const auto footer =
+      oslogger::footer::build(json, footerfixture::board_config(),
+                              {.device = footerfixture::kDevice,
+                               .thing = footerfixture::kThing,
+                               .boot = footerfixture::kBoot,
+                               .mobility = "moving",
+                               .deployment = deployment.c_str()},
+                              {.rotation_seconds = 3600,
+                               .row_groups = telemetry::kMaxRowGroups,
+                               .compression = "UNCOMPRESSED",
+                               .benchmark = false});
+  check(footer.has_value(), "the longest footer builds");
+  std::printf(
+      "{\"columns\":%zu,\"max_columns\":%zu,\"item\":%zu,"
+      "\"item_limit\":%zu,\"footer\":%zu,\"footer_limit\":%zu,"
+      "\"collection_limit\":%zu,\"markdown_limit\":%zu}\n",
+      kFieldCount, telemetry::kMaxColumns, largest_item(), stac::kMaxItemBytes,
+      footer.value_or(0), oslogger::footer::kMaxJsonBytes,
+      stac::collection_limit(telemetry::kMaxColumns), stac::kMaxMarkdownBytes);
+  return failures == 0 ? 0 : 1;
 }
 
 void stat_table_rules() {
@@ -835,9 +866,12 @@ int main(int argc, char **argv) {
     return table();
   if (mode == "unit" && argc == 3)
     return unit(argv[2]);
+  if (mode == "room" && argc == 2)
+    return room();
   if (mode == "item" && argc == 3)
     return item(argv[2]);
-  std::fprintf(stderr, "usage: %s table | unit <numbers> | item <input>\n",
+  std::fprintf(stderr,
+               "usage: %s table | room | unit <numbers> | item <input>\n",
                argv[0]);
   return 2;
 }

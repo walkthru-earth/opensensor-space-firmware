@@ -459,7 +459,8 @@ list, and `crowpanel-contract-test` checks it against the keys
    sensor, as SensorThings maps a column to a Datastream), LIVE keys keep
    one key to one column across boards (`tools/live_key_fixture.py`), a
    reference never names a renamed column by its module name, the board
-   stays within `kMaxColumns` 96, and the board file matches its
+   stays within the 128 columns the writer accepts
+   (`kColumnCeiling`) and calls `os_set_column_limit()`, and the board file matches its
    `shipped.lock` (below). The 480 byte LIVE cap stays with the LIVE fixture
    tests.
 3. Expand each board's segment list into FIELD, SEM and CLASS rows, the

@@ -30,6 +30,9 @@ inline constexpr std::size_t kMarkdownWidth = 120;
 // so it fits a description of about 2000 bytes. A longer line is
 // LineTooLong and sends nothing.
 inline constexpr std::size_t kMarkdownLineBytes = 4096;
+// Largest README.md or AGENTS.md of a Collection. README.md has a table row per
+// measured column, `pixi run document-room-test` checks the room left.
+inline constexpr std::size_t kMaxMarkdownBytes = 24 * 1024;
 
 enum class MarkdownKind : std::uint8_t {
   CollectionReadme, // renderCollectionReadme
