@@ -112,6 +112,9 @@ PutRequest::build_s3(Sha256 &hash, const ResolvedTarget &target,
   const auto sign = [&](std::string_view name, std::string_view value) {
     signed_headers[n++] = Header{.name = name, .value = value};
   };
+  const std::string_view cache = cache_control_of(params.kind);
+  if (!cache.empty())
+    sign("cache-control", cache);
   sign("content-type", content_type_of(params.kind));
   sign("host", host_header());
   if (precondition == Precondition::IfNoneMatch)
@@ -187,6 +190,8 @@ PutRequest::build_azure(const ResolvedTarget &target, const PutParams &params) {
   add("content-type", content_type_of(params.kind));
   if (precondition_for(target, params.kind) != Precondition::None)
     add("if-none-match", "*");
+  if (const auto cache = cache_control_of(params.kind); !cache.empty())
+    add("x-ms-blob-cache-control", cache);
   add("x-ms-blob-type", "BlockBlob");
   if (!params.http_date.empty())
     add("x-ms-date", params.http_date);

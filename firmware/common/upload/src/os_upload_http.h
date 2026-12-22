@@ -81,10 +81,18 @@ enum class TransportError : std::uint8_t {
   Timeout,
 };
 
+// A request with no reply. `body_sent` says the whole body was written first,
+// so the store may hold it although no answer came (0007).
+struct TransportFailure {
+  TransportError error = TransportError::Connect;
+  bool body_sent = false;
+};
+
 class Transport {
 public:
-  // Sends the request, then reads up to `body_out.size()` response bytes.
-  [[nodiscard]] virtual std::expected<HttpResponse, TransportError>
+  // Sends the request, then reads up to `body_out.size()` response bytes. A
+  // reply means the whole body was written.
+  [[nodiscard]] virtual std::expected<HttpResponse, TransportFailure>
   send(const HttpRequest &request, std::span<char> body_out) = 0;
 
 protected:

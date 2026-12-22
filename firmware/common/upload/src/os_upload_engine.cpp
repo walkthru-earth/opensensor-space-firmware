@@ -221,6 +221,8 @@ void Engine::reload() {
     collection_due_ = true;
     status_.err = ErrClass::None;
     status_.code.clear();
+    // Another destination has its own count, the next plan brings it.
+    status_.taken = kQueuedUnknown;
   }
   const auto loaded = source_.load(stored_);
   load_error_ = loaded ? std::nullopt : std::optional(loaded.error());
@@ -348,7 +350,7 @@ std::optional<ErrClass> Engine::refresh(std::int64_t utc_s) {
                                   response_);
   text::secure_zero(body);
   if (!response)
-    return transport_err(response.error());
+    return transport_err(response.error().error);
   status_.http = response->status;
   const std::string_view xml(response_.data(), response->body_bytes);
   if (response->status < 200 || response->status >= 300 ||
@@ -472,8 +474,12 @@ Engine::PutResult Engine::put_once(ObjectKind kind, std::string_view key,
   http.ca_pem = stored_.ca_pem.view();
   auto response = transport_.send(http, response_);
   request_.wipe();
-  if (!response)
-    return failed(transport_err(response.error()));
+  if (!response) {
+    result.verdict = Verdict::Failed;
+    result.err = transport_err(response.error().error);
+    result.maybe_stored = response.error().body_sent;
+    return result;
+  }
   status_.http = response->status;
   const std::string_view reply(response_.data(), response->body_bytes);
   const std::string_view code = error_code(reply);
@@ -482,11 +488,16 @@ Engine::PutResult Engine::put_once(ObjectKind kind, std::string_view key,
       classify_reply(target_.kind, response->status, code, header);
   result.verdict = verdict.verdict;
   result.err = verdict.err;
+  // A gateway can fail after the store took the object. Throttling comes
+  // before it, and it has its own class.
+  result.maybe_stored = verdict.verdict == Verdict::Failed &&
+                        response->status >= 500 &&
+                        verdict.err != ErrClass::Throttled;
   if (verdict.verdict == Verdict::Failed)
     status_.code.set(code);
   if (verdict.verdict == Verdict::Created) {
     // The response goes out of scope here, so keep the ETag.
-    const std::string_view etag = sanitize_etag(response->etag_view());
+    const std::string_view etag = reply_etag(response->etag_view());
     std::ranges::copy(etag, etag_.begin());
     result.etag = std::string_view(etag_.data(), etag.size());
   } else
@@ -494,11 +505,49 @@ Engine::PutResult Engine::put_once(ObjectKind kind, std::string_view key,
   return result;
 }
 
-void Engine::succeed(std::uint64_t bytes, std::int64_t utc_s) {
+std::expected<void, StorageError> Engine::restore_put() {
+  if (!sent_loaded_) {
+    const auto loaded = storage_.load_put(sent_);
+    if (!loaded)
+      return std::unexpected(loaded.error());
+    sent_loaded_ = true;
+    sent_known_ = sent_stored_ = sent_current_ = *loaded;
+  }
+  // The target changed, so the store of that PUT is not this one.
+  if (sent_known_ && sent_.ledger != ledger_)
+    forget_put();
+  return {};
+}
+
+void Engine::remember(const PlannedObject &object, std::uint32_t crc,
+                      bool save) {
+  if (!sent_known_ ||
+      !sent_.matches(object.view(), object.bytes, crc, ledger_)) {
+    sent_current_ = false;
+    sent_known_ = sent_.set(object.view(), object.bytes, crc, ledger_);
+  }
+  // A failed save leaves the copy in RAM, which a restart loses.
+  if (save && sent_known_ && !sent_current_ && storage_.save_put(&sent_))
+    sent_stored_ = sent_current_ = true;
+}
+
+void Engine::forget_put() {
+  sent_known_ = sent_current_ = false;
+  // An entry that could not be erased names an object the ledger holds, or
+  // another destination, so it never matches a 412.
+  if (sent_stored_ && storage_.save_put(nullptr))
+    sent_stored_ = false;
+}
+
+void Engine::clear_backoff() {
   policy_.failures = 0;
   policy_.retry_at_ms = 0;
   status_.err = ErrClass::None;
   status_.code.clear();
+}
+
+void Engine::succeed(std::uint64_t bytes, std::int64_t utc_s) {
+  clear_backoff();
   if (status_.done < UINT32_MAX)
     ++status_.done;
   bytes_put_ += bytes;
@@ -542,20 +591,27 @@ StepResult Engine::run(const Environment &env) {
                          .prod_prefix = {},
                          .thing = config_.thing};
 
-  const auto plan = storage_.plan(config_.thing, ledger_);
-  if (!plan) {
-    if (plan.error() == StorageError::NotReady) {
-      status_.state = State::WaitStorage;
-      return {.state = State::WaitStorage};
-    }
-    return stop_or_back_off(ErrClass::Io);
-  }
+  const auto storage_failed = [&](StorageError error) {
+    if (error != StorageError::NotReady)
+      return stop_or_back_off(ErrClass::Io);
+    status_.state = State::WaitStorage;
+    return StepResult{.state = State::WaitStorage};
+  };
+  if (const auto restored = restore_put(); !restored)
+    return storage_failed(restored.error());
+  const auto plan = storage_.plan(config_.thing, ledger_, env.utc_s);
+  if (!plan)
+    return storage_failed(plan.error());
   if (plan->queued != kQueuedUnknown)
     status_.queued = plan->queued;
+  if (plan->taken != kQueuedUnknown)
+    status_.taken = plan->taken;
   if (!plan->next) {
     if (plan->more) {
-      // The walk is still going through days, the census among them.
-      status_.state = State::Uploading;
+      // The walk is still going through days, the census among them. A walk
+      // that only looks again for files that wait stays idle on page 11.
+      if (status_.state != State::Idle)
+        status_.state = State::Uploading;
       return {.state = State::Uploading};
     }
     return run_collection(env);
@@ -574,6 +630,18 @@ StepResult Engine::run(const Environment &env) {
   out.kind = object.kind;
   out.bytes = object.bytes;
   PutResult put_result = put(object.kind, key, body, object.bytes, env.utc_s);
+  // The store may keep only what the first pass hashed (0007).
+  const bool as_hashed =
+      body.sent() == object.bytes && body.crc() == put_result.crc;
+  if (put_result.maybe_stored && as_hashed)
+    remember(object, put_result.crc, true);
+  if (put_result.verdict == Verdict::Exists) {
+    // Our own retry only when the remembered PUT is this very object.
+    const bool ours = sent_known_ && sent_.matches(object.view(), object.bytes,
+                                                   put_result.crc, ledger_);
+    put_result.verdict = ours ? Verdict::Exists : Verdict::Taken;
+    put_result.etag = ours ? kEtagExists : kEtagTaken;
+  }
   out.verdict = put_result.verdict;
   out.http = status_.http;
   if (put_result.verdict == Verdict::Failed) {
@@ -593,32 +661,51 @@ StepResult Engine::run(const Environment &env) {
   // The store checked the signed body hash (S3) or took the declared length
   // (Azure), so a 2xx means it holds the bytes the first pass read. A
   // stream that did not match goes again.
-  if (put_result.verdict == Verdict::Created &&
-      (body.sent() != object.bytes || body.crc() != put_result.crc))
+  const bool created = put_result.verdict == Verdict::Created;
+  if (created && !as_hashed)
     return stop_or_back_off(ErrClass::Io);
+  if (created)
+    remember(object, put_result.crc, false);
+  const bool taken = put_result.verdict == Verdict::Taken;
   const LedgerEntry entry{
       .name = object.view(),
       .bytes = object.bytes,
       .crc32 = put_result.crc,
       .etag = put_result.etag,
-      .extent = put_result.extent,
+      // The Item in the store is not this one, so it is no part of the
+      // Collection.
+      .extent = taken ? std::nullopt : put_result.extent,
   };
-  if (!storage_.record(entry, ledger_))
-    // The object is up. The next run gets a 412 and records it then.
+  if (!storage_.record(entry, ledger_)) {
+    // The object is up. The next run gets a 412 for the remembered PUT and
+    // records it then, also after a restart.
+    if (created)
+      remember(object, put_result.crc, true);
     return stop_or_back_off(ErrClass::Io);
-  // kib counts bytes put, so an object that was already there adds none
-  // (#281 nit 3).
-  succeed(put_result.verdict == Verdict::Created ? object.bytes : 0, env.utc_s);
-  collection_due_ = true;
-  status_.state = State::Uploading;
-  // The worker's count drops with the same record, the next plan says so.
+  }
+  if (sent_known_ && sent_.view() == object.view())
+    forget_put();
+  // The worker's counts moved with the same record, the next plan says so.
   if (status_.queued != kQueuedUnknown && status_.queued > 0)
     --status_.queued;
+  status_.state = State::Uploading;
+  if (taken) {
+    // Never in `done`. The file stays on the card and the next one goes on.
+    clear_backoff();
+    status_.last_err = env.utc_s;
+    if (status_.taken < kQueuedUnknown - 1)
+      ++status_.taken;
+    return out;
+  }
+  // kib counts bytes put, so an object that was already there adds none
+  // (#281 nit 3).
+  succeed(created ? object.bytes : 0, env.utc_s);
+  collection_due_ = true;
   return out;
 }
 
 StepResult Engine::run_collection(const Environment &env) {
-  status_.queued = 0;
+  // `queued` stays what the plan said, the files of the slot in use.
   if (!collection_due_ || status_.collection != CollectionState::Ok) {
     status_.state = State::Idle;
     return {.state = State::Idle};

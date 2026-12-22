@@ -3,6 +3,8 @@
 #include "os_upload_ledger.h"
 #include "os_upload_text.h"
 
+#include <sync_codec.h>
+
 #include <algorithm>
 
 namespace opensensor::upload {
@@ -109,13 +111,21 @@ private:
 // The names of one day's ledger, exact matches only.
 class DayLedger final : public LedgerView {
 public:
-  explicit DayLedger(std::span<const std::string_view> names) : names_(names) {}
+  DayLedger(std::span<const std::string_view> names,
+            std::span<const std::uint8_t> taken)
+      : names_(names), taken_(taken) {}
   [[nodiscard]] bool contains(std::string_view name) const override {
     return std::ranges::find(names_, name) != names_.end();
+  }
+  [[nodiscard]] bool taken(std::string_view name) const override {
+    const auto at = std::ranges::find(names_, name);
+    return at != names_.end() &&
+           taken_[static_cast<std::size_t>(at - names_.begin())] != 0;
   }
 
 private:
   std::span<const std::string_view> names_;
+  std::span<const std::uint8_t> taken_;
 };
 
 } // namespace
@@ -127,6 +137,11 @@ void Planner::reset() {
   census_count_ = 0;
   cursor_ = 0;
   queued_ = kQueuedUnknown;
+  census_taken_ = 0;
+  census_taken_from_ = 0;
+  taken_ = kQueuedUnknown;
+  held_day_ = UINT32_MAX;
+  held_ = 0;
 }
 
 void Planner::changed(std::string_view name, std::uint32_t new_objects) {
@@ -151,9 +166,58 @@ void Planner::changed(std::string_view name, std::uint32_t new_objects) {
         std::uint64_t{queued_} + new_objects, UINT32_MAX - 1));
 }
 
-void Planner::recorded() {
-  if (queued_ != kQueuedUnknown && queued_ > 0)
-    --queued_;
+void Planner::recorded(std::string_view name, bool taken) {
+  std::uint32_t gone = 1;
+  if (taken) {
+    if (taken_ != kQueuedUnknown && taken_ < UINT32_MAX - 1)
+      ++taken_;
+    // The day it was planned from is still loaded.
+    const auto stem = [](std::string_view file, std::string_view suffix) {
+      return file.ends_with(suffix)
+                 ? file.substr(0, file.size() - suffix.size())
+                 : std::string_view{};
+    };
+    const std::string_view parquet = stem(name, sync::kParquetSuffix);
+    if (!parquet.empty() &&
+        std::ranges::any_of(
+            buffers_.candidates.first(day_files_), [&](const Candidate &c) {
+              return c.bytes > 0 &&
+                     stem(c.name, sync::kSidecarSuffix) == parquet;
+            }))
+      ++gone;
+  }
+  if (queued_ != kQueuedUnknown)
+    queued_ -= std::min(queued_, gone);
+}
+
+std::uint32_t Planner::count_pending(const LedgerView &ledger,
+                                     std::span<const Candidate> candidates,
+                                     std::string_view thing,
+                                     std::optional<std::int64_t> utc_s) {
+  std::array<char, kMaxArchiveName> stem{};
+  std::uint32_t pending = 0;
+  for (const Candidate &c : candidates) {
+    const auto kind = admit_object(c.name, thing);
+    if (!kind || c.bytes == 0 || ledger.contains(c.name))
+      continue;
+    std::string_view parquet = c.name;
+    if (*kind == ObjectKind::Sidecar) {
+      const auto size = sidecar_parquet(c.name, stem);
+      if (!size)
+        continue;
+      parquet = std::string_view(stem.data(), *size);
+      if (ledger.taken(parquet))
+        continue;
+    } else if (*kind != ObjectKind::Parquet)
+      continue;
+    if (utc_s) {
+      const auto time = finalized_dated(parquet);
+      if (!time || !slot_in_use(*time, *utc_s))
+        continue;
+    }
+    ++pending;
+  }
+  return pending;
 }
 
 std::expected<std::optional<Planner::Day>, StorageError>
@@ -237,6 +301,7 @@ Planner::load_day(ArchiveFs &fs, std::string_view thing, const Day &day,
   w.put(static_cast<char>('0' + day.day % 10));
   if (!w.ok())
     return std::unexpected(StorageError::Io);
+  day_files_ = 0;
   DayFiles files(buffers_, w.view());
   for (const Source s : {Source::Card, Source::Flash}) {
     files.source(s);
@@ -245,6 +310,7 @@ Planner::load_day(ArchiveFs &fs, std::string_view thing, const Day &day,
   }
   if (files.overflow())
     return std::unexpected(StorageError::Io);
+  day_files_ = files.count();
 
   // The day's ledger, "upload/ledger/<ledger>/<folder>.log".
   std::array<char, kLedgerRoot.size() + 9 + sizeof(folder) + 4 + 1> path{};
@@ -269,17 +335,17 @@ Planner::load_day(ArchiveFs &fs, std::string_view thing, const Day &day,
       continue;
     if (sink && entry->extent)
       sink->extent(*entry->extent);
-    if (kept == buffers_.recorded.size())
+    if (kept == buffers_.recorded.size() || kept == buffers_.taken.size())
       return std::unexpected(StorageError::Io);
-    buffers_.recorded[kept++] = entry->name;
+    buffers_.recorded[kept] = entry->name;
+    buffers_.taken[kept++] = entry->taken() ? 1 : 0;
   }
   return Loaded{.files = files.count(), .recorded = kept};
 }
 
-std::expected<PlanReply, StorageError> Planner::plan(ArchiveFs &fs,
-                                                     std::string_view own_thing,
-                                                     std::uint32_t destination,
-                                                     CensusSink *sink) {
+std::expected<PlanReply, StorageError>
+Planner::plan(ArchiveFs &fs, std::string_view own_thing,
+              std::uint32_t destination, std::int64_t utc_s, CensusSink *sink) {
   if (!ledger_known_ || destination != ledger_) {
     // Another destination, so another ledger. Its files are counted and
     // walked from the start (decision 0006, one active target).
@@ -303,36 +369,43 @@ std::expected<PlanReply, StorageError> Planner::plan(ArchiveFs &fs,
       // the days with nothing pending pass quickly.
       census_ = false;
       queued_ = census_count_;
+      taken_ = census_taken_;
       cursor_ = 0;
       if (sink)
         sink->end();
-      return PlanReply{.queued = queued_, .more = true};
+      return PlanReply{.queued = queued_, .taken = taken_, .more = true};
     }
-    // Every day is done. Files the rules never upload, such as a sidecar
+    // Every day is done, but for the files of the slot in use, whose day the
+    // next walk starts at. Files the rules never upload, such as a sidecar
     // whose Parquet is gone, no longer count.
-    cursor_ = UINT32_MAX;
-    queued_ = 0;
-    return PlanReply{.queued = queued_};
+    cursor_ = held_day_;
+    queued_ = held_;
+    held_day_ = UINT32_MAX;
+    held_ = 0;
+    return PlanReply{.queued = queued_, .taken = taken_};
   }
   const Day d = **day;
   const auto loaded = load_day(fs, own_thing, d, census ? sink : nullptr);
   if (!loaded)
     return std::unexpected(loaded.error());
-  const DayLedger ledger(buffers_.recorded.first(loaded->recorded));
+  const DayLedger ledger(buffers_.recorded.first(loaded->recorded),
+                         buffers_.taken.first(loaded->recorded));
   const auto candidates =
       std::span<const Candidate>(buffers_.candidates.data(), loaded->files);
-  const PlanInputs in{.own_thing = own_thing, .collection_due = false};
+  const PlanInputs in{
+      .own_thing = own_thing, .collection_due = false, .utc_s = utc_s};
 
   if (census) {
     // Count by planning as if each object were put. A Parquet counts, and
     // so does its sidecar, which the next round would offer.
-    std::uint32_t pending = 0;
-    for (const Candidate &c : candidates) {
-      const auto kind = admit_object(c.name, own_thing);
-      if (!kind || c.bytes == 0)
-        continue;
-      if (*kind == ObjectKind::Parquet || *kind == ObjectKind::Sidecar)
-        pending += ledger.contains(c.name) ? 0 : 1;
+    const std::uint32_t pending =
+        count_pending(ledger, candidates, own_thing, std::nullopt);
+    if (d.order() >= census_taken_from_) {
+      census_taken_ += static_cast<std::uint32_t>(
+          std::ranges::count_if(candidates, [&](const Candidate &c) {
+            return ledger.taken(c.name);
+          }));
+      census_taken_from_ = d.order() + 1;
     }
     census_count_ = std::min<std::uint64_t>(
         std::uint64_t{census_count_} + pending, UINT32_MAX - 1);
@@ -342,8 +415,18 @@ std::expected<PlanReply, StorageError> Planner::plan(ArchiveFs &fs,
 
   const auto next = plan_next(ledger, candidates, in);
   if (!next) {
+    // A walk that went back to this day or before counts them again.
+    if (d.order() <= held_day_) {
+      held_day_ = UINT32_MAX;
+      held_ = 0;
+    }
+    if (const auto held = count_pending(ledger, candidates, own_thing, utc_s);
+        held > 0) {
+      held_day_ = std::min(held_day_, d.order());
+      held_ += held;
+    }
     cursor_ = d.order() + 1;
-    return PlanReply{.queued = queued_, .more = true};
+    return PlanReply{.queued = queued_, .taken = taken_, .more = true};
   }
   cursor_ = d.order();
   PlannedObject object;
@@ -354,7 +437,7 @@ std::expected<PlanReply, StorageError> Planner::plan(ArchiveFs &fs,
   for (std::size_t i = 0; i < loaded->files; ++i)
     if (buffers_.candidates[i].name.data() == next->name.data())
       object.source = buffers_.sources[i];
-  return PlanReply{.next = object, .queued = queued_};
+  return PlanReply{.next = object, .queued = queued_, .taken = taken_};
 }
 
 } // namespace opensensor::upload

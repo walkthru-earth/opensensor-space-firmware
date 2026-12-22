@@ -17,6 +17,7 @@
 #include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
+#include <nvs.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -47,7 +48,7 @@ constexpr TickType_t kJobWait = pdMS_TO_TICKS(10000);
 // Room for "<root>/<archive name>" and "<card>/upload/ledger/...".
 constexpr std::size_t kPathMax = 512;
 
-enum class Kind : std::uint8_t { Plan, Read, Record, Render };
+enum class Kind : std::uint8_t { Plan, Read, Record, Render, LoadPut, SavePut };
 enum class Phase : std::uint8_t { Idle, Pending, Running, Done };
 
 // One job. The worker reads the inputs and writes one result. Pointers name
@@ -63,11 +64,18 @@ struct Job {
   const up::CollectionContext *context = nullptr;
   // The destination's ledger_id, for Plan and Record.
   std::uint32_t ledger = 0;
+  // The clock, for Plan. Files of its slot wait.
+  std::int64_t utc_s = 0;
+  // The remembered PUT, for LoadPut and SavePut. SavePut without one erases.
+  up::SentPut *load = nullptr;
+  const up::SentPut *save = nullptr;
 
   std::expected<up::PlanReply, up::StorageError> plan{};
   std::expected<std::size_t, up::StorageError> read{};
   std::expected<void, up::StorageError> record{};
   std::expected<std::span<const char>, up::RenderError> render{};
+  std::expected<bool, up::StorageError> loaded{};
+  std::expected<void, up::StorageError> saved{};
 };
 
 class ScopedBus {
@@ -85,11 +93,13 @@ struct PlannerMemory {
   std::array<char, up::kDayNameBytes> names{};
   std::array<char, up::kDayLedgerBytes> ledger{};
   std::array<std::string_view, up::kMaxDayFiles> recorded{};
+  std::array<std::uint8_t, up::kMaxDayFiles> taken{};
   up::Planner planner{{.candidates = candidates,
                        .sources = sources,
                        .names = names,
                        .ledger = ledger,
-                       .recorded = recorded}};
+                       .recorded = recorded,
+                       .taken = taken}};
 };
 
 StartConfig start_config{};
@@ -278,8 +288,64 @@ std::expected<void, up::StorageError> append(const up::LedgerEntry &entry,
   return {};
 }
 
+// The remembered PUT in NVS `osup/put` (0007).
+constexpr const char *kPutNamespace = "osup";
+constexpr const char *kPutKey = "put";
+
+std::expected<bool, up::StorageError> load_put(up::SentPut &out) {
+  nvs_handle_t handle;
+  const esp_err_t opened = nvs_open(kPutNamespace, NVS_READONLY, &handle);
+  if (opened == ESP_ERR_NVS_NOT_FOUND)
+    return false;
+  if (opened != ESP_OK)
+    return std::unexpected(up::StorageError::Io);
+  std::array<std::uint8_t, up::kSentPutMax> blob{};
+  std::size_t size = blob.size();
+  const esp_err_t got = nvs_get_blob(handle, kPutKey, blob.data(), &size);
+  nvs_close(handle);
+  if (got == ESP_ERR_NVS_NOT_FOUND)
+    return false;
+  if (got == ESP_OK && up::decode_sent_put(std::span(blob).first(size), out))
+    return true;
+  if (got != ESP_OK && got != ESP_ERR_NVS_INVALID_LENGTH)
+    return std::unexpected(up::StorageError::Io);
+  oslog.printf("UPLOAD WARN operation=load-put reason=damaged\n");
+  return false;
+}
+
+std::expected<void, up::StorageError> save_put(const up::SentPut *put) {
+  nvs_handle_t handle;
+  bool ok = nvs_open(kPutNamespace, NVS_READWRITE, &handle) == ESP_OK;
+  if (ok) {
+    if (put) {
+      std::array<std::uint8_t, up::kSentPutMax> blob{};
+      const auto size = up::encode_sent_put(*put, blob);
+      ok = size && nvs_set_blob(handle, kPutKey, blob.data(), *size) == ESP_OK;
+    } else {
+      const esp_err_t erased = nvs_erase_key(handle, kPutKey);
+      ok = erased == ESP_OK || erased == ESP_ERR_NVS_NOT_FOUND;
+    }
+    ok = ok && nvs_commit(handle) == ESP_OK;
+    nvs_close(handle);
+  }
+  if (ok)
+    return {};
+  oslog.printf("UPLOAD ERROR operation=%s\n", put ? "save-put" : "erase-put");
+  return std::unexpected(up::StorageError::Io);
+}
+
 void run(Job &j, bool storage_ready) {
-  // The ledger is on the card, so every job waits for it (0006).
+  // NVS needs no card, and the ledger write that failed because the card left
+  // is what SavePut is for.
+  if (j.kind == Kind::LoadPut) {
+    j.loaded = load_put(*j.load);
+    return;
+  }
+  if (j.kind == Kind::SavePut) {
+    j.saved = save_put(j.save);
+    return;
+  }
+  // The ledger is on the card, so every other job waits for it (0006).
   if (!storage_ready) {
     j.plan = std::unexpected(up::StorageError::NotReady);
     j.read = std::unexpected(up::StorageError::NotReady);
@@ -290,7 +356,7 @@ void run(Job &j, bool storage_ready) {
   switch (j.kind) {
   case Kind::Plan:
     if (auto *p = planner())
-      j.plan = p->plan(archive, start_config.thing, j.ledger,
+      j.plan = p->plan(archive, start_config.thing, j.ledger, j.utc_s,
                        render::census(j.ledger));
     else
       j.plan = std::unexpected(up::StorageError::Io);
@@ -310,11 +376,20 @@ void run(Job &j, bool storage_ready) {
       }
     }
     j.record = append(*j.entry, j.ledger);
-    if (j.record && planner_memory)
-      planner_memory->planner.recorded();
+    if (!j.record)
+      return;
+    if (planner_memory)
+      planner_memory->planner.recorded(j.entry->name, j.entry->taken());
+    if (j.entry->taken())
+      oslog.printf("PARQUET ERROR operation=upload reason=taken file=%.*s\n",
+                   static_cast<int>(j.entry->name.size()),
+                   j.entry->name.data());
     return;
   case Kind::Render:
     j.render = render::render(j.render_kind, *j.context);
+    return;
+  case Kind::LoadPut:
+  case Kind::SavePut:
     return;
   }
 }
@@ -352,9 +427,9 @@ bool call(Job &j) {
 class WorkerPort final : public up::StoragePort {
 public:
   std::expected<up::PlanReply, up::StorageError>
-  plan(std::string_view, std::uint32_t ledger) override {
+  plan(std::string_view, std::uint32_t ledger, std::int64_t utc_s) override {
     // The worker plans for the logger's own Thing, the same id.
-    Job j{.kind = Kind::Plan, .ledger = ledger};
+    Job j{.kind = Kind::Plan, .ledger = ledger, .utc_s = utc_s};
     if (!call(j))
       return std::unexpected(up::StorageError::NotReady);
     return j.plan;
@@ -380,6 +455,19 @@ public:
     if (!call(j))
       return std::unexpected(up::RenderError::NotReady);
     return j.render;
+  }
+  std::expected<bool, up::StorageError> load_put(up::SentPut &out) override {
+    Job j{.kind = Kind::LoadPut, .load = &out};
+    if (!call(j))
+      return std::unexpected(up::StorageError::NotReady);
+    return j.loaded;
+  }
+  std::expected<void, up::StorageError>
+  save_put(const up::SentPut *put) override {
+    Job j{.kind = Kind::SavePut, .save = put};
+    if (!call(j))
+      return std::unexpected(up::StorageError::NotReady);
+    return j.saved;
   }
 };
 

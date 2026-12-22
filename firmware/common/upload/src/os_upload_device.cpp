@@ -146,29 +146,33 @@ bool PsaSha256::finish(Digest &out) {
   return ok_;
 }
 
-std::expected<HttpResponse, TransportError>
+std::expected<HttpResponse, TransportFailure>
 HttpsTransport::send(const HttpRequest &request, std::span<char> body_out) {
+  // Every return before the write loop ends has sent less than the body.
+  const auto refused = [](TransportError error) {
+    return std::unexpected(TransportFailure{.error = error});
+  };
   if (request.body_bytes > static_cast<std::uint64_t>(INT_MAX) ||
       (request.body_bytes > 0 && request.body == nullptr) ||
       !request.path.starts_with('/'))
-    return std::unexpected(TransportError::Body);
+    return refused(TransportError::Body);
   // The lease wipes every buffer of the scratch on each return below.
   TransportScratch &scratch = scratch_;
   const ScratchLease lease(scratch);
   if (!lease.owned())
-    return std::unexpected(TransportError::Busy);
+    return refused(TransportError::Busy);
   esp_http_client_method_t method = HTTP_METHOD_GET;
   if (request.method == "PUT")
     method = HTTP_METHOD_PUT;
   else if (request.method == "POST")
     method = HTTP_METHOD_POST;
   else if (request.method != "GET")
-    return std::unexpected(TransportError::Body);
+    return refused(TransportError::Body);
 
   // Checked again here, so no caller can send a body over plain http to a
   // host that is not an RFC 1918 IPv4 literal.
   if (!http_allowed(request.scheme, request.host))
-    return std::unexpected(TransportError::Connect);
+    return refused(TransportError::Connect);
   const bool https = request.scheme == Scheme::Https;
   // Host, path and query go in separately (esp_http_client_init takes the
   // host and path branch). A URL in the config would go through the
@@ -178,7 +182,7 @@ HttpsTransport::send(const HttpRequest &request, std::span<char> body_out) {
   if (!terminated(request.host, scratch.host) ||
       !terminated(request.path, scratch.path) ||
       !terminated(request.query, scratch.query))
-    return std::unexpected(TransportError::Body);
+    return refused(TransportError::Body);
 
 #if CONFIG_LOG_MAXIMUM_LEVEL > 3
   // A build that compiles debug logs in also compiles the client's
@@ -218,11 +222,13 @@ HttpsTransport::send(const HttpRequest &request, std::span<char> body_out) {
   config.keep_alive_enable = false;
   esp_http_client_handle_t client = esp_http_client_init(&config);
   if (client == nullptr)
-    return std::unexpected(TransportError::Connect);
+    return refused(TransportError::Connect);
   // The lease wipes the scratch after this returns.
+  bool body_sent = false;
   const auto fail = [&](TransportError error) {
     esp_http_client_cleanup(client);
-    return std::unexpected(error);
+    return std::unexpected(
+        TransportFailure{.error = error, .body_sent = body_sent});
   };
 
   for (const Header &header : request.headers) {
@@ -263,6 +269,8 @@ HttpsTransport::send(const HttpRequest &request, std::span<char> body_out) {
     }
     offset += static_cast<std::uint64_t>(want);
   }
+  // From here on the store may have the object, whatever comes back (0007).
+  body_sent = true;
 
   if (const auto fetched = esp_http_client_fetch_headers(client); fetched < 0)
     return fail(fetched == -ESP_ERR_HTTP_EAGAIN ? TransportError::Timeout

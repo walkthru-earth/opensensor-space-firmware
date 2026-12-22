@@ -120,7 +120,7 @@ struct TestStatus {
   std::int64_t at = 0;
 };
 
-// queued is null before the first complete walk of the boot.
+// queued and taken are null before the first complete walk of the boot.
 inline constexpr std::uint32_t kQueuedUnknown = UINT32_MAX;
 
 struct Status {
@@ -133,6 +133,8 @@ struct Status {
   // Meaningful only while state is Backoff, at most 3600.
   std::uint32_t retry_s = 0;
   std::uint32_t queued = kQueuedUnknown;
+  // Names the store already had with other bytes (0007), counted like queued.
+  std::uint32_t taken = kQueuedUnknown;
   std::uint32_t done = 0;
   std::uint32_t kib = 0;
   // Unix seconds, 0 is null.
@@ -156,8 +158,11 @@ enum class Verdict : std::uint8_t {
   // 2xx.
   Created,
   // 412, or Azure 409 BlobAlreadyExists, on a PUT that sent a create only
-  // header. Already uploaded, recorded like a success.
+  // header. The engine keeps it for its own remembered PUT, recorded like a
+  // success, and turns every other one into Taken (0007).
   Exists,
+  // Other bytes hold the name. Only the engine says so.
+  Taken,
   // source.coop ExpiredToken. New STS credentials, then the same PUT. Not an
   // error.
   Refresh,

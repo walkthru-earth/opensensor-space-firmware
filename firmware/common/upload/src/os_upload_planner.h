@@ -14,10 +14,12 @@
 //
 // After a reset (boot, card mount) the first walk is a census. It counts the
 // Parquet files and File Items still pending, day by day, and returns no
-// object, so page 11 `queued` has a value once the walk ends. Then the upload
+// object, so page 11 `queued` has a value once the walk ends. It also counts
+// the names the ledger holds as `taken` (0007). Then the upload
 // walk starts at the oldest day with something pending and moves on only
 // when that day is done. A file finalized or copied back lowers the cursor
-// to its day again.
+// to its day again. Files of the slot in use wait (0007). The walk passes
+// them, keeps them in `queued` and comes back to their day after its end.
 
 #include "os_upload_engine.h"
 #include "os_upload_extent.h"
@@ -27,19 +29,19 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <string_view>
 
 namespace opensensor::upload {
 
 // Files of one day on both roots. A day with more is refused (io), see
-// upload/AGENTS.md. A day holds about 48 at hourly rollover.
+// upload/AGENTS.md. A day of 96 slots holds about 192, a File Item each.
 inline constexpr std::size_t kMaxDayFiles = 512;
 // Full archive names of one day, one after another.
 inline constexpr std::size_t kDayNameBytes = 64 * 1024;
 // One day's ledger file. A line per recorded file of the day, each at most
-// kLedgerLineMax, so the largest day the planner admits always reads. A 600 s
-// rotation day alone is 288 lines of about 230 bytes, past 64 KiB (#281).
+// kLedgerLineMax, so the largest day the planner admits always reads (#281).
 inline constexpr std::size_t kDayLedgerBytes = kMaxDayFiles * kLedgerLineMax;
 // The years a walk can see, 2000 to 2127.
 inline constexpr int kFirstYear = 2000;
@@ -97,6 +99,8 @@ struct PlannerBuffers {
   std::span<char> names;
   std::span<char> ledger;
   std::span<std::string_view> recorded;
+  // 1 beside each `recorded` name whose line says `taken`.
+  std::span<std::uint8_t> taken;
 };
 
 class Planner {
@@ -104,10 +108,11 @@ public:
   explicit Planner(const PlannerBuffers &buffers) : buffers_(buffers) {}
 
   // `destination` is the target's ledger_id(). A new one starts a new census
-  // against its own ledger files. `sink` may be null.
+  // against its own ledger files. Files of the slot of `utc_s` wait. `sink`
+  // may be null.
   [[nodiscard]] std::expected<PlanReply, StorageError>
   plan(ArchiveFs &fs, std::string_view own_thing, std::uint32_t destination,
-       CensusSink *sink = nullptr);
+       std::int64_t utc_s, CensusSink *sink = nullptr);
 
   // A new card mount or a boot. Starts a new census.
   void reset();
@@ -115,10 +120,12 @@ public:
   // `new_objects` adds to `queued` once it is known, 2 for a Parquet with
   // its File Item, 0 for a copy back.
   void changed(std::string_view name, std::uint32_t new_objects);
-  // One more Parquet or File Item is in the ledger.
-  void recorded();
+  // One more Parquet or File Item is in the ledger. A `taken` Parquet takes its
+  // File Item out of `queued` with it.
+  void recorded(std::string_view name, bool taken);
 
   [[nodiscard]] std::uint32_t queued() const { return queued_; }
+  [[nodiscard]] std::uint32_t taken() const { return taken_; }
 
 private:
   struct Day {
@@ -142,6 +149,12 @@ private:
   load_day(ArchiveFs &fs, std::string_view thing, const Day &day,
            CensusSink *sink);
 
+  // The objects of the loaded day the ledger leaves to upload. With `utc_s`
+  // only those of the slot in use.
+  [[nodiscard]] static std::uint32_t
+  count_pending(const LedgerView &ledger, std::span<const Candidate> candidates,
+                std::string_view thing, std::optional<std::int64_t> utc_s);
+
   PlannerBuffers buffers_;
   std::uint32_t ledger_ = 0;
   bool ledger_known_ = false;
@@ -151,6 +164,17 @@ private:
   std::uint32_t census_count_ = 0;
   std::uint32_t cursor_ = 0;
   std::uint32_t queued_ = kQueuedUnknown;
+  std::uint32_t census_taken_ = 0;
+  // The first day whose `taken` names this census has not counted. A day it
+  // goes back to counts them once.
+  std::uint32_t census_taken_from_ = 0;
+  std::uint32_t taken_ = kQueuedUnknown;
+  // The files of the last day load_day read, still in the buffers.
+  std::size_t day_files_ = 0;
+  // The first day this walk passed with files of the slot in use, and how
+  // many objects those are.
+  std::uint32_t held_day_ = UINT32_MAX;
+  std::uint32_t held_ = 0;
 };
 
 } // namespace opensensor::upload
