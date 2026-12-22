@@ -603,6 +603,7 @@ job name `CI result` stable. If a merge queue is enabled later, add a
 | Logs and persistence | `debug-log-test`, `disconnect-test`, `logger-export-test` |
 | Logger queues and lifecycle | `logger-build-test`, `logger-work-queue-test`, `logger-watchdog-test`, `logger-codec-store-test`, `logger-encoding-test`, `logger-rotation-test`, `logger-footer-test`, `logger-directory-test`, `logger-archive-reset-test` |
 | Storage governor, CRC cache or DMA buffer | `storage-governor-test`, `crc-cache-test`, `sd-transfer-buffer-test` |
+| An e-paper driver or `epaper_ui/frame_stream.h` | `epd-bus-test`, `epaper-ui-test`, both e-paper board builds |
 | Backup tooling | `backup-test` with offline fake esptool |
 | `chip`, `flash-id`, `mac` or `efuse` wrappers | `esp-read-test` with a fake python |
 | App signing or the tracked secrets guard | `release-sign-test`, `secrets-check-test` |

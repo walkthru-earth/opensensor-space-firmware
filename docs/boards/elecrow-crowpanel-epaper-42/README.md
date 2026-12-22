@@ -30,18 +30,18 @@ Each OTA slot is 0x3C0000 bytes (3.75 MiB). With upload on every board
 50 % limit. `tools/ota_slot_check.py` holds the decision and fails the build
 above 60 %, and also when the slot size changes.
 
-## Upload does not start on this board yet
+## Upload is not proven on this board yet
 
-The upload task needs 18,432 bytes of free internal DMA memory (#297). The
-panel driver keeps two frames of 15,000 bytes each in that memory for the
-whole run, so by estimate only 2,000 to 7,000 bytes are free. This is a sum
-from the link maps and the ePaper-3.97 bench, not a measurement on this board.
+The upload task needs 18,432 bytes of free internal DMA memory (#297). Up to
+firmware v0.10 the panel driver kept two frames there, and by
+estimate only about 5,800 bytes were free. The task could not start. From
+v0.11 the frames are in PSRAM and about 31,700 bytes should be free, see
+[display memory](#display-memory). No board has shown this yet.
 
-- Page 11 shows `backoff` with `err` `io` and `retry_s` up to 3,600. An
-  `up.test` ends `failed` with `io`. The log shows `reason=low-memory`.
+- If memory is short, page 11 shows `backoff` with `err` `io` and `retry_s` up
+  to 3,600. An `up.test` ends `failed` with `io`. The log shows
+  `reason=low-memory`.
 - Sampling, the card, BLE and LAN do not depend on the upload task.
-- A separate change moves the frames to PSRAM. Until then collect the files
-  over BLE or LAN.
 
 ## Internal flash archive
 
@@ -270,5 +270,41 @@ and contact the owner with the serial capture.
 
 `pixi run stack-budget --image crowpanel/logger --path` prints each task's
 deepest static call path. The UI task `os-ui` has an 8 KiB stack, with a static
-worst case of 3,280 bytes at this writing. CI fails the board leg when a task or
+worst case of 3,440 bytes at this writing. CI fails the board leg when a task or
 section grows past [tools/stack_budget.json](../../../tools/stack_budget.json).
+
+### Display memory
+
+From v0.11 the panel driver keeps its frame in PSRAM and sends through one
+small block, as the ePaper-3.97 does. These are allocation sizes from the
+source.
+
+| Driver memory | Up to v0.10 | From v0.11 |
+| --- | ---: | ---: |
+| Internal DMA memory | 30,000 bytes | 4,092 bytes |
+| PSRAM | 0 | 15,000 bytes |
+
+That is 25,908 bytes less internal memory. Static memory does not change.
+
+The old driver was measured. On 2026-11-21 `a662d1a` had `dma_free=9451` on
+this board and 32,019 on the ePaper-3.97, both about one minute after boot with
+Wi-Fi off. That gap of 22,568 bytes and the later ePaper-3.97 bench with Wi-Fi
+on give the numbers below. **They are estimates.** They take it that the gap
+is the same now.
+
+| Free DMA memory, Wi-Fi on, upload off | Sum | Estimate |
+| --- | --- | ---: |
+| `21ca104`, upload task always on | 10,739 - 22,568 | short by about 12,000 |
+| v0.10, upload task on demand | 28,407 - 22,568 | about 5,800 |
+| v0.11 | 28,407 - 22,568 + 25,908 | about 31,700 |
+
+Read `DIAG heap` on the board before you rely on them. The bench steps are on
+[#297](https://github.com/walkthru-earth/opensensor-space-firmware/issues/297#issuecomment-7935380705).
+
+A refresh sends the same bytes in the same transfers. The copy out of PSRAM now
+happens between the transfers, so the refresh time in the log may grow by an
+estimated 1 to 3 ms. The last partial refresh on the bench took 484 ms.
+
+If a display allocation fails, the board logs `OS DISPLAY ready=0` with
+`error=no-memory` for a driver buffer, or `purpose=display` for a UI buffer. It
+then goes on logging, without a screen.

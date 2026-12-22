@@ -832,16 +832,16 @@
         ".iram0.text": 129280,
         ".dram0.data": 36608,
         ".dram0.bss": 60416,
-        ".flash.text": 1526528,
+        ".flash.text": 1527808,
         ".flash.rodata": 502272,
         ".noinit": 256
       },
       "sections_measured": {
         ".iram0.text": 126623,
-        ".dram0.data": 35713,
+        ".dram0.data": 35825,
         ".dram0.bss": 58984,
-        ".flash.text": 1496594,
-        ".flash.rodata": 492400,
+        ".flash.text": 1497750,
+        ".flash.rodata": 492416,
         ".noinit": 3
       }
     },
@@ -926,18 +926,18 @@
       },
       "sections": {
         ".iram0.text": 129280,
-        ".dram0.data": 36096,
+        ".dram0.data": 36352,
         ".dram0.bss": 60416,
-        ".flash.text": 1503744,
+        ".flash.text": 1504512,
         ".flash.rodata": 524800,
         ".noinit": 0
       },
       "sections_measured": {
         ".iram0.text": 126523,
-        ".dram0.data": 35312,
+        ".dram0.data": 35424,
         ".dram0.bss": 59040,
-        ".flash.text": 1474034,
-        ".flash.rodata": 514300,
+        ".flash.text": 1474930,
+        ".flash.rodata": 514316,
         ".noinit": 0
       }
     }

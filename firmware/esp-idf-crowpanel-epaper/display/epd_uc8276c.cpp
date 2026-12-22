@@ -11,11 +11,13 @@
 // Every show() ends in Standby by 0x02 power off. sleep() goes to Deep.
 #include "epd_uc8276c.h"
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
+#include "epaper_ui/frame_stream.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -27,8 +29,9 @@ namespace {
 
 constexpr const char *kTag = "epd";
 constexpr std::size_t kBytes = kFrameBytes;
-// Under the 4096 B bus max_transfer_sz, word aligned.
+// The transfer block. Under the 4096 B bus max_transfer_sz, word aligned.
 constexpr std::size_t kChunk = 4092;
+constexpr Rect kAll{.x = 0, .y = 0, .w = kWidth, .h = kHeight};
 
 // Each LUT register holds six 7 byte phase groups, only the first is used
 // and the rest are zero. Rows are VCOM, WW, BW, WB, BB.
@@ -77,19 +80,35 @@ std::expected<void, Error> Uc8276c::wait_idle(int timeout_ms) {
   return {};
 }
 
+// One transfer of at most kChunk bytes from internal memory. ESP-IDF 6.1.1
+// copies a PSRAM or flash buffer into an internal one it allocates for every
+// transfer (spicommon_dma_setup_priv_buffer), which fails when memory is low.
+std::expected<void, Error>
+Uc8276c::transmit(std::span<const std::uint8_t> bytes) {
+  spi_transaction_t t{};
+  t.length = bytes.size() * 8;
+  t.tx_buffer = bytes.data();
+  if (spi_device_polling_transmit(handle(dev_), &t) != ESP_OK)
+    return std::unexpected(Error::Spi);
+  return {};
+}
+
 std::expected<void, Error> Uc8276c::send(bool data,
                                          std::span<const std::uint8_t> bytes) {
   gpio_set_level(pin(pins_.dc), data ? 1 : 0);
-  while (!bytes.empty()) {
-    const std::size_t n = bytes.size() < kChunk ? bytes.size() : kChunk;
-    spi_transaction_t t{};
-    t.length = n * 8;
-    t.tx_buffer = bytes.data();
-    if (spi_device_polling_transmit(handle(dev_), &t) != ESP_OK)
-      return std::unexpected(Error::Spi);
-    bytes = bytes.subspan(n);
-  }
-  return {};
+  return transmit(bytes);
+}
+
+// A whole frame from PSRAM through the transfer block.
+std::expected<void, Error>
+Uc8276c::send_frame(std::span<const std::uint8_t> frame) {
+  gpio_set_level(pin(pins_.dc), 1);
+  return stream_window(
+      frame, kWidth / 8, kAll, {block_, kChunk},
+      [](std::span<const std::uint8_t> from, std::span<std::uint8_t> to) {
+        std::ranges::copy(from, to.begin());
+      },
+      [this](std::span<const std::uint8_t> bytes) { return transmit(bytes); });
 }
 
 std::expected<void, Error> Uc8276c::cmd(std::uint8_t c,
@@ -171,7 +190,8 @@ std::expected<void, Error> Uc8276c::wake() {
   return wait_idle(1000);
 }
 
-std::expected<void, Error> Uc8276c::refresh(Mode mode) {
+std::expected<void, Error>
+Uc8276c::refresh(Mode mode, std::span<const std::uint8_t> frame) {
   if (auto r = luts(mode == Mode::Partial ? kLutPart : kLutFull); !r)
     return r;
   // Plane 0x10 is the old frame, 0x13 the new. A set bit is black here, the
@@ -180,11 +200,12 @@ std::expected<void, Error> Uc8276c::refresh(Mode mode) {
   // base frame is resent every time.
   if (auto r = cmd(0x10); !r)
     return r;
-  if (auto r = send(true, {mode == Mode::Partial ? prev_ : tx_, kBytes}); !r)
+  const std::span<const std::uint8_t> shown{prev_, kBytes};
+  if (auto r = send_frame(mode == Mode::Partial ? shown : frame); !r)
     return r;
   if (auto r = cmd(0x13); !r)
     return r;
-  if (auto r = send(true, {tx_, kBytes}); !r)
+  if (auto r = send_frame(frame); !r)
     return r;
   if (auto r = cmd(0x12); !r)
     return r;
@@ -252,12 +273,12 @@ std::expected<void, Error> Uc8276c::begin(const Pins &p) {
   };
   if (spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO) != ESP_OK)
     return std::unexpected(Error::SpiBus);
-  // Every later failure gives back the frames, the device and the bus, so
-  // a board that cannot use the panel keeps its DMA memory and SPI2.
+  // Every later failure gives back the block, the frame, the device and the
+  // bus, so a board that cannot use the panel keeps its DMA memory and SPI2.
   const auto fail = [this](Error e) -> std::expected<void, Error> {
-    heap_caps_free(tx_);
+    heap_caps_free(block_);
     heap_caps_free(prev_);
-    tx_ = nullptr;
+    block_ = nullptr;
     prev_ = nullptr;
     if (dev_ != nullptr)
       static_cast<void>(spi_bus_remove_device(handle(dev_)));
@@ -287,11 +308,11 @@ std::expected<void, Error> Uc8276c::begin(const Pins &p) {
   if (spi_bus_add_device(SPI2_HOST, &cfg, &dev) != ESP_OK)
     return fail(Error::SpiDevice);
   dev_ = dev;
-  tx_ = static_cast<std::uint8_t *>(
-      heap_caps_malloc(kBytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
-  prev_ = static_cast<std::uint8_t *>(
-      heap_caps_malloc(kBytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
-  if (tx_ == nullptr || prev_ == nullptr)
+  block_ = static_cast<std::uint8_t *>(
+      heap_caps_malloc(kChunk, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+  prev_ =
+      static_cast<std::uint8_t *>(heap_caps_malloc(kBytes, MALLOC_CAP_SPIRAM));
+  if (block_ == nullptr || prev_ == nullptr)
     return fail(Error::NoMemory);
 
   // A reset here is the intended wake, the panel may be in deep sleep from
@@ -315,7 +336,7 @@ std::expected<void, Error> Uc8276c::show(std::span<const std::uint8_t> frame,
     return std::unexpected(Error::NotReady);
   if (frame.size() != kBytes)
     return std::unexpected(Error::BadFrame);
-  if (window != Rect{.x = 0, .y = 0, .w = kWidth, .h = kHeight})
+  if (window != kAll)
     return std::unexpected(Error::BadWindow);
   if (requested == Refresh::Fast)
     return std::unexpected(Error::Unsupported);
@@ -328,11 +349,10 @@ std::expected<void, Error> Uc8276c::show(std::span<const std::uint8_t> frame,
     have_prev_ = false;
     return result;
   }
-  std::memcpy(tx_, frame.data(), kBytes);
   if (!have_prev_)
     mode = Mode::Full;
   const std::int64_t t0 = esp_timer_get_time();
-  result = refresh(mode);
+  result = refresh(mode, frame);
   const std::int64_t t1 = esp_timer_get_time();
   if (result) {
     // 0x02 goes out either way. If it times out, enter_deep() below sends
@@ -347,7 +367,7 @@ std::expected<void, Error> Uc8276c::show(std::span<const std::uint8_t> frame,
     // so the next show() starts over with a reset.
     enter_deep();
   }
-  std::memcpy(prev_, tx_, kBytes);
+  std::memcpy(prev_, frame.data(), kBytes);
   have_prev_ = result.has_value();
   ESP_LOGI(kTag, "%s refresh %lld ms%s",
            mode == Mode::Partial ? "partial" : "full",

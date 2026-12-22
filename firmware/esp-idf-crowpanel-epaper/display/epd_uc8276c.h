@@ -36,10 +36,11 @@ inline constexpr std::size_t kFrameBytes =
 
 class Uc8276c {
 public:
-  // Configures the pins, adds the panel to SPI2 at 10 MHz and allocates two
-  // 15000 B frames in DMA capable internal RAM. Resets the panel and checks
-  // the controller. Leaves it in deep sleep, the first show() is full. A
-  // failure frees the frames and releases the device and SPI2 again.
+  // Configures the pins, adds the panel to SPI2 at 10 MHz and allocates a
+  // 4092 B transfer block in internal DMA RAM and one 15000 B frame, the last
+  // one shown, in PSRAM. Resets the panel and checks the controller. Leaves
+  // it in deep sleep, the first show() is full. A failure frees both and
+  // releases the device and SPI2 again.
   [[nodiscard]] std::expected<void, Error> begin(const Pins &pins = {});
 
   // Refreshes the glass and leaves the controller in standby with the
@@ -48,7 +49,8 @@ public:
   // full whatever `mode` says. Blocks for the refresh, up to about 4 s for
   // a full one. The UC8276C has no fast waveform here and refreshes only
   // the whole frame, so Fast is Unsupported and `window` must be the whole
-  // frame. A frame of another size is BadFrame.
+  // frame. A frame of another size is BadFrame. The frame may sit in PSRAM
+  // and must not change until the call returns.
   [[nodiscard]] std::expected<void, Error>
   show(std::span<const std::uint8_t> frame, Refresh mode, Rect window);
 
@@ -64,21 +66,26 @@ private:
 
   [[nodiscard]] std::expected<void, Error> wait_idle(int timeout_ms);
   [[nodiscard]] std::expected<void, Error>
+  transmit(std::span<const std::uint8_t> bytes);
+  [[nodiscard]] std::expected<void, Error>
   send(bool data, std::span<const std::uint8_t> bytes);
+  [[nodiscard]] std::expected<void, Error>
+  send_frame(std::span<const std::uint8_t> frame);
   [[nodiscard]] std::expected<void, Error>
   cmd(std::uint8_t c, std::span<const std::uint8_t> data = {});
   [[nodiscard]] std::expected<void, Error>
   luts(std::span<const std::uint8_t, 35> lut);
   [[nodiscard]] std::expected<void, Error> init();
   [[nodiscard]] std::expected<void, Error> wake();
-  [[nodiscard]] std::expected<void, Error> refresh(Mode mode);
+  [[nodiscard]] std::expected<void, Error>
+  refresh(Mode mode, std::span<const std::uint8_t> frame);
   void hw_reset();
   void enter_deep();
 
   Pins pins_{};
-  void *dev_ = nullptr; // spi_device_handle_t, kept opaque here.
-  std::uint8_t *tx_ = nullptr;
-  std::uint8_t *prev_ = nullptr;
+  void *dev_ = nullptr;           // spi_device_handle_t, kept opaque here.
+  std::uint8_t *block_ = nullptr; // Internal DMA RAM, the transfer block.
+  std::uint8_t *prev_ = nullptr;  // PSRAM, the last frame shown.
   State state_ = State::Deep;
   bool have_prev_ = false;
   bool ready_ = false;

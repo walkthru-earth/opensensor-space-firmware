@@ -6,7 +6,7 @@
       "note": "Dictionary waveshare-epaper-397-telemetry-v2 (#172). The field table comments document the salted device_id. The LIVE keys and decimals are those of waveshare-epaper-397-telemetry-v1, SEN63C PM, ambient temperature, humidity and CO2. Older digests are retired and no longer listed.",
       "builds": [
         {
-          "firmware": "idf-epaper397-parquet-v0.10",
+          "firmware": "idf-epaper397-parquet-v0.11",
           "emitter": "board field table through oslogger::format_live",
           "fields": {
             "seq": "sequence",

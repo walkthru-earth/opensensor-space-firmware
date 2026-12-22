@@ -23,7 +23,8 @@ trial's settings or pins.
   (`display/epd_ssd1677.*`, an `epd::Panel`), the chart history, the three
   PSRAM frames, the orientation tracker and the `ospanel/ui` settings blob
   after `init_board`. The driver switches the panel supply on TG28 ALDO3
-  through `board::panel_power`. The pages, the refresh policy and the tracker
+  through `board::panel_power` and sends frames through the shared
+  `epaper_ui/frame_stream.h`, checked by `epd-bus-test`. The pages, the refresh policy and the tracker
   are the shared `firmware/common/epaper_ui`. Board specific values go in
   `display/display_profile.h`, never in the shared component, and
   `pixi run epaper-ui-test` holds that profile to the host 800 x 480 one.

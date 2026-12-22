@@ -243,6 +243,8 @@ sen6x-test = "python tools/test_sensor_codecs.py sen6x --sanitize"
 # artifacts/epaper-ui-preview/. epaper-fonts rebakes the font sets from the
 # vendored Inter and epaper-fonts-test fails when one is stale.
 epaper-ui-test = "python tools/test_epaper_ui.py --sanitize"
+# Both e-paper drivers on a fake SPI bus, byte for byte
+epd-bus-test = "python tools/test_epd_bus.py --sanitize"
 epaper-ui-preview = "python tools/test_epaper_ui.py --preview"
 epaper-fonts = "python tools/epaper_gen_fonts.py"
 epaper-fonts-test = "python tools/epaper_gen_fonts.py --check"
