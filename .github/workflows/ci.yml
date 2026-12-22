@@ -378,6 +378,19 @@ jobs:
           pixi run ota-slot-check --label "${NAME} (${VARIANT})" \
             --partitions "${PROJECT}/${VARIANT}/partitions.csv" \
             --build "${PROJECT}/build/${VARIANT}" >> "$GITHUB_STEP_SUMMARY"
+      # The release merges this same build output into the first flash image
+      # (#45), so prove on every change that it still merges and passes. The
+      # diagnostic is never released.
+      - name: Check first flash image
+        if: matrix.project && matrix.variant != 'diagnostic'
+        env:
+          NAME: ${{ matrix.name }}
+          PROJECT: ${{ matrix.project }}
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          pixi run first-flash-image make --board "${NAME%%-*}" \
+            --build "${PROJECT}/build/${VARIANT}" \
+            --out "${RUNNER_TEMP}/${NAME}.first-flash.hex"
       # Static task stack worst case and linker section sizes against
       # tools/stack_budget.json (issue #37). The image key is the board before
       # the first dash of the leg name plus the variant, such as cores3/bringup.

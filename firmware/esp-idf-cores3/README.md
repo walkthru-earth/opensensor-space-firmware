@@ -55,6 +55,9 @@ vendor hashes and generated target configuration. Ephemeral output is in
 
 The custom 16 MB partition table has two 6 MB OTA application slots, NVS, OTA state, a core-dump partition and a data partition labelled `spiffs` (3.875 MiB at 0xc20000). That partition is a FAT volume holding the internal flash fallback archive, used only while no card is usable ([decision record 0004](../../docs/shared/decisions/0004-flash-fallback-archive.md)). Measurement data belongs on microSD.
 
+A board with its factory firmware starts with
+[First flash](../../docs/shared/first-flash.md), not with this task.
+
 Before any write, complete the [exact-board identification and full-backup sequence](../../AGENTS.md#before-any-physical-flash-write).
 Confirm the matching full backup is **16,777,216 bytes**, then use:
 

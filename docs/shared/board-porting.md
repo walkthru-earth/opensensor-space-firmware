@@ -145,6 +145,8 @@ example.
    `artifacts/` and owner copies in `exports/`. Record only observed results in
    that board's bench record. Host tests do not prove SD timing, coexistence,
    reconnect, power or durability. Add the board to the docs router and README.
+   Add its row and command to [First flash](first-flash.md),
+   `pixi run first-flash-test` fails without them.
 
 ## Contract and publish
 

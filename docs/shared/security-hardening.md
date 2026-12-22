@@ -6,6 +6,21 @@ and host tests establish the controls below; physical native pairing, flash/NVS
 retention, radio and storage behavior still require qualification. Historical
 Arduino bench results remain tied to their recorded board/image identities.
 
+## First flash image
+
+A release holds one first flash image per board for factory boards
+([First flash](first-flash.md)). It carries the bootloader, partition table,
+blank otadata and app of the CI build and no byte of NVS, `app1`, the core dump
+or the flash archive, so it ships no setting and no per device secret. A new
+board makes its own PIN, LAN token, Thing id and device id salt on first boot.
+`tools/first_flash.py` fails the build on a key, token or build path shape in
+the bytes. The image is not signed. `SHA256SUMS` and the build attestation are
+its only proof of origin. Writing it erases the whole flash, so the
+`first-flash` task reads the board itself and refuses one whose flash shows an
+OpenSensor settings namespace or firmware identity. The backup, the comparison
+of the whole flash with it and the erase share one connection with no reset. That guard stops mistakes. It does not stop a
+person who holds the cable.
+
 ## Implemented
 
 - BLE uses LE Secure Connections and bonding. Display-equipped CoreS3 devices show a fresh random passkey per pairing attempt. Display-less devices use a random per-device six-digit fixed PIN stored in NVS; operators can replace it with `ble.pin`, and legacy installations that still contain the retired default rotate it at boot, and `SET_CONFIG` refuses the retired default with `ERROR` 12 `detail="ble.pin"`.

@@ -199,6 +199,10 @@ uncalibrated until a discharge run. A failed read or a VBAT word outside
 
 ## First flash
 
+The steps below record how the owner unit was flashed. For your own factory
+board use [First flash](../../shared/first-flash.md), which is not bench proven
+on this board yet.
+
 The factory image had a 0x6000 byte NVS partition. The OpenSensor layout uses
 0x5000 bytes at 0x9000, so the backup check in `tools/check_idf_target.py`
 refuses that backup and `pixi run epaper397-flash` refuses to flash. The helper

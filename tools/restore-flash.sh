@@ -5,10 +5,14 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 board=""
 port=""
 image=""
+mac=""
+check_mac=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --board) board="${2:-}"; shift 2 ;;
     --port) port="${2:-}"; shift 2 ;;
+    # Optional. Write only to the board with this MAC (#45).
+    --mac) mac="${2:-}"; check_mac=1; shift 2 ;;
     --*) printf 'unknown option: %s\n' "$1" >&2; exit 2 ;;
     *)
       if [[ -n "${image}" ]]; then
@@ -19,7 +23,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 if [[ -z "${board}" || -z "${port}" || -z "${image}" ]]; then
-  printf 'usage: %s --board <board> --port <checked-port> backup/<matching-file>.bin\n' "$0" >&2
+  printf 'usage: %s --board <board> --port <checked-port> [--mac <aa:bb:cc:dd:ee:ff>] backup/<matching-file>.bin\n' "$0" >&2
   python "${repo_root}/tools/boards.py" list >&2 || true
   exit 2
 fi
@@ -42,6 +46,12 @@ fi
 if [[ ! -f "${image}" || "$(wc -c <"${image}" | tr -d " ")" != "${flash_bytes}" ]]; then
   printf 'expected a complete %s-byte image: %s\n' "${flash_bytes}" "${image}" >&2
   exit 2
+fi
+# The MAC check and the write share one connection there, so no other board can
+# take the port in between.
+if [[ "${check_mac}" == 1 ]]; then
+  case "${image}" in /*) ;; *) image="${PWD}/${image}" ;; esac
+  exec python "${repo_root}/tools/first_flash.py" restore --board "${board}" --port "${port}" --mac "${mac}" "${image}"
 fi
 # Keep the transport at esptool's default speed. The checked port and image
 # remain explicit because this operation overwrites the entire flash.

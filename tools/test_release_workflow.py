@@ -51,6 +51,8 @@ TAG_CHECK = re.compile(r'^if \[\[ ! "\$\{([A-Z_]+)\}" =~ (\S+) \]\] \|\| \[\[ "\
 # the commit and not from the runner clock.
 EPOCH = 'SOURCE_DATE_EPOCH="$(git log -1 --format=%ct HEAD)"'
 IDENTITY = re.compile(r'^pixi run release-identity --board "\$\{BOARD\}" --app "\$\{APP\}" --build "\$\{build\}" \\$')
+FIRST_FLASH = ['pixi run first-flash-image make --board "${BOARD}" --build "${build}" \\',
+               '--out "dist/${stem}.first-flash.hex"']
 IDENTITY_TAG = re.compile(r'^jq -e --arg tag "\$\{TAG\}" \'\.app_version == \$tag\' "\$\{file\}" >/dev/null \|\| \{$')
 PERMISSIONS = {
     "build": {"contents": "read"},
@@ -118,6 +120,10 @@ def check_identity(build: dict, release: dict) -> list[str]:
         found.append("the Stage step must run release-identity once on the board build with the expected version")
     elif not any(line.startswith("cp ") and ".bin" in line for line in lines[calls[0]:]):
         found.append("the Stage step must check the identity before it copies the image")
+    # The first flash image comes from the checked build and is made once.
+    images = [i for i, line in enumerate(lines) if "first-flash-image" in line]
+    if len(images) != 1 or (calls and images[0] < calls[0]) or lines[images[0]:images[0] + 2] != FIRST_FLASH:
+        found.append("the Stage step must make the first flash image once, from the board build, after the identity check")
     tag_then = if_blocks(stage, TAG_CHECK)
     branch = stage.split('label="${REF_NAME}"', 1)
     if len(branch) != 2 or branch[1].split("else", 1)[0].strip() != 'expect="${REF_NAME}"':
@@ -319,6 +325,9 @@ MUTATIONS = [
     ("identity check expects nothing", '--expect-version "${expect}"', '--expect-version "${label}"'),
     ("tag build expects describe", '            expect="${REF_NAME}"\n', '            expect="$(git describe --always --tags)"\n'),
     ("identity after copy", '          cp "${build}/${APP}.bin" "dist/${stem}.bin"\n', ""),
+    ("first flash image lost", FIRST_FLASH[0], 'true \\'),
+    ("first flash image from another build", FIRST_FLASH[0], FIRST_FLASH[0].replace("${build}", "${PROJECT}/build/other")),
+    ("first flash image without its own name", FIRST_FLASH[1], '--out "dist/${stem}.bin"'),
     ("release skips the tag check", ".app_version == $tag", ".app_version != null"),
     ("release ignores a wrong tag", 'does not name ${TAG}"\n              exit 1', 'does not name ${TAG}"\n              true'),
     ("release accepts no identity", 'no identity file in the release files"\n            exit 1',

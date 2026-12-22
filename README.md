@@ -41,6 +41,10 @@ pixi run epaper397-build              # Waveshare ePaper-3.97 with the SEN63C
 pixi run gate                         # host gate, the same one CI runs
 ```
 
+A board with its factory firmware starts with the
+[first flash page](docs/shared/first-flash.md). It needs no source build. No
+release is published and no board is bench proven for that path yet.
+
 Before any physical flash write, follow the
 [flash checklist in AGENTS.md](AGENTS.md#before-any-physical-flash-write) on the
 exact board and checked serial port. The
