@@ -60,6 +60,9 @@ binaries, ELF files, hashes and captures in ignored `artifacts/`. ELF source
 paths are relative to the repo root, so run `addr2line`, `gdb` and the core
 dump tools from there.
 
+A board with its factory firmware starts with
+[First flash](../../docs/shared/first-flash.md), not with this task.
+
 Before any write, complete the [exact-board identification and full-backup sequence](../../AGENTS.md#before-any-physical-flash-write)
 for **V2.0**, including a matching **16,777,216-byte** full backup. Flash the
 verified selected variant without an implicit rebuild or NVS erase:

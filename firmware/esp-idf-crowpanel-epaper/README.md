@@ -68,8 +68,10 @@ board adds its UC8276C driver and `display/display_profile.h`.
 
 The image is 1,744,112 bytes in a 3.75 MiB (0x3C0000) OTA slot, 44.4% of the
 slot, under the 50% CI budget (2026-11-20).
-Flashing follows the root checklist. The first flash of a factory board needs
-the full erase in the [board guide](../../docs/boards/elecrow-crowpanel-epaper-42/README.md#first-flash).
+Flashing follows the root checklist. A factory board starts with
+[First flash](../../docs/shared/first-flash.md), and the
+[board guide](../../docs/boards/elecrow-crowpanel-epaper-42/README.md#first-flash)
+records how the owner unit was flashed.
 Later flashes use the backup-gated helper.
 
 ```sh

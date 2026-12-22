@@ -167,6 +167,10 @@ Limits.
 
 ## First flash
 
+The steps below record how the owner unit was flashed. For your own factory
+board use [First flash](../../shared/first-flash.md), which is not bench proven
+on this board yet.
+
 The image the owner unit carries before OpenSensor has a 0x6000 byte NVS
 partition. The OpenSensor
 layout uses 0x5000 bytes at 0x9000, like the other boards. The backup check in

@@ -27,7 +27,8 @@ network, and can upload them to one bucket its owner picks.
 | Year, month and root Catalogs | Planned. They need a host job that does not exist yet ([stac-opensensor #14](https://github.com/walkthru-earth/stac-opensensor/issues/14)) |
 | One file per Thing and UTC day at a path you can build from the date | Proposed, not built ([record 0007](decisions/0007-predictable-names-and-day-index.md)). File names hold a boot id, so today list the folder `day=DD/` or the prefix `day=DD/data_HHMM_` |
 | A public network catalog that lists every Thing | Planned, same issue. Today you need the bucket address from the owner |
-| Published firmware images, and an image for a first flash | Planned ([#45](https://github.com/walkthru-earth/opensensor-space-firmware/issues/45)). Today you build from source, and only one board has a [first flash path](#which-board-can-start-today) |
+| Published firmware images | Planned ([#45](https://github.com/walkthru-earth/opensensor-space-firmware/issues/45)). No release is published, so today you build from source |
+| First flash of a factory board | Built, not bench proven on any board. The release build makes one file per board, see [First flash](first-flash.md) |
 | Home Assistant, MQTT, SensorThings service, OpenAQ or Sensor.Community export | None exists |
 
 ## Use the data
@@ -120,7 +121,8 @@ upload ledger lives on it.
    the [flash checklist](../../AGENTS.md#before-any-physical-flash-write), which
    ends with a full backup, and the
    [flash command](development.md#host-and-toolchain) of your board with that
-   backup.
+   backup. A board with its factory firmware uses
+   [First flash](first-flash.md) instead.
 4. Install the app from
    [opensensor-space-mobile](https://github.com/walkthru-earth/opensensor-space-mobile#readme)
    and let its setup wizard find the board. The board stores nothing
@@ -143,22 +145,26 @@ upload ledger lives on it.
 
 ### Which board can start today
 
-The repo flash tasks refuse a board whose backup has another NVS partition
-than OpenSensor uses, 0x5000 bytes at 0x9000. That protects saved settings,
-and it also refuses two of the four boards, CoreS3 and ePaper-3.97, in their
-factory state. The CrowPanel case is not known. An image made for a first
-flash is tracked in
-[#45](https://github.com/walkthru-earth/opensensor-space-firmware/issues/45#issuecomment-7930629788).
+A board with its factory firmware has its own path, [First flash](first-flash.md).
+It is one file and one command per board, after a full backup, and it replaces
+the factory firmware. The path is built and host tested. No board has a dated
+bench record for it yet, and no release holds the files yet, so today you make
+the file from your own build.
 
-| Board | First flash from its original image |
-| --- | --- |
-| Waveshare ESP32-S3-SIM7670G-4G V2 | Works by the record. The one unit we have carried a matching partition when it arrived and was flashed with `waveshare-flash` |
-| M5Stack CoreS3 | Refused. The UIFlow image it shipped with has a 0x6000 byte NVS |
-| Waveshare ESP32-S3-ePaper-3.97 | Refused, its factory image has a 0x6000 byte NVS |
-| ELECROW CrowPanel 4.2" | Not known. We have no confirmed factory image. Check your own backup as shown below |
+The normal flash tasks are for updates. They refuse a board whose backup has
+another NVS partition than OpenSensor uses, 0x5000 bytes at 0x9000. That
+protects saved settings.
 
-Any of the four that already runs OpenSensor passes. The check runs when you
-flash, before anything is written. To look earlier, run
+| Board | First flash path | Normal flash task on its original image |
+| --- | --- | --- |
+| Waveshare ESP32-S3-SIM7670G-4G V2 | Built, not bench proven | Works by the record. The one unit we have carried a matching partition when it arrived and was flashed with `waveshare-flash` |
+| M5Stack CoreS3 | Built, not bench proven | Refused. The UIFlow image it shipped with has a 0x6000 byte NVS |
+| Waveshare ESP32-S3-ePaper-3.97 | Built, not bench proven | Refused, its factory image has a 0x6000 byte NVS |
+| ELECROW CrowPanel 4.2" | Built, not bench proven | Not known. We have no confirmed factory image. Check your own backup as shown below |
+
+Any of the four that already runs OpenSensor passes the normal flash task. The
+first flash command reads the board itself and refuses one that holds our
+settings or firmware. Both checks run before anything is written. To look earlier, run
 `pixi run backup-partitions backup/<file>.bin` and read the `nvs` row. The
 erase and backup waivers on the two e-paper board pages were given by the
 project owner for the project's own units. They are not instructions for yours.

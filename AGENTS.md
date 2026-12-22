@@ -67,6 +67,7 @@ in `firmware/common/`. Device protocol and telemetry contracts live in
 | Waveshare ePaper-3.97 pins, SEN63C wiring, IMU orientation, first flash | `firmware/esp-idf-waveshare-epaper-397/AGENTS.md`, `docs/boards/waveshare-esp32-s3-epaper-397/README.md` |
 | Waveshare V2 pins, build, current bench evidence | `firmware/esp-idf-waveshare-sim7670g/AGENTS.md`, `docs/boards/waveshare-esp32-s3-sim7670g/README.md` |
 | Shared drivers, writer, settings, radio, logger | `firmware/common/AGENTS.md`, then its scoped `AGENTS.md` |
+| First flash image of a factory board, its layout, guard and docs (#45) | `docs/shared/first-flash.md`, `tools/first_flash.py` |
 | New ESP32-S3 board, logger hooks, sensor modules and plugin manifests | `docs/shared/board-porting.md`, `firmware/common/logger/README.md`, `docs/shared/plugins/README.md` |
 | Outside readers, joiners, makers and client developers | `docs/shared/integrating.md` |
 | BLE/LAN and mobile compatibility | `docs/shared/ble-sync-protocol.md`, `../opensensor-space-mobile/AGENTS.md` |
@@ -215,6 +216,14 @@ backup (2026-11-17), see its board docs. It covers that first flash only.
 The Waveshare ePaper-3.97 was written with esptool directly on 2026-11-20,
 because the helper refuses its factory backup, under an owner waiver for
 that round, see its board docs. The helper gate stays as it is.
+A factory board that never ran OpenSensor has its own path since #45,
+`pixi run first-flash` with the first four commands before it, see
+`docs/shared/first-flash.md`. It erases the whole flash, NVS included. So in
+one esptool session with no reset it refuses a board that holds OpenSensor,
+takes the full backup itself and proves by on chip MD5 that the flash equals it
+right before the erase. Never split that session, never use it to update or
+migrate a board and never add an option that skips its checks. No board has a bench
+record for it yet.
 LAN OTA (#40) writes the inactive app slot over an authenticated LAN session,
 and activation rewrites the otadata boot selection (`esp_ota_set_boot_partition`).
 Images are not signed and rollback is off, so never claim either.

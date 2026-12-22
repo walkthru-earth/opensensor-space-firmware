@@ -91,6 +91,13 @@ release-workflow-test = "python tools/test_release_workflow.py"
 # Tag, kFirmware, project, ESP-IDF and ELF identity of a release image (#45).
 release-identity = "python tools/release_identity.py"
 release-identity-test = "python tools/test_release_identity.py"
+# One Intel HEX first flash image per board, for factory boards only (#45).
+# first-flash-image make|check needs no board. See docs/shared/first-flash.md.
+first-flash-image = "python tools/first_flash.py"
+# Destructive, erases the whole flash. Needs the checked port, takes the full
+# backup itself and refuses a board that ran OpenSensor.
+first-flash = "python tools/first_flash.py write"
+first-flash-test = "python tools/test_first_flash.py"
 # Nothing under secrets/ and no PEM private key tracked by git. lint runs it.
 secrets-check = "python tools/check_secrets.py"
 secrets-check-test = "python tools/test_check_secrets.py"
