@@ -338,7 +338,10 @@ def validate_sidecar(payload: bytes, parquet: Path) -> dict:
             ("file:checksum", asset.get("file:checksum"), "1220" + hashlib.sha256(data).hexdigest()),
             ("table:row_count", asset.get("table:row_count"), rows)):
         if found != wanted:
-            raise SidecarError(f"sidecar {key} is {found!r}, expected {wanted!r} from its Parquet")
+            shown = repr(found)
+            if len(shown) > 120:  # the value is the device's, a huge one is only noise
+                shown = shown[:120] + "..."
+            raise SidecarError(f"sidecar {key} is {shown}, expected {wanted!r} from its Parquet")
     return {"bytes": len(payload), "matches_parquet": True}
 
 
@@ -348,9 +351,12 @@ def save_sidecar(payload: bytes, parquet_name: str, directory: Path) -> dict:
     if not parquet.is_file():
         raise SidecarError(f"fetch the Parquet first: {parquet}")
     destination = parquet.with_suffix(".json")
-    if destination.is_symlink():
-        raise ValueError("refusing a symbolic-link destination")
-    return publish_new(payload, destination, lambda temporary: validate_sidecar(temporary.read_bytes(), parquet))
+    if destination.is_symlink() or (destination.exists() and not destination.is_file()):
+        raise SidecarError(f"refusing a destination that is not a regular file: {destination}")
+    try:
+        return publish_new(payload, destination, lambda temporary: validate_sidecar(temporary.read_bytes(), parquet))
+    except FileExistsError as error:
+        raise SidecarError(str(error)) from None
 
 
 def capture(port, args) -> int:

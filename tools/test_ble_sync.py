@@ -531,9 +531,15 @@ def board_archive() -> dict[str, bytes]:
 class ArchiveClient:
     """Serves `files` in dict order, as LIST, LIST_SINCE, OPEN and READ do."""
 
-    def __init__(self, files: dict[str, bytes]):
+    def __init__(self, files: dict[str, bytes], *, open_errors=None, read_errors=(), read_status=(),
+                 crc_skew=(), size_skew=(), lost_link=None):
         self.files = files
         self.opened: list[str] = []
+        # Faults by name. OPEN answers this ERROR code, READ answers ERROR 5,
+        # READ_END carries status 4, OPENED declares a wrong CRC, LIST
+        # declares one byte more, and the exception that ends the link.
+        self.open_errors, self.read_errors, self.read_status = open_errors or {}, read_errors, read_status
+        self.crc_skew, self.size_skew, self.lost_link = crc_skew, size_skew, lost_link or {}
 
     async def start_notify(self, _uuid, callback):
         self.callback = callback
@@ -551,18 +557,31 @@ class ArchiveClient:
         op = data[0]
         if op in (ble.OP_LIST, ble.OP_LIST_SINCE):
             for name, payload in self.files.items():
-                self.emit(bytes([ble.F_FILE]) + struct.pack("<I", len(payload)) + name.encode())
+                self.emit(bytes([ble.F_FILE]) + struct.pack("<I", len(payload) + (name in self.size_skew))
+                          + name.encode())
             end = struct.pack("<IHII", len(self.files), 0, 1000, 10)
             self.emit(bytes([ble.F_LIST_END]) + end if op == ble.OP_LIST else
                       bytes([ble.F_LIST_SINCE_END]) + end + GOLDEN_LIST_SINCE_END[15:])
         elif op == ble.OP_OPEN:
             name = data[1:].decode()
+            if name in self.lost_link:
+                raise self.lost_link[name]
             self.opened.append(name)
             payload = self.files[name]
+            if name in self.open_errors:
+                self.emit(bytes([ble.F_ERROR, op, self.open_errors[name]]) + name.encode())
+                return
             self.emit(bytes([ble.F_OPENED])
-                      + struct.pack("<HII", len(self.opened), len(payload), binascii.crc32(payload)) + name.encode())
+                      + struct.pack("<HII", len(self.opened), len(payload),
+                                    binascii.crc32(payload) ^ (name in self.crc_skew)) + name.encode())
         elif op == ble.OP_READ:
             handle, offset, length = struct.unpack_from("<HII", data, 1)
+            if self.opened[-1] in self.read_errors:
+                self.emit(bytes([ble.F_ERROR, op, 5]) + b"handle")
+                return
+            if self.opened[-1] in self.read_status:
+                self.emit(bytes([ble.F_READ_END]) + struct.pack("<HIB", handle, offset, 4))
+                return
             part = self.files[self.opened[-1]][offset:offset + length]
             for at in range(0, len(part), 500):
                 self.emit(bytes([ble.F_CHUNK]) + struct.pack("<HI", handle, offset + at) + part[at:at + 500])
@@ -573,9 +592,9 @@ class ArchiveClient:
             raise AssertionError(f"unexpected op 0x{op:02x}")
 
 
-async def archive_command(command, files, **args) -> tuple[ArchiveClient, str, BaseException | None]:
+async def archive_command(command, files, faults=None, **args) -> tuple[ArchiveClient, str, BaseException | None]:
     """Runs one CLI command against `files`. Returns client, stdout and error."""
-    client = ArchiveClient(files)
+    client = ArchiveClient(files, **(faults or {}))
     session = ble.Session(client)
     await session.start()
     printed, failure = io.StringIO(), None
@@ -664,7 +683,7 @@ async def run_sidecars():
             assert json.loads(text)["sha256"] == hashlib.sha256(files[name]).hexdigest()
         _, _, failure = await archive_command(
             ble.cmd_fetch, files | {sidecar: files[sidecar].replace(b'"moving"', b'"static"')}, name=sidecar, out=single)
-        assert isinstance(failure, FileExistsError), failure
+        assert isinstance(failure, device.SidecarError) and "different bytes" in str(failure), failure
 
         # A transfer that is no whole JSON object is discarded.
         for bad in (b"[]", b"{}\n", b"{", b"{" + b" " * device.MAX_SIDECAR_BYTES + b"}"):
@@ -680,11 +699,12 @@ async def run_sidecars():
         good, item = files[parquet], json.loads(files[sidecar])
         wrong = {
             "JSON": b"{not json}",
-            "deep": b'{"a":' + b"[" * 100000 + b"]" * 100000 + b"}",
+            "deep": b'{"a":' + b"[" * 200000 + b"]" * 200000 + b"}",
             "utf8": b'{"a":"\xff"}',
             "constant": files[sidecar].replace(b'"moving"', b"NaN"),
             "type": json.dumps(item | {"type": "Catalog"}).encode(),
             "id": json.dumps(item | {"id": "data_other"}).encode(),
+            "long id": json.dumps(item | {"id": "x" * 400000}).encode(),
             "collection": json.dumps(item | {"collection": "other"}).encode(),
             "assets": json.dumps(item | {"assets": []}).encode(),
             "href": sidecar_for(parquet, good, 3, href="./other.parquet"),
@@ -702,6 +722,100 @@ async def run_sidecars():
             assert not [path for path in out.rglob(".*")], "temporary files are removed"
             failures = json.loads((out / "manifest.json").read_text())["sidecar_failures"]
             assert [entry["name"] for entry in failures] == [sidecar], failures
+            assert len(failures[0]["error"]) < 400, "a long device value is cut"
+            if what in ("JSON", "deep", "utf8", "constant"):
+                assert "not valid JSON" in failures[0]["error"], (what, failures)
+
+        # Whatever is wrong with one sidecar alone, every Parquet still arrives,
+        # and a rerun into the same folder works, bad again or repaired.
+        bad_files = {
+            "open 3": ({}, {"open_errors": {sidecar: 3}}),
+            "open 4": ({}, {"open_errors": {sidecar: 4}}),
+            "read error": ({}, {"read_errors": {sidecar}}),
+            "read status": ({}, {"read_status": {sidecar}}),
+            "first brace": ({sidecar: b"[" + files[sidecar][1:]}, {}),
+            "last brace": ({sidecar: files[sidecar] + b"\n"}, {}),
+            "over the cap": ({sidecar: b"{" + b" " * device.MAX_SIDECAR_BYTES + b"}"}, {}),
+            "crc": ({}, {"crc_skew": {sidecar}}),
+            "listed size": ({}, {"size_skew": {sidecar}}),
+        }
+        for index, (what, (changed, faults)) in enumerate(bad_files.items()):
+            out = root / f"bad-{index}"
+            for attempt in range(2):
+                _, text, failure = await archive_command(ble.cmd_sync, files | changed, faults, out=out, limit=0)
+                assert isinstance(failure, ble.ProtocolError) and "1 sidecar" in str(failure), (what, attempt, failure)
+                assert "PASS" not in text and not (out / "output" / sidecar).exists(), what
+                assert all((out / "output" / name).read_bytes() == files[name] for name in names if name != sidecar)
+                manifest = json.loads((out / "manifest.json").read_text())
+                assert [entry["name"] for entry in manifest["sidecar_failures"]] == [sidecar], (what, manifest)
+            _, text, failure = await archive_command(ble.cmd_sync, files, out=out, limit=0)
+            assert failure is None and "PASS 6 files" in text, (what, failure)
+            assert (out / "output" / sidecar).read_bytes() == files[sidecar], what
+            assert json.loads((out / "manifest.json").read_text())["sidecar_failures"] == [], what
+            # Both earlier reports are kept, and a complete archive is closed.
+            assert sorted(path.name for path in out.glob("manifest*")) == [
+                "manifest-1.json", "manifest-2.json", "manifest.json"], what
+            assert json.loads((out / "manifest-1.json").read_text())["sidecar_failures"], what
+            client, _, failure = await archive_command(ble.cmd_sync, files, out=out, limit=0)
+            assert isinstance(failure, SystemExit) and not client.opened, (what, failure)
+
+        # Something else already under the sidecar name is kept as it is.
+        for what in ("other bytes", "link", "folder"):
+            out = root / f"taken-{what}"
+            (out / "output" / SIDECAR_DAY).mkdir(parents=True)
+            taken = out / "output" / sidecar
+            if what == "other bytes":
+                taken.write_bytes(b"{}")
+            elif what == "link":
+                taken.symlink_to(root / "elsewhere.json")
+            else:
+                taken.mkdir()
+            _, _, failure = await archive_command(ble.cmd_sync, files, out=out, limit=0)
+            assert isinstance(failure, ble.ProtocolError) and "1 sidecar" in str(failure), (what, failure)
+            assert all((out / "output" / name).is_file() for name in names if name != sidecar), what
+            assert not (root / "elsewhere.json").exists()
+            assert what != "other bytes" or taken.read_bytes() == b"{}"
+
+        # An unfinished archive of another Thing, or a report that cannot be
+        # read, is never continued.
+        out = root / "bad-other"
+        await archive_command(ble.cmd_sync, files, {"open_errors": {sidecar: 3}}, out=out, limit=0)
+        report = json.loads((out / "manifest.json").read_text())
+        for text in (json.dumps(report | {"device": report["device"] | {"thing": "other"}}), "{", "[]",
+                     json.dumps(report | {"sidecar_failures": []})):
+            (out / "manifest.json").write_text(text)
+            client, _, failure = await archive_command(ble.cmd_sync, files, out=out, limit=0)
+            assert isinstance(failure, SystemExit) and not client.opened, failure
+            assert (out / "manifest.json").read_text() == text
+
+        # A lost link is not a bad file. It stops the sync, on a sidecar too,
+        # writes no report, and the same folder can be used again.
+        for index, (name, error) in enumerate((
+                (sidecar, ble.LinkClosedByDevice(ble.decode_bye(GOLDEN_BYE))),
+                (sidecar, ble.ProtocolError("no response frame within deadline")),
+                (sidecar, ble.BleakError("Not connected")), (sidecar, ConnectionResetError("reset")),
+                (parquet, ble.BleakError("Not connected")))):
+            out = root / f"lost-{index}"
+            client, text, failure = await archive_command(ble.cmd_sync, files, {"lost_link": {name: error}},
+                                                          out=out, limit=0)
+            assert isinstance(failure, ble.ProtocolError) and "sync stopped" in str(failure), failure
+            assert str(error) in str(failure) and name in str(failure), failure
+            assert "PASS" not in text and not (out / "manifest.json").exists()
+            assert names[2] not in client.opened, "nothing is asked for after the link is lost"
+            _, _, failure = await archive_command(ble.cmd_sync, files, out=out, limit=0)
+            assert failure is None, failure
+        # A Parquet fault still stops the sync and stores nothing under that name.
+        out = root / "parquet-taken"
+        (out / "output" / SIDECAR_DAY).mkdir(parents=True)
+        (out / "output" / parquet).write_bytes(b"other")
+        _, _, failure = await archive_command(ble.cmd_sync, files, out=out, limit=0)
+        assert isinstance(failure, ble.ProtocolError) and "different bytes" in str(failure), failure
+        assert (out / "output" / parquet).read_bytes() == b"other"
+        for faults in ({"open_errors": {parquet: 3}}, {"crc_skew": {parquet}}, {"size_skew": {parquet}}):
+            out = root / f"parquet-{next(iter(faults))}"
+            _, _, failure = await archive_command(ble.cmd_sync, files, faults, out=out, limit=0)
+            assert isinstance(failure, ble.ProtocolError) and "sync stopped" in str(failure), failure
+            assert not (out / "output" / parquet).exists() and not (out / "manifest.json").exists(), faults
 
         # Neither a symbolic link destination nor a different file is touched.
         (root / "link" / "output" / SIDECAR_DAY).mkdir(parents=True)

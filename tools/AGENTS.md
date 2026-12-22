@@ -100,9 +100,13 @@ C++ contract tests and cannot prove behavior on a physical board.
   with `parquet_device.safe_archive_name`, sorts with `archive_order` so each
   sidecar follows its Parquet, and never treats a `.json` as a data file.
   `ble_sync.py` stores a sidecar only when its id, collection, href, size,
-  SHA-256 and row count match the Parquet already saved beside it. A mismatch
-  is not stored, `sync` goes on with the other files, lists it under
-  `sidecar_failures` in `manifest.json` and exits 1. The serial `parquet list`
+  SHA-256 and row count match the Parquet already saved beside it. A sidecar
+  the device refuses on `OPEN` or `READ`, or with a wrong size, CRC, shape or
+  content (`FileError`, `SidecarError`), is not stored. `sync` goes on with the
+  other files, lists it under `sidecar_failures` in `manifest.json` and exits
+  1. A rerun into the same `--out` checks every file again and keeps the old
+  report as `manifest-<n>.json`. A lost link, a broken frame sequence or a bad
+  Parquet stops the sync at once and writes no manifest. The serial `parquet list`
   carries Parquet files only, so the serial tools keep `safe_name`.
 - Write paths refuse symlinks before they write and protect the leaf with
   `O_NOFOLLOW`, an exclusive create or an atomic replace. `plugin_contract.py`

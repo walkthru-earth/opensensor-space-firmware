@@ -68,6 +68,7 @@ import time
 import warnings
 
 from bleak import BleakClient, BleakScanner
+from bleak.exc import BleakError
 
 import parquet_device as device
 
@@ -270,6 +271,18 @@ class ProtocolError(RuntimeError):
     pass
 
 
+class FileError(ProtocolError):
+    """One file cannot be used. The frames were in order, so the link still works."""
+
+
+class DeviceError(ProtocolError):
+    """An ERROR frame, the device's answer to request `op`."""
+
+    def __init__(self, op: int, message: str):
+        self.op = op
+        super().__init__(message)
+
+
 class ListSinceUnsupported(ProtocolError):
     """The device answered LIST_SINCE with ERROR 11, so the client lists with LIST."""
 
@@ -353,11 +366,11 @@ class Session:
         return data
 
     @staticmethod
-    def _device_error(data: bytes) -> ProtocolError:
+    def _device_error(data: bytes) -> DeviceError:
         op, code = data[1], data[2]
         hint = f". {ERROR_HINTS[code]}" if code in ERROR_HINTS else ""
-        return ProtocolError(f"device ERROR op=0x{op:02x} code={code} ({ERRORS.get(code, '?')}) "
-                             f"detail={data[3:].decode('utf-8', 'replace')!r}{hint}")
+        return DeviceError(op, f"device ERROR op=0x{op:02x} code={code} ({ERRORS.get(code, '?')}) "
+                               f"detail={data[3:].decode('utf-8', 'replace')!r}{hint}")
 
     async def read_char(self, uuid: str) -> bytearray:
         # Bleak 3.0.2's CoreBluetooth backend ignores read timeout kwargs and
@@ -454,7 +467,7 @@ class Session:
             elif data[0] == F_READ_END:
                 got_handle, next_offset, status = struct.unpack_from("<HIB", data, 1)
                 if status:
-                    raise ProtocolError(f"READ_END status={status} ({ERRORS.get(status, '?')})")
+                    raise FileError(f"READ_END status={status} ({ERRORS.get(status, '?')})")
                 if next_offset != offset + len(out):
                     raise ProtocolError(f"READ_END next_offset {next_offset} != {offset + len(out)}")
                 return bytes(out)
@@ -467,7 +480,17 @@ class Session:
         if data[0] != F_CLOSED:
             raise ProtocolError(f"expected CLOSED, got 0x{data[0]:02x}")
 
-    async def fetch(self, name: str, max_read: int) -> tuple[bytes, dict]:
+    async def fetch(self, name: str, max_read: int, listed_size: int | None = None) -> tuple[bytes, dict]:
+        """The verified bytes of one file. A FileError, or a DeviceError for
+        OPEN or READ, is about this file alone. Anything else ends the session."""
+        try:
+            return await self._fetch(name, max_read, listed_size)
+        except DeviceError as error:
+            if error.op not in (OP_OPEN, OP_READ):
+                raise
+            raise FileError(str(error)) from error
+
+    async def _fetch(self, name: str, max_read: int, listed_size: int | None) -> tuple[bytes, dict]:
         started = time.monotonic()
         handle, size, expected_crc = await self.open(name)
         # The size is the device's word. Hold no more than the serial path
@@ -475,7 +498,10 @@ class Session:
         cap = device.MAX_SIDECAR_BYTES if device.is_sidecar(name) else device.MAX_FILE_BYTES
         if size > cap:
             await self.close(handle)
-            raise ProtocolError(f"OPENED declares {size} bytes, over the {cap} byte host cap")
+            raise FileError(f"OPENED declares {size} bytes, over the {cap} byte host cap")
+        if listed_size is not None and size != listed_size:
+            await self.close(handle)
+            raise FileError(f"listed {listed_size} bytes, OPENED declares {size}")
         payload = bytearray()
         windows = 0
         while len(payload) < size:
@@ -488,12 +514,12 @@ class Session:
         elapsed = time.monotonic() - started
         crc = binascii.crc32(payload) & 0xFFFFFFFF
         if crc != expected_crc:
-            raise ProtocolError(f"CRC32 mismatch computed {crc:08x} device {expected_crc:08x}")
+            raise FileError(f"CRC32 mismatch computed {crc:08x} device {expected_crc:08x}")
         if device.is_sidecar(name):
             if payload[:1] != b"{" or payload[-1:] != b"}" or size < device.MIN_SIDECAR_BYTES:
-                raise ProtocolError("sidecar is not one JSON object")
+                raise FileError("sidecar is not one JSON object")
         elif payload[:4] != b"PAR1" or payload[-4:] != b"PAR1":
-            raise ProtocolError("missing PAR1 magic")
+            raise FileError("missing PAR1 magic")
         return bytes(payload), {"bytes": size, "windows": windows, "seconds": round(elapsed, 3),
                                 "bytes_per_s": round(size / elapsed) if elapsed else None,
                                 "crc32": f"{crc:08x}"}
@@ -1176,9 +1202,37 @@ async def cmd_fetch(args):
         await client.disconnect()
 
 
-async def cmd_sync(args):
-    if (args.out / "manifest.json").exists():
+def unfinished_report(manifest: Path) -> dict | None:
+    """The report of an earlier sync into this folder, None when there is none.
+
+    Only a report that lists sidecar failures may be continued. The new run
+    fetches and compares every file again, so no check is skipped."""
+    if not manifest.exists() and not manifest.is_symlink():
+        return None
+    try:
+        report = json.loads(manifest.read_text()) if manifest.is_file() and not manifest.is_symlink() else None
+    except (OSError, ValueError):
+        report = None
+    if not isinstance(report, dict) or not report.get("sidecar_failures") or not isinstance(report.get("device"), dict):
         raise SystemExit("choose a new output directory; manifest already exists")
+    return report
+
+
+def write_report(manifest: Path, report: dict) -> None:
+    """Write manifest.json. An unfinished earlier one is kept as manifest-<n>.json."""
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    if manifest.exists():
+        number = 1
+        while (kept := manifest.with_name(f"manifest-{number}.json")).exists() or kept.is_symlink():
+            number += 1
+        manifest.rename(kept)
+    with manifest.open("x") as stream:
+        json.dump(report, stream, indent=2)
+        stream.write("\n")
+
+
+async def cmd_sync(args):
+    earlier = unfinished_report(args.out / "manifest.json")
     client, session = await connect(args)
     records = {}
     sidecar_failures = []
@@ -1186,18 +1240,22 @@ async def cmd_sync(args):
     try:
         info = await session.info()
         info["_transport"] = "lan" if getattr(args, "lan", None) else "ble"
+        if earlier and earlier["device"].get("thing") != info.get("thing"):
+            raise SystemExit("choose a new output directory; this one holds the archive of another Thing")
         listed, end = await session.list_files()
         print(f"LIST END count={end['count']} partials={end['partials']}", flush=True)
         names = sorted(listed, key=device.archive_order)
         if args.limit:
             names = names[: args.limit]
         for name in names:
-            payload, transfer = await session.fetch(name, info.get("max_read", 4096))
-            if len(payload) != listed[name]:
-                raise ProtocolError(f"listed {listed[name]} bytes, transferred {len(payload)}: {name}")
             try:
+                payload, transfer = await session.fetch(name, info.get("max_read", 4096), listed[name])
                 records[name] = publish(payload, name, args.out, transfer, info)
-            except device.SidecarError as error:
+            except (ProtocolError, BleakError, ConnectionError, ValueError, FileExistsError) as error:
+                if not device.is_sidecar(name) or not isinstance(error, (FileError, device.SidecarError)):
+                    # A bad Parquet or a lost link. Saved files stay.
+                    raise ProtocolError(f"sync stopped after {len(records)} of {len(names)} files at {name}: {error}. "
+                                        f"Run it again with the same --out {args.out}") from error
                 # Not stored. The data files still matter, so go on and fail at the end.
                 sidecar_failures.append({"name": name, "error": str(error)})
                 print(f"FAIL sidecar name={name} {error}", file=sys.stderr, flush=True)
@@ -1217,13 +1275,10 @@ async def cmd_sync(args):
               "total_rows": sum(r.get("rows", 0) for r in records.values()),
               "wall_seconds": round(elapsed, 1), "bytes_per_s_incl_overhead": round(total_bytes / elapsed) if elapsed else None,
               "device_deletions": False, "flush_requested": False}
-    args.out.mkdir(parents=True, exist_ok=True)
-    with (args.out / "manifest.json").open("x") as stream:
-        json.dump(report, stream, indent=2)
-        stream.write("\n")
+    write_report(args.out / "manifest.json", report)
     if sidecar_failures:
-        raise ProtocolError(f"{len(sidecar_failures)} sidecar(s) do not match their Parquet and were not stored, "
-                            f"see {args.out / 'manifest.json'}")
+        raise ProtocolError(f"{len(sidecar_failures)} sidecar(s) failed and were not stored, every Parquet asked for was. "
+                            f"See {args.out / 'manifest.json'}, then run again with the same --out")
     print(f"PASS {len(records)} files ({len(records) - sidecars} parquet, {sidecars} sidecars) / {total_bytes} bytes in {elapsed:.1f}s -> {args.out}", flush=True)
 
 
