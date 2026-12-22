@@ -167,7 +167,7 @@ MUTATIONS = (
      "if (!kind || c.bytes == 0 || ledger.contains(c.name))", "if (!kind || c.bytes == 0)"),
     # Names the store already has, and the slot in use (record 0007).
     ("every 412 is our own", "os_upload_engine.cpp",
-     "        sent_known_ &&\n        sent_.matches(", "        true || sent_.matches("),
+     "ours = sent_known_ && sent_.matches(", "ours = true || sent_.matches("),
     ("a 412 ignores the remembered name", "os_upload_sent.h",
      "return view() == object && bytes",
      "return (view() == object || bytes == object_bytes) && bytes"),

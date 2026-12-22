@@ -56,7 +56,7 @@
         "THIRD_PARTY_NOTICES.md": 1,
         "docs/shared/stac-contract/README.md": 2,
         "docs/shared/table-and-observation-model.md": 1,
-        "firmware/common/stac/AGENTS.md": 2,
+        "firmware/common/stac/AGENTS.md": 3,
         "tools/AGENTS.md": 2,
         "tools/board_template.py": 1,
         "tools/footer_contract.py": 2,
