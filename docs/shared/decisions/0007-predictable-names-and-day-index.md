@@ -26,7 +26,8 @@ clock and the Thing UUID.
 1. `HHMM` is the UTC start of the slot. Slots are 10, 15, 30 or 60 minutes
    long, 15 by default.
 2. A further file of the same slot is `data_1300_02`, then `data_1300_03`, up
-   to `_99`.
+   to `_99`. In the rare case that the board cannot prove a name is free, it
+   uses the old name with the boot id, which is always unique.
 3. The board uploads the files of a slot once, after the slot has ended.
 4. The boot id, the row range and the file counter move into the File Item and
    the Parquet footer.
@@ -66,7 +67,7 @@ one file. The largest has 9. Most come from restarts.
 | Files per slot | One, for rows that arrive in time | One, sometimes more | One |
 | New code | A Parquet merge on the board, with all rows decoded again for the Item statistics | A small record of used names | A Parquet writer that can continue a file |
 | Rows at risk | A cut during the join, and rows that arrive after the upload | None found, see [the cases](#each-case) | All rows of the file. A cut `.partial` has no footer and cannot be read |
-| Limits | One footer holds one boot, location and schema, so joined files need a new format | 99 files in a slot | Finalized Parquet is never changed, and FLUSH must finalize |
+| Limits | One footer holds one boot, location and schema, so joined files need a new format | A few files keep the old name, see [below](#the-record-of-used-names) | Finalized Parquet is never changed, and FLUSH must finalize |
 | Late rows | Still need a second name | The next number | Still need a second name |
 
 **B is chosen.** It is the only one that keeps every rule we have, and A and C
@@ -98,16 +99,17 @@ bytes.
 | --- | --- |
 | Runs | Up to 8 ranges of used slots. A board that runs without a break has one |
 | Counts | Up to 32 slots with more than one file, each with its highest number |
-| Floor | The newest slot whose count was dropped, and the highest count dropped |
+| Floor | The newest slot whose count was dropped |
 
 **To name a file**
 
 1. The slot is in the counts. Take the next number.
 2. The slot is in no run. Take the plain name.
 3. The slot is in a run and after the floor. Take `_02`.
-4. The slot is in a run and not after the floor. Take the number after the
-   floor count.
-5. If the card or the flash volume already has that name with any extension,
+4. The slot is in a run and not after the floor. Use the **boot name**, the
+   `data_HHMM_<boot>_<first>-<last>-<n>` of today. It needs no record.
+5. The number would pass 99. Use the boot name.
+6. If the card or the flash volume already has a slot name with any extension,
    take the next free number.
 
 **To close a file**, save the record first and rename the `.partial` second. A
@@ -115,15 +117,16 @@ cut between the two skips a number and never repeats one. A cut before both
 leaves a `.partial` for quarantine, and its number is used again.
 
 When the counts are full, drop the smallest count, the oldest slot first and
-never the slot in use. When the runs are full, join the two nearest. Both can only skip a number.
+never the slot in use. When the runs are full, join the two nearest. Neither
+can repeat a name.
 
 **When NVS fails**
 
-- A failed save prints a `PARQUET ERROR` line. The file is still finalized,
-  and its upload waits until a save works.
-- A record that exists but cannot be read is replaced by one that counts 49
-  files in every slot up to now. So a further file of an old slot starts at
-  `_50`. A line says so.
+- A failed save prints a `PARQUET ERROR` line, and the file is finalized under
+  its boot name. So no slot name exists that the record does not know.
+- A record that exists but cannot be read is replaced by one whose run and
+  floor reach the later of now and the newest file on the card and in flash.
+  Old slots then get boot names and new slots get plain names. A line says so.
 - An erased NVS gives a new Thing id, and so a new folder.
 
 **Cost.** One save per file, about 96 a day. By the NVS layout a save takes
@@ -134,15 +137,19 @@ This is arithmetic and not a measurement. The build PR measures free entries.
 jumps of a day and more, changes of slot length and power cuts. The fault
 rates are made up and set high on purpose.
 
-| Naming | Files | Names used twice | Slots with a skipped number |
-| --- | ---: | ---: | ---: |
-| By what the card holds | 899,825 | 1,464 | 0 |
-| With the record | 899,825 | **0** | 187 of 883,421 |
+| Naming | Files | Names used twice | Slots with a skipped number | Boot names |
+| --- | ---: | ---: | ---: | ---: |
+| By what the card holds | 899,825 | 1,464 | 0 | 0 |
+| With the record | 899,821 | **0** | 17 of 883,538 | 418 |
 
-With faults ten times more frequent it still used no name twice. The highest
-number was 5 in the run above and 18 in the harder one. In 17 of the 883,421
-slots two numbers in a row were skipped, so a reader that only guesses names
-misses a file there. A listing finds it.
+No slot had two skipped numbers in a row, so a reader that stops after two
+misses finds every slot name. The highest number was 4.
+
+**One hole is left.** With faults ten times more frequent, 113 of 898,201
+names were used twice. All needed three faults together, an unreadable record,
+a clock that was ahead before, and the file from that time on another card.
+With all cards in view the same run had none. The 412 line shows such a case,
+and the card keeps the file.
 
 ## Each case
 
@@ -157,12 +164,12 @@ misses a file there. A listing finds it.
 | Flash fallback and copy back (0004) | Card and flash share the record, so names never meet. The copy uploads late | Kept |
 | Rows held before the first UTC (0005) | They are dated and named by their own slot | Kept |
 | Upload retry after a lost reply | The PUT gets 412 for the same bytes. The board books it with the etag `exists` and prints a line | Kept |
-| 412 on a key with other bytes | Not possible for names from the record. If someone else wrote the key, the line and the etag `exists` show it. The card keeps the file | Kept on the card, not in the store |
+| 412 on a key with other bytes | Needs someone else who writes the key, or the three faults [above](#the-record-of-used-names). The line and the etag `exists` show it | Kept on the card, not in the store |
 | The phone uploaded the file first | Same bytes, 412, as in the retry | Kept |
 | Location, mobility, deployment or codec change | The open file is finalized, the next number follows. One file still has one location rule and one footer | Kept |
 | Slot length changed, 15 to 60 at 13:20 | `data_1315` closes. The next slot is 13:00, which was used, so it is `data_1300_02` with 3600 s in its Item | Kept |
-| A slot reaches 99 files | FLUSH is refused with an error. If a file must still close, the board prints an error and counts each row it drops | Lost with an error |
-| NVS cannot be read or written | See above | Kept |
+| A slot needs more than 99 files | Further files get the boot name | Kept |
+| NVS cannot be read or written | Boot names, see above | Kept |
 | Factory reset | New Thing id, new folder, new record | Kept |
 
 ## What holds the facts now
@@ -193,7 +200,8 @@ and in the spec. Three board rules make it true.
   [one hour](https://docs.cloud.google.com/storage/docs/metadata#cache-control)
   without it.
 
-**Limits.** A file with no location has no Item and does not move `updated`.
+**Limits.** A file with no location has no Item and does not move `updated`, so
+it can be in the store before `updated` says so. Only a listing is complete.
 Amazon S3 answers [403 and not 404](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)
 for a missing file when the reader may not list. A file name repeats every
 day, so a tool that puts files of many days in one folder must rename them.
@@ -220,10 +228,10 @@ rewritten.
 
 | Who | What it does |
 | --- | --- |
-| Board | Lists, serves and uploads them under their old name, with the Item they have. Never writes a new one after the update |
+| Board | Lists, serves and uploads them under their old name, with the Item they have. Writes a new one only by the rules above |
 | Crosslink check | A new pair has the same stem. The old rule stays for old pairs |
 | Phone | Accepts both forms, in the archive, in the Item check and in the cloud |
-| Reader | Finds them with a listing, the glob or the month Catalog. Names cannot be guessed |
+| Reader | Finds them with a listing, the glob or the month Catalog. Names cannot be guessed. The same holds for the few new files with a boot name |
 
 The first slot after the update can hold an old name and a new plain name.
 They do not meet.
@@ -235,8 +243,8 @@ They do not meet.
 | File | Change |
 | --- | --- |
 | `firmware/common/logger/src/os_logger_slot_names.h`, new | The record and the naming rule, host testable |
-| `firmware/common/logger/src/os_logger.cpp` | `create_file`, `finalize_file`, `write_sidecar`, FLUSH at 99 files, NVS load and save |
-| `firmware/common/logger/src/os_logger_directory.h` | `crosslink_pair` takes a same stem pair, and keeps the old rule |
+| `firmware/common/logger/src/os_logger.cpp` | `create_file`, `finalize_file`, `write_sidecar`, the boot name fallback, NVS load and save |
+| `firmware/common/logger/src/os_logger_directory.h` | `crosslink_pair` takes a same stem pair, and keeps the old rule. It also pairs `data_HHMM.partial` with a boot name of the same slot, for a cut after a failed save |
 | `firmware/common/logger/src/os_logger_list_since.h` | No change expected. `first_seq` is used only for `unsynced/`. Add a test with both forms |
 | `firmware/common/logger/src/os_logger_flash_copy.h` | No change expected. Add a test |
 | `firmware/common/logger/src/os_logger_footer.h` | `file.counter` |
@@ -289,4 +297,4 @@ They do not meet.
 
 - A reader that cannot send more than one GET per day.
 - A bench measurement that the NVS save is too slow or wears too much.
-- Slots with more than 99 files in real use.
+- Boot names in new files more often than a few per thousand.
