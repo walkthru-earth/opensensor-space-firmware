@@ -19,8 +19,9 @@ import struct
 
 SERVICE = "_ossync._tcp.local"
 MDNS_GROUP, MDNS_PORT = "224.0.0.251", 5353
-# Wi-Fi sends a multicast question once and without an acknowledgement, and an
-# idle board sleeps between beacons, so many questions get lost. RFC 6762
+# Many multicast questions never reach a board. In a CoreS3 trial about 1 in 5
+# did, with its power save on or off, while the same question straight to its
+# address was answered 100 times of 100 (#320, 2026-12-22). RFC 6762
 # section 5.2 asks for at least 1 s before the second question and for gaps
 # that double. So the questions go out after 0, 1, 3, 7, 15 and 31 s. They
 # carry no known answers, because a false board could then silence a real one.

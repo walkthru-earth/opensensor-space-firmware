@@ -2,7 +2,11 @@
 
 [Router](../README.md) · [Integrating](integrating.md) · For a developer who
 sees OpenSensor for the first time. Checked against the code on 2026-12-22.
-Host tested only. No board has a bench record with this client yet.
+Tried on one CoreS3 on one network on that day, see the
+[trial](https://github.com/walkthru-earth/opensensor-space-firmware/pull/320#issuecomment-7941528500)
+and its
+[discovery part](https://github.com/walkthru-earth/opensensor-space-firmware/pull/320#issuecomment-7942265550).
+No other board has a record of live values or files with it.
 
 An OpenSensor board measures every 10 seconds and keeps its data in Parquet
 files. When it is on your Wi-Fi you can read the newest values and copy the
@@ -141,7 +145,8 @@ These are candidates and nothing more. **Any device can claim to be a board.**
 empty list does not mean that no board is there. The board must be on Wi-Fi
 with LAN sync on, and on the same network as your computer. Even then Wi-Fi
 can lose the question, because it goes to all devices at once and none of them
-confirms it. `discover()` repeats it six times in 33 seconds. You can run it
+confirms it. `discover()` repeats it six times in 33 seconds, and in the
+trial 17 of 20 calls found the boards. You can run it
 again, or call `discover(first=True)` to stop at the first answer. It asks on
 the default network interface only, so a VPN can get in the way.
 
