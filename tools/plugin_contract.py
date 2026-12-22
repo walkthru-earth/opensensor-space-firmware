@@ -625,7 +625,8 @@ def cross_rules(label: str, columns: list[Column], board: Board, cap: int, root:
         name = column.name
         column_name(name, f"{label} column", reserved)
         overrides = f"the overrides of segment {column.module}.{column.segment} in {board.path.name}"
-        where = (f"shorten it in {overrides}" if name != column.module_name
+        where = (f"shorten it in module {column.module}" if column.module == "system"  # takes no overrides
+                 else f"shorten it in {overrides}" if name != column.module_name
                  else f"shorten it in module {column.module}, or give it a shorter name in {overrides}")
         require(len(name) <= longest, f"{label} column: {name!r} has {len(name)} letters, the firmware reader "
                                       f"takes {longest} ({READER}), {where}")

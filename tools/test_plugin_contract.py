@@ -573,8 +573,23 @@ def main() -> None:
         shutil.rmtree(root)
         mutate(scratch, replace_text(gate.READER, "kMaxNameLength = 64;", "kMaxNameLength = 33;"),
                "'battery_charge_rate_percent_per_h' has 33 letters, the firmware reader takes 32 "
-               "(firmware/common/src/parquet_reader.h), shorten it in module ",
+               "(firmware/common/src/parquet_reader.h), shorten it in module max17048, or give it a shorter name in "
+               "the overrides of segment max17048.v5 in board.json",
                "a column name longer than the reader of the checked root takes")
+
+        # A system segment takes no overrides, so the message ends at the module.
+        root = scratch_copy(scratch)
+        replace_text(gate.READER, "kMaxNameLength = 64;", "kMaxNameLength = 14;")(root)
+        try:
+            gate.check(root, no_base)
+        except AssertionError as error:
+            gate.require(str(error).endswith("'schema_version' has 14 letters, the firmware reader takes 13 "
+                                             "(firmware/common/src/parquet_reader.h), shorten it in module system"),
+                         f"the advice for a long system column, {error}")
+        else:
+            raise AssertionError("a system column name that is too long must fail")
+        shutil.rmtree(root)
+        print("PASS rejects a long system column name and names only the module", flush=True)
         mutate(scratch, replace_text(gate.WRITER, "kColumnCeiling = 128;", "kColumnCeiling = 80;"),
                "OS_COLUMN_CEILING differs", "a column ceiling CMake does not know")
 

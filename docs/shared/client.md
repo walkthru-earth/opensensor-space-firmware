@@ -143,9 +143,10 @@ These are candidates and nothing more. **Any device can claim to be a board.**
 
 **The address is the sure way. When nothing is found, use it.** An empty list
 does not mean that no board is there. In the trial 17 of 20 calls found both
-boards and 3 found none. The question goes to all devices at once, and most of
-these questions were lost in the computer or in the router. The same question
-sent straight to the address of the board was answered 100 times of 100.
+boards and 3 found none. The question goes to all devices at once, and there
+it often got no answer. The same question sent straight to the address of the
+board was answered 100 times of 100. The trial did not look for the place where
+the others got lost.
 
 - The board must be on Wi-Fi with LAN sync on, and on the same network as your
   computer.
@@ -173,7 +174,7 @@ async def main():
     board = Board(HOST, TOKEN_FILE.read_text())
     async with board:
         listing = await board.list()
-        folder = f"thing={board.info.thing}/"
+        folder = f"thing={board.info.thing}/year="
         names = [file.name for file in listing.files if file.name.startswith(folder)]
         name = max((name for name in names if name.endswith(".parquet")), default=None)
         if name is None:
