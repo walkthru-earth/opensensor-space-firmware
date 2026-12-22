@@ -9,6 +9,27 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Larger Collection limit, the Waveshare V2 publishes again (yharby/cli-collection-limit, #145)
+
+**All four boards. No app change.** Firmware moves to
+`idf-cores3-parquet-v6.42`, `idf-waveshare-parquet-v2.36`,
+`idf-crowpanel-parquet-v0.10` and `idf-epaper397-parquet-v0.10`. No column,
+dictionary digest, template digest, LIVE key, STATUS key, config key or frame
+layout changes. `proto` stays 3.
+
+**What changed.** A board can publish a `collection.json` of up to 98,304
+bytes. The limit was 65,536. Only the size limit moves, the text is the same.
+
+**Why.** The Waveshare V2 has 88 columns since `idf-waveshare-parquet-v2.34`
+and its Collection takes at least 67 KB. That image refuses to build it, so
+the bucket gets no new `collection.json`, `README.md` or `AGENTS.md`. The
+device log says `json-overflow` and upload STATUS shows no error. Parquet files
+and their Items upload as before.
+
+**What the app must do.** Accept the new firmware strings. An owner of a
+Waveshare V2 on that image needs a reflash. The three files are written after
+the next file uploads.
+
 ## Upload task on demand and the real DMA low (yharby/cli-uploadmem, #297)
 
 **Needs a matched reflash of every board. The app needs the new firmware

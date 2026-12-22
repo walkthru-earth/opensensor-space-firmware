@@ -346,9 +346,13 @@ int main(int argc, char **argv) {
     return latest(argv[2]);
   if (mode == "unit" && argc == 2)
     return unit();
+  if (mode == "limit" && argc == 2) {
+    std::printf("%zu\n", stac::kMaxCollectionBytes);
+    return 0;
+  }
   std::fprintf(stderr,
                "usage: %s collection <input> <limit> <chunk> <fail_after> | "
-               "latest <input> | unit\n",
+               "latest <input> | unit | limit\n",
                argv[0]);
   return 2;
 }
