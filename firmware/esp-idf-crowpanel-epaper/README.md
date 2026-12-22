@@ -13,9 +13,10 @@ location rules are the shared ones the other boards use.
 gets a dated entry for each physical check. Wiring and first flash steps are in
 the [board guide](../../docs/boards/elecrow-crowpanel-epaper-42/README.md).
 
-**Upload does not start on this board yet.** The two display frames leave too
-little internal memory for the upload task, by estimate. See the
-[board guide](../../docs/boards/elecrow-crowpanel-epaper-42/README.md#upload-does-not-start-on-this-board-yet).
+**Upload is not proven on this board yet.** From v0.11 the display frames are
+in PSRAM, so by estimate there is enough internal memory for the upload task.
+It is not measured on the board yet. See the
+[board guide](../../docs/boards/elecrow-crowpanel-epaper-42/README.md#upload-is-not-proven-on-this-board-yet).
 
 ## Columns
 
