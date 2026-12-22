@@ -24,8 +24,8 @@ network, and can upload them to one bucket its owner picks.
 | Upload from the board to the owner's bucket | Built on all four boards, off until the owner sets a target. Bench evidence exists for CoreS3 and source.coop only ([#297](https://github.com/walkthru-earth/opensensor-space-firmware/issues/297)) |
 | STAC File Item beside a Parquet file | Built. A file with no valid location cell, among other [cases](telemetry-pipeline.md#parquet-file-lifecycle-and-optional-recovery-spool), gets no Item and still uploads |
 | Thing Collection, `README.md` and `AGENTS.md` | Built. They need the owner fields in [step 5](#join-with-a-supported-board) |
-| Year, month and root Catalogs | Planned. They need a host job that does not exist yet ([stac-opensensor #14](https://github.com/walkthru-earth/stac-opensensor/issues/14)) |
-| One file per Thing and UTC day at a path you can build from the date | Proposed, not built ([record 0007](decisions/0007-predictable-names-and-day-index.md)). File names hold a boot id, so today list the folder `day=DD/` or the prefix `day=DD/data_HHMM_` |
+| Year, month and root Catalogs | The job that writes them is built in stac-opensensor ([guide](https://github.com/walkthru-earth/stac-opensensor/blob/732983f0f65a3cb23614c0c589c1886455d420cb/docs/catalog-host.md)). The bucket owner runs it, so a bucket without it has none |
+| File names you can work out from the time | Accepted by the owner, **not built** ([record 0007](decisions/0007-predictable-names-and-day-index.md), [how it will work](#find-a-file-from-the-time)). File names still hold a boot id, so today list the folder `day=DD/` or the prefix `day=DD/data_HHMM_` |
 | A public network catalog that lists every Thing | Planned, same issue. Today you need the bucket address from the owner |
 | Published firmware images | Planned ([#45](https://github.com/walkthru-earth/opensensor-space-firmware/issues/45)). No release is published, so today you build from source |
 | First flash of a factory board | Built, not bench proven on any board. The release build makes one file per board, see [First flash](first-flash.md) |
@@ -74,11 +74,38 @@ SELECT thing, date_trunc('hour', event_time_utc_us) AS hour,
                 WHEN sen6x_status = 4 THEN pm25_mass_ug_m3        -- CrowPanel, ePaper-3.97
            END) AS pm25_ug_m3
 FROM read_parquet('s3://<bucket>/<prefix>/thing=*/year=*/month=*/day=*/*.parquet',
-                  hive_partitioning = true, union_by_name = true)
+                  hive_partitioning = true, union_by_name = true,
+                  hive_types = {'year': 'INTEGER', 'month': 'INTEGER', 'day': 'INTEGER'})
 GROUP BY ALL ORDER BY ALL;
 ```
 
-Know these six things before you compare Things.
+### Find a file from the time
+
+**Not built yet.** No board writes these names today.
+
+A slot is 15 minutes on every board, so `HHMM` ends in 00, 15, 30 or 45.
+
+1. GET `thing=<uuid>/collection.json`. `updated` is the end of the newest
+   uploaded file **that has an Item**. A slot that starts after it is normally
+   not uploaded yet. A file with no Item, such as one with no location, does not
+   move `updated`. List the folder `day=DD/` to find such files.
+2. GET `thing=<uuid>/year=YYYY/month=MM/day=DD/data_HHMM.parquet`, where `HHMM`
+   is the UTC slot start. Ask for the `.parquet` and not for the `.json`.
+3. GET the further files `data_HHMM_02.parquet`, `data_HHMM_03.parquet` and so
+   on. Stop after two misses in a row. When the first two are missing, the slot
+   is empty for now. **This is a quick look and not a complete one.** A board can
+   skip numbers, after power cuts for example, or use one such as
+   `data_HHMM_47`. A file behind two misses is not found. Only a listing or the
+   glob finds every file.
+
+Files can come weeks late, when a Thing was offline or an old card comes back.
+Look at today and yesterday each hour, at this and last month each day, and at
+the whole Thing each month. Use a listing for the wide looks when the store
+allows it, and never continue it from the last key.
+
+### Compare Things
+
+Know these seven things before you compare Things.
 
 1. **Column names differ between boards.** PM2.5 is `pm25_atmospheric_ug_m3`
    on CoreS3 and Waveshare V2, and `pm25_mass_ug_m3` on the two e-paper
@@ -100,7 +127,11 @@ Know these six things before you compare Things.
    resolution 8, about 0.74 km² on average, and the coordinates are its
    centre. See [Time and location](time-and-location.md#thing-location-from-the-phone).
 5. **Time** is UTC in `event_time_utc_us`, in microseconds.
-6. **Licence.** A board publishes its Collection as CC BY 4.0. Credit the
+6. **A row is known by its Thing, boot id and `sequence`.** The boot id is in
+   `boot_id_hi` and `boot_id_lo`. When you hold a file twice, drop repeats by
+   these and never by time. After a clock correction two real rows can have the
+   same time.
+7. **Licence.** A board publishes its Collection as CC BY 4.0. Credit the
    provider the Collection names. With no Collection in the bucket, ask the
    owner. These are low cost sensors with no reference calibration on record.
 

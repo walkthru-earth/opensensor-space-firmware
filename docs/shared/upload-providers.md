@@ -125,7 +125,11 @@ in CI, never on a board or the phone.
    prefix `<prefix>/` and only the `writeFiles` capability. Use the key id
    as the access key id and the application key as the secret.
 3. B2 did not accept `If-None-Match` in 2025, so the preset sets create only
-   to `off`. A retried file is written again with the same bytes.
+   to `off`. A retried file is written again with the same bytes. With create
+   only `off`, a second file under the same name replaces the first with no
+   error. Today every name is unique. For the coming names, and the rare case where
+   one is used twice, see
+   [record 0007](decisions/0007-predictable-names-and-day-index.md#when-the-store-already-has-the-name).
 
 ## Wasabi
 
@@ -213,7 +217,8 @@ plain `http://` endpoint works only to a private IPv4 address with
 2. Garage permissions are per bucket, with no prefix scope. Use one bucket
    per Thing or per group you trust.
 3. Garage ignores `If-None-Match` on PUT, so the preset sets create only to
-   `off`. The region is `s3_region` from your Garage config.
+   `off`, with the same risk as [Backblaze B2](#backblaze-b2). The region is
+   `s3_region` from your Garage config.
 
 ## SeaweedFS
 
