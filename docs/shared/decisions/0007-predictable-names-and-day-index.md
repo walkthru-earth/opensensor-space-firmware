@@ -2,8 +2,9 @@
 
 | | |
 | --- | --- |
-| Status | Proposed, pending owner sign off |
+| Status | Accepted, decided by the lead on 2026-12-22 under the owner's overnight delegation. The owner may reverse it. Not built |
 | Date | 2026-12-22 |
+| Review | [Independent review](https://github.com/walkthru-earth/opensensor-space-firmware/pull/306#issuecomment-7931356060) of `22669d9` |
 | Issue | [#145](https://github.com/walkthru-earth/opensensor-space-firmware/issues/145), owner questions of 2026-12-22 |
 | Code | None yet. The change would sit in `firmware/common/upload/` and `firmware/common/logger/src/os_logger_upload*.cpp` |
 | Read at | Firmware `21ca104`, stac-opensensor [`dbcc4a41`](https://github.com/walkthru-earth/stac-opensensor/blob/dbcc4a41050c13460b0f7c129f6e66f6e74c52be/PROFILE.md), mobile [`d645e681`](https://github.com/walkthru-earth/opensensor-space-mobile/tree/d645e68103c194df369b2290b9ead91deb0bcfdb) |
@@ -16,23 +17,28 @@
 2. Other systems, such as OpenAQ, will ask for files by name and wait for them.
    Can they work out the name from the time alone?
 
-## Recommendation
+## Decision in short
 
 One new object answers both. The Parquet and File Item names stay as they are.
 
 ```text
-<prefix>/thing=<uuid>/year=YYYY/month=MM/day=DD/items.json
+<prefix>/thing=<uuid>/year=YYYY/month=MM/day=DD/_items.json
 ```
 
-- `items.json` is a STAC ItemCollection, a GeoJSON FeatureCollection whose
+- `_items.json` is a STAC ItemCollection, a GeoJSON FeatureCollection whose
   features are the File Items of that UTC day, copied byte for byte.
 - The path needs only the Thing UUID and the UTC date.
 - The board writes it to the object store with the first upload of a day, again
   at most once per UTC hour while the day is open, and once more after the day
-  has ended and every file of it is up. That last one says
+  has ended and every file it knows of is up. That last one says
   `"opensensor:closed": true`.
-- A late file for a closed day writes it again with more Items. It never loses
-  an Item.
+- `closed` is a hint and not a promise. It means the day is over and the board
+  knows of nothing left to send. A card the board no longer holds may have more.
+- A late file writes the index again with more Items. The board never replaces
+  an index unless it can prove that the new one holds every Item of the old one.
+- The leading `_` makes Athena skip the file. Its
+  [guide](https://docs.aws.amazon.com/athena/latest/ug/troubleshooting-athena.html)
+  says files that start with `_` or `.` are hidden.
 - A reader polls one URL and follows the hrefs. It never guesses a Parquet name
   and never lists a bucket.
 - A reader that does not know our Things starts at the root `catalog.json`,
@@ -49,9 +55,9 @@ a store address and no knowledge of our ids.
 
 | Step | HTTP GET only | S3 list |
 | --- | --- | --- |
-| Find the Things | GET `<prefix>/catalog.json`, one `child` per Thing. **Missing today**, no host job exists | List `<prefix>/` with delimiter `/`, which gives each `thing=<uuid>/`. Works today |
-| Find a day | GET `thing=<uuid>/year=YYYY/month=MM/day=DD/items.json`. **Missing today**, this record adds it | List the day folder. Works today |
-| Know the day is complete | `opensensor:closed` | No sign today. The same field, after this record |
+| Find the Things | GET `<prefix>/catalog.json`, one `child` per Thing. **Missing today**, no host job writes it. On source.coop `opensensor-space/catalog.json` exists, but it is another catalog with no Things, so the job must merge with it or use another prefix | List `<prefix>/` with delimiter `/`, which gives each `thing=<uuid>/`. Works today |
+| Find a day | GET `thing=<uuid>/year=YYYY/month=MM/day=DD/_items.json`. **Missing today**, this record adds it | List the day folder. Works today |
+| Know the day is over | `opensensor:closed`, a hint | No sign today. The same field, after this record |
 | Get values | Window means in the Items, or GET each Parquet href | The same |
 
 The UUID stays in the path. It is random, but it is stable for the life of a
@@ -184,14 +190,15 @@ should be documented.
 
 E is the closest rival. It is already in the profile and needs no firmware
 change. B is still better for three reasons. A single owner's bucket works with
-only the board and no server. The data is as fresh as the upload, not as the
-last host run. The reader gets values and a clear end of day in one GET. E
-stays as the STAC link tree, and both are needed for a complete public store.
+only the board and no server. It does not wait for a host run, though an Item
+can be about one hour late because of the hourly limit. The reader gets values
+and an end of day hint in one GET. E stays as the STAC link tree, and both are
+needed for a complete public store.
 
-If the firmware work has to wait, a host can write the same `items.json` at the
-same path from the same Items. Readers would see no difference, apart from the
-delay. So the path and the shape are the real decision, and the writer can
-change later.
+The review ran three HTTP readers against each design. A reader of fixed names
+that tries `-1` and `-2` found 189 of 190 files. A reader of the index that
+also checks recent days found all 190. So fixed names are workable for a
+reader, and the case against A is the lost rows.
 
 Two smaller choices inside B.
 
@@ -219,45 +226,149 @@ Two smaller choices inside B.
 - Features sort by file name in byte order.
 - It sits in the same folder as the Items, so every relative href inside a
   copied Item still points at the right object.
+- A reader joins each asset href with the URL of `_items.json`. The review found
+  that pystac 1.16.1 and stac-js do not do this for a copied Item.
 - Content-Type is `application/geo+json`.
+- Cache-Control is `no-cache`, see [Stores](#stores).
 - Each Item already has the mean, minimum and maximum of each measured column
   for its window. A JSON only reader can use 15 minute means and skip Parquet.
 - A Parquet file with no File Item, such as one with no located row, is not in
   the index. The glob still finds it.
 
-### Rules
+### When the board writes it
 
 1. Only Items that are in the upload ledger are listed, so the index never
    names an object that is not up.
-2. In a batch the order is files, then `items.json`, then README.md, AGENTS.md
+2. In a batch the order is files, then `_items.json`, then README.md, AGENTS.md
    and the Collection.
 3. While the UTC day is open it is written at most once per UTC hour.
-4. It closes when trusted UTC is past midnight, no open file, RAM batch or held
-   row (0005) belongs to the day, and nothing of the day is waiting on the card
-   or on flash.
-5. A board that was off at midnight closes the day after its next start. The
-   upload census finds the day.
-6. A late file reopens nothing. The board writes the index again with the added
-   Item and keeps `closed` true. Causes are a copy back from flash, a clock
-   correction or a long time offline.
-7. An index never drops an Item it listed before. If the board cannot prove
-   that, for example after a card swap in the middle of a day, it leaves the
-   published index alone and logs it. A host tool can list the bucket and
-   rebuild it.
-8. A day with no Item has no `items.json`.
-9. A refused or failed index write never stops the Parquet and Item uploads.
-   Keys made from today's [how-to](../upload-providers.md) may overwrite only
-   the three Collection files, so on AWS each owner must add `items.json` to
-   the overwrite rule. Until then the store answers 403 and the board logs it.
-10. Boards may upload to a private intake product first. The job that copies to
-   the public one must copy `items.json` again each time it changes, and after
-   the files it lists.
-11. A Thing with no card cannot upload today, since the ledger needs the card.
+4. `closed` is worked out again for each write. It is true when trusted UTC is
+   past midnight, no open file, RAM batch or held row (0005) belongs to the day,
+   nothing of the day is waiting on the card or on flash, and the day has no
+   gap mark (rule 11). So it may go back to false after a wrong clock is fixed.
+5. A board that was off at midnight writes the last index after its next start.
+   The upload census finds the day.
+6. A day with no Item has no `_items.json`.
+7. A Thing with no card cannot upload today, since the ledger needs the card.
    Its flash files, and their index, go up after copy back.
 
-A reader polls today, and yesterday until it is closed, with `If-None-Match`
-where the store supports it. It keys on the Item `id`, orders by time and drops
-repeated Thing and time pairs, as the profile already asks.
+### When the board may replace it
+
+Upload keys cannot read, so the board cannot look at the published file. It
+keeps its own proof, on the device and not on the card.
+
+8. **Record.** NVS holds one record per ledger id and UTC day. It has the
+   number of listed Items, a hash of their names in **ledger order**, whether
+   the first write is confirmed, and the gap mark. The ledger is append only, so a late file is always
+   at its end, even when its name sorts first in the index.
+9. **Replace.** With a confirmed record, the board overwrites only when the first `n`
+   distinct Item names of the ledger still give the stored hash. Every listed
+   sidecar must also be readable and match the size and CRC-32 in its ledger
+   line. If not, it leaves the published index alone and logs it.
+10. **First write.** With no confirmed record, the write is create only. A 412 means
+   leave it alone and log it. Rule 12 has the one exception.
+11. **Gap mark.** A failed hash check marks the day. So does a card change,
+   which marks today and every recorded day that is not closed. The board
+   remembers the identity of the last archive card for this. The mark stays,
+   and a marked day never says closed. The check runs at the first Item upload
+   after a start or a mount and does not wait for the hourly slot.
+12. **Save before send.** The new count and hash are saved before each PUT,
+   and the first write is confirmed after its 2xx. If that reply is lost, the retry of a first write gets
+   a 412 from the board's own object. It may count that as its own only when
+   an earlier send is on record, the hash still matches and the day is on or after the `since` date.
+   `since` is the day after the record store was created, so from then on a
+   missing record proves that this board published nothing. Dropping a record
+   early moves `since` forward.
+13. **Seven days.** Records cover today and the 7 UTC days before. An older day
+   gets one write, create only, after all its known files are up. Then a line
+   in that day's ledger file settles it, for a 2xx and for a 412. Without that
+   line each start would send every old day again.
+14. **Stores without create only.** The board skips the index for a day before
+   `since`, unless the target test has shown that the store enforces create
+   only. Backblaze B2 and Garage are such stores.
+
+Rule 12 adds to the rule from the review, which saves the record after a 2xx.
+A random model of one day shows why. It has late files, card swaps and 8
+percent of requests lost before and 8 percent after the store commits. These
+rates are made up to find holes and are not field rates.
+
+| Rule | Runs that lost a listed Item | Runs that closed a day with a gap | Runs with one card and a complete ledger left stale |
+| --- | ---: | ---: | ---: |
+| Record after a 2xx, 60,000 runs | 0 | 0 | 2,904 of 36,645 |
+| Record before the send, 60,000 runs | 0 | 0 | 0 of 36,642 |
+| Record before the send, records erased at random, no `since`, 30,000 runs | 2,634 | 0 | 0 |
+| The same with `since`, 30,000 runs | 0 | 0 | 0 |
+
+The model marks a card change perfectly and covers one destination. It is not
+the engine, so the tests below are still needed.
+
+### One writer
+
+The board is the only writer of `_items.json`. A host never writes that path,
+because the board cannot see a change and would replace it with a shorter list.
+A host that rebuilds a day from a bucket listing writes
+`_items_rebuilt.json` in the same folder, with the same shape. Relative hrefs
+still work there and Athena skips it too.
+
+Boards may upload to a private intake product first. The job that copies to
+the public one is a transport and not a writer. It copies `_items.json`
+unchanged each time it changes, after the files it lists, and keeps its
+Cache-Control.
+
+### What a reader does
+
+- Poll today and the **7 UTC days before**, with `If-None-Match` where the store
+  supports it. Do this for closed days too.
+- The number comes from rule 13. After those 7 days a published index does not
+  change, so a longer check finds nothing new in it.
+- An older day can still appear for the first time, when a Thing was offline
+  for more than a week. A reader that wants those days checks missing ones now
+  and then.
+- Key on the Item `id`, order by time and drop repeated Thing and time pairs,
+  as the profile already asks.
+- If a day older than 7 days is not closed, or its index is missing, look for
+  `_items_rebuilt.json` or list the folder.
+
+### Stores
+
+| Store | Cache behaviour | What the board sends |
+| --- | --- | --- |
+| Google Cloud Storage | A public object with no Cache-Control is served with [`public, max-age=3600`](https://docs.cloud.google.com/storage/docs/metadata#cache-control), so a reader could see an index one hour old | `Cache-Control: no-cache` |
+| Azure Blob | The stored value comes from its [own header](https://learn.microsoft.com/en-us/rest/api/storageservices/put-blob) | `x-ms-blob-cache-control: no-cache` |
+| S3, R2 and other S3 stores | Cache-Control is stored as object metadata. A CDN in front may have its own rules | `Cache-Control: no-cache` |
+| source.coop | Its proxy answered with `no-cache` by itself on 2026-12-22 | `Cache-Control: no-cache`, harmless |
+
+`If-Match` could check the old index on the store, but on S3 it
+[needs `s3:GetObject`](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)
+and our keys are write only.
+
+Keys made from today's [how-to](../upload-providers.md) may overwrite only the
+three Collection files. On AWS each owner must add
+`thing=<uuid>/year=*/month=*/day=*/_items.json` to the overwrite rule. Google
+Cloud needs the same in its custom role condition.
+
+### What must change in today's engine
+
+An index failure must not stop or delay Parquet and Item uploads. Today it
+would. A 401 or 403 is a stop class (`os_upload_status.h:94`), and
+`Engine::fail` then stops the whole task until the key changes
+(`os_upload_engine.cpp:489`). Any other failure backs off the whole task, an
+Azure 409 included. The review saw one refused overwrite stop all uploads.
+
+- The index gets its own error, failure count and retry time. It never calls
+  `Engine::fail` and never touches `policy_`.
+- A 401, 403 or other refusal pauses the index only, until the target or key
+  changes or the board restarts.
+- A 409, 429, 5xx or a lost link backs off the index only. The next file PUT
+  finds out by itself whether the store is down.
+- An index failure does not hold back README.md, AGENTS.md or the Collection.
+- An expired source.coop session is refreshed once, as for every PUT.
+- Each pause prints one serial line with the day and the reason, and no secret.
+
+The upload test in the app writes under `_probe/` and does not try
+`_items.json`, so it passes with an old AWS policy. Page 11 shows no index
+error either, because the wire does not change (decision 5). An owner sees the
+problem only in the log. The how-to must say this.
 
 ### Is it possible on the device
 
@@ -281,15 +392,21 @@ Real sizes come from one bench Thing on source.coop for UTC day 2026-12-19.
   already sit in the planner's PSRAM block (`os_upload_planner.h`). No
   `json::Sink` is needed.
 - **Sampling.** Each read is one bounded worker job, so the 10 s rule and the
-  heartbeat rule hold. 144 Items need about 140 reads per pass.
+  heartbeat rule hold. The hash pass reads 4096 bytes and the send pass reads
+  1024 (`os_upload_scratch.h:19`). A day of 96 Items needs about 480 reads and
+  144 Items about 720.
 - **Card.** Nothing new is stored in the archive. LIST, LIST_SINCE, OPEN and
   copy back do not change.
-- **Restart.** The day's ledger file gets one line when a closed index is sent.
-  A day that is over, has Items and has no such line after its last Item is
-  due. The ledger reader must accept that name.
-- **Rule 7.** NVS holds a small record of the last published day, with the
-  date, the count and a checksum of the first name. The firmware PR settles
-  days older than that record.
+- **Restart.** A day is due when the ledger has more Items than its record, or
+  when it can now say closed. The ledger reader must accept the settle line of
+  rule 13.
+- **NVS.** Records are a small fixed table, 16 entries for two destinations of
+  8 days. The firmware PR measures the free entries first.
+- **Card identity.** The logger has none today. The card's CID register, which
+  [ESP-IDF 6.1.1 decodes](https://github.com/espressif/esp-idf/blob/v6.1.1/components/sdmmc/include/sd_protocol_types.h#L50-L59)
+  with a serial number, is the candidate. The firmware PR checks it on each board.
+- **Stack.** The upload task measured 10,064 of 11,072 bytes in
+  `tools/stack_budget.json`, so the new code has about 1,000 bytes.
 - **Limit.** One Item may reach 426,832 bytes for a Thing that crosses many
   cells. An index over a fixed limit, 4 MiB proposed, is skipped and logged.
 
@@ -297,14 +414,14 @@ The joined file was tested on a laptop. pystac 1.14.1 opens it as an
 ItemCollection of 96 Items, the first Item validates against its schemas,
 DuckDB reads it as JSON and a JMESPath query returns times and hrefs. The
 Portolan validator rashid at `3ffa10f4` gives the same findings for the
-stac-opensensor examples with and without an `items.json` in each day folder.
+stac-opensensor examples with and without an `_items.json` in each day folder.
 
 ### A later daily Parquet file
 
 `tools/compact_archive.py` (0002, #136) writes one file per board, not per
 Thing, with a digest in its name. A host job could also write
 `<compacted prefix>/thing=<uuid>/year=YYYY/month=MM/day=DD/day.parquet` with
-repeats removed, once `items.json` says closed. It must stay outside
+repeats removed, some days after `_items.json` says closed. It must stay outside
 `thing=<uuid>/` of the raw tree (bridge decision 13). It depends on 0002
 question 1, who runs the host, so it is not part of this record.
 
@@ -312,45 +429,82 @@ question 1, who runs the host, so it is not part of this record.
 
 | PR | Repo | Content |
 | --- | --- | --- |
-| 1 | stac-opensensor | `PROFILE.md` layout, writers and a Day index section. A reference builder in `canonical.mjs`, checks, examples, changelog and decision register. One line about `items.json` in the Collection README.md and AGENTS.md renderers, with new fixtures. No schema, footer or template change, so `dict` and `desc` stay |
-| 2 | Firmware | New object kind in `os_upload_policy`, planner, engine, ledger and `os_logger_upload.cpp`. Pinned fixtures and the Markdown renderer follow PR 1. Host tests with mutants, stack budget, four board builds, a new firmware identity. Docs in the same PR are `telemetry-pipeline.md`, `integrating.md`, `upload-providers.md` with the wider overwrite rule, record 0006, `firmware/common/upload/AGENTS.md` and `mobile-migration.md` |
-| 3 | Mobile | A test that the cloud catch up skips `items.json`. `CloudCatchUp.kt` already files any name that is no dated Parquet under `NOT_A_DATA_FILE`. No wire or screen change |
-| 4 | Host job, stac-opensensor #14 or `upload-catalog` | Writes the root Catalog, which an HTTP only reader needs to find Things. This can start now. It reads only `data_*.json` as Items and may rebuild an index after a card swap |
-| 5 | Outside | Ask OpenAQ whether it wants the data, the coordinate question above and the format. Then one small adapter |
+| 1 | stac-opensensor | `PROFILE.md` layout, writers and a Day index section with the reader rules, `closed` as a hint and `_items_rebuilt.json`. A reference builder in `canonical.mjs`, checks, examples, changelog and decision register. One line about `_items.json` in the Collection README.md and AGENTS.md renderers, with new fixtures. No schema, footer or template change, so `dict` and `desc` stay |
+| 2 | Firmware | New object kind in `os_upload_policy`, planner, engine, ledger and `os_logger_upload.cpp`. The index error state, `Cache-Control` and the NVS record. Pinned fixtures and the Markdown renderer follow PR 1. The required tests below with mutants, stack budget, four board builds, a new firmware identity. Docs in the same PR are `telemetry-pipeline.md`, `integrating.md`, `upload-providers.md` with the wider overwrite rule, record 0006, `firmware/common/upload/AGENTS.md` and `mobile-migration.md` |
+| 3 | Mobile | A test that the cloud catch up skips `_items.json`. `CloudCatchUp.kt` already files any name that is no dated Parquet under `NOT_A_DATA_FILE`. No wire or screen change |
+| 4 | Host job, stac-opensensor #14 or `upload-catalog` | Writes the root Catalog, which an HTTP only reader needs to find Things. Started 2026-12-22. It reads only `data_*.json` as Items. After a card swap it may write `_items_rebuilt.json`, never `_items.json` |
+| 5 | Outside, owner action | The owner asks OpenAQ whether it wants the data, the coordinate question above and the format. Then one small adapter |
 
 PR 2 waits for PR 1, because the spec is the contract. PR 3 can land with
-PR 2. A bench run must then show one day boundary, one reboot inside a window,
-one late flash copy and one card swap.
+PR 2. PR 5 blocks nothing.
 
-A tool that globs every `*.json` in a day folder will now see `items.json` too.
-It must use `data_*.json`.
+### Required tests for the firmware PR
+
+1. A closed day gets a late file whose name sorts first. The index is replaced,
+   has every Item and says closed.
+2. Card A until noon, card B until 15:00, then card A again. The store has 96
+   Items, and the index has the 84 of card A and never says closed.
+3. Card A offline all morning, then card B from noon. The day never says closed.
+4. An old card with a ledger for a day that has no record. The published index
+   stays as it is.
+5. The reply to the first write is lost, and power is cut before and after each
+   record write. The index still grows afterwards.
+6. NVS is empty and an index already exists. It is never replaced.
+7. The destination changes and changes back.
+8. The store answers 401, 403, 409, 429 and 503 to the index only. Every Parquet
+   file, Item and the Collection still go up.
+9. A clock one day ahead closes today, then is corrected. The next write says
+   not closed.
+10. A listed sidecar is missing or changed on the card. The index is not sent.
+
+### Bench gate
+
+No index work ships on a board before that board has a dated upload bench
+record with DMA headroom. Today only CoreS3 has one, with a DMA minimum of 7,452
+bytes ([bench record](../../boards/m5stack-cores3/bench-verified.md)). The
+review names ePaper-3.97 as the tightest board, with 3,352 bytes measured with
+upload off, and that number is not in its board docs. So it is
+benched with plain uploads first. The other two boards need their own record.
+
+The index itself then needs a bench run with one day boundary, one reboot
+inside a window, one late flash copy, one card swap and no sample gap.
+
+A tool that globs every `*.json` in a day folder will now see `_items.json` too.
+It must use `data_*.json`. The Item sidecars beside the Parquet are still a risk
+for Athena, and that needs its own test.
 
 ### Related open issues in stac-opensensor
 
 | Issue | Effect here |
 | --- | --- |
-| [#6](https://github.com/walkthru-earth/stac-opensensor/issues/6) derived products | Owns the prefix and id of a daily Parquet file. `items.json` is not derived data, it is a copy of published Items, so it does not wait for #6 |
-| [#8](https://github.com/walkthru-earth/stac-opensensor/issues/8) footer of derived day files | Blocks a daily Parquet file. No effect on `items.json`, which has no footer |
+| [#6](https://github.com/walkthru-earth/stac-opensensor/issues/6) derived products | Owns the prefix and id of a daily Parquet file. `_items.json` is not derived data, it is a copy of published Items, so it does not wait for #6 |
+| [#8](https://github.com/walkthru-earth/stac-opensensor/issues/8) footer of derived day files | Blocks a daily Parquet file. No effect on `_items.json`, which has no footer |
 | [#10](https://github.com/walkthru-earth/stac-opensensor/issues/10) `items.parquet` | All Items of a Thing in one Parquet file by the host. Good for history. It does not say a day is closed and a JSON only reader cannot use it |
 | [#14](https://github.com/walkthru-earth/stac-opensensor/issues/14) catalog host | Writes the root Catalog. The day index lowers the need for fast host runs, but not for the host |
 
-## Questions for the owner
+## Decisions
 
-1. Keep the Parquet and Item names exactly as they are, yes or no?
-2. Should the board publish `items.json` for each UTC day, yes or no?
-3. May it grow during the day, at most one write per hour, yes or no? With no,
-   it appears only after midnight UTC and an hourly reader has to list the
-   bucket.
-4. May the board rewrite a closed day to add a late file, yes or no? Parquet
-   and Items are still never rewritten.
-5. Is it fine that `items.json` lives only in the object store, yes or no? With
-   no, it also goes on the card and to the phone, which changes the BLE and LAN
-   contract.
-6. Should we contact OpenAQ before the firmware PR, yes or no?
-7. Should the root Catalog job (stac-opensensor #14) start now, beside this
-   work, yes or no? An HTTP only reader cannot find a Thing without it.
+Taken by the lead on 2026-12-22 under the owner's overnight delegation. The
+owner may reverse any of them.
 
-The recommended answer to all seven is yes.
+| # | Decision | Reason |
+| --- | --- | --- |
+| 1 | The Parquet and Item names stay unique and unchanged | A fixed name can lose rows after a card swap with no error |
+| 2 | The board publishes one day file per Thing and UTC day | It is the only option that works with a board and no server |
+| 3 | It grows during the day, at most one write per hour | Hourly readers need it, and it costs about 4.7 MB a day |
+| 4 | A closed day may be written again for a late file | Late files are normal here, and OpenAQ patches its own day files too |
+| 5 | It lives only in the object store. The card, LIST, the phone and the wire do not change | The card and the phone already hold every Item |
+| 6 | Only the owner contacts OpenAQ. This is an open owner action and does not block PR 1 | Contact with an outside network belongs to the owner |
+| 7 | The root Catalog job has started, [stac-opensensor #14](https://github.com/walkthru-earth/stac-opensensor/issues/14) | A reader with only HTTP cannot find a Thing without it |
+| 8 | The name is `_items.json` | Athena and Hive style readers skip names that start with `_` |
+| 9 | The board is the only writer of that path. A host rebuild goes to `_items_rebuilt.json` | The board cannot see a host's change and would replace it |
+| 10 | A device record per ledger and day decides if the index may be replaced. Without proof the published one stays | The board cannot read the store |
+| 11 | `closed` is a hint. Readers check the 7 days before today again | A board cannot know what is on a card it no longer holds |
+
+### Open owner action
+
+Ask OpenAQ whether it wants the data, in which format, and whether an H3
+resolution 8 cell is precise enough.
 
 ## What would reopen it
 
@@ -369,5 +523,8 @@ All read on 2026-12-22.
   its changelog, best practices at `d18ec806`, API spec at `604ade61`,
   [pystac ItemCollection](https://pystac.readthedocs.io/en/stable/api/item_collection.html).
 - Portolan spec at `b1ec9bd5` and rashid at `3ffa10f4`.
-- DuckDB and AWS Athena pages linked above.
+- DuckDB, AWS, Google Cloud, Azure and Cloudflare R2 pages, linked above or in
+  the [provider how-to](../upload-providers.md#sources).
+- The host harness, reader simulation and store tests of the review linked at
+  the top. Those runs are the reviewer's and were not repeated here.
 - Anonymous listing and reads of `https://data.source.coop/walkthru-earth`.
