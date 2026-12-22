@@ -85,6 +85,20 @@ is today.
 - `light_status` stays, because the counts are null for four different reasons and
   nothing else says which. `proximity_status` goes.
 
+**Renamed or stored in another type.** Every other column keeps its name.
+
+| Today | New |
+| --- | --- |
+| `boot_id_hi` | `boot_id` |
+| `clock_status` | `time_source` |
+| `pms_status`, on the e-paper boards `sen6x_status` | `sensor_status` |
+| `pm*_atmospheric_ug_m3`, on the e-paper boards `pm*_mass_ug_m3` | `pm*_ug_m3` |
+| On V2 `pm*_mass_ug_m3` and `sps30_pm*_mass_ug_m3` | `sen6x_pm*_ug_m3` and `sps30_pm*_ug_m3` |
+| `sen6x_device_status`, `sps30_device_status`, INT64 | `sensor_flags` on the e-paper boards, `sen6x_flags` and `sps30_flags` on V2, INT32 |
+| On V2 `battery_soc_raw_percent` | `battery_percent`. The old whole number capped at 100 goes |
+| `sequence` INT64, Plantower PM and CoreS3 `battery_percent` INT32 | INT32, FLOAT, FLOAT |
+| Status columns, INT32 | The same with the UINT8 annotation |
+
 ## One id list for all boards
 
 **Yes, all boards share the ids above.** Until now an id was the position in the
