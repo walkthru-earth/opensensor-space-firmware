@@ -8,24 +8,24 @@
     "mobility": "fixed"
   },
   "firmware": {
-    "version": "idf-cores3-parquet-v6.23",
+    "version": "idf-cores3-parquet-v6.40",
     "schema": "cores3-telemetry-v6",
     "boot_id": "0f3a9c2e5b7d41e8a6c3f0b2d9e4a713"
   },
   "dictionary": {
-    "sha256": "3b4d8500a19f42c6743b0f7d725276c96ca14a0c249f613048603afbc3cfaff9",
-    "version": "cores3-telemetry-v7",
-    "uri": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/093f2b8e45cd2b9e24e1324ad9fa2e6e20ad1d47/firmware/esp-idf-cores3/bringup/telemetry_fields.inc"
+    "sha256": "336d7e6c887e32ec5f6c8daf707883a3da584868dae01a9ce310f8745fe50309",
+    "version": "cores3-telemetry-v9",
+    "uri": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/b2a0f91d110de89c232c42f19e19905762a74b07/firmware/esp-idf-cores3/bringup/telemetry_fields.inc"
   },
   "template": {
-    "href": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/bb618f32a8a9bfe6a633a22ad5e99d319d55d46b/docs/shared/templates/m5stack-cores3/3b4d8500a19f42c6743b0f7d725276c96ca14a0c249f613048603afbc3cfaff9.json",
-    "sha256": "4dd6c4b1ef19187ed2c011ab86018e43be0f28edc3af63a0f6a27b70ff203ef3"
+    "href": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/9f6c16ed7f11bd8dd5f4c52bf229dacfa18f17f8/docs/shared/templates/m5stack-cores3/336d7e6c887e32ec5f6c8daf707883a3da584868dae01a9ce310f8745fe50309.json",
+    "sha256": "621353313c10c6aaa7242bb9b67cc10b578a7635956a012a4f8fcdb46cf8d319"
   },
   "acquisition": {
     "sample_interval_ms": 10000,
     "time_semantics": "event_time_utc_us estimates snapshot start; collection_completed_mono_us bounds sequential reads; pms_received_mono_us is last checksum-valid UART frame receipt, not sensor phenomenon time; result/ingestion time and clock uncertainty unknown; no retroactive UTC assignment",
-    "config_id": "cores3-acquisition-v3",
-    "config": "{\"sample_interval_ms\":10000,\"pms_warmup_us\":30000000,\"pms_stale_after_ms\":5000,\"pms_uart_rx\":18,\"pms_uart_tx\":17,\"pms_baud\":9600,\"m5unified\":\"0.2.26\",\"esp_idf\":\"6.1\",\"ltr553\":\"raw-v1\",\"snapshot\":\"latest-available-not-average\"}",
+    "config_id": "cores3-acquisition-v8",
+    "config": "{\"sample_interval_ms\":10000,\"pms_warmup_us\":30000000,\"pms_stale_after_ms\":5000,\"pms_uart_rx\":18,\"pms_uart_tx\":17,\"pms_baud\":9600,\"m5unified\":\"0.3.1\",\"esp_idf\":\"6.1.1\",\"ltr553\":\"raw-v1\",\"snapshot\":\"latest-available-not-average\",\"charge_current_ma\":200,\"battery_health\":{\"source\":\"axp2101-vbat-adc\",\"external_power\":\"axp2101-vbus-good\",\"external_power_mv\":4240,\"external_power_hysteresis_mv\":20,\"low_enter_mv\":3500,\"critical_enter_mv\":3350,\"hysteresis_mv\":75,\"debounce_samples\":3,\"settling_minutes\":60,\"calibration\":\"uncalibrated-defaults\",\"critical_action\":\"finalize-and-pause-until-recovery\"}}",
     "calibration_id": "unknown"
   },
   "file": {

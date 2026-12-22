@@ -603,22 +603,24 @@
         "en": "Last storage sync"
       },
       "definition": {
-        "en": "Monotonic time since boot of the last sync to storage."
+        "en": "How long the last flush and sync of a data file to storage took, in microseconds. Zero until the first sync since boot."
       },
       "group": "device",
       "unit": "us",
-      "decimals": 0
+      "decimals": 0,
+      "note": "A duration, not a point in time. The name says time and stays, since published files carry it."
     },
     "urn:walkthru-earth:property:last_storage_write_time": {
       "label": {
         "en": "Last storage write"
       },
       "definition": {
-        "en": "Monotonic time since boot of the last write to storage."
+        "en": "How long the last data file took from opening to finishing on storage, in microseconds. It includes any wait for more rows while the file was open. Zero until the first file since boot."
       },
       "group": "device",
       "unit": "us",
-      "decimals": 0
+      "decimals": 0,
+      "note": "A duration, not a point in time. The name says time and stays, since published files carry it."
     },
     "urn:walkthru-earth:property:location_source": {
       "label": {
@@ -815,6 +817,17 @@
       "unit": "{count}",
       "decimals": 0
     },
+    "urn:walkthru-earth:property:particle_sensor_device_status_flags": {
+      "label": {
+        "en": "Particle sensor status flags"
+      },
+      "definition": {
+        "en": "Bit flags the particle sensor reports about its own health, such as fan or laser errors."
+      },
+      "group": "device",
+      "unit": "{bitmask}",
+      "decimals": 0
+    },
     "urn:walkthru-earth:property:particle_sensor_error_code": {
       "label": {
         "en": "Particle sensor error code"
@@ -903,6 +916,22 @@
       "unit": "{code}",
       "decimals": 0
     },
+    "urn:walkthru-earth:property:pm0p5_number_concentration": {
+      "label": {
+        "en": "PM0.5 number concentration"
+      },
+      "short_label": {
+        "en": "PM0.5 count"
+      },
+      "definition": {
+        "en": "Number of airborne particles up to 0.5 micrometres per cubic centimetre of air, as an optical sensor counts them. Particles below its detection limit, about 0.3 micrometres, are not counted."
+      },
+      "group": "particulate",
+      "unit": "{particles}/cm3",
+      "decimals": 1,
+      "scale": null,
+      "note": "WHO 2021 sets no guideline for particle number at these sizes, so it gets no scale."
+    },
     "urn:walkthru-earth:property:pm10_cf1_mass_concentration": {
       "label": {
         "en": "PM10 mass concentration, CF=1"
@@ -920,6 +949,22 @@
       "scale": null,
       "note": "CF=1 is the factory value, uncorrected for ambient air, so it gets no health scale."
     },
+    "urn:walkthru-earth:property:pm10_number_concentration": {
+      "label": {
+        "en": "PM10 number concentration"
+      },
+      "short_label": {
+        "en": "PM10 count"
+      },
+      "definition": {
+        "en": "Number of airborne particles up to 10 micrometres per cubic centimetre of air. The sensor does not count it directly, it calculates it from the size distribution of the particles it measures, from about 0.3 micrometres up."
+      },
+      "group": "particulate",
+      "unit": "{particles}/cm3",
+      "decimals": 1,
+      "scale": null,
+      "note": "The CF name number_concentration_of_pm10_aerosol_particles_in_air is not used, since it has no lower size limit and most particles by number can be smaller than 0.3 micrometres. WHO 2021 sets no guideline for particle number at these sizes, so it gets no scale."
+    },
     "urn:walkthru-earth:property:pm1_cf1_mass_concentration": {
       "label": {
         "en": "PM1 mass concentration, CF=1"
@@ -936,6 +981,22 @@
       "decimals": 0,
       "scale": null,
       "note": "CF=1 is the factory value, uncorrected for ambient air, so it gets no health scale."
+    },
+    "urn:walkthru-earth:property:pm1_number_concentration": {
+      "label": {
+        "en": "PM1 number concentration"
+      },
+      "short_label": {
+        "en": "PM1 count"
+      },
+      "definition": {
+        "en": "Number of airborne particles up to 1 micrometres per cubic centimetre of air, as an optical sensor counts them. Particles below its detection limit, about 0.3 micrometres, are not counted."
+      },
+      "group": "particulate",
+      "unit": "{particles}/cm3",
+      "decimals": 1,
+      "scale": null,
+      "note": "WHO 2021 sets no guideline for particle number at these sizes, so it gets no scale."
     },
     "urn:walkthru-earth:property:pm25_batch_candidate_mass_concentration": {
       "label": {
@@ -982,6 +1043,22 @@
       "scale": null,
       "note": "CF=1 is the factory value, uncorrected for ambient air, so it gets no health scale."
     },
+    "urn:walkthru-earth:property:pm2p5_number_concentration": {
+      "label": {
+        "en": "PM2.5 number concentration"
+      },
+      "short_label": {
+        "en": "PM2.5 count"
+      },
+      "definition": {
+        "en": "Number of airborne particles up to 2.5 micrometres per cubic centimetre of air, as an optical sensor counts them. Particles below its detection limit, about 0.3 micrometres, are not counted."
+      },
+      "group": "particulate",
+      "unit": "{particles}/cm3",
+      "decimals": 1,
+      "scale": null,
+      "note": "The CF name number_concentration_of_pm2p5_aerosol_particles_in_air is not used, since it has no lower size limit and most particles by number can be smaller than 0.3 micrometres. WHO 2021 sets no guideline for particle number at these sizes, so it gets no scale."
+    },
     "urn:walkthru-earth:property:pm4_mass_concentration": {
       "label": {
         "en": "PM4 mass concentration",
@@ -1000,6 +1077,22 @@
       "decimals": 1,
       "scale": null,
       "note": "WHO 2021 sets no guideline for PM4, so it gets no scale."
+    },
+    "urn:walkthru-earth:property:pm4_number_concentration": {
+      "label": {
+        "en": "PM4 number concentration"
+      },
+      "short_label": {
+        "en": "PM4 count"
+      },
+      "definition": {
+        "en": "Number of airborne particles up to 4 micrometres per cubic centimetre of air. The sensor does not count it directly, it calculates it from the size distribution of the particles it measures, from about 0.3 micrometres up."
+      },
+      "group": "particulate",
+      "unit": "{particles}/cm3",
+      "decimals": 1,
+      "scale": null,
+      "note": "WHO 2021 sets no guideline for particle number at these sizes, so it gets no scale."
     },
     "urn:walkthru-earth:property:proximity_raw": {
       "label": {
@@ -1176,6 +1269,20 @@
       "group": "device",
       "unit": "{pixel}",
       "decimals": 0
+    },
+    "urn:walkthru-earth:property:typical_particle_size": {
+      "label": {
+        "en": "Typical particle size"
+      },
+      "short_label": {
+        "en": "Particle size"
+      },
+      "definition": {
+        "en": "An indication by the sensor of the average particle diameter in the sampled air, weighted by particle number. Not a measured size distribution."
+      },
+      "group": "particulate",
+      "unit": "um",
+      "decimals": 2
     },
     "urn:walkthru-earth:property:usb_bus_voltage": {
       "label": {
