@@ -8,8 +8,9 @@ runs the shared e-paper UI (`firmware/common/epaper_ui`), the same pages as
 the CrowPanel at the 800 x 480 layout, and turns the picture with the device
 when Rotation is Auto. **The owner unit flashed, booted and logged SEN63C rows
 on 2026-11-20.** The shared UI on this board is built and host tested, not yet
-seen on the glass. Nothing else is qualified yet, see the
-[bench record](bench-verified.md).
+seen on the glass. On 2026-12-21 `main` at `21ca104` logged for 75 minutes with
+no lost row and every display refresh reported ok. BLE, LAN, upload and power
+cuts are not qualified yet, see the [bench record](bench-verified.md).
 
 ## Board
 
@@ -178,8 +179,12 @@ the percent, and drops the icon too when even that would push the clock onto
 the brand. At boot the firmware sets the battery detection bit, TG28 0x68
 bit 0, as the Waveshare demo does, and logs the register as found in
 `OS PMIC ... bat_det=0x.. battery_detect=on`. The 30 s poll prints
-`OS POWER` again when VBUS, the battery flag, the percent or the read result
-changes. Built only, see the bench record.
+`OS POWER` again when VBUS, the battery flag or the read result changes, or
+when a percent appears or goes away. A new percent value alone prints nothing.
+The charging bit is not in that line. On USB the owner unit rose from 3,410 to
+3,661 mV in about two hours, 2026-12-21 23:03 to 2026-12-22 01:13 UTC, so it
+charges. The icon on the glass
+is not checked, see the bench record.
 
 While logging, each poll also feeds the VBAT ADC to the shared battery
 classifier, with VBUS good as external power (#167). A critical cell on no

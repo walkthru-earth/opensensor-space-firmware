@@ -34,6 +34,8 @@ initialization and each board's schema/provenance remain in its own trial.
   high-water marks and `DIAG heap` (internal, DMA, PSRAM free, minimum and
   largest block) 60 s after begin, then hourly, and at once on the serial
   `parquet mem` command, which `poll()` answers itself without the worker.
+  The minimums add the lowest free size of each heap region, which need not
+  happen at the same moment, so they read at or below the real low.
   `dma_low` and `dma_low_largest` are the lowest total of free DMA memory
   seen after an allocation and the largest block then (#297, `heap_low.h`).
   Append new fields at the end of those lines. A task stack change updates

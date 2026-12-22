@@ -25,6 +25,7 @@ network, and can upload them to one bucket its owner picks.
 | STAC File Item beside a Parquet file | Built. A file with no valid location cell, among other [cases](telemetry-pipeline.md#parquet-file-lifecycle-and-optional-recovery-spool), gets no Item and still uploads |
 | Thing Collection, `README.md` and `AGENTS.md` | Built. They need the owner fields in [step 5](#join-with-a-supported-board) |
 | Year, month and root Catalogs | Planned. They need a host job that does not exist yet ([stac-opensensor #14](https://github.com/walkthru-earth/stac-opensensor/issues/14)) |
+| One file per Thing and UTC day at a path you can build from the date | Proposed, not built ([record 0007](decisions/0007-predictable-names-and-day-index.md)). File names hold a boot id, so today list the folder `day=DD/` or the prefix `day=DD/data_HHMM_` |
 | A public network catalog that lists every Thing | Planned, same issue. Today you need the bucket address from the owner |
 | Published firmware images, and an image for a first flash | Planned ([#45](https://github.com/walkthru-earth/opensensor-space-firmware/issues/45)). Today you build from source, and only one board has a [first flash path](#which-board-can-start-today) |
 | Home Assistant, MQTT, SensorThings service, OpenAQ or Sensor.Community export | None exists |

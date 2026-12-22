@@ -337,6 +337,9 @@ class Session:
             await self.client.write_gatt_char(CONTROL, payload, response=True)
         except ProtocolError:
             raise
+        except TimeoutError as error:
+            raise ProtocolError(f"Control write of op 0x{payload[0]:02x} did not complete in time, "
+                                f"the link may be lost ({error})") from error
         except Exception as error:
             # The normal unpaired BLE case. NimBLE refuses the Control write
             # at the ATT layer before the firmware sees it, so it gets the
@@ -1186,17 +1189,17 @@ def publish(payload: bytes, name: str, out: Path, transfer: dict, source_info: d
 
 
 async def cmd_fetch(args):
-    device.safe_archive_name(args.name)
-    if device.is_sidecar(args.name):
-        parquet = device.sidecar_parquet(args.name)
+    device.safe_archive_name(args.file)
+    if device.is_sidecar(args.file):
+        parquet = device.sidecar_parquet(args.file)
         if not (args.out / archive_path(parquet)).is_file():
             raise SystemExit(f"a sidecar is checked against its Parquet, fetch that first into {args.out}: {parquet}")
     client, session = await connect(args)
     try:
         info = await session.info()
         info["_transport"] = "lan" if getattr(args, "lan", None) else "ble"
-        payload, transfer = await session.fetch(args.name, info.get("max_read", 4096))
-        record = publish(payload, args.name, args.out, transfer, info)
+        payload, transfer = await session.fetch(args.file, info.get("max_read", 4096))
+        record = publish(payload, args.file, args.out, transfer, info)
         print(json.dumps(record), flush=True)
     finally:
         await client.disconnect()
@@ -1213,7 +1216,9 @@ def unfinished_report(manifest: Path) -> dict | None:
         report = json.loads(manifest.read_text()) if manifest.is_file() and not manifest.is_symlink() else None
     except (OSError, ValueError):
         report = None
-    if not isinstance(report, dict) or not report.get("sidecar_failures") or not isinstance(report.get("device"), dict):
+    failures = report.get("sidecar_failures") if isinstance(report, dict) else None
+    if (not isinstance(failures, list) or not failures or not isinstance(report.get("device"), dict)
+            or not all(isinstance(entry, dict) and isinstance(entry.get("name"), str) for entry in failures)):
         raise SystemExit("choose a new output directory; manifest already exists")
     return report
 
@@ -1263,6 +1268,8 @@ async def cmd_sync(args):
             print(json.dumps(records[name]), flush=True)
     finally:
         await client.disconnect()
+    # A failed sidecar this run did not reach, as with --limit, is still missing.
+    sidecar_failures += [entry for entry in (earlier or {}).get("sidecar_failures", []) if entry["name"] not in names]
     sidecars = sum(map(device.is_sidecar, records))
     total_bytes = sum(r["bytes"] for r in records.values())
     elapsed = time.monotonic() - started
@@ -1277,7 +1284,7 @@ async def cmd_sync(args):
               "device_deletions": False, "flush_requested": False}
     write_report(args.out / "manifest.json", report)
     if sidecar_failures:
-        raise ProtocolError(f"{len(sidecar_failures)} sidecar(s) failed and were not stored, every Parquet asked for was. "
+        raise ProtocolError(f"{len(sidecar_failures)} sidecar(s) failed and are not stored, every Parquet asked for was. "
                             f"See {args.out / 'manifest.json'}, then run again with the same --out")
     print(f"PASS {len(records)} files ({len(records) - sidecars} parquet, {sidecars} sidecars) / {total_bytes} bytes in {elapsed:.1f}s -> {args.out}", flush=True)
 
@@ -1530,7 +1537,9 @@ class RedactingParser(argparse.ArgumentParser):
         super().error(re.sub(r"[0-9a-fA-F]{32,}", "<redacted>", message))
 
 
-def main():
+def build_parser() -> RedactingParser:
+    """Global options come first and share one namespace with the sub command,
+    so a sub command argument must never use a global dest."""
     # No abbreviations, so a leftover --token is refused, never read as --token-file.
     parser = RedactingParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
                              allow_abbrev=False)
@@ -1557,7 +1566,7 @@ def main():
                               "the new one. A missing file or thing lists everything")
     listing.set_defaults(run=cmd_list)
     fetch = sub.add_parser("fetch")
-    fetch.add_argument("name")
+    fetch.add_argument("file", metavar="name", help="relative name that `list` prints")
     fetch.add_argument("--out", type=Path, required=True)
     fetch.set_defaults(run=cmd_fetch)
     sync = sub.add_parser("sync")
@@ -1599,6 +1608,11 @@ def main():
     ota.add_argument("--reboot", action="store_true", help="send REBOOT once the image is staged")
     ota.set_defaults(run=cmd_ota)
     sub.add_parser("ota-cancel", help="LAN OTA: drop a partial or staged image").set_defaults(run=cmd_ota_cancel)
+    return parser
+
+
+def main():
+    parser = build_parser()
     args = parser.parse_args()
     if getattr(args, "out", None) is not None and "build" in args.out.parts:
         parser.error("use artifacts/, not a build directory that firmware tools may clean")
