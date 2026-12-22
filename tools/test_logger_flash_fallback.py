@@ -50,13 +50,13 @@ def check_wiring(source: str) -> None:
         "create makes the folder below the file's root":
             r"\"%s/%s\", target\.root, partition\);",
         "create names the partial below the file's root":
-            r"\"%s/%s-%lu\.partial\", target\.root,",
+            r"\"%s/%s\.partial\", target\.root,",
         "finalize names the Parquet below the file's root":
-            r"\"%s/%s-%lld-%lu\.parquet\", target\.root,",
+            r"\"%s/%s\.parquet\", target\.root,",
         "the sidecar is written beside the file, below its root":
             r"const std::string_view root\{target\.root\};",
         "a failed file is quarantined below its own root":
-            r"quarantine_one\(target\.root, relative, \"same-boot\"\)",
+            r"quarantine_one\(target\.root, target\.partial \+ std::strlen\(target\.root\) \+ 1, \"same-boot\"\)",
         "the card governor never sees a flash write":
             r"if \(commit_to_flash\(\)\) return flash_commit\(count, finalize, written\);",
         "a flash commit names the flash root for a new file":
@@ -156,11 +156,12 @@ def check_wiring(source: str) -> None:
         "the radio LIST walks list STAC sidecars (#143)":
             r"ArchiveList archive_list\{&archive_since, true\};",
         "the serial list and the startup scan stay Parquet only":
-            r"bool list_all\(FileEmitter emit, void \*context, unsigned &partials\) "
+            r"bool list_all\(FileEmitter emit, void \*context, unsigned &partials, "
+            r"std::uint32_t &ignored\) "
             r"\{ ArchiveList list;",
         "a sidecar follows its Parquet in LIST":
-            r"return emit\(context, exported, static_cast<std::uint32_t>\(info\.st_size\)\) "
-            r"&& \(!sidecars \|\| emit_sidecar\(exported\)\);",
+            r"return emit\(context, name, static_cast<std::uint32_t>\(info\.st_size\)\) "
+            r"&& \(!sidecars \|\| emit_sidecar\(name\)\);",
         "a sidecar is looked up where OPEN finds it":
             r"list_merge::sidecar\(probe, card_listable\(\) \? kDirectory : nullptr, "
             r"flash_ready \? flash_root : nullptr, json, flash_phase\);",

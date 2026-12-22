@@ -125,7 +125,7 @@ def check_file(path: Path, dictionary: dict, anchored: bool, compressed: bool, l
     dict_sha, desc = footer_contract.board_digests(FIRMWARE)
     footer = footer_contract.check_file(path, dict_sha=dict_sha, desc=desc, bbox=bbox)
     footer_contract.check_document(footer, dictionary, "m5stack-cores3", compressed=compressed,
-                                   rotation=900, row_groups=1)
+                                   row_groups=1)
     require(dictionary["schema"] == "cores3-telemetry-v6", "schema version")
     require(dictionary["dictionary"] == "cores3-telemetry-v9",
             "dictionary version tracks the field table bytes, now with the light_status LIVE key")

@@ -30,7 +30,7 @@ std::size_t format_status(const StatusSnapshot &view, char *out,
   }
   const int written = std::snprintf(
       out, capacity,
-      "{\"up_s\":%lu,\"int_s\":%lu,\"buf\":%lu,\"fin\":%lu,\"drop\":%lu,"
+      "{\"up_s\":%lu,\"buf\":%lu,\"fin\":%lu,\"drop\":%lu,"
       "\"err\":%lu,\"miss\":%lld,\"fail\":%u,\"codec\":\"%s\",\"utc\":%u,"
       "\"gen\":%ld,\"clk\":%u,\"rtc\":%u,\"sd\":%u,\"sd_state\":%u,"
       "\"sd_kib\":%lu,"
@@ -38,7 +38,6 @@ std::size_t format_status(const StatusSnapshot &view, char *out,
       "\"qb\":%llu,\"open\":%lu,\"open_rg\":%lu,\"dc\":%u,\"dr\":%s,"
       "\"ls\":%lu,\"utc_ms\":%s,\"clk_age_s\":%s,\"nt\":%u}",
       static_cast<unsigned long>(view.uptime_seconds),
-      static_cast<unsigned long>(view.interval_seconds),
       static_cast<unsigned long>(view.buffered),
       static_cast<unsigned long>(view.finalized),
       static_cast<unsigned long>(view.dropped),

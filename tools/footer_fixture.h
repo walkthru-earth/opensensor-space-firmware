@@ -39,12 +39,12 @@ inline oslogger::Config board_config() {
 }
 
 // Builds into `out` or aborts, so a fixture never writes a file without it.
-inline const char *build(std::span<char> out, std::uint32_t rotation_seconds,
-                         std::size_t row_groups, bool compressed) {
+inline const char *build(std::span<char> out, std::size_t row_groups,
+                         bool compressed) {
   const auto length = oslogger::footer::build(
       out, board_config(),
       {.device = kDevice, .thing = kThing, .boot = kBoot, .mobility = "fixed"},
-      {.rotation_seconds = rotation_seconds,
+      {.counter = 0,
        .row_groups = row_groups,
        .compression = compressed ? "LZ4_RAW" : "UNCOMPRESSED",
        .benchmark = false});
@@ -68,9 +68,9 @@ inline const char *geo(std::span<char> out, const telemetry::Writer &writer,
   return out.data();
 }
 
-// `footer` mode, the JSON the board writes for a full one hour LZ4 file.
+// `footer` mode, the JSON the board writes for a full LZ4 file.
 inline void print() {
   static char json[oslogger::footer::kMaxJsonBytes + 1];
-  std::fputs(build(json, 3600, 4, true), stdout);
+  std::fputs(build(json, 1, true), stdout);
 }
 } // namespace footerfixture

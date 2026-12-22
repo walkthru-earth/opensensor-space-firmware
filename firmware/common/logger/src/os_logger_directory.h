@@ -1,5 +1,6 @@
 #pragma once
 
+#include "data_file_name.h"
 #include "os_logger_paths.h"
 
 #include <cerrno>
@@ -7,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string_view>
 #include <sys/stat.h>
 #include <utility>
 
@@ -255,6 +257,32 @@ inline bool has_suffix(const char *name, const char *suffix) {
   return length > tail && std::strcmp(name + length - tail, suffix) == 0;
 }
 
+// The stem end of an open file whose slot has no number left. No reader takes
+// such a name (decision record 0007).
+inline constexpr char kFullSuffix[] = "_full";
+
+// Whether `stem`, a file name without ".partial", is one this firmware opens: a
+// slot name, one with kFullSuffix, or the Item of a slot name.
+constexpr bool own_stem(std::string_view stem) {
+  constexpr std::string_view kItem = ".json", kFull = kFullSuffix;
+  if (stem.ends_with(kItem))
+    stem.remove_suffix(kItem.size());
+  else if (stem.ends_with(kFull))
+    stem.remove_suffix(kFull.size());
+  return data_name::parse(stem).has_value();
+}
+
+// Whether this firmware can have written the ".partial" at `relative`. Boot
+// quarantine leaves every other name in place.
+constexpr bool own_partial(std::string_view relative) {
+  constexpr std::string_view kPartial = ".partial";
+  relative.remove_prefix(relative.rfind('/') + 1); // npos + 1 is 0
+  if (!relative.ends_with(kPartial))
+    return false;
+  relative.remove_suffix(kPartial.size());
+  return own_stem(relative);
+}
+
 // Hands every ".partial" below `root` to move(relative), except those in the
 // top level "quarantine" directory. move() may rename the file it is given.
 // A directory deeper than DirectoryWalk::kMaxDepth is not entered. It goes
@@ -361,48 +389,21 @@ inline bool quarantine_target(const char *root, const char *relative,
   return true;
 }
 
-// The writer names "<P>-<attempt>.partial" and renames it to
-// "<P>-<last>-<attempt>.parquet". A power cut inside the FAT rename can leave
-// both entries sharing clusters, so such a pair is a crosslink suspect.
+// The writer finishes "<P>.partial" by a rename to "<P>.parquet". A power cut
+// inside the FAT rename can leave both entries sharing clusters, so such a
+// pair is a crosslink suspect. After a failed save of the name record the
+// file gets a random number of the same slot instead, so a finished file of
+// that slot with a random and higher number is a suspect too.
 inline bool crosslink_pair(const char *partial, const char *parquet) {
   if (!has_suffix(partial, ".partial") || !has_suffix(parquet, ".parquet"))
     return false;
-  const std::size_t partial_length = std::strlen(partial) - 8;
-  const char *dash = nullptr;
-  for (std::size_t i = partial_length; i-- > 0;)
-    if (partial[i] == '-') {
-      dash = partial + i;
-      break;
-    }
-  if (!dash || dash == partial)
-    return false;
-  const std::size_t prefix = static_cast<std::size_t>(dash - partial);
-  const char *attempt = dash + 1;
-  const std::size_t attempt_length = partial_length - prefix - 1;
-  if (attempt_length == 0)
-    return false;
-  for (std::size_t i = 0; i < attempt_length; ++i)
-    if (attempt[i] < '0' || attempt[i] > '9')
-      return false;
-  // parquet = <prefix>-<last>-<attempt>.parquet
-  if (std::strncmp(parquet, partial, prefix) != 0 || parquet[prefix] != '-')
-    return false;
-  const char *last = parquet + prefix + 1;
-  const std::size_t rest = std::strlen(last) - 8; // drop .parquet
-  if (rest < attempt_length + 2)
-    return false;
-  const char *tail = last + rest - attempt_length;
-  if (std::strncmp(tail, attempt, attempt_length) != 0 || tail[-1] != '-')
-    return false;
-  const char *digit = last;
-  if (*digit == '-')
-    ++digit;
-  if (digit >= tail - 1)
-    return false;
-  for (; digit < tail - 1; ++digit)
-    if (*digit < '0' || *digit > '9')
-      return false;
-  return true;
+  const std::string_view open(partial, std::strlen(partial) - 8);
+  const std::string_view done(parquet, std::strlen(parquet) - 8);
+  if (open == done)
+    return true;
+  const auto from = data_name::parse(open), to = data_name::parse(done);
+  return from && to && from->minute == to->minute &&
+         to->number >= data_name::kRandomFirst && to->number > from->number;
 }
 
 // The STAC sidecar (#142) is written as "<F>.json.partial" and renamed to

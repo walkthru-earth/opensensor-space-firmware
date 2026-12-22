@@ -17,7 +17,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="aq-logger-directory-") as directory:
         executable = Path(directory) / "directory-test"
         command = ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror",
-                   "-I", str(logger / "src"),
+                   "-I", str(logger / "src"), "-I", str(root / "firmware/common/src"),
                    str(logger / "tests/test_directory.cpp"), "-o", str(executable)]
         if args.sanitize:
             command += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]

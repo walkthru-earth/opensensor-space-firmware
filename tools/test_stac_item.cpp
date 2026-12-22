@@ -137,6 +137,7 @@ stac::Accumulator::Layout board_layout() {
   return {.columns = kStatColumns,
           .time_field = position("event_time_utc_us"),
           .cell_field = position("h3_cell_id"),
+          .sequence_field = position("sequence"),
           .field_count = kFieldCount};
 }
 
@@ -200,7 +201,7 @@ double from_bits(const std::string &hex) {
 // Lines from test_stac_item.py, each from canonical.mjs at 732983f0.
 //   round2 <input bits> <result bits>
 //   rfc3339 <microseconds> <text>
-//   id x<hex name> <x<hex id> or ->
+//   id <microseconds> x<hex name> <x<hex id> or ->
 void reference_numbers(const char *path, std::size_t &round2_count,
                        std::size_t &time_count, std::size_t &id_count) {
   std::ifstream in(path);
@@ -235,15 +236,15 @@ void reference_numbers(const char *path, std::size_t &round2_count,
       }
       ++time_count;
     } else if (kind == "id") {
+      std::int64_t us = 0;
       std::string name;
       std::string want;
-      in >> name >> want;
-      // item_id returns a view into its argument, so keep the bytes alive.
-      const std::string decoded = from_hex(std::string_view(name).substr(1));
-      const auto id = stac::item_id(decoded);
+      in >> us >> name >> want;
+      const auto id =
+          stac::item_id(from_hex(std::string_view(name).substr(1)), us);
       const bool match = want != "-";
       if (match != id.has_value() ||
-          (match && *id != from_hex(std::string_view(want).substr(1)))) {
+          (match && id->view() != from_hex(std::string_view(want).substr(1)))) {
         std::fprintf(stderr, "FAIL item id %s\n", name.c_str());
         ++failures;
       }
@@ -282,8 +283,7 @@ location::Cell cell_at(double lat, double lng) {
 }
 
 constexpr std::array<std::uint8_t, 32> kSha{};
-constexpr std::string_view kName =
-    "data_1200_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_2881-2970-0.parquet";
+constexpr std::string_view kName = "data_1200.parquet";
 
 stac::ItemFile file_facts(stac::Mobility mobility) {
   return {.name = kName,
@@ -292,7 +292,8 @@ stac::ItemFile file_facts(stac::Mobility mobility) {
           .thing = "3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13",
           .mobility = mobility,
           .sample_interval_ms = 10000,
-          .rotation_interval_s = 900};
+          .boot = footerfixture::kBoot,
+          .file_counter = 0};
 }
 
 // A row with a time and a cell and every statistics column set, integer
@@ -302,6 +303,7 @@ Sample row_at(std::int64_t time, location::Cell cell, float reading,
   Sample sample;
   sample.set(position("event_time_utc_us"), time);
   sample.set(position("h3_cell_id"), static_cast<std::int64_t>(cell));
+  sample.set(position("sequence"), std::int64_t{2881});
   const auto put = [&](std::size_t field, stac::ValueKind kind,
                        std::int64_t value) {
     switch (kind) {
@@ -350,6 +352,9 @@ void layout_errors() {
   bad = layout;
   bad.cell_field = kFieldCount;
   check(!accumulator.configure(bad), "cell field out of range fails");
+  bad = layout;
+  bad.sequence_field = kFieldCount;
+  check(!accumulator.configure(bad), "sequence field out of range fails");
   std::array<stac::StatColumn, 1> wide{kStatColumns[0]};
   wide[0].field = static_cast<std::uint16_t>(kFieldCount);
   bad = layout;
@@ -410,64 +415,101 @@ void row_and_time_limits() {
     accumulator.reset();
     add(accumulator, row_at(1792843200000000, cell, 1));
     add(accumulator, row_at(time, cell, 1));
-    // -1 us starts the window at 1970-01-01T00:00:00Z, so data_0000_.
-    auto file = file_facts(stac::Mobility::Fixed);
-    if (time < 0)
-      file.name =
-          "data_0000_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_2881-2970-0.parquet";
+    const auto file = file_facts(stac::Mobility::Fixed);
     check(prepare_error(accumulator, file, geometry.buffers()) ==
               ItemError::TimeRange,
           "time outside 1970 to 2099 fails");
   }
 }
 
-// canonical.mjs ROTATIONS and the HHMM window rule.
-void rotation_and_window() {
+// HHMM is the slot of the earliest row, and the Item carries the boot id, the
+// row range and the file counter.
+void slot_and_identity() {
   using stac::ItemError;
   stac::Accumulator accumulator;
   check(accumulator.configure(board_layout()).has_value(), "configures");
   Geometry geometry;
   const auto cell = cell_at(30.0444, 31.2357);
-  const auto prepare = [&](std::string_view name, std::uint32_t rotation,
-                           std::int64_t start) {
+  const auto prepare = [&](std::string_view name, std::int64_t start) {
     accumulator.reset();
     add(accumulator, row_at(start + 600000000, cell, 1));
     add(accumulator, row_at(start, cell, 1));
     auto file = file_facts(stac::Mobility::Fixed);
     file.name = name;
-    file.rotation_interval_s = rotation;
     return prepare_error(accumulator, file, geometry.buffers());
-  };
-  const auto name = [](std::string_view hhmm) {
-    return "data_" + std::string(hhmm) +
-           "_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_2881-2970-0.parquet";
   };
   constexpr std::int64_t k1200 = 1792843200000000; // 2026-10-24T12:00:00Z
   constexpr std::int64_t k1307 = k1200 + 67 * 60 * std::int64_t{1000000};
-  for (const std::uint32_t rotation : {0U, 60U, 300U, 899U, 7200U, 86400U})
-    check(prepare(name("1200"), rotation, k1200) == ItemError::BadRotation,
-          "a rotation outside 600, 900, 1800 and 3600 gets no Item");
-  check(prepare(name("1300"), 900, k1307) == ItemError::JsonStructure,
-        "data_1300_ may start at 13:07");
-  check(prepare(name("1315"), 900, k1307) == ItemError::WrongWindow,
-        "data_1315_ may not start at 13:07");
-  check(prepare(name("1300"), 600, k1307) == ItemError::JsonStructure,
-        "data_1300_ holds 13:07 in a 600 s window");
-  check(prepare(name("1300"), 1800, k1307) == ItemError::JsonStructure,
-        "data_1300_ holds 13:07 in a 1800 s window");
-  check(prepare(name("1200"), 3600, k1200 + 3599999999) ==
-            ItemError::JsonStructure,
-        "data_1200_ holds 12:59:59.999999 in a 3600 s window");
-  check(prepare(name("1200"), 3600, k1200 + 3600000000) ==
+  check(prepare("data_1300.parquet", k1307) == ItemError::JsonStructure,
+        "data_1300 may start at 13:07");
+  check(prepare("data_1300_02.parquet", k1307) == ItemError::JsonStructure,
+        "so may a further file of the slot");
+  check(prepare("data_1315.parquet", k1307) == ItemError::WrongWindow,
+        "data_1315 may not start at 13:07");
+  check(prepare("data_1145.parquet", k1200 - 1) == ItemError::JsonStructure,
+        "11:59:59.999999 is in data_1145");
+  check(prepare("data_1200.parquet", k1200 - 1) == ItemError::WrongWindow,
+        "11:59:59.999999 is not in data_1200");
+  check(prepare("data_1200.parquet", k1200 + 900000000) ==
             ItemError::WrongWindow,
-        "13:00 is not in data_1200_");
-  check(prepare(name("1145"), 900, k1200 - 1) == ItemError::JsonStructure,
-        "11:59:59.999999 is in data_1145_");
-  check(prepare(name("1200"), 900, k1200 - 1) == ItemError::WrongWindow,
-        "11:59:59.999999 is not in data_1200_");
-  check(stac::no_item(ItemError::BadRotation) &&
-            stac::no_item(ItemError::WrongWindow),
-        "both rules give no Item, not a failure");
+        "12:15 is not in data_1200");
+  // The id has the UTC date of the slot, the first and last second of a day.
+  const auto id = [](std::string_view stem, std::int64_t us) {
+    const auto made = stac::item_id(stem, us);
+    return made ? std::string(made->view()) : std::string();
+  };
+  constexpr std::int64_t kMidnight = k1200 + 43200 * std::int64_t{1000000};
+  check(id("data_2345_99", kMidnight - 1) == "2026-10-24_data_2345_99" &&
+            id("data_0000", kMidnight) == "2026-10-25_data_0000",
+        "the id starts with the UTC date");
+
+  // The range is the smallest and the greatest, whatever the row order.
+  accumulator.reset();
+  for (const std::int64_t number : {90, 7, 1000}) {
+    auto sample = row_at(k1200, cell, 1);
+    sample.set(position("sequence"), number);
+    add(accumulator, sample);
+  }
+  auto file = file_facts(stac::Mobility::Fixed);
+  file.name = "data_1200_02.parquet";
+  file.file_counter = 4294967295U;
+  const auto item =
+      stac::ItemBuilder::prepare(accumulator, file, geometry.buffers());
+  check(item.has_value(), "the identity Item builds");
+  if (item) {
+    std::array<char, 64> staging{};
+    Collect out;
+    check(stac::ItemBuilder::write(*item, accumulator, file, staging,
+                                   {.write = collect, .context = &out},
+                                   stac::kMaxItemBytes)
+              .has_value(),
+          "the identity Item writes");
+    const auto has = [&out](const std::string &text) {
+      return out.text.find(text) != std::string::npos;
+    };
+    check(has(R"("id":"2026-10-24_data_1200_02")") &&
+              has(R"("href":"./data_1200_02.parquet")") &&
+              has(R"("opensensor:boot_id":")" +
+                  std::string(footerfixture::kBoot) +
+                  R"(","opensensor:sequence_range":[7,1000],)"
+                  R"("opensensor:file_counter":4294967295,)"),
+          "the Item names the slot, the boot, the rows and the file");
+  }
+  file.boot = "0F3A9C2E5B7D41E8A6C3F0B2D9E4A713";
+  check(prepare_error(accumulator, file, geometry.buffers()) ==
+            ItemError::NoBootId,
+        "a boot id in upper case fails");
+  file.boot = {};
+  check(prepare_error(accumulator, file, geometry.buffers()) ==
+            ItemError::NoBootId,
+        "no boot id fails");
+  file.boot = footerfixture::kBoot;
+  auto bare = row_at(k1200, cell, 1);
+  bare.valid[position("sequence")] = 0;
+  add(accumulator, bare);
+  check(prepare_error(accumulator, file, geometry.buffers()) ==
+            ItemError::NoSequence,
+        "a row with no sequence fails");
 }
 
 void geometry_and_sink_errors() {
@@ -526,22 +568,6 @@ void geometry_and_sink_errors() {
       {.write = collect, .context = &empty}, stac::kMaxItemBytes);
   check(!no_staging && no_staging.error() == ItemError::JsonOverflow,
         "no staging fails");
-  // A name longer than the href buffer.
-  std::string long_name = "data_1200_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_" +
-                          std::string(300, '1') + "-1-1.parquet";
-  auto long_file = file;
-  long_file.name = long_name;
-  const auto long_item =
-      stac::ItemBuilder::prepare(accumulator, long_file, geometry.buffers());
-  check(long_item.has_value(), "a long name is still dated");
-  if (long_item) {
-    Collect out;
-    const auto result = stac::ItemBuilder::write(
-        *long_item, accumulator, long_file, staging,
-        {.write = collect, .context = &out}, stac::kMaxItemBytes);
-    check(!result && result.error() == stac::ItemError::NotDated,
-          "an id over 256 bytes fails");
-  }
 }
 
 // The largest document the board can write stays under kMaxItemBytes. 720
@@ -600,7 +626,7 @@ int room() {
                                .boot = footerfixture::kBoot,
                                .mobility = "moving",
                                .deployment = deployment.c_str()},
-                              {.rotation_seconds = 3600,
+                              {.counter = 4294967295U,
                                .row_groups = telemetry::kMaxRowGroups,
                                .compression = "UNCOMPRESSED",
                                .benchmark = false});
@@ -665,7 +691,7 @@ void stat_table_rules() {
   static_assert(!stac::stat_columns_valid(float_gate, kFloatFields,
                                           std::span(kFloatGate)),
                 "an equality gate on a float column is refused");
-  static_assert(stac::no_item(stac::ItemError::WrongWindow) &&
+  static_assert(stac::no_item(stac::ItemError::NoSequence) &&
                     !stac::no_item(stac::ItemError::TimeRange),
                 "no Item cases come first");
 }
@@ -681,7 +707,7 @@ int unit(const char *numbers) {
   stat_table_rules();
   layout_errors();
   row_and_time_limits();
-  rotation_and_window();
+  slot_and_identity();
   geometry_and_sink_errors();
   largest_item();
   for (int e = 0; e <= static_cast<int>(stac::ItemError::JsonSink); ++e)
@@ -702,7 +728,7 @@ int unit(const char *numbers) {
 //
 // Input lines from test_stac_item.py.
 //   file <name>  size <n>  sha256 <hex>  thing <id or ->
-//   mobility fixed|moving  interval_ms <n>  rotation_s <n>
+//   mobility fixed|moving  interval_ms <n>  boot <hex or ->  counter <n>
 //   col <name> <value or null>...  one line per column, every row
 int item(const char *path) {
   std::ifstream in(path);
@@ -716,7 +742,8 @@ int item(const char *path) {
   std::array<std::uint8_t, 32> sha{};
   auto mobility = stac::Mobility::Fixed;
   std::uint32_t interval_ms = 0;
-  std::uint32_t rotation_s = 0;
+  std::string boot;
+  std::uint32_t counter = 0;
   std::vector<Sample> rows;
   std::size_t row_count = static_cast<std::size_t>(-1);
   std::string line;
@@ -746,8 +773,12 @@ int item(const char *path) {
           text == "fixed" ? stac::Mobility::Fixed : stac::Mobility::Moving;
     } else if (key == "interval_ms") {
       words >> interval_ms;
-    } else if (key == "rotation_s") {
-      words >> rotation_s;
+    } else if (key == "boot") {
+      words >> boot;
+      if (boot == "-")
+        boot.clear();
+    } else if (key == "counter") {
+      words >> counter;
     } else if (key == "col") {
       std::string column;
       words >> column;
@@ -816,7 +847,8 @@ int item(const char *path) {
                             .thing = thing,
                             .mobility = mobility,
                             .sample_interval_ms = interval_ms,
-                            .rotation_interval_s = rotation_s};
+                            .boot = boot,
+                            .file_counter = counter};
   Geometry geometry;
   const auto prepared =
       stac::ItemBuilder::prepare(accumulator, file, geometry.buffers());

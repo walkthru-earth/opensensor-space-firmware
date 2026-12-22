@@ -27,7 +27,7 @@ using fc::Outcome;
 constexpr const char *kFlash = "/flash/output";
 constexpr const char *kCard = "/sd/output";
 constexpr const char *kDay = "thing=t1/year=2026/month=11/day=21";
-const std::string kName = std::string(kDay) + "/a-1-2.parquet";
+const std::string kName = std::string(kDay) + "/data_1200.parquet";
 const std::string kSource = std::string(kFlash) + "/" + kName;
 const std::string kFinal = std::string(kCard) + "/" + kName;
 const std::string kTemp = kFinal + ".copy";
@@ -853,7 +853,8 @@ void set_aside_refused() {
   }
   // A quarantined file is never set aside.
   {
-    const std::string name = "quarantine/thing=t1/x/a-1-boot-00000001.partial";
+    const std::string name =
+        "quarantine/thing=t1/x/data_1200-boot-00000001.partial";
     FakeIO io = with_source(bytes, name);
     io.add_dirs(std::string(kCard) + "/quarantine/thing=t1/x");
     io.files[std::string(kCard) + "/" + name] = other;
@@ -864,8 +865,11 @@ void set_aside_refused() {
   }
   // A name that would not fit with the prefix stays.
   {
-    const std::string name = std::string(375 - 8, 'a') + ".parquet";
+    const std::string kTail = "/year=2026/month=11/day=21/data_1200.parquet";
+    const std::string name =
+        "thing=" + std::string(375 - 6 - kTail.size(), 'a') + kTail;
     FakeIO io = with_source(bytes, name);
+    io.add_dirs(std::string(kCard) + "/" + name.substr(0, name.rfind('/')));
     io.files[std::string(kCard) + "/" + name] = other;
     fc::Copier copier;
     conflict(io, copier, name);
@@ -1062,29 +1066,49 @@ void cancel_mid_copy() {
 // files, their sidecars and quarantined files are copied.
 void copy_order() {
   using fc::Kind;
-  assert(fc::copy_kind("a/b.parquet") == Kind::Parquet);
-  assert(fc::copy_kind("a/b.json") == Kind::Sidecar); // "<stem>.json"
-  assert(fc::copy_kind("quarantine/t/p/x-1-00000001.partial") ==
-         Kind::Quarantined);
-  assert(fc::copy_kind("quarantine/t/p/x.json-1-00000001.partial") ==
-         Kind::Quarantined);
-  assert(!fc::copy_kind("a/b-1.partial").has_value()); // being written
-  assert(!fc::copy_kind("a/b.json.partial").has_value());
-  assert(!fc::copy_kind("a/b.parquet.copy").has_value()); // a temporary
-  assert(!fc::copy_kind("quarantine/t/p/x.partial.copy").has_value());
-  assert(!fc::copy_kind("a/notes.txt").has_value());
+  const std::string day = std::string(kDay) + "/";
+  const auto kind = [&](const std::string &name) {
+    return fc::copy_kind(name.c_str());
+  };
+  assert(kind(day + "data_1200.parquet") == Kind::Parquet);
+  assert(kind(day + "data_1200_02.parquet") == Kind::Parquet);
+  assert(kind(day + "data_1200.json") == Kind::Sidecar);
+  assert(kind("flash-conflict/" + day + "data_1200.parquet") == Kind::Parquet);
+  assert(kind("flash-conflict/" + day + "data_1200.json") == Kind::Sidecar);
+  for (const char *own :
+       {"data_1200", "data_1200_47", "data_1200_full", "data_1200.json"})
+    assert(kind(std::string("quarantine/t/p/") + own + "-1-00000001.partial") ==
+           Kind::Quarantined);
+  // Being written, a temporary, and every file with another name. They stay
+  // in flash.
+  for (const std::string &other :
+       {day + "data_1200.partial", day + "data_1200.json.partial",
+        day + "data_1200.parquet.copy", day + "notes.txt",
+        day + "data_1200_b1_42-131-3.parquet",
+        day + "data_1200_b1_42-131-3.json", std::string("data_1200.parquet"),
+        std::string("thing=t1/unsynced/boot=b1/data_unsynced_b1_0-1-2.parquet"),
+        "quarantine/" + day + "data_1200.parquet",
+        std::string("quarantine/t/p/data_1200_b1_42-3-b1-00000001.partial"),
+        std::string("quarantine/t/p/data_1200-b1-00000001.partial.copy")})
+    assert(!kind(other).has_value());
   assert(!fc::copy_kind("").has_value() && !fc::copy_kind(nullptr).has_value());
 
-  std::vector<std::string> names = {"b.json", "c.txt", "a.json", "b.parquet",
-                                    "a.parquet"};
+  std::vector<std::string> names;
+  const std::vector<std::string> ordered = {
+      day + "data_1200.parquet",
+      day + "data_1200_02.parquet",
+      day + "data_1200.json",
+      day + "data_1200_02.json",
+      "quarantine/t/p/data_1200-1-00000001.partial",
+      day + "notes.txt"};
+  names.assign(ordered.rbegin(), ordered.rend());
   std::sort(names.begin(), names.end(),
             [](const std::string &a, const std::string &b) {
               return fc::copy_before(a.c_str(), b.c_str());
             });
-  assert((names == std::vector<std::string>{"a.parquet", "b.parquet", "a.json",
-                                            "b.json", "c.txt"}));
-  assert(!fc::copy_before("a.parquet", "a.parquet"));
-  assert(fc::copy_before("z.parquet", "a.json"));
+  // "." sorts before "_", so the first file of a slot goes first.
+  assert(names == ordered);
+  assert(!fc::copy_before(ordered[0].c_str(), ordered[0].c_str()));
 }
 
 // Only a write the card refused says the card cannot take writes (#218).

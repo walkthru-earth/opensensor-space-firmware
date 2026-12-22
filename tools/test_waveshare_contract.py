@@ -79,7 +79,7 @@ def check_file(path: Path, dictionary: dict, anchored: bool, compressed: bool, l
     dict_sha, desc = footer_contract.board_digests(FIRMWARE)
     footer = footer_contract.check_file(path, dict_sha=dict_sha, desc=desc, bbox=bbox)
     footer_contract.check_document(footer, dictionary, "waveshare-esp32-s3-sim7670g", compressed=compressed,
-                                   rotation=900, row_groups=1)
+                                   row_groups=1)
     require(dictionary["schema"] == "waveshare-sim7670g-telemetry-v7", "schema identity")
     require(dictionary["dictionary"] == "waveshare-sim7670g-telemetry-v10", "dictionary identity")
     require(parquet.metadata.created_by ==

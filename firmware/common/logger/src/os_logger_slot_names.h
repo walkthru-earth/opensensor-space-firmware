@@ -24,8 +24,9 @@
 // So the board keeps one record of used names in NVS, bound to the Thing id.
 // A name is given to a file only after the record that holds it was saved, so
 // a cut can skip a number and never repeat one. Whenever the board cannot
-// prove that a name is free the file gets its boot name, which is always
-// unique.
+// prove which numbers of a slot are used, the file takes a random free number
+// from 10 to 89 of it. A slot with no number left up to 99 is an error, and
+// the file is kept without a name.
 //
 // Pure and allocation free. The NVS calls and the file system are behind the
 // Store and IO parameters, so the host test runs this same code with cuts,
@@ -48,7 +49,8 @@ inline constexpr std::size_t kThingBytes = 16;
 using ThingBytes = std::array<std::uint8_t, kThingBytes>;
 
 // NVS blob `slots` in namespace `parquet`, little endian: version, run count,
-// entry count, 0, the 16 bytes of the Thing id, the floor, 8 runs of two u32,
+// entry count, the floor number (0 without a floor), the 16 bytes of the Thing
+// id, the floor, 8 runs of two u32,
 // 32 slots as u32, their 32 numbers as u8, and a CRC-32 of all before it.
 inline constexpr char kKey[] = "slots";
 inline constexpr std::uint8_t kVersion = 1;
@@ -74,9 +76,12 @@ static_assert(kBlobBytes == 252);
 
 // The used names. A slot in no run has no file. A slot in `counts` has files
 // up to its number. Any other slot in a run has at most one file when it is
-// after the floor, and an unknown number of files otherwise.
+// after the floor. Up to the floor its files go up to the floor number, the
+// highest one that was ever dropped from `counts`, or are unknown after a
+// lost record.
 class Record {
 public:
+  static constexpr std::uint8_t kUnknown = 255;
   struct Run {
     Slot first = 0;
     Slot last = 0;
@@ -93,23 +98,23 @@ public:
     out.runs_[0] = {.first = 0, .last = top};
     out.run_count_ = 1;
     out.floor_ = top;
+    out.floor_number_ = kUnknown;
     return out;
   }
 
-  // The number of the next file of `slot`, 1 for data_HHMM. nullopt when no
-  // slot name is proven free, so the file takes its boot name.
-  [[nodiscard]] constexpr std::optional<std::uint8_t> next(Slot slot) const {
+  // The highest number of `slot` that may be used, 0 when it has no file.
+  // nullopt when that is unknown.
+  [[nodiscard]] constexpr std::optional<std::uint8_t> highest(Slot slot) const {
     for (const auto &count : counts())
-      if (count.slot == slot) {
-        if (count.number >= data_name::kMaxNumber)
-          return std::nullopt;
-        return static_cast<std::uint8_t>(count.number + 1);
-      }
+      if (count.slot == slot)
+        return count.number;
     if (!used(slot))
+      return 0;
+    if (floor_number_ == 0 || slot > floor_)
       return 1;
-    if (floor_ && slot <= *floor_)
+    if (floor_number_ == kUnknown)
       return std::nullopt;
-    return 2;
+    return floor_number_;
   }
 
   // Marks data_HHMM with this number as used, and with it every lower one.
@@ -130,7 +135,11 @@ public:
   [[nodiscard]] constexpr std::span<const Count> counts() const {
     return std::span(counts_).first(count_count_);
   }
-  [[nodiscard]] constexpr std::optional<Slot> floor() const { return floor_; }
+  [[nodiscard]] constexpr Slot floor() const { return floor_; }
+  // 0 without a floor, kUnknown after a lost record.
+  [[nodiscard]] constexpr std::uint8_t floor_number() const {
+    return floor_number_;
+  }
 
   void encode(const ThingBytes &thing,
               std::span<std::uint8_t, kBlobBytes> blob) const {
@@ -139,9 +148,9 @@ public:
     blob[0] = kVersion;
     blob[1] = static_cast<std::uint8_t>(run_count_);
     blob[2] = static_cast<std::uint8_t>(count_count_);
-    blob[3] = floor_ ? 1 : 0;
+    blob[3] = floor_number_;
     std::ranges::copy(thing, blob.begin() + 4);
-    put_u32(blob.data() + kFloorAt, floor_.value_or(0));
+    put_u32(blob.data() + kFloorAt, floor_);
     for (std::size_t i = 0; i < run_count_; ++i) {
       put_u32(blob.data() + kRunsAt + 8 * i, runs_[i].first);
       put_u32(blob.data() + kRunsAt + 8 * i + 4, runs_[i].last);
@@ -160,7 +169,8 @@ public:
   decode(const ThingBytes &thing, std::span<const std::uint8_t> blob) {
     using opensensor::sync::get_u32;
     if (blob.size() != kBlobBytes || blob[0] != kVersion ||
-        blob[1] > kMaxRuns || blob[2] > kMaxCounts || blob[3] > 1 ||
+        blob[1] > kMaxRuns || blob[2] > kMaxCounts ||
+        (blob[3] > data_name::kMaxNumber && blob[3] != kUnknown) ||
         get_u32(blob.data() + kCrcAt) !=
             opensensor::crc::crc32({blob.data(), kCrcAt}) ||
         !std::ranges::equal(thing, blob.subspan(4, kThingBytes)))
@@ -168,8 +178,8 @@ public:
     Record out;
     out.run_count_ = blob[1];
     out.count_count_ = blob[2];
-    if (blob[3])
-      out.floor_ = get_u32(blob.data() + kFloorAt);
+    out.floor_number_ = blob[3];
+    out.floor_ = get_u32(blob.data() + kFloorAt);
     for (std::size_t i = 0; i < out.run_count_; ++i) {
       out.runs_[i] = {.first = get_u32(blob.data() + kRunsAt + 8 * i),
                       .last = get_u32(blob.data() + kRunsAt + 8 * i + 4)};
@@ -208,13 +218,14 @@ private:
       return;
     }
     // Full. Drop the smallest number, the oldest slot first, and never the
-    // slot in use, which is the new entry. The floor then says that the
-    // number of the dropped slot is unknown.
+    // slot in use, which is the new entry. The floor keeps the highest number
+    // that was dropped, so the next one is still free.
     const auto drop =
         std::ranges::min_element(used, [](const Count &a, const Count &b) {
           return a.number != b.number ? a.number < b.number : a.slot < b.slot;
         });
-    floor_ = std::max(floor_.value_or(0), drop->slot);
+    floor_ = std::max(floor_, drop->slot);
+    floor_number_ = std::max(floor_number_, drop->number);
     *drop = {.slot = slot, .number = number};
   }
 
@@ -267,7 +278,8 @@ private:
   std::array<Count, kMaxCounts> counts_{};
   std::size_t run_count_ = 0;
   std::size_t count_count_ = 0;
-  std::optional<Slot> floor_;
+  Slot floor_ = 0;
+  std::uint8_t floor_number_ = 0;
 };
 
 // Where the record lives. load fills `blob` and its stored `length`, false
@@ -293,12 +305,28 @@ enum class [[nodiscard]] Found : std::uint8_t { Loaded, New, Damaged };
   return "unknown";
 }
 
+// Why a file has no number.
+enum class [[nodiscard]] NameError : std::uint8_t {
+  UsedUp,  // no number is left up to 99
+  Storage, // the card or the flash could not say whether a name is there
+};
+[[nodiscard]] constexpr const char *name_error(NameError error) {
+  return error == NameError::UsedUp ? "slot-full" : "storage";
+}
+
+// The number of a file, and whether it is a random one because the board
+// could not prove which numbers are used.
+struct Choice {
+  std::uint8_t number = 1;
+  bool random = false;
+};
+
 // What is known about a name on the card and in flash.
 enum class [[nodiscard]] NameState : std::uint8_t { Free, Taken, Unknown };
 
-// The RAM copy of the record for this boot. It changes only after a save
-// worked, so a name it does not hold was never given to a file. About 1 KiB,
-// so it lives in the PSRAM writer state and never on a stack.
+// The RAM copy of the record for this boot. It holds every name this boot
+// gave to a file, also after a failed save, which the next save then carries.
+// About 1 KiB, so it lives in the PSRAM writer state and never on a stack.
 class Keeper {
 public:
   // Loads the record of this Thing. A missing record is damaged unless the
@@ -323,71 +351,107 @@ public:
     return Found::Damaged;
   }
 
-  // True until restore(). No slot name is given while it is.
+  // True until restore(). Every name is a random one while it is.
   [[nodiscard]] bool damaged() const { return damaged_; }
 
   // Ends the damaged state. `top` is the later of the current slot and the
   // newest slot that has a file on the card or in flash. False when the new
-  // record could not be saved, the next saved name tries again.
+  // record could not be saved, the next name saves it again.
   [[nodiscard]] bool restore(const Store &store, Slot top) {
     record_ = Record::used_up_to(top);
     damaged_ = false;
     return save(store, record_);
   }
 
-  // The number of a new file of `slot`, nullopt for the boot name.
-  // `state(number)` looks for that slot name with any extension on the card
-  // and in flash. A crosslink suspect stays in place, so its name is taken.
+  // The number of a new file of `slot`. `state(number)` looks for that name
+  // with any extension on the card and in flash. A crosslink suspect stays in
+  // place, so its name is taken. `random` is any 32 random bits.
   template <class State>
-  [[nodiscard]] std::optional<std::uint8_t> choose(Slot slot,
-                                                   State &&state) const {
+  [[nodiscard]] std::expected<Choice, NameError>
+  choose(Slot slot, std::uint32_t random, State &&state) const {
+    const auto known =
+        damaged_ ? std::optional<std::uint8_t>{} : record_.highest(slot);
+    if (!known)
+      return choose_random(0, random, state);
+    const auto number = first_free(*known + 1U, data_name::kMaxNumber, state);
+    if (!number)
+      return std::unexpected(number.error());
+    return Choice{.number = *number};
+  }
+
+  // Fixes the number of a finished file, right before its rename. It saves
+  // the record with the name in it. When that save fails the next boot will
+  // not know the name, so the file takes a random one, and `save_failed` is
+  // set. `choice` came from choose().
+  template <class State>
+  [[nodiscard]] std::expected<Choice, NameError>
+  finish(const Store &store, Slot slot, Choice choice, std::uint32_t random,
+         State &&state, bool &save_failed) {
+    save_failed = false;
     if (damaged_)
-      return std::nullopt;
-    const auto free = record_.next(slot);
-    if (!free)
-      return std::nullopt;
-    for (unsigned number = *free; number <= data_name::kMaxNumber; ++number)
+      return choice;
+    next_ = record_;
+    next_.add(slot, choice.number);
+    if (save(store, next_)) {
+      record_ = next_;
+      return choice;
+    }
+    save_failed = true;
+    if (!choice.random) {
+      const auto other = choose_random(choice.number, random, state);
+      if (!other)
+        return std::unexpected(other.error());
+      choice = *other;
+    }
+    record_.add(slot, choice.number);
+    return choice;
+  }
+
+  [[nodiscard]] const Record &record() const { return record_; }
+
+private:
+  // The first free number from `first` to `last`.
+  template <class State>
+  [[nodiscard]] static std::expected<std::uint8_t, NameError>
+  first_free(unsigned first, unsigned last, State &state) {
+    for (unsigned number = first; number <= last; ++number)
       switch (state(static_cast<std::uint8_t>(number))) {
       case NameState::Free:
         return static_cast<std::uint8_t>(number);
       case NameState::Taken:
         break;
       case NameState::Unknown:
-        return std::nullopt;
+        return std::unexpected(NameError::Storage);
       }
-    return std::nullopt;
+    return std::unexpected(NameError::UsedUp);
   }
 
-  // Saves the name before the caller renames its file. False when the save
-  // failed, and then the file takes its boot name.
-  [[nodiscard]] bool take(const Store &store, Slot slot, std::uint8_t number) {
-    if (damaged_)
-      return false;
-    next_ = record_;
-    next_.add(slot, number);
-    if (!save(store, next_))
-      return false;
-    record_ = next_;
-    return true;
+  // A free number from 10 to 89 and above `used`, from a random start. The
+  // numbers up to 99 are only for a slot with none of those left.
+  template <class State>
+  [[nodiscard]] static std::expected<Choice, NameError>
+  choose_random(std::uint8_t used, std::uint32_t random, State &state) {
+    const unsigned first =
+        std::max<unsigned>(data_name::kRandomFirst, used + 1U);
+    if (first <= data_name::kRandomLast) {
+      const unsigned start =
+          first + random % (data_name::kRandomLast - first + 1U);
+      auto number = first_free(start, data_name::kRandomLast, state);
+      if (!number && number.error() == NameError::UsedUp && start > first)
+        number = first_free(first, start - 1, state);
+      if (number)
+        return Choice{.number = *number, .random = true};
+      if (number.error() != NameError::UsedUp)
+        return std::unexpected(number.error());
+    }
+    const auto number =
+        first_free(std::max<unsigned>(data_name::kRandomLast + 1U, first),
+                   data_name::kMaxNumber, state);
+    if (!number)
+      return std::unexpected(number.error());
+    return Choice{.number = *number, .random = true};
   }
 
-  // The number a finished file keeps, right before its rename. `number` came
-  // from choose(). nullopt means the boot name: choose() gave none, a file of
-  // that name is there by now, or the save failed, which `save_failed` tells.
-  template <class Exists>
-  [[nodiscard]] std::optional<std::uint8_t>
-  finish(const Store &store, Slot slot, std::optional<std::uint8_t> number,
-         Exists &&exists, bool &save_failed) {
-    save_failed = false;
-    if (!number || exists())
-      return std::nullopt;
-    save_failed = !take(store, slot, *number);
-    return save_failed ? std::nullopt : number;
-  }
-
-  [[nodiscard]] const Record &record() const { return record_; }
-
-private:
   [[nodiscard]] bool save(const Store &store, const Record &record) {
     record.encode(thing_, blob_);
     return store.save(store.context, blob_);
@@ -449,8 +513,8 @@ name_state(IO &io, const char *folder, const char *stem, Info &info,
   return NameState::Free;
 }
 
-// The newest slot that has a dated file of `thing` below `root`, of either
-// name form. nullopt when there is none. Error with errno set when a folder
+// The newest slot that has a dated file of `thing` below `root`.
+// nullopt when there is none. Error with errno set when a folder
 // could not be read, so the caller knows it did not see everything.
 //
 // It reads names only and goes down the newest year, month and day first. An

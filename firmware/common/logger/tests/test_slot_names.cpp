@@ -33,14 +33,13 @@ using sn::Slot;
 namespace {
 constexpr const char *kThing = "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f0";
 constexpr const char *kOther = "7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46";
-constexpr const char *kBoot = "0f3a9c2e5b7d41e8a6c3f0b2d9e4a713";
 // 2026-10-24 13:00 UTC.
 constexpr std::int64_t kNoon = 1792846800;
 constexpr Slot kSlot = sn::slot_of(kNoon);
 static_assert(kNoon % 86400 == 13 * 3600);
 
-// ---- The two name forms.
-static_assert(dn::is_slot("data_1300") && dn::is_slot("data_2345_99"));
+// ---- The name.
+static_assert(dn::parse("data_1300") && dn::parse("data_2345_99"));
 static_assert(dn::parse("data_1300")->number == 1);
 static_assert(dn::parse("data_1315_02")->number == 2);
 static_assert(dn::parse("data_1315_02")->minute == 13 * 60 + 15);
@@ -50,20 +49,8 @@ static_assert(!dn::parse("data_1310") && !dn::parse("data_2400"));
 static_assert(!dn::parse("data_1360") && !dn::parse("data_1300_"));
 static_assert(!dn::parse("data_1300-02") && !dn::parse("data_130"));
 static_assert(!dn::parse("data_unsynced") && !dn::parse("Data_1300"));
-constexpr std::string_view kBootName =
-    "data_1310_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_2881-2970-7";
-static_assert(dn::parse(kBootName)->form == dn::Form::Boot);
-static_assert(dn::parse(kBootName)->minute == 13 * 60 + 10);
-static_assert(dn::parse(kBootName)->number == 0);
-static_assert(dn::parse(kBootName)->boot == kBoot);
-static_assert(dn::parse(kBootName)->first == "2881");
-static_assert(dn::parse(kBootName)->last == "2970");
-static_assert(dn::parse(kBootName)->counter == "7");
-static_assert(!dn::parse("data_1310_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_2881-7"));
-static_assert(
-    !dn::parse("data_1310_0F3a9c2e5b7d41e8a6c3f0b2d9e4a713_2881-2970-7"));
-static_assert(!dn::parse("data_1310_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_1-2-"));
-static_assert(!dn::parse("data_1310_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_-2-3"));
+// A name with a boot id is no data file name.
+static_assert(!dn::parse("data_1300_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_1-2-0"));
 
 std::string stem(Slot slot, unsigned number) {
   char text[sn::kSlotStemBytes];
@@ -83,7 +70,7 @@ void test_names() {
     for (unsigned number = 1; number <= 99; ++number) {
       const auto text = stem(slot, number);
       const auto name = dn::parse(text);
-      CHECK(name && name->form == dn::Form::Slot);
+      CHECK(name.has_value());
       CHECK(name->number == number && name->minute == (slot - midnight) * 15);
       const auto file = text + ".parquet";
       CHECK(before < file);
@@ -120,33 +107,42 @@ struct Nvs {
 };
 
 constexpr auto kAllFree = [](std::uint8_t) { return sn::NameState::Free; };
-constexpr auto kNoFile = [] { return false; };
 
 // Gives one file of `slot` its name, as create_file() and finalize_file() do.
-// 0 is the boot name.
-unsigned give(sn::Keeper &keeper, Nvs &nvs, Slot slot) {
+// 0 when no number is left.
+sn::Choice give(sn::Keeper &keeper, Nvs &nvs, Slot slot,
+                std::uint32_t random = 0) {
   bool failed = false;
-  return keeper
-      .finish(nvs.store(), slot, keeper.choose(slot, kAllFree), kNoFile, failed)
-      .value_or(0);
+  const auto choice = keeper.choose(slot, random, kAllFree);
+  if (!choice)
+    return {.number = 0};
+  return keeper.finish(nvs.store(), slot, *choice, random, kAllFree, failed)
+      .value_or(sn::Choice{.number = 0});
+}
+bool plain(const sn::Choice &choice, unsigned number) {
+  return !choice.random && choice.number == number;
+}
+bool random_one(const sn::Choice &choice) {
+  return choice.random && choice.number >= dn::kRandomFirst &&
+         choice.number <= dn::kRandomLast;
 }
 
 void test_record_rules() {
   sn::Record record;
-  CHECK(record.next(kSlot) == 1 && !record.used(kSlot));
+  CHECK(record.highest(kSlot) == 0 && !record.used(kSlot));
   record.add(kSlot, 1);
-  CHECK(record.next(kSlot) == 2);
+  CHECK(record.highest(kSlot) == 1);
   record.add(kSlot, 2);
-  CHECK(record.next(kSlot) == 3);
-  CHECK(record.next(kSlot + 1) == 1);
+  CHECK(record.highest(kSlot) == 2);
+  CHECK(record.highest(kSlot + 1) == 0);
   // 99 is the last number.
   record.add(kSlot, 98);
-  CHECK(record.next(kSlot) == 99);
+  CHECK(record.highest(kSlot) == 98);
   record.add(kSlot, 99);
-  CHECK(!record.next(kSlot));
+  CHECK(record.highest(kSlot) == 99);
   // A lower number never takes a higher one back.
   record.add(kSlot, 3);
-  CHECK(!record.next(kSlot));
+  CHECK(record.highest(kSlot) == 99);
   // Slots in a row are one run, also when they come backwards.
   sn::Record run;
   for (const Slot slot : {5U, 6U, 4U, 9U, 8U})
@@ -155,7 +151,7 @@ void test_record_rules() {
   run.add(7, 1);
   CHECK(run.runs().size() == 1);
   CHECK(run.runs()[0].first == 4 && run.runs()[0].last == 9);
-  CHECK(run.next(3) == 1 && run.next(10) == 1 && run.next(7) == 2);
+  CHECK(run.highest(3) == 0 && run.highest(10) == 0 && run.highest(7) == 1);
 }
 
 void test_full_runs_join_the_nearest() {
@@ -168,10 +164,10 @@ void test_full_runs_join_the_nearest() {
   CHECK(record.runs().size() == sn::kMaxRuns);
   CHECK(record.runs()[3].first == 400 && record.runs()[3].last == 403);
   // A slot in the joined gap never had a file. It skips a name, no more.
-  CHECK(record.next(401) == 2);
+  CHECK(record.highest(401) == 1);
   for (const Slot slot : {100U, 200U, 300U, 400U, 403U, 500U, 600U, 700U, 800U})
-    CHECK(record.used(slot) && record.next(slot) == 2);
-  CHECK(record.next(150) == 1);
+    CHECK(record.used(slot) && record.highest(slot) == 1);
+  CHECK(record.highest(150) == 0);
 }
 
 void test_full_counts_raise_the_floor() {
@@ -179,23 +175,24 @@ void test_full_counts_raise_the_floor() {
   // 32 slots with two files, but the oldest one has three.
   for (Slot slot = 1000; slot < 1000 + sn::kMaxCounts; ++slot)
     record.add(slot, slot == 1000 ? 3 : 2);
-  CHECK(record.counts().size() == sn::kMaxCounts && !record.floor());
+  CHECK(record.counts().size() == sn::kMaxCounts && record.floor_number() == 0);
   record.add(2000, 2);
   // The smallest number goes, the oldest slot first, so 1001 and not 1000.
-  CHECK(record.counts().size() == sn::kMaxCounts && record.floor() == 1001U);
-  CHECK(record.next(1000) == 4); // still counted
-  CHECK(!record.next(1001));     // unknown, so the boot name
-  CHECK(record.next(1002) == 3);
-  CHECK(record.next(2000) == 3); // the slot in use never goes
-  // Used, not counted and not after the floor may have any number of files.
+  CHECK(record.counts().size() == sn::kMaxCounts && record.floor() == 1001U &&
+        record.floor_number() == 2);
+  CHECK(record.highest(1000) == 3); // still counted
+  CHECK(record.highest(1001) == 2); // the highest dropped number
+  CHECK(record.highest(1002) == 2);
+  CHECK(record.highest(2000) == 2); // the slot in use never goes
+  // Used, not counted and not after the floor can have that many files.
   record.add(900, 1);
-  CHECK(!record.next(900));
+  CHECK(record.highest(900) == 2);
   record.add(1500, 1);
-  CHECK(record.next(1500) == 2);
-  CHECK(record.next(899) == 1); // never used
+  CHECK(record.highest(1500) == 1);
+  CHECK(record.highest(899) == 0); // never used
   // A slot in use that is older than all others stays too.
   record.add(10, 2);
-  CHECK(record.next(10) == 3 && record.floor() == 1002U);
+  CHECK(record.highest(10) == 2 && record.floor() == 1002U);
 }
 
 void test_blob() {
@@ -206,10 +203,11 @@ void test_blob() {
   std::array<std::uint8_t, sn::kBlobBytes> blob{};
   record.encode(thing, blob);
   const auto back = sn::Record::decode(thing, blob);
-  CHECK(back && back->floor() == record.floor());
+  CHECK(back && back->floor() == record.floor() &&
+        back->floor_number() == record.floor_number());
   CHECK(back->runs().size() == record.runs().size());
   for (Slot slot = kSlot - 2; slot < kSlot + 200; ++slot)
-    CHECK(back->next(slot) == record.next(slot));
+    CHECK(back->highest(slot) == record.highest(slot));
   // One flipped bit anywhere, another size or another Thing is damage.
   for (std::size_t i = 0; i < blob.size(); ++i) {
     auto bad = blob;
@@ -231,6 +229,7 @@ void test_blob() {
   CHECK(!sealed(0, 2));                      // version
   CHECK(!sealed(1, sn::kMaxRuns + 1));       // run count
   CHECK(!sealed(2, sn::kMaxCounts + 1));     // entry count
+  CHECK(!sealed(3, 100));                    // floor number
   CHECK(!sealed(sn::kBlobBytes - 5, 1));     // number 1 is never counted
   CHECK(!sealed(sn::kBlobBytes - 5, 100));   // past 99
   CHECK(!sealed(4 + 16 + 4 + 3, 0xff));      // first run after its end
@@ -249,20 +248,24 @@ void test_missing_record() {
   CHECK(keeper.begin(nvs.store(), kThing, true) == sn::Found::New);
   CHECK(nvs.saves == 1 && !keeper.damaged());
   CHECK(keeper.begin(nvs.store(), kThing, false) == sn::Found::Loaded);
-  CHECK(give(keeper, nvs, kSlot) == 1);
+  CHECK(plain(give(keeper, nvs, kSlot), 1));
 
   // An old Thing without a record is damaged until restore().
   Nvs lost;
   CHECK(keeper.begin(lost.store(), kThing, false) == sn::Found::Damaged);
-  CHECK(keeper.damaged() && !keeper.choose(kSlot, kAllFree));
-  CHECK(!keeper.take(lost.store(), kSlot, 1) && lost.saves == 0);
+  CHECK(keeper.damaged() && random_one(give(keeper, lost, kSlot)));
+  CHECK(lost.saves == 0);
   CHECK(keeper.restore(lost.store(), kSlot) && !keeper.damaged());
-  CHECK(give(keeper, lost, kSlot) == 0);
-  CHECK(give(keeper, lost, kSlot - 500) == 0);
-  CHECK(give(keeper, lost, kSlot + 1) == 1);
-  CHECK(give(keeper, lost, kSlot + 1) == 2);
+  // Old slots take a random number, then the one after it.
+  const auto first = give(keeper, lost, kSlot, 7);
+  CHECK(random_one(first) && first.number == 17);
+  CHECK(plain(give(keeper, lost, kSlot), 18));
+  CHECK(random_one(give(keeper, lost, kSlot - 500)));
+  CHECK(plain(give(keeper, lost, kSlot + 1), 1));
+  CHECK(plain(give(keeper, lost, kSlot + 1), 2));
   CHECK(keeper.begin(lost.store(), kThing, false) == sn::Found::Loaded);
-  CHECK(give(keeper, lost, kSlot) == 0 && give(keeper, lost, kSlot + 1) == 3);
+  CHECK(plain(give(keeper, lost, kSlot), 19));
+  CHECK(plain(give(keeper, lost, kSlot + 1), 3));
 
   // A blob of the wrong size, a damaged one and one of another Thing too.
   Nvs small;
@@ -273,33 +276,73 @@ void test_missing_record() {
   CHECK(keeper.begin(nvs.store(), kOther, false) == sn::Found::Damaged);
   // A factory reset starts over with an empty record for the new Thing.
   CHECK(keeper.begin(nvs.store(), kOther, true) == sn::Found::New);
-  CHECK(give(keeper, nvs, kSlot) == 1);
+  CHECK(plain(give(keeper, nvs, kSlot), 1));
+}
+
+void test_random_numbers() {
+  Nvs nvs;
+  sn::Keeper keeper;
+  (void)keeper.begin(nvs.store(), kThing, false);
+  // Every start is from 10 to 89, and every number of that range comes up.
+  std::set<unsigned> seen;
+  for (std::uint32_t random = 0; random < 1000; ++random) {
+    const auto choice = keeper.choose(kSlot, random, kAllFree);
+    CHECK(choice && random_one(*choice));
+    seen.insert(choice->number);
+  }
+  CHECK(seen.size() == 80);
+  // One free number is found from any start, and 90 to 99 only when no lower
+  // one is left. After that the slot is used up.
+  for (const unsigned free : {10U, 47U, 89U, 90U, 99U, 100U})
+    for (std::uint32_t random = 0; random < 80; ++random) {
+      const auto choice = keeper.choose(kSlot, random, [&](std::uint8_t n) {
+        return n >= free && (free > 89 || n == free) ? sn::NameState::Free
+                                                     : sn::NameState::Taken;
+      });
+      if (free == 100)
+        CHECK(!choice && choice.error() == sn::NameError::UsedUp);
+      else
+        CHECK(choice && choice->random && choice->number == free);
+    }
 }
 
 void test_failed_save() {
   Nvs nvs;
   sn::Keeper keeper;
   (void)keeper.begin(nvs.store(), kThing, true);
+  CHECK(plain(give(keeper, nvs, kSlot), 1));
   nvs.save_fails = true;
   bool failed = false;
-  const auto number = keeper.choose(kSlot, kAllFree);
-  CHECK(number == 1);
-  CHECK(!keeper.finish(nvs.store(), kSlot, number, kNoFile, failed) && failed);
-  // The name went to no file, so the next one still gets it.
+  const auto choice = keeper.choose(kSlot, 3, kAllFree);
+  CHECK(choice && plain(*choice, 2));
+  const auto kept =
+      keeper.finish(nvs.store(), kSlot, *choice, 3, kAllFree, failed);
+  CHECK(failed && kept && random_one(*kept) && kept->number == 13);
+  // This boot remembers the name, and the next save carries it.
   nvs.save_fails = false;
-  CHECK(give(keeper, nvs, kSlot) == 1);
-  CHECK(give(keeper, nvs, kSlot) == 2);
+  CHECK(plain(give(keeper, nvs, kSlot + 1), 1));
+  CHECK(keeper.begin(nvs.store(), kThing, false) == sn::Found::Loaded);
+  CHECK(plain(give(keeper, nvs, kSlot), 14));
+  // A random number is always above the one the file could not take.
+  nvs.save_fails = true;
+  const auto high =
+      keeper.finish(nvs.store(), kSlot, {.number = 88}, 500, kAllFree, failed);
+  CHECK(failed && high && high->number == 89);
+  const auto last =
+      keeper.finish(nvs.store(), kSlot, {.number = 99}, 0, kAllFree, failed);
+  CHECK(failed && !last && last.error() == sn::NameError::UsedUp);
   // A restore that cannot be saved still names files safely, and the next
   // save writes the whole record.
   Nvs full;
   full.save_fails = true;
   CHECK(keeper.begin(full.store(), kThing, false) == sn::Found::Damaged);
   CHECK(!keeper.restore(full.store(), kSlot));
-  CHECK(give(keeper, full, kSlot + 1) == 0);
+  CHECK(random_one(give(keeper, full, kSlot + 1)));
   full.save_fails = false;
-  CHECK(give(keeper, full, kSlot + 1) == 1);
+  CHECK(plain(give(keeper, full, kSlot + 2), 1));
   CHECK(keeper.begin(full.store(), kThing, false) == sn::Found::Loaded);
-  CHECK(give(keeper, full, kSlot) == 0);
+  CHECK(random_one(give(keeper, full, kSlot)));
+  CHECK(plain(give(keeper, full, kSlot + 1), 11));
 }
 
 void test_names_on_the_card() {
@@ -311,19 +354,22 @@ void test_names_on_the_card() {
     return number <= 2 ? sn::NameState::Taken : sn::NameState::Free;
   };
   bool failed = false;
-  const auto number = keeper.choose(kSlot, two_taken);
-  CHECK(number == 3);
-  CHECK(keeper.finish(nvs.store(), kSlot, number, kNoFile, failed) == 3);
-  CHECK(give(keeper, nvs, kSlot) == 4);
-  CHECK(!keeper.choose(kSlot + 1,
-                       [](std::uint8_t) { return sn::NameState::Taken; }));
-  // A card that cannot answer proves nothing.
-  CHECK(!keeper.choose(kSlot + 1,
-                       [](std::uint8_t) { return sn::NameState::Unknown; }));
-  // The name appeared between create and close. No record, no error.
-  const auto saves = nvs.saves;
-  CHECK(!keeper.finish(nvs.store(), kSlot + 1, 1, [] { return true; }, failed));
-  CHECK(!failed && nvs.saves == saves);
+  const auto choice = keeper.choose(kSlot, 0, two_taken);
+  CHECK(choice && plain(*choice, 3));
+  CHECK(plain(
+      keeper.finish(nvs.store(), kSlot, *choice, 0, two_taken, failed).value(),
+      3));
+  CHECK(plain(give(keeper, nvs, kSlot), 4));
+  const auto none = keeper.choose(
+      kSlot + 1, 0, [](std::uint8_t) { return sn::NameState::Taken; });
+  CHECK(!none && none.error() == sn::NameError::UsedUp);
+  // A card that cannot answer proves nothing, for a random number too.
+  const auto unknown = [](std::uint8_t) { return sn::NameState::Unknown; };
+  const auto silent = keeper.choose(kSlot + 1, 0, unknown);
+  CHECK(!silent && silent.error() == sn::NameError::Storage);
+  CHECK(keeper.restore(nvs.store(), kSlot + 1));
+  const auto old = keeper.choose(kSlot + 1, 0, unknown);
+  CHECK(!old && old.error() == sn::NameError::Storage);
 }
 
 // ---- The file system side, on a real folder.
@@ -411,10 +457,10 @@ void test_newest_slot(const fs::path &root) {
   fs::create_directories(thing / "year=2026/month=11/day=02");
   fs::create_directories(thing / "year=2099");
   CHECK(find(io) == kSlot);
-  // A boot name counts, whatever its window was.
+  // A name of another form is no data file.
   touch(thing / "year=2026/month=10/day=24" /
         "data_1410_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_1-2-0.parquet");
-  CHECK(find(io) == kSlot + 4);
+  CHECK(find(io) == kSlot);
   // A clock that was ahead wins, and then the older years are not read.
   touch(thing / "year=2099/month=02/day=28/data_0015.parquet");
   io.opens = 0;
@@ -435,7 +481,8 @@ struct Board {
   std::map<int, Files> stores; // finished files by store
   std::map<int, Files> suspects;
   std::set<std::pair<Slot, unsigned>> given;
-  unsigned twice = 0, boot_names = 0, files = 0;
+  unsigned twice = 0, random_names = 0, files = 0;
+  std::mt19937 draw{1};
   int store = 0;
 
   enum class Cut { None, BeforeSave, BeforeRename };
@@ -453,30 +500,34 @@ struct Board {
       top = std::max(top, slot);
     (void)keeper.restore(nvs.store(), top);
   }
-  // The number, 0 for a boot name and -1 for a file that never finished.
+  // The number of the file, 0 when the slot is used up and -1 for a file that
+  // never finished.
   int file(Slot slot, Slot now, Cut cut = Cut::None) {
     restore_if_damaged(now);
-    const auto number = keeper.choose(slot, [&](std::uint8_t n) {
+    const auto state = [&](std::uint8_t n) {
       const std::pair key{slot, unsigned{n}};
       return stores[store].contains(key) || suspects[store].contains(key) ||
                      stores[3].contains(key)
                  ? sn::NameState::Taken
                  : sn::NameState::Free;
-    });
+    };
+    const auto choice = keeper.choose(slot, draw(), state);
     if (cut == Cut::BeforeSave)
       return -1;
+    if (!choice)
+      return 0;
     bool failed = false;
-    const auto kept = keeper.finish(nvs.store(), slot, number, kNoFile, failed);
+    const auto kept =
+        keeper.finish(nvs.store(), slot, *choice, draw(), state, failed);
     if (cut == Cut::BeforeRename)
       return -1;
-    ++files;
-    if (!kept) {
-      ++boot_names;
+    if (!kept)
       return 0;
-    }
-    twice += !given.insert({slot, *kept}).second;
-    stores[store].insert({slot, *kept});
-    return *kept;
+    ++files;
+    random_names += kept->random;
+    twice += !given.insert({slot, kept->number}).second;
+    stores[store].insert({slot, kept->number});
+    return kept->number;
   }
   int file(Slot slot) { return file(slot, slot); }
 };
@@ -495,7 +546,7 @@ void test_cases() {
     CHECK(board.file(kSlot) == 5 && board.file(kSlot + 1) == 1);
     board.store = 3; // the flash
     CHECK(board.file(kSlot + 1) == 2);
-    CHECK(board.twice == 0 && board.boot_names == 0);
+    CHECK(board.twice == 0 && board.random_names == 0);
   }
   { // Cuts. Before the save the name is still free. After it, it is skipped.
     Board board;
@@ -523,7 +574,7 @@ void test_cases() {
     CHECK(board.file(kSlot + 1) == 1 && board.file(kSlot + 2) == 1);
     CHECK(board.file(kSlot) == 2);
     CHECK(board.file(kSlot + 90000) == 2);
-    CHECK(board.twice == 0 && board.boot_names == 0);
+    CHECK(board.twice == 0 && board.random_names == 0);
   }
   { // The record is lost, the Thing is not. The card holds a later file.
     Board board;
@@ -531,21 +582,16 @@ void test_cases() {
     CHECK(board.file(kSlot + 10) == 1 && board.file(kSlot) == 1);
     board.nvs.blob.reset();
     CHECK(board.start() == sn::Found::Damaged);
-    CHECK(board.file(kSlot) == 0 && board.file(kSlot + 10) == 0);
+    CHECK(board.file(kSlot) >= 10 && board.file(kSlot + 10) >= 10);
     CHECK(board.file(kSlot + 11) == 1 && board.twice == 0);
+    CHECK(board.random_names == 2);
   }
   { // Rows held before the first UTC get a file of their own older slot.
     Board board;
     board.nvs.blob.reset();
     (void)board.start();
-    CHECK(board.file(kSlot - 1, kSlot) == 0 && board.file(kSlot) == 0);
+    CHECK(board.file(kSlot - 1, kSlot) >= 10 && board.file(kSlot) >= 10);
     CHECK(board.file(kSlot + 1) == 1);
-  }
-  { // The update of a board that has boot names on its card.
-    Board board;
-    CHECK(board.start() == sn::Found::Damaged);
-    CHECK(board.file(kSlot) == 0 && board.file(kSlot + 1) == 1);
-    CHECK(board.boot_names == 1);
   }
   { // Past 99.
     Board board;
@@ -561,7 +607,7 @@ void test_cases() {
 // flash, restarts, clock jumps, cuts and failed saves, with fault rates far
 // above a real board. `damage` also loses the record at random.
 struct Totals {
-  unsigned files = 0, twice = 0, boot_names = 0;
+  unsigned files = 0, twice = 0, random_names = 0;
 };
 Totals random_worlds(unsigned worlds, bool damage, double rate) {
   Totals totals;
@@ -574,6 +620,7 @@ Totals random_worlds(unsigned worlds, bool damage, double rate) {
       return std::uniform_int_distribution<>{low, high}(random);
     };
     Board board;
+    board.draw.seed(seed + 1000);
     (void)board.start(true);
     std::int64_t minute = 30'000'000, offset = 0;
     for (int step = 0; step < 3000; ++step) {
@@ -622,7 +669,7 @@ Totals random_worlds(unsigned worlds, bool damage, double rate) {
     }
     totals.files += board.files;
     totals.twice += board.twice;
-    totals.boot_names += board.boot_names;
+    totals.random_names += board.random_names;
   }
   return totals;
 }
@@ -632,20 +679,20 @@ void test_random_run() {
   for (const double rate : {0.1, 1.0}) {
     const auto intact = random_worlds(150, false, rate);
     std::printf("slot names, record intact, rate %.1f: %u files, %u twice, "
-                "%u boot names\n",
-                rate, intact.files, intact.twice, intact.boot_names);
+                "%u random numbers\n",
+                rate, intact.files, intact.twice, intact.random_names);
     CHECK(intact.files > 400000);
     CHECK(intact.twice == 0);
-    // Boot names stay rare at the lower rate.
-    CHECK(intact.boot_names > 0);
-    CHECK(rate > 0.5 || intact.boot_names * 1000 < intact.files);
+    // Only a failed save needs one.
+    CHECK(intact.random_names > 0);
+    CHECK(intact.random_names * 1000 < intact.files);
   }
   // With the record lost at random one hole is left, a clock that was ahead
   // and the file of that time on another card.
   const auto damaged = random_worlds(150, true, 1.0);
   std::printf("slot names, record lost at random: %u files, %u twice, "
-              "%u boot names\n",
-              damaged.files, damaged.twice, damaged.boot_names);
+              "%u random numbers\n",
+              damaged.files, damaged.twice, damaged.random_names);
   CHECK(damaged.twice * 1000 < damaged.files);
 }
 } // namespace
@@ -659,6 +706,7 @@ int main(int argc, char **argv) {
   test_full_counts_raise_the_floor();
   test_blob();
   test_missing_record();
+  test_random_numbers();
   test_failed_save();
   test_names_on_the_card();
   test_name_state(root);

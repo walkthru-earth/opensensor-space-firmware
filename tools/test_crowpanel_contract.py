@@ -62,7 +62,7 @@ def check_file(path: Path, dictionary: dict, anchored: bool, compressed: bool, l
     bbox = footer_contract.check_location(path, located)
     dict_sha, desc = footer_contract.board_digests(FIRMWARE)
     footer = footer_contract.check_file(path, dict_sha=dict_sha, desc=desc, bbox=bbox)
-    footer_contract.check_document(footer, dictionary, TEMPLATES, compressed=compressed, rotation=900, row_groups=1)
+    footer_contract.check_document(footer, dictionary, TEMPLATES, compressed=compressed, row_groups=1)
     require(dictionary["schema"] == "crowpanel-epaper-telemetry-v1", "schema identity")
     require(dictionary["dictionary"] == "crowpanel-epaper-telemetry-v2", "dictionary identity")
     require(parquet.metadata.created_by ==

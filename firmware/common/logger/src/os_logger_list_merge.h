@@ -8,12 +8,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
 #include <expected>
 #include <sys/stat.h>
 
 // LIST over both archive roots (decision record 0004, item 7). LIST walks
-// the card root, the legacy root and then the flash root. A flash file is
+// the card root and then the flash root. A flash file is
 // listed under the relative name it will have on the card, so the phone sees
 // one file wherever it sits. These helpers decide, for one flash name, whether
 // the flash walk lists it. They only inspect, they never change a file.
@@ -22,8 +21,6 @@
 //   int inspect(const char *path, struct stat *info)   // 0, or -1 and errno
 namespace opensensor::logger::list_merge {
 
-// The wire prefix of names on the legacy root. OPEN routes it there.
-inline constexpr char kLegacyPrefix[] = "legacy-parquet/";
 // The archive walk bound (os_logger_paths.h).
 using paths::kPathBytes;
 
@@ -31,7 +28,7 @@ enum class [[nodiscard]] FlashName : std::uint8_t {
   Emit,      // only on flash, list it
   OnCard,    // the card root holds a file of this name, the card walk lists it
   Unprobed,  // the card could not be inspected, list it anyway
-  NotListed, // empty, or under the legacy prefix, which OPEN would misroute
+  NotListed, // empty
 };
 
 // True when the flash walk lists the name. A name whose card copy could not
@@ -43,13 +40,11 @@ enum class [[nodiscard]] FlashName : std::uint8_t {
 
 // Decides one flash relative name. card_root is null or empty while the card
 // is not usable, then there is nothing to compare with and the name is
-// listed. Only the card root is probed. The legacy root has its own prefixed
-// names and never hides a flash file.
+// listed.
 template <class Probe>
 [[nodiscard]] FlashName flash_name(Probe &probe, const char *card_root,
                                    const char *relative) {
-  if (relative == nullptr || *relative == '\0' ||
-      std::strncmp(relative, kLegacyPrefix, sizeof(kLegacyPrefix) - 1) == 0)
+  if (relative == nullptr || *relative == '\0')
     return FlashName::NotListed;
   if (card_root == nullptr || *card_root == '\0')
     return FlashName::Emit;

@@ -192,7 +192,6 @@ void wire_contract() {
 void archive_contract() {
   using namespace opensensor::sync;
   assert(safe_parquet_name("thing=a/year=2026/part-01.parquet"));
-  assert(safe_parquet_name("legacy-parquet/a.parquet"));
   assert(!safe_parquet_name(nullptr));
   for (const auto *invalid :
        {".parquet", "/a.parquet", "../a.parquet", "a/../b.parquet",
@@ -231,10 +230,20 @@ void archive_contract() {
 void sidecar_contract() {
   using namespace opensensor::sync;
   constexpr const char *kDay = "thing=t1/year=2026/month=11/day=21/";
-  const std::string file = "data_0910_0123456789abcdef0123456789abcdef_1-90-0";
+  const std::string file = "data_0915_02";
   const std::string parquet = kDay + file + ".parquet";
   const std::string json = kDay + file + ".json";
   assert(dated_parquet_name(parquet.c_str()));
+  // LIST and OPEN take a dated name and its flash-conflict copy only.
+  assert(archive_parquet_name(parquet.c_str()));
+  assert(archive_parquet_name(("flash-conflict/" + parquet).c_str()));
+  for (const auto &other :
+       {"flash-conflict/flash-conflict/" + parquet, "quarantine/" + parquet,
+        std::string("flash-conflict/x.parquet"), std::string("x.parquet"),
+        std::string("legacy-parquet/x.parquet"), json, parquet + ".partial",
+        "../" + parquet})
+    assert(!archive_parquet_name(other.c_str()));
+  assert(!archive_parquet_name(nullptr));
   std::array<char, 385> out{};
   auto length = parquet_sidecar_name(parquet.c_str(), out);
   assert(length && *length == json.size() && json == out.data());
@@ -250,11 +259,15 @@ void sidecar_contract() {
   exact.pop_back();
   assert(!sidecar_parquet_name(json.c_str(), exact).has_value());
 
-  // Not dated, so no sidecar: unsynced, conflict, quarantine, legacy,
-  // benchmark and malformed names.
+  // Not a data name, so no sidecar and no listing. The first three and the
+  // legacy one are names of an earlier firmware.
   const std::string invalid_parquet[] = {
       "thing=t1/unsynced/boot=0123456789abcdef0123456789abcdef/"
       "data_unsynced_0123456789abcdef0123456789abcdef_1-90-0.parquet",
+      kDay + std::string("data_0915_0123456789abcdef0123456789abcdef_1-90-0"
+                         ".parquet"),
+      kDay + std::string("data_0915_0123456789abcdef0123456789abcdef_1-90"
+                         ".parquet"),
       "flash-conflict/" + parquet,
       "quarantine/" + parquet,
       "legacy-parquet/" + parquet,
@@ -264,16 +277,14 @@ void sidecar_contract() {
       "thing=t1/year=2026/month=1/day=21/" + file + ".parquet",
       "thing=t1/year=2026/month=11/day=2x/" + file + ".parquet",
       "thing=t1/year=2026/month=11/day=21/extra/" + file + ".parquet",
-      kDay + std::string("data_0910_0123456789ABCDEF0123456789abcdef_1-90-0"
-                         ".parquet"),
-      kDay + std::string("data_0910_0123456789abcdef0123456789abcde_1-90-0"
-                         ".parquet"),
-      kDay + std::string("data_0910_0123456789abcdef0123456789abcdef_1-90"
-                         ".parquet"),
-      kDay + std::string("data_0910_0123456789abcdef0123456789abcdef_1-90-"
-                         ".parquet"),
-      kDay + std::string("data_0910_0123456789abcdef0123456789abcdef_1--0"
-                         ".parquet"),
+      kDay + std::string("data_0910.parquet"),
+      kDay + std::string("data_2415.parquet"),
+      kDay + std::string("data_0915_01.parquet"),
+      kDay + std::string("data_0915_2.parquet"),
+      kDay + std::string("data_0915_002.parquet"),
+      kDay + std::string("data_0915_.parquet"),
+      kDay + std::string("data_0915_full.parquet"),
+      kDay + std::string("xdata_0915.parquet"),
       "../" + parquet,
       "/" + parquet,
   };

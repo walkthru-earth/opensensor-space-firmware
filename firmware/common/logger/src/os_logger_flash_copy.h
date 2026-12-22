@@ -1,8 +1,10 @@
 #pragma once
 
 #include "os_crc32.h"
+#include "os_logger_directory.h"
 #include "os_logger_paths.h"
 #include "sha256_stream.h"
+#include "sync_codec.h"
 
 #include <algorithm>
 #include <array>
@@ -264,25 +266,31 @@ namespace detail {
 }
 } // namespace detail
 
-// The kind of a relative name on the flash root, nullopt for anything that is
-// not copied (a file still being written, a temporary, anything else).
+// The kind of a relative name on the flash root. nullopt for anything that is
+// not copied, that is a file still being written, a temporary, and every file
+// whose name is not a slot name (decision record 0007). Such a file stays in
+// flash as it is.
 enum class Kind : std::uint8_t { Parquet, Sidecar, Quarantined };
 
 [[nodiscard]] constexpr std::optional<Kind> copy_kind(const char *relative) {
   if (relative == nullptr || *relative == '\0')
     return std::nullopt;
-  const std::size_t length = std::char_traits<char>::length(relative);
-  if (detail::ends_with(relative, length, kTempSuffix))
-    return std::nullopt;
-  constexpr char kQuarantine[] = "quarantine/";
-  constexpr std::size_t kQuarantineLength = sizeof(kQuarantine) - 1;
-  if (length > kQuarantineLength &&
-      std::char_traits<char>::compare(relative, kQuarantine,
-                                      kQuarantineLength) == 0)
+  std::string_view name{relative};
+  constexpr std::string_view kQuarantine = "quarantine/", kPartial = ".partial";
+  if (name.starts_with(kQuarantine)) {
+    // "<stem>-<boot>-<counter>.partial", see quarantine_target().
+    const auto base = name.substr(name.rfind('/') + 1);
+    const auto dash = base.find('-');
+    if (!base.ends_with(kPartial) || dash == std::string_view::npos ||
+        !opensensor::logger::detail::own_stem(base.substr(0, dash)))
+      return std::nullopt;
     return Kind::Quarantined;
-  if (detail::ends_with(relative, length, ".parquet"))
+  }
+  if (name.starts_with(kConflictPrefix))
+    name.remove_prefix(kConflictPrefixLength);
+  if (sync::dated_parquet_shape(name))
     return Kind::Parquet;
-  if (detail::ends_with(relative, length, ".json"))
+  if (sync::dated_sidecar_shape(name))
     return Kind::Sidecar;
   return std::nullopt;
 }

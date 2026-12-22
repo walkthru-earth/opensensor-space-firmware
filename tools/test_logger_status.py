@@ -28,7 +28,7 @@ def main() -> None:
         subprocess.run(command, check=True)
         result = subprocess.run([str(executable)], capture_output=True, text=True, check=True)
     snapshots = [json.loads(line) for line in result.stdout.splitlines()]
-    expected_keys = {"up_s", "int_s", "buf", "fin", "drop", "err", "miss", "fail",
+    expected_keys = {"up_s", "buf", "fin", "drop", "err", "miss", "fail",
                      "codec", "utc", "gen", "clk", "rtc", "sd", "sd_state", "sd_kib",
                      "sd_used_kib", "heap", "part", "qf", "qb", "open", "open_rg",
                      "dc", "dr", "ls", "utc_ms", "clk_age_s", "nt"}
@@ -50,6 +50,8 @@ def main() -> None:
     assert snapshots[2]["utc_ms"] is None and snapshots[2]["clk_age_s"] is None
     assert snapshots[2]["dc"] == 0 and snapshots[2]["dr"] is None
     assert snapshots[2].keys() == expected_keys
+    # No setting changes the length of a file, so STATUS does not say it.
+    assert not any("int_s" in row for row in snapshots)
     lengths = [len(line) for line in result.stdout.splitlines()]
     # STATUS is full since `nt` (decision 0005), new notices take a bit of nt.
     assert all(length + 2 <= 480 for length in lengths)

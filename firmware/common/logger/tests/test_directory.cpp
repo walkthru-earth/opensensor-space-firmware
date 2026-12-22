@@ -342,14 +342,13 @@ void check_quarantine_names() {
   using opensensor::logger::detail::quarantine_target;
   char directory[416], path[416];
   assert(quarantine_target(
-      "/sd/output",
-      "thing=abc/year=2026/month=10/day=11/data_1200_b1_42-3.partial", "b2", 7,
-      directory, sizeof(directory), path, sizeof(path)));
+      "/sd/output", "thing=abc/year=2026/month=10/day=11/data_1200.partial",
+      "b2", 7, directory, sizeof(directory), path, sizeof(path)));
   assert(std::strcmp(directory, "/sd/output/quarantine/thing=abc/"
                                 "year=2026_month=10_day=11") == 0);
   assert(std::strcmp(path, "/sd/output/quarantine/thing=abc/"
                            "year=2026_month=10_day=11/"
-                           "data_1200_b1_42-3-b2-00000007.partial") == 0);
+                           "data_1200-b2-00000007.partial") == 0);
   assert(quarantine_target("/sd/output",
                            "thing=abc/unsynced/boot=b1/data_unsynced_b1_0-0."
                            "partial",
@@ -371,12 +370,11 @@ void check_quarantine_names() {
   // A torn STAC sidecar (#142) keeps its provenance like any partial.
   assert(quarantine_target(
       "/sd/output",
-      "thing=abc/year=2026/month=10/day=11/data_1200_b1_42-131-3.json.partial",
-      "b2", 8, directory, sizeof(directory), path, sizeof(path)));
-  assert(std::strcmp(path,
-                     "/sd/output/quarantine/thing=abc/"
-                     "year=2026_month=10_day=11/"
-                     "data_1200_b1_42-131-3.json-b2-00000008.partial") == 0);
+      "thing=abc/year=2026/month=10/day=11/data_1200.json.partial", "b2", 8,
+      directory, sizeof(directory), path, sizeof(path)));
+  assert(std::strcmp(path, "/sd/output/quarantine/thing=abc/"
+                           "year=2026_month=10_day=11/"
+                           "data_1200.json-b2-00000008.partial") == 0);
   // Rejections: not a partial, unsafe segments, absolute or too long.
   for (const char *bad :
        {"thing=a/x.parquet", "thing=a/../x.partial", "thing=a//x.partial",
@@ -416,7 +414,7 @@ void check_same_boot_quarantine() {
   assert(::mkdtemp(temporary));
   const fs::path root = fs::path(temporary) / "output";
   const char *relative =
-      "thing=abc/year=2026/month=10/day=11/data_1200_b1_42-3.partial";
+      "thing=abc/year=2026/month=10/day=11/data_1200.partial";
   fs::create_directories((root / relative).parent_path());
   {
     std::ofstream(root / relative) << "partial bytes";
@@ -429,7 +427,7 @@ void check_same_boot_quarantine() {
   assert(fs::exists(root / "thing=abc/year=2026/month=10/day=11"));
   const fs::path expected = root / "quarantine/thing=abc/"
                                    "year=2026_month=10_day=11/"
-                                   "data_1200_b1_42-3-b1-00000000.partial";
+                                   "data_1200-b1-00000000.partial";
   assert(moved == expected.string() && fs::file_size(expected) == 13);
   // Same counter again must refuse to overwrite the earlier fragment.
   {
@@ -560,67 +558,70 @@ struct FakeListing {
 void check_crosslink_guard() {
   using opensensor::logger::detail::crosslink_pair;
   using opensensor::logger::detail::crosslink_suspect;
-  assert(crosslink_pair("data_1200_b1_42-3.partial",
-                        "data_1200_b1_42-131-3.parquet"));
-  assert(crosslink_pair("data_unsynced_b1_0-12.partial",
-                        "data_unsynced_b1_0-5-12.parquet"));
-  // Different attempt, different stem, missing last or not a number.
-  assert(!crosslink_pair("data_1200_b1_42-3.partial",
-                         "data_1200_b1_42-131-4.parquet"));
-  assert(!crosslink_pair("data_1200_b1_42-3.partial",
-                         "data_1200_b1_43-131-3.parquet"));
-  assert(!crosslink_pair("data_1200_b1_42-3.partial",
-                         "data_1200_b1_42--3.parquet"));
-  assert(!crosslink_pair("data_1200_b1_42-3.partial",
-                         "data_1200_b1_42-x1-3.parquet"));
-  assert(!crosslink_pair("data_1200_b1_42-3.partial",
-                         "data_1200_b1_42-131-13.parquet"));
-  assert(!crosslink_pair("data_1200_b1_42-3.partial", "other.parquet"));
-  assert(!crosslink_pair("nodash.partial", "nodash-1-2.parquet"));
-  assert(!crosslink_pair("x-.partial", "x-1-.parquet"));
-  // A STAC sidecar partial (#142) never pairs with a Parquet file, since its
-  // last segment is not an attempt number.
-  assert(!crosslink_pair("data_1200_b1_42-131-3.json.partial",
-                         "data_1200_b1_42-131-3.parquet"));
+  assert(crosslink_pair("data_1200.partial", "data_1200.parquet"));
+  assert(crosslink_pair("data_1200_03.partial", "data_1200_03.parquet"));
+  // After a failed save of the name record the rename goes to a random and
+  // higher number of the same slot.
+  assert(crosslink_pair("data_1200.partial", "data_1200_10.parquet"));
+  assert(crosslink_pair("data_1200_47.partial", "data_1200_90.parquet"));
+  // Another file of the slot, another slot or another kind of name.
+  assert(!crosslink_pair("data_1200.partial", "data_1200_02.parquet"));
+  assert(!crosslink_pair("data_1200_02.partial", "data_1200.parquet"));
+  assert(!crosslink_pair("data_1200_47.partial", "data_1200_12.parquet"));
+  assert(!crosslink_pair("data_1200.partial", "data_1215.parquet"));
+  assert(!crosslink_pair("data_1200.partial", "data_1215_47.parquet"));
+  assert(!crosslink_pair("data_1200.partial", "other.parquet"));
+  assert(!crosslink_pair("data_1200_full.partial", "data_1200_47.parquet"));
+  // A STAC sidecar partial (#142) never pairs with a Parquet file.
+  assert(!crosslink_pair("data_1200.json.partial", "data_1200.parquet"));
+  assert(!crosslink_pair("data_1200.json.partial", "data_1200_47.parquet"));
   using opensensor::logger::detail::sidecar_crosslink_pair;
-  assert(sidecar_crosslink_pair("data_1200_b1_42-131-3.json.partial",
-                                "data_1200_b1_42-131-3.json"));
-  assert(!sidecar_crosslink_pair("data_1200_b1_42-131-3.json.partial",
-                                 "data_1200_b1_42-131-4.json"));
-  assert(!sidecar_crosslink_pair("data_1200_b1_42-131-3.json.partial",
-                                 "data_1200_b1_42-131-3.parquet"));
-  assert(!sidecar_crosslink_pair("data_1200_b1_42-131-3.json.partial",
-                                 "xdata_1200_b1_42-131-3.json"));
-  assert(!sidecar_crosslink_pair("data_1200_b1_42-3.partial",
-                                 "data_1200_b1_42-3"));
+  assert(sidecar_crosslink_pair("data_1200.json.partial", "data_1200.json"));
+  assert(
+      !sidecar_crosslink_pair("data_1200.json.partial", "data_1200_02.json"));
+  assert(
+      !sidecar_crosslink_pair("data_1200.json.partial", "data_1200.parquet"));
+  assert(!sidecar_crosslink_pair("data_1200.json.partial", "xdata_1200.json"));
+  assert(!sidecar_crosslink_pair("data_1200.partial", "data_1200"));
   assert(!sidecar_crosslink_pair(".json.partial", ".json"));
 
+  // Boot quarantine takes only what this firmware can have written.
+  using opensensor::logger::detail::own_partial;
+  for (const char *own :
+       {"data_1200.partial", "data_1200_02.partial", "data_1200_full.partial",
+        "data_1200.json.partial", "data_1200_47.json.partial",
+        "thing=a/year=2026/month=10/day=11/data_1200.partial"})
+    assert(own_partial(own));
+  for (const char *other :
+       {"data_1200_b1_42-3.partial", "data_1200_b1_42-131-3.json.partial",
+        "data_unsynced_b1_0-12.partial", "data_1200_full.json.partial",
+        "data_1210.partial", "data_1200_01.partial", "x.partial", ".partial",
+        "data_1200.parquet", "data_1200", "data_1200.partial/x.partial"})
+    assert(!own_partial(other));
+
   FakeListing listing;
-  listing.names = {"data_1200_b1_42-131-3.parquet", "data_1200_b1_42-3.partial",
-                   "data_1215_b1_132-4.partial"};
-  assert(crosslink_suspect(listing, "/sd/day", "data_1200_b1_42-3.partial"));
+  listing.names = {"data_1200.parquet", "data_1200.partial",
+                   "data_1215.partial"};
+  assert(crosslink_suspect(listing, "/sd/day", "data_1200.partial"));
   assert(!listing.opened);
-  assert(!crosslink_suspect(listing, "/sd/day", "data_1215_b1_132-4.partial"));
+  assert(!crosslink_suspect(listing, "/sd/day", "data_1215.partial"));
   // An unreadable directory is treated as suspect so nothing moves.
   listing.fail_read = true;
-  assert(crosslink_suspect(listing, "/sd/day", "data_1215_b1_132-4.partial"));
+  assert(crosslink_suspect(listing, "/sd/day", "data_1215.partial"));
   listing.fail_read = false;
   listing.fail_open = true;
-  assert(crosslink_suspect(listing, "/sd/day", "data_1215_b1_132-4.partial"));
+  assert(crosslink_suspect(listing, "/sd/day", "data_1215.partial"));
   listing.fail_open = false;
   listing.fail_close = true;
-  assert(crosslink_suspect(listing, "/sd/day", "data_1215_b1_132-4.partial"));
+  assert(crosslink_suspect(listing, "/sd/day", "data_1215.partial"));
   listing.fail_close = false;
   // A sidecar partial beside its final sidecar stays, one beside only its
   // Parquet file is torn and may move.
-  listing.names = {
-      "data_1200_b1_42-131-3.parquet", "data_1200_b1_42-131-3.json",
-      "data_1200_b1_42-131-3.json.partial", "data_1215_b1_132-200-4.parquet",
-      "data_1215_b1_132-200-4.json.partial"};
-  assert(crosslink_suspect(listing, "/sd/day",
-                           "data_1200_b1_42-131-3.json.partial"));
-  assert(!crosslink_suspect(listing, "/sd/day",
-                            "data_1215_b1_132-200-4.json.partial"));
+  listing.names = {"data_1200.parquet", "data_1200.json",
+                   "data_1200.json.partial", "data_1215.parquet",
+                   "data_1215.json.partial"};
+  assert(crosslink_suspect(listing, "/sd/day", "data_1200.json.partial"));
+  assert(!crosslink_suspect(listing, "/sd/day", "data_1215.json.partial"));
 }
 } // namespace
 

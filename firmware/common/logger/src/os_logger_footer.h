@@ -41,8 +41,6 @@ inline constexpr std::size_t kMaxGeoJsonBytes = 192;
 // Longest value telemetry::Writer::finish accepts, NUL not counted. A buffer
 // of kMaxJsonBytes + 1 holds any footer the writer can store.
 inline constexpr std::size_t kMaxJsonBytes = telemetry::kMaxMetadataValue;
-// footer.json caps file.rotation_interval_s at one hour.
-inline constexpr std::uint32_t kMaxRotationSeconds = 3600;
 
 struct Ids {
   const char *device = nullptr;
@@ -56,7 +54,9 @@ struct Ids {
   const char *deployment = nullptr;
 };
 struct File {
-  std::uint32_t rotation_seconds = 0;
+  // The number of the file within its boot, from 0. A number that is missing
+  // is a file that never finished, a codec-test copy or a gap to look into.
+  std::uint32_t counter = 0;
   std::size_t row_groups = 0;
   const char *compression = nullptr;
   bool benchmark = false;
@@ -233,8 +233,7 @@ build(std::span<char> out, const Config &config, const Ids &ids,
     return std::unexpected(Error::Missing);
   if (!detail::mobility(ids.mobility) || !detail::boot_hex(ids.boot))
     return std::unexpected(Error::Range);
-  if (file.rotation_seconds == 0 ||
-      file.rotation_seconds > kMaxRotationSeconds || file.row_groups == 0)
+  if (file.row_groups == 0)
     return std::unexpected(Error::Range);
   detail::Json json(out);
   json.begin();
@@ -268,7 +267,8 @@ build(std::span<char> out, const Config &config, const Ids &ids,
   json.text("calibration_id", config.calibration_id);
   json.close();
   json.open("file");
-  json.number("rotation_interval_s", file.rotation_seconds);
+  json.number("rotation_interval_s", cadence::kRotationSeconds);
+  json.number("counter", file.counter);
   json.number("row_groups", file.row_groups);
   json.number("row_group_rows_max", cadence::kMaxBatchRows);
   json.text("compression", file.compression);

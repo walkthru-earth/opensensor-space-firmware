@@ -1698,8 +1698,7 @@ void sidecar_cases(const std::string &root) {
     made += part;
     assert(::mkdir(made.c_str(), 0700) == 0);
   }
-  const std::string stem =
-      day + "/data_0910_0123456789abcdef0123456789abcdef_1-90-0";
+  const std::string stem = day + "/data_0915";
   const std::string parquet = stem + ".parquet", json = stem + ".json";
   Fixture f(directory.c_str());
   write_file(directory + "/" + parquet, f.bytes);
@@ -1803,8 +1802,7 @@ void sidecar_cases(const std::string &root) {
   }
 
   // A sidecar whose Parquet is gone is not a finalized file.
-  const std::string lone =
-      day + "/data_0920_0123456789abcdef0123456789abcdef_91-180-0.json";
+  const std::string lone = day + "/data_0930.json";
   write_file(directory + "/" + lone, sidecar);
   open_name(lone, ble::Link::Ble);
   expect_error(f, ble::kErrNotFinalized);

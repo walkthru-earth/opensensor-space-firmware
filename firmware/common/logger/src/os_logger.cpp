@@ -30,6 +30,7 @@
 #include "os_logger_roots.h"
 #include "os_logger_rotation.h"
 #include "os_logger_secret_slot.h"
+#include "os_logger_slot_names.h"
 #include "os_logger_status.h"
 #include "os_logger_transfer_gate.h"
 #include "os_logger_upload.h"
@@ -136,19 +137,22 @@ struct OutputFile {
   FILE *file = nullptr;
   Writer writer;
   Workspace workspace{};
-  char stem[paths::kRelativeBytes]{}; // <partition>/<prefix>_<boot>_<first>
+  char stem[paths::kRelativeBytes]{}; // <partition>/data_HHMM[_NN]
   char partial[paths::kPathBytes]{};
   char *staging = nullptr; // stdio buffer, see WriterState
   // kDirectory, kBenchDirectory or flash_root. A file keeps its root until
   // it is finalized, and every path of the file is built from it.
   const char *root = nullptr;
   bool benchmark = false;
-  bool dated = false; // false: unsynced tree
+  // The UTC slot of the file and its number in it (decision record 0007).
+  // Empty when the slot has no number left, see kFullSuffix.
+  slot_names::Slot slot = 0;
+  std::optional<slot_names::Choice> name;
   Codec codec = Codec::Uncompressed;
   config::LocationSettings location{};
   config::DeploymentId deployment{};
   std::int32_t epoch = 0;
-  std::int64_t window = 0; // UTC seconds / rotation, when dated
+  std::int64_t window = 0; // UTC seconds / rotation
   std::int64_t first = 0, last = 0;
   std::uint32_t rows = 0;
   std::uint32_t attempt = 0;
@@ -179,6 +183,10 @@ struct WriterState {
   // built by finalize_file. Worker only, here so they cost no worker stack.
   char footer_json[footer::kMaxJsonBytes + 1]{};
   char geo_json[footer::kMaxGeoJsonBytes]{};
+  // The record of used file names (decision record 0007) and the buffers of
+  // its card lookups. Worker only after begin().
+  slot_names::Keeper names;
+  char name_path[paths::kPathBytes]{};
 };
 // Telemetry stdio staging stays in internal RAM, distinct from the PSRAM row
 // buffer. codec-test staging is PSRAM, allocated only while the test runs.
@@ -200,7 +208,7 @@ struct StacState {
   // read as its CRC-32.
   opensensor::hash::Sha256Stream sha;
   // True while every row of the open telemetry file goes to the accumulator,
-  // that is when the file is dated.
+  // that is from its creation on.
   bool feeding = false;
 };
 StacState *stac_state = nullptr;
@@ -280,7 +288,7 @@ std::atomic<bool> storage_decided{false};
 // the open flash file or a new one. notices() raises flash_fallback (#216).
 std::atomic<bool> rows_to_flash{false};
 std::atomic<std::uint32_t> write_us{0}, sync_us{0}, queue_peak{0};
-std::atomic<std::uint32_t> total_kib{0}, used_kib{0}, rotation_seconds{900};
+std::atomic<std::uint32_t> total_kib{0}, used_kib{0};
 // Worker state mirrored for the BLE `status` document, which any task may
 // build.
 std::atomic<std::uint32_t> partials_seen{0}, partials_quarantined{0};
@@ -312,8 +320,7 @@ std::atomic<bool> unlisted_files{false};
 // when unknown.
 namespace list_since = opensensor::logger::list_since;
 std::atomic<std::uint32_t> mount_epoch{0};
-list_since::RingKeeper boot_ring;
-// The lowest dated day and the last unsynced sequence of this boot.
+// The lowest day of a file of this boot.
 list_since::Tracker since_state;
 // Flash fallback archive (decision record 0004). Storage worker only.
 namespace archive_target = opensensor::logger::archive_target;
@@ -666,27 +673,24 @@ bool make_directories(const char *path) {
 // Rows per row group for the current rotation window and sample period, see
 // cadence::rows_per_group. The RAM batch (loss window) never exceeds kMaxRows.
 std::size_t rows_per_group() {
-  return cadence::rows_per_group(rotation_seconds.load(),
-                                 config.sample_interval_ms);
+  return cadence::rows_per_group(config.sample_interval_ms);
 }
 
-// Dated rows rotate on UTC, unsynced rows on monotonic time of this boot.
+// The worker takes only rows with a UTC time (see row_dated).
 std::int64_t window_index(const Sample &row) {
-  const auto rotation = static_cast<std::int64_t>(rotation_seconds.load());
-  return row.valid[event_time_utc_us]
-             ? rotation_window(row.data[event_time_utc_us] / 1000000, rotation)
-             : rotation_window(row.data[monotonic_field] / 1000000, rotation);
+  return rotation_window(row.data[event_time_utc_us] / 1000000);
 }
+
+// No row is stored without a real UTC time (decision record 0005). The hold
+// dates the rows from before the first anchor, so none should get here.
+bool row_dated(const Sample &row) { return row.valid[event_time_utc_us] != 0; }
 
 // Whether `row` may join the file/batch that `reference` started: same clock
-// epoch, and the same UTC window when dated (never across midnight or a
-// clock correction).
-bool same_window(const Sample &row, std::int32_t epoch, bool dated,
-                 std::int64_t window) {
-  const bool row_dated = row.valid[event_time_utc_us] != 0;
+// epoch, and the same UTC window (never across midnight or a clock
+// correction).
+bool same_window(const Sample &row, std::int32_t epoch, std::int64_t window) {
   return same_rotation_window(static_cast<std::int32_t>(row.data[clock_epoch]),
-                              row_dated, window_index(row), epoch, dated,
-                              window);
+                              window_index(row), epoch, window);
 }
 
 struct ArchiveDirectoryIO {
@@ -804,46 +808,35 @@ void close_failed(OutputFile &target, const char *operation,
     open_rows = open_groups = 0;
   // The .partial is retained, never repaired. Move it out of the active tree
   // now, so the next file and LIST never see it beside live data.
-  char relative[paths::kPathBytes];
-  const int length =
-      std::snprintf(relative, sizeof(relative), "%s-%lu.partial", target.stem,
-                    static_cast<unsigned long>(target.attempt));
-  if (target.root && length > 0 &&
-      static_cast<std::size_t>(length) < sizeof(relative) &&
-      quarantine_one(target.root, relative, "same-boot") &&
+  if (target.root && target.partial[0] != '\0' &&
+      quarantine_one(target.root, target.partial + std::strlen(target.root) + 1,
+                     "same-boot") &&
       target.root == kDirectory) {
     if (partials_quarantined.load() != UINT32_MAX)
       ++partials_quarantined;
   }
 }
 
-// The boot ring is one blob, `boots`, in the `parquet` namespace next to
-// `thing` and `codec`. Never erased.
-constexpr char kRingKey[] = "boots";
-const list_since::RingStore ring_store{
+// The record of used file names (decision record 0007) is one blob, `slots`, in
+// the `parquet` namespace next to `thing` and `codec`. Never erased.
+const slot_names::Store slot_store{
     nullptr,
-    [](void *, std::span<std::uint8_t, list_since::kRingBlobBytes> blob,
+    [](void *, std::span<std::uint8_t, slot_names::kBlobBytes> blob,
        std::size_t &length) {
       nvs_handle_t settings;
-      const esp_err_t opened = nvs_open("parquet", NVS_READONLY, &settings);
-      if (opened == ESP_ERR_NVS_NOT_FOUND)
-        return list_since::Load::Missing;
-      if (opened != ESP_OK)
-        return list_since::Load::Failed;
+      if (nvs_open("parquet", NVS_READONLY, &settings) != ESP_OK)
+        return false;
       length = blob.size();
-      const esp_err_t read =
-          nvs_get_blob(settings, kRingKey, blob.data(), &length);
+      const bool ok = nvs_get_blob(settings, slot_names::kKey, blob.data(),
+                                   &length) == ESP_OK;
       nvs_close(settings);
-      if (read == ESP_ERR_NVS_NOT_FOUND)
-        return list_since::Load::Missing;
-      return read == ESP_OK ? list_since::Load::Found
-                            : list_since::Load::Failed;
+      return ok;
     },
-    [](void *, std::span<const std::uint8_t, list_since::kRingBlobBytes> blob) {
+    [](void *, std::span<const std::uint8_t, slot_names::kBlobBytes> blob) {
       nvs_handle_t settings;
       if (nvs_open("parquet", NVS_READWRITE, &settings) != ESP_OK)
         return false;
-      const bool ok = nvs_set_blob(settings, kRingKey, blob.data(),
+      const bool ok = nvs_set_blob(settings, slot_names::kKey, blob.data(),
                                    blob.size()) == ESP_OK &&
                       nvs_commit(settings) == ESP_OK;
       nvs_close(settings);
@@ -903,80 +896,137 @@ std::uint32_t volume_epoch(std::uint32_t serial) {
   return epoch;
 }
 
-// Names this boot in the ring before its first unsynced folder exists. A
-// failure only widens the next LIST_SINCE, so the file is still written.
-// `root` is the new file's root. The marker goes on the card only.
-void note_unsynced_boot(const char *root) {
-  if (boot_ring.appended())
-    return;
-  boot_ring.note_unsynced(ring_store);
-  char marker[192] = {};
-  const bool named =
-      list_since::marker_path(marker, kDirectory, thing_text, boot_text);
-  if (boot_ring.appended()) {
-    const auto *ring = boot_ring.ring(ring_store);
-    oslog.printf("PARQUET BOOT_RING appended=%lu\n",
-                 static_cast<unsigned long>(ring ? ring->appended() : 0));
-    if (!boot_ring.stale_marker())
-      return;
-    // The ring names this boot now, so its marker would only make walks
-    // read the folder again once the boot ages out of the ring.
-    int failure = 0;
-    if (named) {
-      BusLock lock;
-      if (::rmdir(marker) != 0)
-        failure = errno;
-    } else {
-      failure = ENAMETOOLONG;
-    }
-    if (failure)
-      oslog.printf("PARQUET WARN operation=boot-ring-marker-remove errno=%d\n",
-                   failure);
-    else
-      boot_ring.marker_removed();
-    return;
-  }
-  oslog.println("PARQUET WARN operation=boot-ring list_since=unsynced-full");
-  if (!boot_ring.needs_marker())
-    return;
-  // Copy back moves regular files only, so a marker on flash would never
-  // reach the card. None is made there. LIST_SINCE answers full while flash
-  // holds the file, and its copy moves the stored mount epoch, so every
-  // cursor from before the copy lists in full. The next card file of this
-  // boot makes the marker.
-  if (root != kDirectory) {
-    oslog.println(
-        "PARQUET WARN operation=boot-ring-marker root=flash action=none");
-    return;
-  }
-  // A later boot's ring will not name this boot, so its LIST_SINCE finds
-  // the boot folder through this marker.
-  if (named && make_directories(marker))
-    boot_ring.marker_made();
-  else
-    oslog.println("PARQUET ERROR operation=boot-ring-marker");
+void log_name_record(const char *state, bool saved) {
+  const auto &record = writer_state->names.record();
+  if (!saved)
+    ++errors;
+  oslog.printf("PARQUET %s operation=name-record state=%s saved=%u runs=%u "
+               "counts=%u floor=%lu\n",
+               saved ? "NAMES" : "ERROR", state, saved ? 1U : 0U,
+               unsigned(record.runs().size()), unsigned(record.counts().size()),
+               static_cast<unsigned long>(record.floor()));
 }
 
-// Creates `<partition>/<prefix>_<boot>_<first>-<attempt>.partial` from the
-// first buffered row and starts the writer.
+// Replaces a lost name record. Every slot up to the later of `now` and the
+// newest file on the card and in flash then gets random numbers, and later
+// slots get plain names. A root that cannot be read leaves the record
+// damaged, so every name stays random until the next file tries again.
+void restore_name_record(slot_names::Slot now) {
+  auto &names = writer_state->names;
+  if (!names.damaged())
+    return;
+  auto top = now;
+  ArchiveDirectoryIO io;
+  for (const char *root : {card_listable() ? kDirectory : nullptr,
+                           flash_ready ? flash_root : nullptr}) {
+    if (!root)
+      continue;
+    slot_names::NewestSlot<ArchiveDirectoryIO> search{io};
+    const auto newest = search.find(root, thing_text);
+    if (!newest) {
+      ++errors;
+      oslog.printf("PARQUET ERROR operation=name-record state=damaged "
+                   "root=%s errno=%d\n",
+                   root == kDirectory ? "card" : "flash", newest.error());
+      return;
+    }
+    top = std::max(top, newest->value_or(0));
+  }
+  const bool saved = names.restore(slot_store, top);
+  log_name_record("restored", saved);
+}
+
+// Whether `<partition>/data_HHMM[_NN]` is on the card or in flash with any
+// extension. The record already holds the names of a card that is out.
+slot_names::NameState slot_name_state(const char *partition,
+                                      slot_names::Slot slot,
+                                      std::uint8_t number) {
+  char stem[slot_names::kSlotStemBytes];
+  slot_names::format_stem(stem, slot, number);
+  char name[paths::kRelativeBytes];
+  const int length =
+      std::snprintf(name, sizeof(name), "%s/%s", partition, stem);
+  if (length < 0 || static_cast<std::size_t>(length) >= sizeof(name))
+    return slot_names::NameState::Unknown;
+  ArchiveDirectoryIO io;
+  struct stat info{};
+  for (const char *root : {card_listable() ? kDirectory : nullptr,
+                           flash_ready ? flash_root : nullptr}) {
+    if (!root)
+      continue;
+    const auto state =
+        slot_names::name_state(io, root, name, info, writer_state->name_path);
+    if (state != slot_names::NameState::Free)
+      return state;
+  }
+  return slot_names::NameState::Free;
+}
+
+// Writes `<partition>/data_HHMM[_NN]` to target.stem. A slot with no number
+// left gets kFullSuffix, a name no reader takes. False when it does not fit.
+bool set_stem(OutputFile &target, const char *partition) {
+  char stem[slot_names::kSlotStemBytes];
+  slot_names::format_stem(stem, target.slot,
+                          target.name ? target.name->number : 1);
+  const int length = std::snprintf(
+      target.stem, sizeof(target.stem), "%s/%s%s", partition, stem,
+      target.name ? "" : opensensor::logger::detail::kFullSuffix);
+  return length > 0 && static_cast<std::size_t>(length) < sizeof(target.stem);
+}
+
+// Saves the record with the name of the finished file in it, before its
+// rename. After a failed save the file takes a random number and a new stem.
+[[nodiscard]] std::expected<void, slot_names::NameError>
+finish_name(OutputFile &target) {
+  using enum slot_names::NameError;
+  if (!target.name)
+    return std::unexpected(UsedUp);
+  const char *base = std::strrchr(target.stem, '/');
+  char partition[160];
+  const int length =
+      std::snprintf(partition, sizeof(partition), "%.*s",
+                    static_cast<int>(base - target.stem), target.stem);
+  if (length < 0 || static_cast<std::size_t>(length) >= sizeof(partition))
+    return std::unexpected(Storage);
+  bool save_failed = false;
+  const auto name = writer_state->names.finish(
+      slot_store, target.slot, *target.name, esp_random(),
+      [&](std::uint8_t number) {
+        return slot_name_state(partition, target.slot, number);
+      },
+      save_failed);
+  if (save_failed)
+    log_name_record("save-failed", false);
+  if (!name)
+    return std::unexpected(name.error());
+  target.name = *name;
+  if (!set_stem(target, partition))
+    return std::unexpected(Storage);
+  return {};
+}
+
+// Creates the .partial of a new file from the first buffered row and starts
+// the writer. Telemetry goes to `<partition>/data_HHMM[_NN].partial`, a
+// codec-test copy to `boot=<boot>/<codec>_<boot>_<first>-<n>.partial`.
 bool create_file(OutputFile &target, Codec codec, bool benchmark) {
   static std::uint32_t attempt = 0;
   const Sample &first_row = writer_state->rows[0];
-  char partition[160], prefix[24];
+  char partition[160];
   int partition_length;
-  target.dated = false;
   target.root = benchmark   ? kBenchDirectory
                 : next_root ? next_root
                             : kDirectory;
+  target.partial[0] = '\0';
   target.window = window_index(first_row);
+  target.name.reset();
   if (benchmark) {
     partition_length =
         std::snprintf(partition, sizeof(partition), "boot=%s", boot_text);
-    std::strcpy(prefix, codec == Codec::Lz4Raw ? "lz4_raw" : "uncompressed");
-  } else if (first_row.valid[event_time_utc_us]) {
-    const std::int64_t seconds = first_row.data[event_time_utc_us] / 1000000;
+  } else {
+    target.slot =
+        slot_names::slot_of(first_row.data[event_time_utc_us] / 1000000);
     const std::time_t window =
-        (seconds / rotation_seconds.load()) * rotation_seconds.load();
+        std::time_t{target.slot} * cadence::kRotationSeconds;
     std::tm utc{};
     if (!::gmtime_r(&window, &utc)) {
       ++errors;
@@ -985,18 +1035,9 @@ bool create_file(OutputFile &target, Codec codec, bool benchmark) {
     partition_length = std::snprintf(
         partition, sizeof(partition), "thing=%s/year=%04d/month=%02d/day=%02d",
         thing_text, utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday);
-    std::snprintf(prefix, sizeof(prefix), "data_%02d%02d", utc.tm_hour,
-                  utc.tm_min);
-    target.dated = true;
     since_state.dated(static_cast<unsigned>(utc.tm_year + 1900),
                       static_cast<unsigned>(utc.tm_mon + 1),
                       static_cast<unsigned>(utc.tm_mday));
-  } else {
-    partition_length =
-        std::snprintf(partition, sizeof(partition), "thing=%s/unsynced/boot=%s",
-                      thing_text, boot_text);
-    std::strcpy(prefix, "data_unsynced");
-    note_unsynced_boot(target.root);
   }
   char directory[192];
   const int directory_length = std::snprintf(directory, sizeof(directory),
@@ -1024,15 +1065,40 @@ bool create_file(OutputFile &target, Codec codec, bool benchmark) {
   target.writer_us = target.codec_us = target.sync_us = 0;
   target.attempt = attempt++;
   target.opened_us = esp_timer_get_time();
-  const int stem_length = std::snprintf(
-      target.stem, sizeof(target.stem), "%s/%s_%s_%lld", partition, prefix,
-      boot_text, static_cast<long long>(target.first));
-  const int partial_length = std::snprintf(
-      target.partial, sizeof(target.partial), "%s/%s-%lu.partial", target.root,
-      target.stem, static_cast<unsigned long>(target.attempt));
-  if (stem_length < 0 ||
-      static_cast<std::size_t>(stem_length) >= sizeof(target.stem) ||
-      partial_length < 0 ||
+  bool named;
+  if (benchmark) {
+    const int length = std::snprintf(
+        target.stem, sizeof(target.stem), "%s/%s_%s_%lld-%lu", partition,
+        codec == Codec::Lz4Raw ? "lz4_raw" : "uncompressed", boot_text,
+        static_cast<long long>(target.first),
+        static_cast<unsigned long>(target.attempt));
+    named =
+        length > 0 && static_cast<std::size_t>(length) < sizeof(target.stem);
+  } else {
+    restore_name_record(target.slot);
+    const auto name = writer_state->names.choose(
+        target.slot, esp_random(), [&](std::uint8_t number) {
+          return slot_name_state(partition, target.slot, number);
+        });
+    if (name) {
+      target.name = *name;
+      if (name->random)
+        oslog.printf("PARQUET NAMES random=%u slot=%lu\n",
+                     unsigned(name->number),
+                     static_cast<unsigned long>(target.slot));
+    } else if (name.error() == slot_names::NameError::Storage) {
+      ++errors;
+      oslog.printf("PARQUET ERROR operation=name reason=%s errno=%d\n",
+                   slot_names::name_error(name.error()), errno);
+      return false;
+    }
+    // Without a number the rows still go to a file, which stays .partial.
+    named = set_stem(target, partition);
+  }
+  const int partial_length =
+      std::snprintf(target.partial, sizeof(target.partial), "%s/%s.partial",
+                    target.root, target.stem);
+  if (!named || partial_length < 0 ||
       static_cast<std::size_t>(partial_length) >= sizeof(target.partial)) {
     ++errors;
     oslog.println("PARQUET ERROR operation=create reason=path-too-long");
@@ -1067,11 +1133,11 @@ bool create_file(OutputFile &target, Codec codec, bool benchmark) {
     close_failed(target, "begin", result.error);
     return false;
   }
-  // Only a dated telemetry file can get an Item. A codec-test copy never
+  // Only a telemetry file can get an Item. A codec-test copy never
   // touches the accumulator, which may be feeding the open telemetry file.
   if (stac_state && !benchmark) {
     stac_state->accumulator.reset();
-    stac_state->feeding = target.dated;
+    stac_state->feeding = true;
   }
   return true;
 }
@@ -1175,7 +1241,7 @@ bool write_sidecar(const OutputFile &target, const char *ready,
   const std::string_view root{target.root};
   char path[paths::kPathBytes],
       partial[paths::kPathBytes + sizeof(".partial") - 1];
-  // <root>/<stem>-<last>-<attempt>, the name both files share.
+  // <root>/<stem>, the name both files share.
   int path_length = -1, partial_length = -1;
   if (ready_path.ends_with(kParquet) &&
       ready_path.size() > root.size() + 1 + kParquet.size()) {
@@ -1203,11 +1269,6 @@ bool write_sidecar(const OutputFile &target, const char *ready,
     oslog.printf("PARQUET STAC result=failed file=%s reason=%s errno=%d\n",
                  shown, reason, error);
   };
-  // canonical.mjs buildItem refuses every file that is not dated first.
-  if (!target.dated) {
-    skipped(stac::item_error_name(stac::ItemError::NotDated));
-    return false;
-  }
   if (!sha256) {
     failed(sha_error ? sha_error : "sha256", 0);
     return false;
@@ -1223,9 +1284,9 @@ bool write_sidecar(const OutputFile &target, const char *ready,
                       ? stac::Mobility::Moving
                       : stac::Mobility::Fixed,
       .sample_interval_ms = config.sample_interval_ms,
-      // The value finalize_file() wrote to the footer. "parquet interval"
-      // finishes the open file before it changes this.
-      .rotation_interval_s = rotation_seconds.load(),
+      // The values finalize_file() wrote to the footer.
+      .boot = boot_text,
+      .file_counter = target.attempt,
   };
   const stac::GeometryBuffers buffers{
       .points = stac_state->points,
@@ -1319,8 +1380,11 @@ bool write_sidecar(const OutputFile &target, const char *ready,
   return true;
 }
 
-// Writes the footer, syncs, closes, checks the structure and renames to
-// `<stem>-<last>-<attempt>.parquet`.
+// Writes the footer, syncs, closes, checks the structure, saves the name in
+// the record and renames to `<stem>.parquet`. A slot with no number left keeps
+// its file as a .partial in quarantine, which no reader sees (decision record
+// 0007). Its rows are on the card and the card is fine, so that is no write
+// failure and returns true.
 bool finalize_file(OutputFile &target) {
   // Mobility and the deployment id come from the file's snapshot, which
   // splits the file whenever either changes, so every row of the file shares
@@ -1332,7 +1396,7 @@ bool finalize_file(OutputFile &target) {
        .boot = boot_text,
        .mobility = ::config::mobility_name(target.location.mobility),
        .deployment = target.deployment.text.data()},
-      {.rotation_seconds = rotation_seconds.load(),
+      {.counter = target.attempt,
        .row_groups = target.writer.row_groups(),
        .compression = codec_name(target.codec),
        .benchmark = target.benchmark});
@@ -1370,17 +1434,13 @@ bool finalize_file(OutputFile &target) {
   target.file = nullptr;
   if (!target.benchmark)
     open_rows = open_groups = 0;
-  char ready[paths::kPathBytes];
-  std::snprintf(ready, sizeof(ready), "%s/%s-%lld-%lu.parquet", target.root,
-                target.stem, static_cast<long long>(target.last),
-                static_cast<unsigned long>(target.attempt));
   std::uint32_t size = 0, crc = 0;
-  // A dated telemetry file gets a STAC sidecar, which repeats the file
+  // A telemetry file gets a STAC sidecar, which repeats the file
   // SHA-256. The digest comes from the same read as the CRC-32.
   const bool sidecar = stac_state && !target.benchmark;
   opensensor::hash::Sha256Stream *sha = nullptr;
   const char *sha_error = nullptr;
-  if (ok && sidecar && target.dated) {
+  if (ok && sidecar) {
     if (const auto begun = stac_state->sha.begin(); begun)
       sha = &stac_state->sha;
     else
@@ -1389,6 +1449,19 @@ bool finalize_file(OutputFile &target) {
   if (ok)
     ok = finalized_file(target.partial, size, crc, sha) &&
          size == result.bytes_written;
+  char ready[paths::kPathBytes]{};
+  if (ok && !target.benchmark)
+    if (const auto named = finish_name(target); !named) {
+      if (sha)
+        sha->abort();
+      close_failed(target, "name", slot_names::name_error(named.error()));
+      return named.error() == slot_names::NameError::UsedUp;
+    }
+  if (ok) {
+    const int length = std::snprintf(ready, sizeof(ready), "%s/%s.parquet",
+                                     target.root, target.stem);
+    ok = length > 0 && static_cast<std::size_t>(length) < sizeof(ready);
+  }
   if (ok) {
     BusLock lock;
     ok = ::access(ready, F_OK) != 0 && ::rename(target.partial, ready) == 0;
@@ -1409,18 +1482,15 @@ bool finalize_file(OutputFile &target) {
   }
   ++finalized;
   unlisted_files = true;
-  since_state.finalized(target.benchmark, target.dated, target.last);
   if (!target.benchmark)
     remember_crc(ready, size, crc);
   oslog.printf(
-      "PARQUET READY name=%s-%lld-%lu.parquet rows=%u row_groups=%u "
+      "PARQUET READY name=%s.parquet rows=%u row_groups=%u "
       "first=%lld last=%lld bytes=%lu crc32=%08lx write_us=%lu sync_us=%llu "
       "heap_free=%lu psram_free=%lu stack_free=%u codec=%s codec_us=%llu "
       "writer_us=%llu codec_workspace_bytes=%u heap_min=%lu "
       "dma_free=%lu dma_largest=%lu dma_min=%lu\n",
-      target.stem, static_cast<long long>(target.last),
-      static_cast<unsigned long>(target.attempt), unsigned(target.rows),
-      unsigned(target.writer.row_groups()),
+      target.stem, unsigned(target.rows), unsigned(target.writer.row_groups()),
       static_cast<long long>(target.first), static_cast<long long>(target.last),
       static_cast<unsigned long>(size), static_cast<unsigned long>(crc),
       static_cast<unsigned long>(write_us.load()),
@@ -1453,7 +1523,7 @@ bool finalize_file(OutputFile &target) {
   }
   // The uploader looks at the file's day again (#144). Its sidecar, if any,
   // is already durable, and a failed one is not counted.
-  if (!target.benchmark && target.dated)
+  if (!target.benchmark)
     upload_port::finalized(ready + std::strlen(target.root) + 1, item_written);
   return true;
 }
@@ -1489,12 +1559,13 @@ bool write_benchmark(std::size_t count, Codec codec) {
          finalize_file(target);
 }
 
-bool safe_name(const char *name) {
-  return opensensor::sync::safe_parquet_name(name);
+// A Parquet file this firmware lists and serves. A file with any other name
+// stays where it is and is only counted.
+bool archive_name(const char *name) {
+  return opensensor::sync::archive_parquet_name(name);
 }
 
-// One finalized-file entry from a listing. `name` already carries the export
-// prefix ("legacy-parquet/" for the pre-Hive directory). False stops the walk.
+// One finalized-file entry from a listing. False stops the walk.
 using FileEmitter = ossync::FileEmitter;
 
 bool emit_file_serial(void *, const char *name, std::uint32_t bytes) {
@@ -1519,15 +1590,16 @@ std::uint32_t utc_yesterday() {
       opensensor::utc::estimate_ns(now, mono_anchor, utc_anchor) / 1000000);
 }
 
-// Emits each finalized file as `<prefix><name>` and counts the .partial
-// files. Sets bad_entry for a file the wire cannot describe. Shared by the
-// plain LIST walk and the LIST_SINCE walk. With sidecars set, the STAC
-// sidecar of a dated Parquet file follows it at once, see emit_sidecar.
+// Emits each finalized file and counts the .partial files and the Parquet
+// files with a name that is not listed. Sets bad_entry for a file the wire
+// cannot describe. Shared by the plain LIST walk and the LIST_SINCE walk. With
+// sidecars set, the STAC sidecar of a dated Parquet file follows it at once,
+// see emit_sidecar.
 struct ListVisitor {
-  const char *prefix = "";
   FileEmitter emit = nullptr;
   void *context = nullptr;
   unsigned *partials = nullptr;
+  std::uint32_t *ignored = nullptr;
   // The radio walks list sidecars. The serial list and the startup scan
   // stay Parquet only.
   bool sidecars = false;
@@ -1559,24 +1631,20 @@ struct ListVisitor {
   }
 
   bool operator()(const char *name, const struct stat &info) {
-    if (S_ISREG(info.st_mode) && safe_name(name)) {
+    if (S_ISREG(info.st_mode) && archive_name(name)) {
       if (info.st_size < 0 ||
           static_cast<std::uint64_t>(info.st_size) > UINT32_MAX) {
         errno = EOVERFLOW;
         bad_entry = true;
         return false;
       }
-      char exported[400];
-      const int length =
-          std::snprintf(exported, sizeof(exported), "%s%s", prefix, name);
-      if (length < 0 || static_cast<std::size_t>(length) >= sizeof(exported)) {
-        errno = ENAMETOOLONG;
-        bad_entry = true;
-        return false;
-      }
-      return emit(context, exported,
-                  static_cast<std::uint32_t>(info.st_size)) &&
-             (!sidecars || emit_sidecar(exported));
+      return emit(context, name, static_cast<std::uint32_t>(info.st_size)) &&
+             (!sidecars || emit_sidecar(name));
+    }
+    if (opensensor::logger::detail::has_suffix(name, ".parquet")) {
+      if (ignored)
+        ++*ignored;
+      return true;
     }
     if (std::strstr(name, ".partial") && *partials != UINT32_MAX)
       ++*partials;
@@ -1595,7 +1663,7 @@ struct FlashListVisitor {
   const char *card_root = nullptr; // null while the card is not listable
 
   bool operator()(const char *name, const struct stat &info) {
-    if (S_ISREG(info.st_mode) && safe_name(name)) {
+    if (S_ISREG(info.st_mode) && archive_name(name)) {
       ArchiveDirectoryIO probe;
       if (!list_merge::emits(list_merge::flash_name(probe, card_root, name)))
         return true;
@@ -1604,11 +1672,11 @@ struct FlashListVisitor {
   }
 };
 
-// Walks the main archive tree, then the legacy tree, then the flash root, in
-// bounded steps. Only a complete scan replaces the partial counter, which
-// sums the partials of every root. Holds its directories open
-// between steps until it ends or cancel() runs. step_since() runs the
-// LIST_SINCE walk through the same IO, one walk at a time.
+// Walks the card tree, then the flash root, in bounded steps. Only a complete
+// scan replaces the partial counter, which sums the partials of every root.
+// Holds its directories open between steps until it ends or cancel() runs.
+// step_since() runs the LIST_SINCE walk through the same IO, one walk at a
+// time.
 class ArchiveList {
 public:
   // `since` holds the LIST_SINCE walk, about 1 KiB, so the full walk of
@@ -1625,6 +1693,7 @@ public:
       cancel();
       incremental_ = false;
       finalized_at_start_ = finalized.load();
+      ignored_ = 0;
       card_ = card_listable();
       phase_ = card_ ? Phase::Card : Phase::Flash;
       if (!card_ && !flash_ready) {
@@ -1634,13 +1703,12 @@ public:
       if (!walk_.begin(io_, card_ ? kDirectory : flash_root))
         return fail();
     }
-    ListVisitor visit{
-        .prefix = phase_ == Phase::Legacy ? list_merge::kLegacyPrefix : "",
-        .emit = emit,
-        .context = context,
-        .partials = &partials,
-        .sidecars = sidecars_,
-        .flash_phase = phase_ == Phase::Flash};
+    ListVisitor visit{.emit = emit,
+                      .context = context,
+                      .partials = &partials,
+                      .ignored = &ignored_,
+                      .sidecars = sidecars_,
+                      .flash_phase = phase_ == Phase::Flash};
     using Walk = opensensor::logger::detail::DirectoryWalk<ArchiveDirectoryIO>;
     Walk::Status status;
     if (phase_ == Phase::Flash) {
@@ -1657,31 +1725,6 @@ public:
     if (status == Walk::Status::Stopped) {
       cancel();
       return ossync::ListStatus::Stopped;
-    }
-    if (phase_ == Phase::Card && config.legacy_directory) {
-      phase_ = Phase::Legacy;
-      struct stat legacy{};
-      int stat_result;
-      int stat_error;
-      {
-        BusLock lock;
-        stat_result = ::stat(config.legacy_directory, &legacy);
-        stat_error = errno;
-      }
-      if (stat_result == 0) {
-        if (!S_ISDIR(legacy.st_mode)) {
-          errno = ENOTDIR;
-          return fail();
-        }
-        // The legacy tree starts on the next step.
-        if (!walk_.begin(io_, config.legacy_directory))
-          return fail();
-        return ossync::ListStatus::More;
-      }
-      if (stat_error != ENOENT) {
-        errno = stat_error;
-        return fail();
-      }
     }
     if (phase_ != Phase::Flash && flash_ready) {
       phase_ = Phase::Flash;
@@ -1707,8 +1750,7 @@ public:
         errno = ENOTSUP;
         return fail();
       }
-      auto in = since_state.inputs(cursor, mount_epoch.load(), utc_yesterday(),
-                                   boot_ring, ring_store);
+      auto in = since_state.inputs(cursor, mount_epoch.load(), utc_yesterday());
       // A flash file carries no card epoch, so it answers with the full
       // listing. A card that sits out Retry cannot be walked, so the full
       // walk reads flash only and hands out epoch 0, never the pulled card's
@@ -1718,24 +1760,19 @@ public:
       in.force_full = list_merge::since_needs_full(flash_holds_files);
       const auto plan = list_since::plan(in);
       result = plan.result;
-      oslog.printf("LIST_SINCE plan full=%u floor=%lu unsynced_full=%u "
-                   "first_age=%u boots=%u next_day=%lu\n",
+      oslog.printf("LIST_SINCE plan full=%u floor=%lu next_day=%lu\n",
                    plan.full ? 1U : 0U, static_cast<unsigned long>(plan.floor),
-                   plan.unsynced_full ? 1U : 0U, unsigned(plan.first_age),
-                   unsigned(in.ring ? in.ring->size() : 0),
                    static_cast<unsigned long>(result.next.day));
       if (plan.full)
         return step(true, budget, emit, context, partials);
       incremental_ = true;
       finalized_at_start_ = finalized.load();
-      if (!since_->begin(io_, kDirectory, thing_text, plan,
-                         in.ring ? *in.ring : list_since::Ring{}))
+      if (!since_->begin(io_, kDirectory, thing_text, plan))
         return fail();
     }
     if (!incremental_ || !since_)
       return step(false, budget, emit, context, partials);
-    ListVisitor visit{.prefix = "",
-                      .emit = emit,
+    ListVisitor visit{.emit = emit,
                       .context = context,
                       .partials = &partials,
                       .sidecars = sidecars_};
@@ -1749,11 +1786,8 @@ public:
       cancel();
       return ossync::ListStatus::Stopped;
     }
-    // Ringless markers past kMaxRingless made it walk the whole unsynced
-    // tree. Its partials count covers only the folders it read, so STATUS
-    // keeps the count of the last full walk.
-    if (since_->widened())
-      result.flags |= ossync::kListSinceUnsyncedFull;
+    // Its partials count covers only the folders it read, so STATUS keeps the
+    // count of the last full walk.
     cancel();
     return ossync::ListStatus::Complete;
   }
@@ -1771,6 +1805,9 @@ public:
     return finalized.load() == finalized_at_start_;
   }
 
+  // Parquet files of the last full walk with a name that is not listed.
+  std::uint32_t ignored() const { return ignored_; }
+
 private:
   ossync::ListStatus fail() {
     const int failure = errno;
@@ -1784,7 +1821,8 @@ private:
   list_since::IncrementalWalk<ArchiveDirectoryIO> *since_;
   ArchiveDirectoryIO io_;
   std::uint32_t finalized_at_start_ = 0;
-  enum class Phase : std::uint8_t { Card, Legacy, Flash };
+  std::uint32_t ignored_ = 0;
+  enum class Phase : std::uint8_t { Card, Flash };
   Phase phase_ = Phase::Card;
   bool card_ = true; // the card was listable when the walk started
   bool incremental_ = false;
@@ -1808,7 +1846,13 @@ bool partial_name(const char *name) {
 // after it still move. Only a directory read error ends the walk.
 void quarantine_directory(const char *root, unsigned &quarantined) {
   ArchiveDirectoryIO io;
+  unsigned foreign = 0;
   auto move = [&](const char *name) {
+    // A .partial this firmware cannot have written stays where it is.
+    if (!opensensor::logger::detail::own_partial(name)) {
+      ++foreign;
+      return;
+    }
     if (quarantine_one(root, name, "boot"))
       ++quarantined;
   };
@@ -1830,6 +1874,8 @@ void quarantine_directory(const char *root, unsigned &quarantined) {
     ++errors;
     oslog.printf("PARQUET ERROR operation=quarantine-walk errno=%d\n", errno);
   }
+  if (foreign)
+    oslog.printf("PARQUET RECOVERY other-names=%u action=none\n", foreign);
 }
 
 // Recursive, so provenance subdirectories and the flat pre-#5 layout count.
@@ -1890,12 +1936,14 @@ unsigned quarantine_flash_partials() {
 
 // Walks every configured archive tree in one call, for the serial listing
 // and the startup scan. True only for a complete scan.
-bool list_all(FileEmitter emit, void *context, unsigned &partials) {
+bool list_all(FileEmitter emit, void *context, unsigned &partials,
+              std::uint32_t &ignored) {
   ArchiveList list;
   constexpr unsigned kBudget = 1024;
   auto status = list.step(true, kBudget, emit, context, partials);
   while (status == ossync::ListStatus::More)
     status = list.step(false, kBudget, emit, context, partials);
+  ignored = list.ignored();
   return status == ossync::ListStatus::Complete;
 }
 
@@ -1909,17 +1957,20 @@ void list_files(bool emit_serial = true) {
     return true;
   };
   unsigned partials = 0;
+  std::uint32_t ignored = 0;
   if (!list_all(emit_serial ? emit_file_serial : count_file,
-                emit_serial ? nullptr : &count, partials))
+                emit_serial ? nullptr : &count, partials, ignored))
     return;
   if (!emit_serial) {
     // Startup must not wait for a USB reader to drain an archive-sized dump.
     // Enumeration/stats still run on this worker with the same bus ownership.
-    oslog.printf("PARQUET SCAN files=%lu retained_partials=%u "
-                 "quarantine_files=%lu quarantine_bytes=%llu\n",
-                 static_cast<unsigned long>(count), partials,
-                 static_cast<unsigned long>(partials_quarantined.load()),
-                 static_cast<unsigned long long>(quarantine_bytes.load()));
+    oslog.printf(
+        "PARQUET SCAN files=%lu retained_partials=%u "
+        "quarantine_files=%lu quarantine_bytes=%llu ignored_names=%lu\n",
+        static_cast<unsigned long>(count), partials,
+        static_cast<unsigned long>(partials_quarantined.load()),
+        static_cast<unsigned long long>(quarantine_bytes.load()),
+        static_cast<unsigned long>(ignored));
     return;
   }
   oslog.printf("PARQUET PARTIAL retained=%u quarantine_files=%lu "
@@ -1933,21 +1984,15 @@ void list_files(bool emit_serial = true) {
 // OPEN and READ look on the card first, then on flash (decision record
 // 0004, item 7). A card that is not listable, or holds no file of this name,
 // leaves the flash file. Otherwise the card path, whose open fails as before.
-// A name is a finalized Parquet name or the STAC sidecar name of a dated one
-// (#143), never a legacy sidecar.
+// A name is a Parquet name of archive_name() or the STAC sidecar name of a
+// dated one (#143).
 bool resolve_path(const char *name, char *path, std::size_t size) {
-  if (!safe_name(name) && !opensensor::sync::safe_sidecar_name(name))
+  if (!archive_name(name) && !opensensor::sync::safe_sidecar_name(name))
     return false;
-  const int written =
-      std::strncmp(name, "legacy-parquet/", 15) == 0
-          ? (config.legacy_directory
-                 ? std::snprintf(path, size, "%s/%.369s",
-                                 config.legacy_directory, name + 15)
-                 : -1)
-          : std::snprintf(path, size, "%s/%.384s", kDirectory, name);
+  const int written = std::snprintf(path, size, "%s/%.384s", kDirectory, name);
   if (written < 0 || static_cast<std::size_t>(written) >= size)
     return false;
-  if (!flash_ready || std::strncmp(name, "legacy-parquet/", 15) == 0)
+  if (!flash_ready)
     return true;
   ArchiveDirectoryIO io;
   struct stat info{};
@@ -2256,7 +2301,6 @@ std::size_t build_status_json(char *out, std::size_t size) {
   portEXIT_CRITICAL(&clock_mutex);
   StatusSnapshot view;
   view.uptime_seconds = static_cast<std::uint32_t>(now / 1000000);
-  view.interval_seconds = rotation_seconds.load();
   // Rows in RAM that are in no file yet, the hold queue included (0005).
   view.buffered = buffered.load() + held_rows.load();
   view.finalized = finalized.load();
@@ -3033,13 +3077,12 @@ WorkerState *active_state = nullptr;
 bool fits_batch(const Sample &row, std::size_t count) {
   const OutputFile &open = writer_state->telemetry;
   if (open.open())
-    return same_window(row, open.epoch, open.dated, open.window) &&
+    return same_window(row, open.epoch, open.window) &&
            same_file_labels(row, open);
   if (!count)
     return true;
   const auto &previous = writer_state->rows[0];
-  return same_window(row, previous.data[clock_epoch],
-                     previous.valid[event_time_utc_us] != 0,
+  return same_window(row, static_cast<std::int32_t>(previous.data[clock_epoch]),
                      window_index(previous)) &&
          same_file_labels(row, previous);
 }
@@ -3058,7 +3101,7 @@ void service_samples_while_waiting() {
   auto &count = active_state->count;
   while (xQueuePeek(samples, &row, 0) == pdTRUE) {
     if (count + 1 >= rows_per_group() || count + 1 >= kMaxRows ||
-        !fits_batch(row, count))
+        !row_dated(row) || !fits_batch(row, count))
       return;
     xQueueReceive(samples, &row, 0);
     writer_state->rows[count++] = row;
@@ -3415,8 +3458,14 @@ struct ResetSteps {
         [](std::array<std::uint8_t, 16> &id) {
           esp_fill_random(id.data(), id.size());
         });
-    if (thing)
+    if (thing) {
+      // The new Thing has no file yet. Without this record its first boot
+      // would take the missing one for a lost one.
+      const auto found =
+          writer_state->names.begin(slot_store, thing_text, true);
+      oslog.printf("PARQUET NAMES state=%s\n", slot_names::found_name(found));
       return {.ok = true, .name = "renewed"};
+    }
     return {.ok = false, .name = thing_id::stage_name(thing.error().stage)};
   }
   static factory_reset::Step renew_device() {
@@ -3529,7 +3578,7 @@ void storage_worker(void *) {
     // request. Successful producers signal after copying to a queue.
     if (xQueueReceive(samples, &row, 0) == pdTRUE) {
       if ((!storage_ready && !hooks.storage_remount && !flash_ready) ||
-          count == kMaxRows) {
+          count == kMaxRows || !row_dated(row)) {
         ++dropped;
       } else {
         // A batch from another window can only leave RAM through a write.
@@ -3790,14 +3839,13 @@ void storage_worker(void *) {
           count ? writer_state->rows[0].deployment.text.data() : nullptr,
           live.text.data());
       oslog.printf(
-          "PARQUET STATUS interval_s=%lu buffered=%u open_rows=%lu "
+          "PARQUET STATUS buffered=%u open_rows=%lu "
           "open_groups=%lu finalized=%lu "
           "dropped=%lu errors=%lu queue_peak=%lu failed=%s sd_state=%s "
           "sd_free_kib=%llu thing=%s "
           "codec=%s schema=%s config=%s deployment=%s "
           "calibration=%s\n",
-          static_cast<unsigned long>(rotation_seconds.load()), unsigned(count),
-          static_cast<unsigned long>(open_rows.load()),
+          unsigned(count), static_cast<unsigned long>(open_rows.load()),
           static_cast<unsigned long>(open_groups.load()),
           static_cast<unsigned long>(finalized.load()),
           static_cast<unsigned long>(dropped.load()),
@@ -3877,23 +3925,6 @@ void storage_worker(void *) {
     } else if (bench::is_stall_command(command.text)) {
       bench_stall(command.text);
 #endif
-    } else if (std::strncmp(command.text, "parquet interval ", 17) == 0 &&
-               (std::strcmp(command.text + 17, "600") == 0 ||
-                std::strcmp(command.text + 17, "900") == 0 ||
-                std::strcmp(command.text + 17, "1800") == 0 ||
-                std::strcmp(command.text + 17, "3600") == 0)) {
-      // The window defines the file: finish the open one first.
-      if ((count || writer_state->telemetry.open()) &&
-          (!commit_writable(count, storage_ready) ||
-           !governed_commit(count, true))) {
-        oslog.printf("PARQUET ERROR operation=interval reason=storage-%s\n",
-                     storage::state_name(governor.state()));
-        continue;
-      }
-      rotation_seconds = static_cast<std::uint32_t>(
-          std::strtoul(command.text + 17, nullptr, 10));
-      oslog.printf("PARQUET CONFIG interval_s=%lu persistent=false\n",
-                   static_cast<unsigned long>(rotation_seconds.load()));
     } else if (std::strncmp(command.text, "parquet time ", 13) == 0) {
       char *end = nullptr;
       const auto seconds = std::strtoll(command.text + 13, &end, 10);
@@ -4485,6 +4516,7 @@ void begin_stac() {
       .columns = {config.stac_columns, config.stac_column_count},
       .time_field = event_time_utc_us,
       .cell_field = field_index("h3_cell_id"),
+      .sequence_field = sequence,
       .field_count = field_count,
   };
   if (config.stac_column_count > stac::kMaxColumns ||
@@ -4621,7 +4653,8 @@ bool begin(const Config &configuration, const Hooks &board_hooks,
   kBenchDirectory = config.benchmark_directory;
   flash_root = config.fallback_directory;
   mounted = sd_mounted;
-  if (const auto identity = thing_identity(); !identity) {
+  const auto identity = thing_identity();
+  if (!identity) {
     const thing_id::Error &error = identity.error();
     oslog.printf(thing_id::kFaultLine, thing_id::stage_name(error.stage),
                  error.code);
@@ -4657,11 +4690,6 @@ bool begin(const Config &configuration, const Hooks &board_hooks,
   std::snprintf(boot_text, sizeof(boot_text), "%016llx%016llx",
                 static_cast<unsigned long long>(boot_hi),
                 static_cast<unsigned long long>(boot_lo));
-  {
-    list_since::BootId boot{};
-    if (list_since::parse_boot(boot_text, boot))
-      boot_ring.set_current(boot);
-  }
   spi_mutex = xSemaphoreCreateMutex();
   sync_config = config.sync ? *config.sync : ossync::ServiceConfig{};
   samples = xQueueCreate(sync_config.sample_queue_depth, sizeof(Sample));
@@ -4685,6 +4713,11 @@ bool begin(const Config &configuration, const Hooks &board_hooks,
   attach_psram(serial_secret, "serial-secret");
   attach_psram(control_secret, "control-secret");
   writer_state->telemetry.staging = staging_telemetry;
+  // A damaged record waits for the first file, which knows the time and the
+  // card (restore_name_record).
+  const auto names = writer_state->names.begin(
+      slot_store, thing_text, *identity == thing_id::Origin::Created);
+  oslog.printf("PARQUET NAMES state=%s\n", slot_names::found_name(names));
   prepare_columns();
   begin_stac();
   // Before the worker starts, so the first row of the boot is already dated
@@ -4712,18 +4745,16 @@ bool begin(const Config &configuration, const Hooks &board_hooks,
   const auto *check_bytes = reinterpret_cast<const std::uint8_t *>("123456789");
   const char *crc_check =
       opensensor::crc::crc32({check_bytes, 9}) == 0xcbf43926U ? "ok" : "bad";
-  oslog.printf(
-      "PARQUET BEGIN schema=%s columns=%u sample_s=%u "
-      "interval_s=%u max_rows=%u max_row_groups=%u psram_workspace_bytes=%u "
-      "row_bytes=%u boot=%s thing=%s "
-      "codec=%s crc32_check=%s integers=%s\n",
-      config.schema_name, unsigned(field_count),
-      unsigned(config.sample_interval_ms / 1000),
-      unsigned(rotation_seconds.load()), unsigned(kMaxRows),
-      unsigned(kMaxRowGroups), unsigned(sizeof(WriterState)),
-      unsigned(sizeof(Sample)), boot_text, thing_text,
-      codec_name(selected_codec), crc_check,
-      encoding::name(encoding::kIntegers));
+  oslog.printf("PARQUET BEGIN schema=%s columns=%u sample_s=%u "
+               "max_rows=%u max_row_groups=%u psram_workspace_bytes=%u "
+               "row_bytes=%u boot=%s thing=%s "
+               "codec=%s crc32_check=%s integers=%s\n",
+               config.schema_name, unsigned(field_count),
+               unsigned(config.sample_interval_ms / 1000), unsigned(kMaxRows),
+               unsigned(kMaxRowGroups), unsigned(sizeof(WriterState)),
+               unsigned(sizeof(Sample)), boot_text, thing_text,
+               codec_name(selected_codec), crc_check,
+               encoding::name(encoding::kIntegers));
   // Releases the worker held in storage_worker() until BEGIN is out.
   xTaskNotifyGive(worker_task);
   return true;
