@@ -231,7 +231,8 @@ refuses a sidecar, or it arrives damaged or does not match, `sync` still copies
 the other files, lists the bad one under `sidecar_failures` in `manifest.json`
 and exits 1. Run `sync` again with the same `--out` to retry. It copies and
 checks every file again and keeps the old report as `manifest-1.json`. A
-sidecar damaged on the card fails each time, and its Parquet is still good. A
+failed sidecar that the new run does not reach, as with `--limit`, stays on
+the list until a run stores it. A sidecar damaged on the card fails each time, and its Parquet is still good. A
 lost connection or a bad Parquet stops `sync` with a message and no manifest,
 and the same command can be run again. A folder whose `manifest.json` lists no
 failure is complete and is never written again. The rule is in the

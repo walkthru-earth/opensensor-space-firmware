@@ -5,6 +5,7 @@ A fake client answers control writes with scripted response frames; nothing
 touches a radio. This proves the host parser's reading of the contract, not
 the firmware.
 """
+import argparse
 import asyncio
 import contextlib
 import getpass
@@ -532,13 +533,14 @@ class ArchiveClient:
     """Serves `files` in dict order, as LIST, LIST_SINCE, OPEN and READ do."""
 
     def __init__(self, files: dict[str, bytes], *, open_errors=None, read_errors=(), read_status=(),
-                 crc_skew=(), size_skew=(), lost_link=None):
+                 crc_skew=(), size_skew=(), lost_link=None, close_errors=()):
         self.files = files
         self.opened: list[str] = []
         # Faults by name. OPEN answers this ERROR code, READ answers ERROR 5,
         # READ_END carries status 4, OPENED declares a wrong CRC, LIST
         # declares one byte more, and the exception that ends the link.
         self.open_errors, self.read_errors, self.read_status = open_errors or {}, read_errors, read_status
+        self.close_errors = close_errors  # CLOSE answers ERROR 5
         self.crc_skew, self.size_skew, self.lost_link = crc_skew, size_skew, lost_link or {}
 
     async def start_notify(self, _uuid, callback):
@@ -587,6 +589,9 @@ class ArchiveClient:
                 self.emit(bytes([ble.F_CHUNK]) + struct.pack("<HI", handle, offset + at) + part[at:at + 500])
             self.emit(bytes([ble.F_READ_END]) + struct.pack("<HIB", handle, offset + len(part), 0))
         elif op == ble.OP_CLOSE:
+            if self.opened[-1] in self.close_errors:
+                self.emit(bytes([ble.F_ERROR, op, 5]) + b"handle")
+                return
             self.emit(bytes([ble.F_CLOSED]) + bytes(data[1:3]))
         else:
             raise AssertionError(f"unexpected op 0x{op:02x}")
@@ -675,23 +680,23 @@ async def run_sidecars():
 
         # A single sidecar needs its Parquet in the same archive folder.
         single = root / "single"
-        client, _, failure = await archive_command(ble.cmd_fetch, files, name=sidecar, out=single)
+        client, _, failure = await archive_command(ble.cmd_fetch, files, file=sidecar, out=single)
         assert isinstance(failure, SystemExit) and parquet in str(failure) and not client.opened, failure
         for name in (parquet, sidecar, sidecar):  # the same bytes again are accepted
-            _, text, failure = await archive_command(ble.cmd_fetch, files, name=name, out=single)
+            _, text, failure = await archive_command(ble.cmd_fetch, files, file=name, out=single)
             assert failure is None, failure
             assert json.loads(text)["sha256"] == hashlib.sha256(files[name]).hexdigest()
         _, _, failure = await archive_command(
-            ble.cmd_fetch, files | {sidecar: files[sidecar].replace(b'"moving"', b'"static"')}, name=sidecar, out=single)
+            ble.cmd_fetch, files | {sidecar: files[sidecar].replace(b'"moving"', b'"static"')}, file=sidecar, out=single)
         assert isinstance(failure, device.SidecarError) and "different bytes" in str(failure), failure
 
         # A transfer that is no whole JSON object is discarded.
         for bad in (b"[]", b"{}\n", b"{", b"{" + b" " * device.MAX_SIDECAR_BYTES + b"}"):
-            _, _, failure = await archive_command(ble.cmd_fetch, files | {sidecar: bad}, name=sidecar, out=single)
+            _, _, failure = await archive_command(ble.cmd_fetch, files | {sidecar: bad}, file=sidecar, out=single)
             assert isinstance(failure, ble.ProtocolError), (bad[:9], failure)
         # A Parquet still needs its magic, whatever a sidecar may look like.
         _, _, failure = await archive_command(ble.cmd_fetch, files | {parquet: b"{" + b" " * 20 + b"}"},
-                                              name=parquet, out=single)
+                                              file=parquet, out=single)
         assert isinstance(failure, ble.ProtocolError) and "PAR1" in str(failure), failure
 
         # A sidecar that does not describe its Parquet is never stored. The
@@ -782,7 +787,8 @@ async def run_sidecars():
         await archive_command(ble.cmd_sync, files, {"open_errors": {sidecar: 3}}, out=out, limit=0)
         report = json.loads((out / "manifest.json").read_text())
         for text in (json.dumps(report | {"device": report["device"] | {"thing": "other"}}), "{", "[]",
-                     json.dumps(report | {"sidecar_failures": []})):
+                     json.dumps(report | {"sidecar_failures": []}), json.dumps(report | {"sidecar_failures": ["x"]}),
+                     json.dumps(report | {"sidecar_failures": 1})):
             (out / "manifest.json").write_text(text)
             client, _, failure = await archive_command(ble.cmd_sync, files, out=out, limit=0)
             assert isinstance(failure, SystemExit) and not client.opened, failure
@@ -794,16 +800,38 @@ async def run_sidecars():
                 (sidecar, ble.LinkClosedByDevice(ble.decode_bye(GOLDEN_BYE))),
                 (sidecar, ble.ProtocolError("no response frame within deadline")),
                 (sidecar, ble.BleakError("Not connected")), (sidecar, ConnectionResetError("reset")),
+                (sidecar, TimeoutError("write timed out")), (parquet, TimeoutError()),
                 (parquet, ble.BleakError("Not connected")))):
             out = root / f"lost-{index}"
             client, text, failure = await archive_command(ble.cmd_sync, files, {"lost_link": {name: error}},
                                                           out=out, limit=0)
             assert isinstance(failure, ble.ProtocolError) and "sync stopped" in str(failure), failure
             assert str(error) in str(failure) and name in str(failure), failure
+            assert not isinstance(error, TimeoutError) or "did not complete" in str(failure), failure
             assert "PASS" not in text and not (out / "manifest.json").exists()
             assert names[2] not in client.opened, "nothing is asked for after the link is lost"
             _, _, failure = await archive_command(ble.cmd_sync, files, out=out, limit=0)
             assert failure is None, failure
+        # Only an ERROR for OPEN or READ is about the file. Any other one stops.
+        _, _, failure = await archive_command(ble.cmd_sync, files, {"close_errors": {sidecar}},
+                                              out=root / "close", limit=0)
+        assert isinstance(failure, ble.ProtocolError) and "sync stopped" in str(failure), failure
+
+        # A rerun with --limit that does not reach a failed sidecar keeps it on
+        # the report, so the folder stays open until the sidecar is stored.
+        out, second = root / "limited", pairs[1]
+        await archive_command(ble.cmd_sync, files, {"open_errors": {second: 3}}, out=out, limit=0)
+        first_report = json.loads((out / "manifest.json").read_text())["sidecar_failures"]
+        for limit in (1, 4):
+            client, text, failure = await archive_command(ble.cmd_sync, files, out=out, limit=limit)
+            assert second not in client.opened and len(client.opened) == limit
+            assert isinstance(failure, ble.ProtocolError) and "1 sidecar" in str(failure), (limit, failure)
+            assert "PASS" not in text and not (out / "output" / second).exists()
+            assert json.loads((out / "manifest.json").read_text())["sidecar_failures"] == first_report, limit
+        _, text, failure = await archive_command(ble.cmd_sync, files, out=out, limit=5)
+        assert failure is None and (out / "output" / second).is_file(), failure
+        assert json.loads((out / "manifest.json").read_text())["sidecar_failures"] == []
+
         # A Parquet fault still stops the sync and stores nothing under that name.
         out = root / "parquet-taken"
         (out / "output" / SIDECAR_DAY).mkdir(parents=True)
@@ -821,7 +849,7 @@ async def run_sidecars():
         (root / "link" / "output" / SIDECAR_DAY).mkdir(parents=True)
         (root / "link/output" / parquet).write_bytes(good)
         (root / "link/output" / sidecar).symlink_to(root / "elsewhere.json")
-        _, _, failure = await archive_command(ble.cmd_fetch, files, name=sidecar, out=root / "link")
+        _, _, failure = await archive_command(ble.cmd_fetch, files, file=sidecar, out=root / "link")
         assert isinstance(failure, ValueError) and not (root / "elsewhere.json").exists(), failure
 
     # The LAN bench picks a Parquet to read back, even when a json is larger.
@@ -829,6 +857,30 @@ async def run_sidecars():
     assert bench_lan_concurrency.largest_parquet({parquet: 11}) is None
     print("PASS ble_sync STAC sidecars: listed after their Parquet, fetched second, matched by size, SHA-256 and rows, "
           "unsafe names refused, a mismatch is never stored")
+
+
+def run_arguments():
+    """No sub command argument may take the place of a global one, as the file
+    name of `fetch` once replaced --name and made every scan by name fail."""
+    parser = ble.build_parser()
+    (commands,) = [action for action in parser._actions if isinstance(action, argparse._SubParsersAction)]
+    given = {"name": "OS-6b40", "address": "aa:bb", "timeout": 7.0, "lan": "host:1", "token_file": "token.txt"}
+    shared = {action.dest for action in parser._actions if action.dest != "help"}
+    assert shared == {*given, "command"}, f"add the new global option to this test: {shared}"
+    needs = {"fetch": ["a/b.parquet", "--out", "o"], "sync": ["--out", "o"], "set": ["wifi.on=1"],
+             "descriptor": ["--out", "o"], "ota": ["app.bin"]}
+    assert needs.keys() <= commands.choices.keys()
+    front = [part for dest, value in given.items() for part in ("--" + dest.replace("_", "-"), str(value))]
+    for command, sub in commands.choices.items():
+        dests = [action.dest for action in sub._actions if action.dest != "help"]
+        assert len(dests) == len(set(dests)), f"{command} uses one dest twice: {dests}"
+        assert not {*dests} & {*shared, "run"}, f"{command} hides a global argument: {dests}"
+        args = vars(parser.parse_args([*front, command, *needs.get(command, [])]))
+        assert {dest: args[dest] for dest in given} == given and args["command"] == command, (command, args)
+        assert callable(args["run"]), command
+    args = parser.parse_args([*front, "fetch", *needs["fetch"]])
+    assert (args.name, args.file) == ("OS-6b40", "a/b.parquet")
+    print(f"PASS ble_sync arguments: {len(commands.choices)} sub commands parsed, no argument hides a global one")
 
 
 async def patched_since(session, count):
@@ -842,6 +894,7 @@ async def run():
     await run_token_handling()
     await run_list_since()
     await run_sidecars()
+    run_arguments()
     await run_discovery()
     await run_read_deadlines()
     client = FakeClient()
