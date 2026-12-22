@@ -84,7 +84,8 @@ also refuses any h3-js other than 4.5.0. The output is the same bytes on every r
 
 `SHA256SUMS` lists the SHA-256 of every file here but this README and the
 manifest itself. The test fails when a file changes, goes missing or is added
-without a line. After a deliberate change, rewrite it from this folder.
+without a line. The update command copies the upstream files it lists, so a new
+upstream file needs a line here first. After a deliberate change, rewrite it from this folder.
 
 ```sh
 find . -type f ! -name SHA256SUMS ! -name README.md | sed 's|^\./||' \

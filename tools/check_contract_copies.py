@@ -7,7 +7,8 @@ SHA-256, so an old copy is easy to see. problems() reports
 2. a link in a rewritten copy that names another commit,
 3. a file under `named_in` that names the commit fewer or more times than its
    number there, so one mention left behind is found,
-4. a file under `same_as` whose bytes differ from the copy.
+4. a file under `same_as` whose bytes differ from the copy,
+5. a STAC fixture or case file whose bytes differ from its SHA256SUMS line.
 
 It reads only this checkout and uses no network, so it cannot tell whether the
 commit is the newest one or whether the bytes really came from it. A run of
@@ -27,6 +28,7 @@ import re
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = Path("tools/contract_copies.json")
 STAC = "tools/stac_opensensor"
+FIXTURES = "tools/fixtures/stac"
 # Folders that hold only copies. Every file below them needs an entry.
 FOLDERS = (STAC, "tools/geoparquet")
 
@@ -37,6 +39,12 @@ def load(root: Path) -> dict:
 
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def fixture_sums(root: Path) -> dict[str, str]:
+    """The SHA-256 of each file SHA256SUMS lists, by name."""
+    lines = (root / FIXTURES / "SHA256SUMS").read_text().splitlines()
+    return {name: digest for digest, name in (line.split("  ", 1) for line in lines)}
 
 
 def mentions(text: str, commit: str) -> int:
@@ -51,6 +59,10 @@ def problems(root: Path) -> list[str]:
     present = {p.relative_to(root).as_posix() for folder in FOLDERS for p in (root / folder).rglob("*")
                if p.is_file() and p.name != ".DS_Store"}
     found = [f"{name} is " + ("not listed" if name in present else "missing") for name in sorted(present ^ listed)]
+    for name, want in fixture_sums(root).items():
+        path = root / FIXTURES / name
+        if not path.is_file() or digest(path) != want:
+            found.append(f"{FIXTURES}/{name} does not match its line in SHA256SUMS")
     for source in sources:
         repo, commit = source["repo"], source["commit"]
         if not re.fullmatch(r"[0-9a-f]{40}", commit):

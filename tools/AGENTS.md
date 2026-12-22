@@ -159,6 +159,11 @@ command brings it here.
 
 You need Node and a checkout of stac-opensensor.
 
+The update runs code. `npm ci` installs packages, and the command then runs
+them with the scripts of the commit you name, all with the rights of your user.
+Use only a commit from the main branch of the official repository. The command
+refuses any other commit, but it cannot check what `npm ci` installed.
+
 1. Get stac-opensensor and install what its scripts use.
 
    ```sh
@@ -169,7 +174,7 @@ You need Node and a checkout of stac-opensensor.
    If you already have it, run `git -C ../stac-opensensor fetch origin` and the
    `npm ci` line.
 2. Print the full id of the newest commit on its main branch. Use a commit from
-   main, because a branch can be deleted.
+   main, because the command refuses one of a branch or a fork.
 
    ```sh
    git -C ../stac-opensensor rev-parse origin/main
@@ -181,7 +186,11 @@ You need Node and a checkout of stac-opensensor.
    ```
 
    It lists each file it changed. When it refuses, it says why and changes
-   nothing.
+   nothing. If it stops in the middle, run the same command again and it
+   finishes the update. To go back instead, look at `git status`, then use
+   `git restore -- <file>` for each changed or deleted file and
+   `git clean -f -- <file>` for each new one. Name only files of the update,
+   because both commands drop your own edits.
 4. Read the lines about `dict` and `desc`. If it warns that `desc` would move,
    ask the owner before you go on.
 5. Read `git diff`, then run the checks.
