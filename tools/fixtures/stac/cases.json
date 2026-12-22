@@ -1,5 +1,5 @@
 {
-"source": "stac-opensensor dbcc4a41050c13460b0f7c129f6e66f6e74c52be scripts/canonical.mjs",
+"source": "stac-opensensor 732983f0f65a3cb23614c0c589c1886455d420cb scripts/canonical.mjs",
 "canonical_sha256": "d79d0d34dd6040ab56abad8decd8dcecc6157f6c8547cca177d9b841f190acc5",
 "h3_js": "4.5.0",
 "cases": [

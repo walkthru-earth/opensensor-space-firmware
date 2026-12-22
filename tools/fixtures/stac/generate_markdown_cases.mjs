@@ -12,7 +12,7 @@
 // Run with Node from the repo root, against a stac-opensensor checkout at the
 // pinned commit with its npm dependencies installed.
 //   node tools/fixtures/stac/generate_markdown_cases.mjs <stac-opensensor>/scripts/portolan.mjs tools/fixtures/stac > tools/fixtures/stac/markdown_cases.json
-// It refuses any portolan.mjs other than the one at commit dbcc4a41.
+// It refuses any portolan.mjs other than the one at commit 732983f0.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -22,10 +22,10 @@ const [portolanPath, root] = process.argv.slice(2);
 if (!portolanPath || !root)
   throw new Error("usage: generate_markdown_cases.mjs <portolan.mjs> <fixture dir>");
 const PORTOLAN_SHA256 =
-  "33e0aa024b5632f7faf91d63322a41685114c965b0f725d4c0fb29601c682c88";
+  "fccf94272b3dcd5f9ba4912dae11c3d98402cbb6f1e64c332dde7dc1a6728be0";
 const actual = createHash("sha256").update(readFileSync(portolanPath)).digest("hex");
 if (actual !== PORTOLAN_SHA256)
-  throw new Error(`portolan.mjs is ${actual}, not the dbcc4a41 bytes`);
+  throw new Error(`portolan.mjs is ${actual}, not the 732983f0 bytes`);
 const portolan = await import(pathToFileURL(resolve(portolanPath)).href);
 
 const collections = JSON.parse(readFileSync(join(root, "collection_cases.json"), "utf8")).collections;
@@ -237,7 +237,7 @@ const refused = REFUSED.map(([name, edit, error]) => {
 });
 
 process.stdout.write(`${JSON.stringify({
-  source: "stac-opensensor dbcc4a41050c13460b0f7c129f6e66f6e74c52be scripts/portolan.mjs",
+  source: "stac-opensensor 732983f0f65a3cb23614c0c589c1886455d420cb scripts/portolan.mjs",
   portolan_sha256: PORTOLAN_SHA256,
   width: 120,
   cases,
