@@ -84,10 +84,10 @@ GROUP BY ALL ORDER BY ALL;
 
 GET `thing=<uuid>/collection.json` and read `opensensor:rotation_interval_s`,
 the slot length, and `updated`, how far the uploads are. A slot that starts
-after `updated` is not uploaded yet, except for a file with no location. For
-any other slot GET `thing=<uuid>/year=YYYY/month=MM/day=DD/data_HHMM.parquet`,
-where `HHMM` is the UTC slot start, then the extra pieces `data_HHMM_02`,
-`data_HHMM_03` and so on, and stop after two misses in a row. If the first two
+after `updated` is normally not uploaded yet, but files with no location and
+files a phone uploaded do not move `updated`. For any other slot GET
+`thing=<uuid>/year=YYYY/month=MM/day=DD/data_HHMM.parquet`, where `HHMM` is the
+UTC slot start, then the extra pieces `data_HHMM_02`, `data_HHMM_03` and so on, and stop after two misses in a row. If the first two
 are missing, treat the slot as empty. Ask again for recent days, because
 late files come under the next number or an old slot. For days before the slot
 length changed, try the minutes 00, 10, 15, 20, 30, 40, 45 and 50. A few files,

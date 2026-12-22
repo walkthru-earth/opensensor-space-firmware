@@ -200,8 +200,9 @@ and in the spec. Three board rules make it true.
   [one hour](https://docs.cloud.google.com/storage/docs/metadata#cache-control)
   without it.
 
-**Limits.** A file with no location has no Item and does not move `updated`, so
-it can be in the store before `updated` says so. Only a listing is complete.
+**Limits.** A file with no location has no Item and does not move `updated`, and
+neither does a file the phone uploaded. So it can be in the store before
+`updated` says so. Only a listing is complete.
 Amazon S3 answers [403 and not 404](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)
 for a missing file when the reader may not list. A file name repeats every
 day, so a tool that puts files of many days in one folder must rename them.
