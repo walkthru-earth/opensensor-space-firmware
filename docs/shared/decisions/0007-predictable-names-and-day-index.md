@@ -62,7 +62,9 @@ about 250 bytes.
 | In a run, after the floor | `_02` |
 | In a run, not after the floor | The boot name |
 
-If the card or the flash already has that slot name, take the next free number.
+If the card or the flash already has that slot name **with any extension**, take
+the next free number. A crosslink suspect `data_1300.partial` stays in place, and
+the next file could not be created over it.
 To close a file, **save the record first and rename the `.partial` second**. A
 cut between the two skips a number and never repeats one. When the counts are
 full, drop the smallest, the oldest slot first and never the slot in use. When
@@ -110,7 +112,7 @@ hides a lost file. The build tells two cases apart. Azure 409
 
 | 412 on | The board |
 | --- | --- |
-| The last PUT that has no ledger line yet, so our own retry | Ledger etag `exists`. Counts in `done` |
+| The [remembered PUT](#the-remembered-put), so our own retry | Ledger etag `exists`. Counts in `done` |
 | Any other name | Ledger etag `taken`, a `PARQUET ERROR operation=upload reason=taken` line, `last_err` set. **Never counts in `done`**. The upload goes on with the next file, and this one stays on the card |
 
 **Status.** Page 11 gets one new key, `taken`, a u32. It is the number of
@@ -127,15 +129,44 @@ take keys by name and ignore unknown ones, and the app of today does so. It
 just shows no warning. Page 11 grows from at most 448 to 467 bytes, under the
 470 of `kStatusJsonMax` and the 480 of a page.
 
-- The name of the last PUT is kept in RAM. A restart after a lost reply can give
-  one false error, and a card copied without `upload/ledger` one per object.
-  No rows are lost.
+- A false error is possible and loses no rows. A restart can give one, see below,
+  and a card copied without `upload/ledger` gives one per object.
 - The Item is uploaded on its own, also when its Parquet is `taken`. A reader
   can compare `file:checksum`.
 - The error also shows two boards with one copied NVS.
 - **A store with create only off gives no 412**, such as the presets for
   Backblaze B2 and Garage. There the second file replaces the first with no
   error. The first stays on its card. `upload-providers.md` says so.
+
+### The remembered PUT
+
+A 412 is our own retry only when the store may really hold the bytes we sent.
+The board remembers one PUT, as object name, size, CRC-32 and `ledger_id()`. A
+412 must match all four.
+
+| Result of a PUT | Remembered |
+| --- | --- |
+| Whole body written, then no answer, by timeout or a lost connection | **Yes** |
+| Whole body written, then a 5xx that is not throttling | **Yes** |
+| 2xx, and the ledger line is not written yet | **Yes** |
+| 2xx, but the bytes sent are not the bytes hashed before | No |
+| No connection, by DNS, connect, TLS or a busy client | No |
+| Connection lost, or a read error, before the whole body was written | No |
+| Refused, by any 3xx or 4xx, 412 included, or by throttling such as 503 `SlowDown` | No |
+
+- **"No" changes nothing.** A failed connect after a lost answer keeps the PUT
+  that was remembered before, since the store may still hold it.
+- **A new "yes" replaces the old one.** The old file can then give one false
+  `taken`.
+- **Cleared** when its ledger line is written, when the target changes and at a
+  factory reset.
+- **Restart.** A lost answer, a 5xx and a failed ledger write also go to NVS
+  `osup/put`, which is read at boot and erased when the entry is cleared. A
+  normal upload writes nothing there. A reset before that save, or a save that
+  fails, can give one false `taken`, never a false `exists`.
+
+Today `TransportError` is the same for a body that was cut and an answer that
+never came, so the transport must also say whether the whole body was written.
 
 ## Each case
 
@@ -240,7 +271,9 @@ led to the rules for a missing record, a 412 and a clock that was ahead.
 | `firmware/common/src/sync_codec.h` | `dated_parquet_shape` takes both forms |
 | `firmware/common/stac/src/os_stac_item.{h,cpp}`, `os_stac_collection.{h,cpp}` | Name forms, Item `id` with the date, the three fields. A slot name needs 900 s, a boot name keeps the four lengths |
 | `firmware/common/upload/src/os_upload_policy.{h,cpp}` | `finalized_dated` for both forms, no upload while the slot is in use |
-| `firmware/common/upload/src/os_upload_planner.*`, `os_upload_engine.cpp`, `os_upload_request.cpp` | Order in a slot, the name of the PUT with no ledger line, `exists` and `taken`, the `taken` count of the walk, `Cache-Control` |
+| `firmware/common/upload/src/os_upload_planner.*`, `os_upload_engine.cpp`, `os_upload_request.cpp` | Order in a slot, the remembered PUT, `exists` and `taken`, the `taken` count of the walk, `Cache-Control` |
+| `firmware/common/upload/src/os_upload_http.h`, `os_upload_device.cpp` | Say whether the whole body was written |
+| `firmware/common/logger/src/os_logger_upload.cpp` | Save, load and erase `osup/put` |
 | `firmware/common/upload/src/os_upload_status.{h,cpp}` | The key `taken` on page 11, see [above](#when-the-store-already-has-the-name) |
 | `firmware/esp-idf-crowpanel-epaper/logger/history_restore.cpp`, `restore_order.h` | They read boot and first row from the name. Order by day, `HHMM` and number, and take the boot from the footer. The shortest slot is now 15 minutes, so a day has 96 slots |
 | `tools/compact_archive.py`, `tools/compactor_fixture.cpp`, `tools/parquet_device.py`, `tools/opensensor_client/client.py`, `tools/analyze_discharge.py` | Both forms. `analyze_discharge.py` reads the boot from the name today and takes it from the footer. `parquet_device.py` loses `parquet interval` |
@@ -281,6 +314,11 @@ led to the rules for a missing record, a 412 and a clock that was ahead.
 - A missing record with an old Thing id, and one with a new Thing id.
 - A store double that answers 412, for our own retry and for other bytes. The
   second is never in `done`, and `taken` is still there after a restart.
+- **A failed connect, then a 412 for other bytes, gives `taken`.** The same after
+  a TLS failure, a body cut half way and a refused PUT.
+- A lost answer, then a failed connect, then a 412 for the same bytes, gives
+  `exists`, also with a restart in between. After a target change it gives
+  `taken`.
 - A file of a future slot uploads after the clock is right again.
 - Old and new names in one folder through LIST, LIST_SINCE, crosslink check,
   flash copy, upload and the CrowPanel chart restore.
@@ -295,7 +333,7 @@ test cannot show these. **R** marks the tests the independent reviewer asked for
 | 1 R | Run with NVS full, and also for a day with Wi-Fi, BLE and upload. Time each save and read the free entries, on every board | No missed sample deadline, free entries do not keep falling, a failed save gives a boot name |
 | 2 R | Cut power between save and rename, several times in one slot. Also before the save, after the rename, and between Parquet and Item | No name twice, finished files intact, the cut file in quarantine |
 | 3 R | Delete only the name record, keep the Thing id, and swap the card in the same slot. Also damage the record | Old slots get boot names, one line says so, every row is in the store |
-| 4 R | Lose an upload reply, with and without a restart after it | Without a restart no error. With one, at most one false `taken`. The file is in the store |
+| 4 R | Lose an upload reply, with and without a restart after it. Also reset during the PUT | No error in the first two. At most one false `taken` after the reset. The file is in the store |
 | 5 R | Set the clock ahead, close a file, then correct the clock. Also set it back | The file uploads at once, no name twice, real slots get plain names |
 | 6 R | Fall back to flash in a slot, then copy back to a different card. Then put in an older card | Every file uploads once under its own name |
 | 7 R | Swap cards in a slot on a store with create only off, and on one with it on | `_02` arrives and both files are in the store |
