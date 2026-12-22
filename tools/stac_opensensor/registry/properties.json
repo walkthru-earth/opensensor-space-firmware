@@ -346,7 +346,7 @@
         "ar": "البطارية"
       },
       "definition": {
-        "en": "Charge left in the battery as a percentage of full."
+        "en": "Charge left in the battery as a percentage of full. A board that stores the fuel gauge value as it is can report more than 100."
       },
       "group": "power",
       "unit": "%",
@@ -400,6 +400,17 @@
       "group": "device",
       "unit": "Cel",
       "decimals": 1
+    },
+    "urn:walkthru-earth:property:boot_identifier": {
+      "label": {
+        "en": "Boot identifier"
+      },
+      "definition": {
+        "en": "First 64 bits of the random identifier of the boot that wrote the row, as a signed integer. The footer firmware.boot_id holds all 128 bits as hex."
+      },
+      "group": "device",
+      "unit": "1",
+      "decimals": 0
     },
     "urn:walkthru-earth:property:boot_identifier_high": {
       "label": {

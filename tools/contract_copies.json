@@ -2,24 +2,28 @@
   "sources": [
     {
       "repo": "https://github.com/walkthru-earth/stac-opensensor",
-      "commit": "a2d9d4267afa41b8eb1f6498c1799d0b839344d2",
+      "commit": "a2d1d03f6b5d4b2c72d59a875858a4e4ef9fdbe5",
       "folder": "tools/stac_opensensor",
       "files": {
         "PROFILE.md": {
           "from": "PROFILE.md",
-          "sha256": "28569e0bf32f5c539631cb087ea8c69812bab55a235652654854bfc4e06fd249",
+          "sha256": "8abb162d639c51e79ea700c1b9cb5b617d8f9887c66f4ef635724b6799bf071f",
           "links_rewritten": true
         },
         "footers/m5stack-cores3.json": {
           "from": "footers/m5stack-cores3.json",
-          "sha256": "dd3bc747fb8f6cab0ebd76f9c9c95ec4ed4413e3350927c89ac1501e0c006f74",
+          "sha256": "90f52a108228e51c64eafff8e4d2474c5c4362cd5eb62443f9ca3380fce89216",
           "same_as": [
             "tools/fixtures/stac/footers/m5stack-cores3.json"
           ]
         },
+        "registry/columns.json": {
+          "from": "registry/columns.json",
+          "sha256": "97dda5993321e0bc67042e3e5f4c51547c15c3f913365e110a9da83f465cf4d9"
+        },
         "registry/properties.json": {
           "from": "registry/properties.json",
-          "sha256": "c4f8a170edb2dc614409f115cbd190dc86104aff4047b06bf13c93909bc48352"
+          "sha256": "aa42768bfeb275f9d5a58bfcd37162a8aa53c846e03fe1735d12f6764757214e"
         },
         "registry/scales.json": {
           "from": "registry/scales.json",
@@ -30,7 +34,7 @@
         },
         "v0.1.0/footer.json": {
           "from": "json-schema/footer.json",
-          "sha256": "85c8596bc375c9c097cb3687259fab3fd5bcec99afd7ba18e6b8f6df15bd8729"
+          "sha256": "384f0855216902ba0be460145d1ed741d6fc2bafd559efbbde2e4d51be1686c5"
         },
         "v0.1.0/profile.json": {
           "from": "json-schema/profile.json",
@@ -41,7 +45,7 @@
         },
         "v0.1.0/registry.json": {
           "from": "json-schema/registry.json",
-          "sha256": "3fa0fc6c119f51ea70e43ec535830eb2343dc77a0ac7dddcf9c577100f6dad5a"
+          "sha256": "7d2621bf719f6b184a014237c17caac706a9e3fb7708ad5cd31fcc93a20dec98"
         },
         "v0.1.0/schema.json": {
           "from": "json-schema/schema.json",

@@ -28,6 +28,24 @@
     "config": "{\"sample_interval_ms\":10000,\"sen6x_model\":\"SEN63C\",\"sen6x_i2c_sda\":8,\"sen6x_i2c_scl\":9,\"sen6x_address\":107,\"sen6x_i2c_hz\":100000,\"pm_warmup_us\":30000000,\"co2_warmup_us\":24000000,\"stale_after_us\":3000000,\"temperature_range_c\":[-40,80],\"humidity_range_percent\":[0,100],\"snapshot\":\"latest-available-not-average\"}",
     "calibration_id": "unknown"
   },
+  "clock": {
+    "anchor_utc_us": 1794646809341863,
+    "anchor_mono_us": 8123456
+  },
+  "sensors": [
+    {
+      "model": "SEN63C",
+      "prefix": ""
+    }
+  ],
+  "health": {
+    "heap_min_free_bytes": 163840,
+    "psram_free_bytes": 7602176,
+    "rows_dropped": 0,
+    "sample_deadlines_missed": 0,
+    "storage_errors": 0,
+    "queue_high_water": 1
+  },
   "file": {
     "rotation_interval_s": 900,
     "counter": 0,

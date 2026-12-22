@@ -7,7 +7,7 @@
 // Run with Node from the repo root, against a stac-opensensor checkout at the
 // pinned commit with its npm dependencies installed (h3-js 4.5.0).
 //   node tools/fixtures/stac/generate_cases.mjs <stac-opensensor>/scripts/canonical.mjs tools/fixtures/stac > tools/fixtures/stac/cases.json
-// It refuses any canonical.mjs other than the one at commit a2d9d426.
+// It refuses any canonical.mjs other than the one at commit a2d1d03f.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -20,7 +20,7 @@ const CANONICAL_SHA256 =
   "b473dfbe1ae4d364205ace78da50d039abc785880485803807e57bf6440f9688";
 const actual = createHash("sha256").update(readFileSync(canonicalPath)).digest("hex");
 if (actual !== CANONICAL_SHA256)
-  throw new Error(`canonical.mjs is ${actual}, not the a2d9d426 bytes`);
+  throw new Error(`canonical.mjs is ${actual}, not the a2d1d03f bytes`);
 const canonical = await import(pathToFileURL(resolve(canonicalPath)).href);
 const h3 = await import(
   pathToFileURL(join(resolve(canonicalPath), "../../node_modules/h3-js/dist/h3-js.es.js")).href
@@ -246,7 +246,7 @@ const itemIds = idNames.flatMap((name) =>
 // One entry per line, so a regenerated file diffs by case.
 const list = (entries) => `[\n${entries.map((e) => JSON.stringify(e)).join(",\n")}\n]`;
 process.stdout.write(`{
-"source": ${JSON.stringify("stac-opensensor a2d9d4267afa41b8eb1f6498c1799d0b839344d2 scripts/canonical.mjs")},
+"source": ${JSON.stringify("stac-opensensor a2d1d03f6b5d4b2c72d59a875858a4e4ef9fdbe5 scripts/canonical.mjs")},
 "canonical_sha256": ${JSON.stringify(CANONICAL_SHA256)},
 "h3_js": ${JSON.stringify(h3Version)},
 "cases": ${list(cases)},

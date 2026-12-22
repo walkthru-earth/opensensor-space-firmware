@@ -2,7 +2,7 @@
 
 `src/os_stac_item.*` builds the STAC File Item a board writes as `<file>.json`
 next to each finalized dated Parquet file (#142). It follows the canonical form
-of stac-opensensor commit `a2d9d4267afa41b8eb1f6498c1799d0b839344d2`
+of stac-opensensor commit `a2d1d03f6b5d4b2c72d59a875858a4e4ef9fdbe5`
 (`PROFILE.md` "Canonical File Item" and `scripts/canonical.mjs` `buildItem`).
 The extension and profile URLs stay `/v0.1.0/` (stac-opensensor OD-2026-12-17-2).
 The HHMM of the file name must be the start of the 15 minute window that holds
@@ -37,7 +37,7 @@ id or with a row that has no sequence gets no Item.
   `profile.json` and extension `schema.json`. A new profile commit means copying
   the fixtures again and regenerating `cases.json`, never editing them here.
   The copies come from stac-opensensor commit
-  `a2d9d4267afa41b8eb1f6498c1799d0b839344d2`. Move them with
+  `a2d1d03f6b5d4b2c72d59a875858a4e4ef9fdbe5`. Move them with
   `contract-copies-update`, see `tools/AGENTS.md`. The values of the 88
   column Waveshare fixture are synthetic, not measurements (#292). When a
   board gains a statistics column, the gate fails until the fixture rows hold it. stac-opensensor
@@ -106,7 +106,7 @@ and the box are the union of every uploaded File Item.
   unknown provider role, a storage scheme that breaks the checks.mjs
   `portolanErrors` rules (`BadStorage`) and a prefix that is empty, over 384
   bytes, not printable ASCII or has a slash at either end.
-- The prefix (since dbcc4a41, the same at a2d9d426). The script reads `owner.target`, builds the glob
+- The prefix (since dbcc4a41, the same at a2d1d03f). The script reads `owner.target`, builds the glob
   and the storage scheme with `targetOf`, and ignores the old `owner.prefix`.
   The builder never reads a target. The upload component gives its results,
   `Owner.glob_scheme` (s3, gs or az, empty means s3), `Owner.prefix` (the
@@ -117,7 +117,7 @@ and the box are the union of every uploaded File Item.
   extension is listed exactly when `Owner.storage` has a type, and the
   Portolan extension is always listed. `upload::storage_fields()` fills
   `Owner.storage`, and `tools/test_upload.cpp` checks it and
-  `glob_location` against the `targetOf` values of the a2d9d426 cases for
+  `glob_location` against the `targetOf` values of the a2d1d03f cases for
   aws, generic with and without region, sourcecoop, azure_sas and gcs.
 - Input JSON (the template, contacts, hint and scale values) is read by a
   bounded scanner, at most 24 levels deep and with no escaped key, and copied
@@ -152,7 +152,7 @@ and the box are the union of every uploaded File Item.
 
 `src/os_stac_markdown.*` renders the README.md and AGENTS.md a host puts next
 to a Thing Collection, the text of `scripts/portolan.mjs`
-`renderCollectionReadme` and `renderCollectionAgents` at commit `a2d9d426`,
+`renderCollectionReadme` and `renderCollectionAgents` at commit `a2d1d03f`,
 byte for byte. The storage worker renders both from the Collection bytes
 for the uploader (#144).
 

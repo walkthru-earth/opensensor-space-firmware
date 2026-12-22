@@ -64,7 +64,7 @@ glue is `firmware/common/logger/src/os_logger_upload.*` and
   `static_assert`s. The STAC Collection builder's `kMaxPrefixBytes` must
   stay at least `kMaxGlobLocation`, `tools/test_upload.py` checks it.
 - `glob_location`, `storage_scheme_type` and `storage_platform` match
-  stac-opensensor `targetOf` at a2d9d426, unchanged since 7af9be2. The glob is `s3://<bucket>`,
+  stac-opensensor `targetOf` at a2d1d03f, unchanged since 7af9be2. The glob is `s3://<bucket>`,
   `gs://<bucket>`, `s3://<account>/<product>` for source.coop or
   `az://<container>`, then the prefix and tree folder.
 - `validate_sas` holds the SAS rules. 1 to 512 bytes of

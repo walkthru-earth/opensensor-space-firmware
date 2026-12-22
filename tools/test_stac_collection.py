@@ -2,7 +2,7 @@
 
 Builds tools/test_stac_collection.cpp and proves five things.
 
-1. The vendored stac-opensensor fixtures are the bytes of commit a2d9d426
+1. The vendored stac-opensensor fixtures are the bytes of commit a2d1d03f
    (tools/fixtures/stac/SHA256SUMS), and collection_cases.json came from
    canonical.mjs at that commit.
 2. latest_file() picks the file canonical.mjs latestFile picks, for every list
@@ -215,7 +215,7 @@ def year_of(text: str) -> int:
 
 
 def portolan_errors(doc: dict) -> list[str]:
-    """checks.mjs portolanErrors at a2d9d426."""
+    """checks.mjs portolanErrors at a2d1d03f."""
     errors = []
     providers = doc.get("providers") or []
     hosts = [p for p in providers if "host" in (p.get("roles") or [])]
@@ -1034,7 +1034,7 @@ def main() -> None:
     manifest()
     cases = json.loads((FIXTURES / "collection_cases.json").read_text())
     require(cases["canonical_sha256"] == CANONICAL_SHA256,
-            "collection_cases.json is not from canonical.mjs at a2d9d426")
+            "collection_cases.json is not from canonical.mjs at a2d1d03f")
     names = [case["name"] for case in cases["collections"]]
     require(len(set(names)) == len(names), "collection case names repeat")
     require(set(EXAMPLES) <= set(names), "a base case is missing")
