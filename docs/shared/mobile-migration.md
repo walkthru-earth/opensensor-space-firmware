@@ -9,6 +9,58 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Upload task on demand and the real DMA low (yharby/cli-uploadmem, #297)
+
+**Needs a matched reflash of every board. The app needs the new firmware
+strings and one wording change for `io`.** Firmware identities move to
+`idf-cores3-parquet-v6.41`, `idf-waveshare-parquet-v2.35`,
+`idf-crowpanel-parquet-v0.9` and `idf-epaper397-parquet-v0.9`. No column,
+field id, LIVE key, STATUS key, config key, decimals, dictionary, digest,
+schema string, template, opcode, page layout or frame layout changes. `proto`
+stays 3.
+
+**What changed.**
+
+- The upload task runs only while `up.on` is 1 with a complete target, or for
+  one `up.test`. It ends after the PUT in flight and gives its 12,288 byte
+  internal stack back.
+- When there is no internal memory for that stack, page 11 shows `state`
+  `backoff`, `err` `io` and `retry_s`. The device tries again after 30 s,
+  doubling to 1 h. `up.retry` or a new commit tries at once. An `up.test`
+  that cannot start ends with `result` `failed` and `err` `io`. Sampling and
+  storage go on.
+- `test.state` now reads `running` from the reply to `up.test` until the test
+  ends, and a second `up.test` in that time answers `ERROR` 7 `up-test`.
+  Before this, page 11 kept the previous test result until the new test ended.
+- Page 11 changes to `no_target`, `off` or a new `collection` value with the
+  reply to the request. It no longer waits for the upload task.
+- `DIAG heap` gains `dma_low=<bytes>` and `dma_low_largest=<bytes>` at the end.
+  `dma_low` is the lowest total of free internal DMA memory seen after an
+  allocation since the logger started. `dma_low_largest` is the largest free
+  block at that moment. `dma_min` stays and keeps its meaning, the sum of the
+  minimum of each heap region. The real low lies between `dma_min` and
+  `dma_low`.
+- `DIAG tasks` gains `os-upload=<bytes>` at the end, `-1` while the task does
+  not run.
+- The boot line `UPLOAD task=started stack=12288` becomes `UPLOAD task=ready`.
+  `UPLOAD task=started stack=12288` now shows at each start of the task and
+  `UPLOAD task=stopped stack_free=<bytes>` at each end. A failed start logs
+  `UPLOAD ERROR operation=start reason=no-task stack=12288
+  internal_largest=<bytes> retry_s=<s>` on one line, or `reason=no-memory`
+  when PSRAM is the one that is full.
+
+**Why.** With upload off the task and its request buffer held about 18 KB of
+internal memory on every board. On the ePaper-3.97 only 5,507 bytes were left
+at the low of a boot, while `dma_min` printed 3,352.
+
+**What the app must do.**
+
+- Accept the new firmware strings.
+- Word `err` `io` as a storage or memory problem on the device, not only as a
+  card problem.
+- Nothing for the log lines. A reader that splits `key=value` pairs ignores
+  keys it does not know.
+
 ## SEN63C and SPS30 on the Waveshare V2 (yharby/cli-292, #292)
 
 **Waveshare V2 only. Needs a matched reflash of that board and the matching

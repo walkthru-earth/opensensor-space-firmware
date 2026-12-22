@@ -208,7 +208,7 @@ status of 4 means valid and 0 means missing.
    grep -E 'firmware=|OS GAUGE bus_ready|OS SEN6X|OS SPS30|PARQUET HOLD|DIAG heap' $A/step1.log
    ```
 
-   - Expected lines. `firmware=idf-waveshare-parquet-v2.34`,
+   - Expected lines. `firmware=idf-waveshare-parquet-v2.35`,
      `OS GAUGE bus_ready=1`, one `OS SEN6X absent`, one `OS SPS30 absent` and
      `PARQUET HOLD state=ready rows=8640 row_bytes=492`.
    - Pass when all lines are there, `gauge` and `battery_mv` look as before,
