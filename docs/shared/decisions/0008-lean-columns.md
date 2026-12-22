@@ -137,10 +137,12 @@ They go after `acquisition` and before `file`.
   rows after the last correction. An earlier row is off by the sum of the corrections
   after it. One above 2 s starts a new file (`starts_new_epoch` in `utc_clock.h`), so
   each is small, but the sum has no fixed limit. In 2,470 files the error was at most
-  1.08 s. The status, set from the board's own clock, says if a row is settled.
+  1.08 s. That is small next to `settle_s`, 180 for a Plantower. The status does not
+  replace it, since status 1 ends after 30 s.
 - **`sensors`** lists each sensor that answered since boot, the main one first with an
-  empty prefix. A V2 with only a SEN63C has one entry, `sen6x_`, and no main sensor. Write the product name a SEN63C reports. A Plantower reports no model,
-  so there it is the one the build expects, and a swap shows at most in `firmware`.
+  empty prefix. A V2 with only a SEN63C has one entry, `sen6x_`, and no main sensor.
+  Write the product name a SEN63C reports. A Plantower reports no model, so there it is
+  the one the build expects, and a swap shows at most in `firmware`.
 - **`serial` only when the owner typed it**, as `sensor.serial` today. The SEN63C
   also reports one, and the CrowPanel already reads it. It must not go in a file. It
   would name the hardware for ever, also after a factory reset, which the salted
@@ -191,15 +193,23 @@ this layout only. Older files have no `sensor_status`, so a filter on it drops t
 
    ```sql
    SELECT * FROM read_parquet('**/*.parquet', union_by_name = true, filename = true)
-   JOIN (SELECT file_name AS filename, (footer->>'$.sensors[*].model')[
+   LEFT JOIN (SELECT file_name AS filename, (footer->>'$.sensors[*].model')[
            list_position(footer->>'$.sensors[*].prefix', '')] AS main_sensor
          FROM (SELECT file_name, decode(value)::JSON AS footer
                FROM parquet_kv_metadata('**/*.parquet') WHERE decode(key) = 'opensensor')) USING (filename);
    ```
 
-4. After a merge with no footers, a `pm25_cf1_ug_m3` value marks a Plantower row and a
+   A file with no `opensensor` footer keeps its rows and gives a null `main_sensor`. A
+   plain `JOIN` would drop them with no message.
+
+4. **Status 4 means valid, not settled.** A row is settled when its status is 4 and its
+   time since boot, from `clock`, is at least the `settle_s` of the column. A glob reader
+   uses 180, the largest of all boards. In a file with no footer that time is not known.
+   After a sensor lost power alone, count from its first row with status 1. PROFILE has
+   the query.
+5. After a merge with no footers, a `pm25_cf1_ug_m3` value marks a Plantower row and a
    `pm4_ug_m3` value a Sensirion row.
-5. The hex of `boot_id` is the start of the footer value,
+6. The hex of `boot_id` is the start of the footer value,
    `printf('%016x', boot_id)`.
 
 ## LIVE, STATUS and the log
@@ -256,14 +266,17 @@ No fallback and no branch for old columns. Search for each dropped name after.
 | --- | --- |
 | `telemetry_fields.inc`, `_semantics.inc`, `_classes.inc`, `telemetry_contract.h`, `sensor_modules.h`, `board.json` of each board | The new tables. The id comes from the list and not from `i + 1` |
 | `firmware/common/logger/src/os_logger.cpp` | `collect`, `stamp_clock`, `begin_hold`, `drain_hold`, `create_file` and the window test read plain sample members. `h3_resolution` is asked for in `location_fields`, so without a change **no row gets a location**. `begin()` asks for an INT64 `sequence`, `clock_epoch` and `monotonic_us`, so without a change **logging stays off**. Line 573 also sets ids by position |
+| `os_logger.cpp`, `collect()` | `counter()` writes only an INT64 column and `integer()` only an INT32 one. Any other name or type is **skipped with no message**. `sequence` is INT32 now, so `counter(row, "sequence", ...)` would leave every `sequence` null. Use `integer()` there and check each other call against the new table |
+| `self_test_field` in `esp-idf-cores3/bringup/telemetry_logger.cpp:202`, `esp-idf-crowpanel-epaper/logger/main.cpp:526`, `esp-idf-waveshare-epaper-397/logger/main.cpp:526`, `esp-idf-waveshare-sim7670g/logger/main.cpp:215` | `pm25_ug_m3` on all four. It is a name in a string, so the compiler does not see an old one. With an old name the sensor check fails and **the image is never marked valid**, while logging goes on. Only the SELFTEST line shows it |
 | `os_logger_hold.h`, `os_logger.h`, `os_logger_footer.h`, `os_logger_location.h`, `os_logger_power.h` | The clock members, the footer members, a new file on a new `sensor.serial`, `gauge=` |
 | `modules/*/module.json` and headers, `system.module.json` | The new names. The SEN63C module has the plain names, and the V2 `board.json` renames them to `sen6x_`, as it does for temperature today |
 | `tools/plugin_contract.py`, `lock.json` schema, the four `shipped.lock` | **The gate refuses this change today.** `check_baseline` lets no release drop rows or move a segment. Add one release kind that starts a new baseline, for the owner's decision only |
 | `tools/board_template.*`, `rebuild_partial.py`, `test_footer.cpp`, `test_footer_capacity.cpp`, the compactor and partial fixtures | Ids from the list |
 | `tools/compact_archive.py` | Key and sort by `thing_id`, `boot_id`, `sequence`. No `device_id`. `DEVICE_MAX_FIELD_ID` 999 |
-| `esp-idf-crowpanel-epaper/logger/history_restore.cpp`, `restore_order.h` | New names, time since boot from `clock`, no `sd_used_bytes` |
-| `tools/analyze_discharge.py`, `parquet_device.py`, `inspect_parquet.py`, `fixtures/live_keys/` | New names |
-| `device_config.*`, `os_logger_provision.cpp` | `sensor.batch_candidate` goes |
+| `esp-idf-crowpanel-epaper/logger/history_restore.cpp`, `restore_order.h` | New names, time since boot from `clock`, no `sd_used_bytes`. A name in `kMetricColumns` that is not in the file gives an empty chart and no error |
+| `tools/analyze_discharge.py`, `parquet_device.py`, `inspect_parquet.py`, `fixtures/live_keys/` | New names. The first two skip a missing column, so the battery values and the cadence check would go away and the run still passes. Take the cadence from `event_time_utc_us` and fail on a missing column |
+| `tools/benchmark_device_compression.py` | Reads three counters as columns and stops with a KeyError. Read them from `health` |
+| `device_config.*`, `os_logger_provision.cpp` | `sensor.batch_candidate` goes from the settings and pages. On V2 the vendor, model, typed serial and this flag are one stored text of four parts. A parser that wants three makes `load_blob` call `clear_sensor`, and **the serial the owner typed is lost** at the next start. So keep the four parts, write the last as `0`, and ignore what is read there, also a `1` that `batch_allowed` would refuse. The owner types nothing again |
 | `tools/contract_copies.json` | The merged spec commit, with `registry/columns.json` new in the list |
 | Docs | `integrating.md`, `ble-sync-protocol.md`, `telemetry-pipeline.md`, `table-and-observation-model.md`, `plugins/README.md`, `board-porting.md`, `mobile-migration.md`, AGENTS.md, the board pages. The row table query in the V2 `i2c-sensors.md` reads dropped columns, so take jitter and drops from the `PARQUET ROW` line and the counters from the footer |
 
@@ -274,12 +287,14 @@ Every `dict` and `desc` moves, so the templates and pins take the two step commi
 
 | Files | Change |
 | --- | --- |
+| `Aggregation.kt`, line 162 | A missing `boot_id_hi` counts as 0. With an old name all boots share one key, and rows with equal `sequence` **are dropped as repeats** with no message. A missing `monotonic_us` turns the settling count off. Read `boot_id`, take the time from `clock`, and never drop repeats in a file with no `boot_id` |
 | `RowKey.kt`, `Aggregation.kt`, `DailyParquetBuilder.kt`, `ParquetIndexer.kt`, `FooterMetadata.kt` | One `boot_id`, INT32 `sequence`, settling time from `clock`. `sequence` times the interval gave 44 wrong rows of 899, the anchor 0 |
 | `AirFamily.kt`, `AirMetrics.kt`, `EpaPm25Correction.kt`, `SensirionQc.kt` | New names. The plain name is the main sensor |
 | `LiveQc.kt`, `JsonModels.kt` | No `mono`, so the receive time. `st` |
 | `BoardPower.kt`, `TodayCards.kt` | `battery_percent` is FLOAT and can pass 100. Show at most 100 |
 | `DeviceCapabilities.kt` | The sensor serial setting is no longer known by its column |
 | `HistorySeriesReader.kt`, `FileSummary.kt`, `UtcColumns.kt` | Search for the dropped names |
+| `tools/validate_parquet_samples.py`, `tools/history-benchmark/`, `HistoryBenchmark.kt` | Search for the dropped names |
 | `core/model/bundled/`, fixtures and `docs/` | The new templates, registry and golden files |
 
 **Order.** The spec PR merges. The firmware build generates the templates. A second
@@ -305,8 +320,22 @@ firmware ship together with 0007, and the lead moves the old files away first.
 - Held rows keep time since boot, epoch and anchor. A row held before the first anchor
   gets the same UTC as today.
 - `rebuild-partial` gives the rows with their `boot_id`.
+- `sequence` is not null in any row of each board and goes up by one. Each name given to
+  `counter()`, `integer()` and `number()` is in the table with the type that call writes.
+- `self_test_field` of each of the four boards is a FLOAT column of its table, and the
+  sensor check passes after one valid row.
+- V2 starts with a stored sensor text that ends in `0` and one that ends in `1`. Both
+  keep the typed serial, and `SET_CONFIG` writes a text that is read back the same.
+- All seven names of `kMetricColumns` are in the CrowPanel table.
 - LIVE of every board, the widest object and the all null object.
 - Old and new files side by side. The app and the tools report old ones and do not crash.
+
+### Tests the app PR must have
+
+- Two boots with the same `sequence` numbers keep all rows, and the same file read twice
+  gives each row once. This covers the old `boot_id_hi` lookup.
+- A file with no `boot_id` loses no row.
+- Rows below `settle_s` since boot, from `clock`, count as settling, with status 4 too.
 
 ### Bench tests before it ships
 
