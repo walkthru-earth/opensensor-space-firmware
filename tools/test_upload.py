@@ -897,16 +897,20 @@ def build(root: Path, tests: Path, upload: Path, executable: Path, sanitize: boo
 def mutation_proofs(root: Path, directory: Path, slugs: list[str]) -> None:
     """Each guard in MUTATIONS is load bearing, the tests fail without it."""
     upload = root / "firmware/common/upload/src"
-    # Plain objects once. A .cpp mutant rebuilds only its own file, a header
-    # mutant rebuilds everything that includes it.
+    # Objects once, with -O1 because every mutant runs them. A .cpp mutant
+    # rebuilds only its own file, a header mutant every file that includes it.
     objects = directory / "objects"
     objects.mkdir()
     units = {"test_upload.cpp": root / "tools/test_upload.cpp",
              **{source: upload / source for source in SOURCES}}
 
+    includes: dict[str, set[str]] = {}
+
     def compile_unit(name: str, source: Path) -> None:
-        subprocess.run([*compile_flags(root), "-c", str(source), "-o", str(objects / f"{name}.o")],
-                       check=True)
+        depends = objects / f"{name}.d"
+        subprocess.run([*compile_flags(root), "-O1", "-MMD", "-MF", str(depends),
+                        "-c", str(source), "-o", str(objects / f"{name}.o")], check=True)
+        includes[name] = {Path(item).name for item in depends.read_text(encoding="utf-8").split()}
 
     def prove(index: int, name: str, relative: str, old: str, new: str) -> str:
         # Each mutant has its own folder, so mutants run side by side.
@@ -922,14 +926,15 @@ def mutation_proofs(root: Path, directory: Path, slugs: list[str]) -> None:
             raise SystemExit(f"mutation '{name}' text is not in {relative} once")
         target.write_text(text.replace(old, new))
         executable = mutant / "upload-test"
-        if relative.endswith(".h"):
-            build(root, mutant / "tools/test_upload.cpp", mutant / "firmware/common/upload/src",
-                  executable, False)
-        else:
-            changed = mutant / f"{relative}.o"
-            subprocess.run([*compile_flags(root), "-c", str(target), "-o", str(changed)], check=True)
-            linked = [str(changed if unit == relative else objects / f"{unit}.o") for unit in units]
-            subprocess.run(["clang++", *linked, "-o", str(executable)], check=True)
+        changed = [relative] if relative in units else [unit for unit in units if relative in includes[unit]]
+        if not changed:
+            raise SystemExit(f"mutation '{name}', nothing includes {relative}")
+        linked = {unit: objects / f"{unit}.o" for unit in units}
+        for unit in changed:
+            source = mutant / ("tools" if unit == "test_upload.cpp" else "firmware/common/upload/src") / unit
+            linked[unit] = mutant / f"{unit}.o"
+            subprocess.run([*compile_flags(root), "-c", str(source), "-o", str(linked[unit])], check=True)
+        subprocess.run(["clang++", *map(str, linked.values()), "-o", str(executable)], check=True)
         result = subprocess.run([str(executable), *slugs], capture_output=True, text=True)
         if result.returncode == 0:
             raise SystemExit(f"mutation '{name}' was not caught")
