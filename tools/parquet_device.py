@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import argparse
 import binascii
+from collections.abc import Callable
+import hashlib
 import json
 import math
 import os
@@ -34,6 +36,11 @@ import time
 MAX_LINE_BYTES = 1024 * 1024
 MAX_FILE_BYTES = 32 * 1024 * 1024
 SAFE_COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_=.-]*\Z")
+# The one other archive name, "<stem>.json" of a dated Parquet. Mirrors
+# dated_parquet_shape and kMin/kMaxSidecarBytes in firmware/common/src/sync_codec.h.
+DATED_PARQUET = re.compile(r"thing=[0-9a-z._=-]+/year=[0-9]{4}/month=[0-9]{2}/day=[0-9]{2}/"
+                           r"data_[0-9]{4}_[0-9a-f]{32}_[0-9]+-[0-9]+-[0-9]+\.parquet\Z")
+MIN_SIDECAR_BYTES, MAX_SIDECAR_BYTES = 2, 426832
 BEGIN = re.compile(r"PARQUET DATA BEGIN name=(\S+) bytes=(\d+)\Z")
 DATA = re.compile(r"PARQUET DATA offset=(\d+) hex=([0-9a-fA-F]+)\Z")
 END = re.compile(r"PARQUET DATA END name=(\S+) bytes=(\d+) crc32=([0-9a-fA-F]{8})\Z")
@@ -59,6 +66,36 @@ def safe_name(name: str) -> str:
     ):
         raise ValueError("expected a relative .parquet path without traversal, empty components or unsafe characters (maximum 384 bytes, 8 components)")
     return name
+
+
+class SidecarError(ValueError):
+    """A STAC sidecar that does not describe the Parquet beside it."""
+
+
+def is_sidecar(name: str) -> bool:
+    return name.endswith(".json")
+
+
+def sidecar_parquet(name: str) -> str:
+    """The Parquet name of a STAC sidecar name. Refuses every other .json."""
+    parquet = name.removesuffix(".json") + ".parquet"
+    if not is_sidecar(name) or not DATED_PARQUET.fullmatch(parquet):
+        raise ValueError("expected the .json sidecar of a dated Parquet, "
+                         "thing=<id>/year=YYYY/month=MM/day=DD/data_HHMM_<boot>_<first>-<last>-<n>.json")
+    return safe_name(parquet)
+
+
+def safe_archive_name(name: str) -> str:
+    """A name LIST may send, a Parquet or the STAC sidecar of a dated one."""
+    if is_sidecar(name):
+        sidecar_parquet(name)
+        return name
+    return safe_name(name)
+
+
+def archive_order(name: str) -> tuple[str, bool]:
+    """Sort key that keeps each sidecar right after its Parquet."""
+    return (sidecar_parquet(name), True) if is_sidecar(name) else (name, False)
 
 
 def output_destination(directory: Path, name: str) -> Path:
@@ -241,8 +278,8 @@ def receive_file(lines, name: str) -> bytes:
     raise TimeoutError("deadline reached before a complete Parquet transfer")
 
 
-def save_verified(payload: bytes, name: str, directory: Path) -> dict:
-    destination = output_destination(directory, name)
+def publish_new(payload: bytes, destination: Path, validate: Callable[[Path], dict]) -> dict:
+    """Publish payload under a new name once `validate` accepts a temporary copy."""
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(prefix=".parquet-transfer-", dir=destination.parent, delete=False) as stream:
@@ -250,7 +287,7 @@ def save_verified(payload: bytes, name: str, directory: Path) -> dict:
             stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
-        summary = validate_file(temporary)
+        summary = validate(temporary)
         # Hard-link publication is atomic and refuses to overwrite an existing path.
         try:
             os.link(temporary, destination)
@@ -263,6 +300,63 @@ def save_verified(payload: bytes, name: str, directory: Path) -> dict:
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+
+
+def save_verified(payload: bytes, name: str, directory: Path) -> dict:
+    return publish_new(payload, output_destination(directory, name), validate_file)
+
+
+def refuse_constant(value: str):
+    raise ValueError(f"{value} is not JSON")
+
+
+def validate_sidecar(payload: bytes, parquet: Path) -> dict:
+    """Check that a STAC File Item describes the Parquet file it sits beside."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    if not (MIN_SIDECAR_BYTES <= len(payload) <= MAX_SIDECAR_BYTES
+            and payload.startswith(b"{") and payload.endswith(b"}")):
+        raise SidecarError(f"sidecar is not one JSON object of {MIN_SIDECAR_BYTES} to {MAX_SIDECAR_BYTES} bytes")
+    try:
+        item = json.loads(payload.decode("utf-8"), parse_constant=refuse_constant)
+    except (ValueError, RecursionError) as error:
+        raise SidecarError(f"sidecar is not valid JSON: {error}") from None
+    data = parquet.read_bytes()
+    rows = pq.read_metadata(pa.BufferReader(data)).num_rows
+    assets = item.get("assets")
+    asset = assets.get("data") if isinstance(assets, dict) else None
+    if not isinstance(asset, dict):
+        raise SidecarError("sidecar has no data asset")
+    # file:checksum is a multihash, 0x12 for SHA-256 and 0x20 for 32 bytes.
+    for key, found, wanted in (
+            ("type", item.get("type"), "Feature"),
+            ("id", item.get("id"), parquet.stem),
+            ("collection", item.get("collection"), parquet.parents[3].name.removeprefix("thing=")),
+            ("href", asset.get("href"), f"./{parquet.name}"),
+            ("file:size", asset.get("file:size"), len(data)),
+            ("file:checksum", asset.get("file:checksum"), "1220" + hashlib.sha256(data).hexdigest()),
+            ("table:row_count", asset.get("table:row_count"), rows)):
+        if found != wanted:
+            shown = repr(found)
+            if len(shown) > 120:  # the value is the device's, a huge one is only noise
+                shown = shown[:120] + "..."
+            raise SidecarError(f"sidecar {key} is {shown}, expected {wanted!r} from its Parquet")
+    return {"bytes": len(payload), "matches_parquet": True}
+
+
+def save_sidecar(payload: bytes, parquet_name: str, directory: Path) -> dict:
+    """Publish a sidecar beside its already saved Parquet, once the two match."""
+    parquet = output_destination(directory, parquet_name)
+    if not parquet.is_file():
+        raise SidecarError(f"fetch the Parquet first: {parquet}")
+    destination = parquet.with_suffix(".json")
+    if destination.is_symlink() or (destination.exists() and not destination.is_file()):
+        raise SidecarError(f"refusing a destination that is not a regular file: {destination}")
+    try:
+        return publish_new(payload, destination, lambda temporary: validate_sidecar(temporary.read_bytes(), parquet))
+    except FileExistsError as error:
+        raise SidecarError(str(error)) from None
 
 
 def capture(port, args) -> int:
