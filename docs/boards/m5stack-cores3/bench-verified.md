@@ -1130,19 +1130,21 @@ the older image.
 | 62 s after boot | 7,348 | 11,572 | 11,579 |
 | After BLE, LAN and upload load | 5,972 | 11,232 | 11,239, largest block 10,752 |
 
-Before a task start 28,999 to 29,399 bytes were free, so the floor of 18,432
-left about 10,500. No `low-memory` or `no-room` line showed in normal use.
+Before a task start 28,671 to 29,399 bytes were free, so the floor of 18,432
+left about 10,200. No `low-memory` or `no-room` line showed in normal use.
 
 **Load.** The BLE copy of 30 files took 29.3 s. The LAN copy of 192 files took
 80.2 s and 76.9 s alone. Across a window upload it took 172.8 s once and 88.5 s
 in a repeat 30 minutes later, against 83.7 s on `21ca104`. The slow copy had
-pauses of 4 to 5 s until its end, long after that upload was over. It had no
-error and lost no row. The cause is not known.
+pauses of 4 to 5 s until its end, long after that upload was over. The pauses
+were seen live and are in no saved log. The copy had no error and lost no row. The cause is not known.
 
 **Flash reads.** In the temporary image a 4,096 byte sector took about 0.79 ms
 through the 512 byte buffer and 0.51 ms without it. The boot read 24 sectors in
 21 ms.
 
 Not tested. A new prefix, `up.forget`, a boot without the card, the `no-room`
-result, a power cut and the screen. Logs are in ignored
+result, a power cut and the screen. `73cee970` changed what config page 11 keeps
+after a failed start. The low memory step ran on `34c23980`, so that change was
+not seen on a board. Logs are in ignored
 `firmware/esp-idf-cores3/artifacts/2026-12-22-bench-pr311/`.
