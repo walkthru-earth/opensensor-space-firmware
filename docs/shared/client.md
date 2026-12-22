@@ -120,6 +120,7 @@ from opensensor_client import discover
 
 
 async def main():
+    print("Asking for about half a minute")
     for found in await discover():
         print(found.name, found.host, found.port, found.thing_hash)
 
@@ -136,8 +137,13 @@ These are candidates and nothing more. **Any device can claim to be a board.**
 - `board.info.thing` is known only after the token was sent, so it is too late
   as a check.
 
-A board answers while it is on Wi-Fi and LAN sync is on. The question goes out
-on the default network interface only.
+**When nothing is found, use the address** from the app or from Bluetooth. An
+empty list does not mean that no board is there. The board must be on Wi-Fi
+with LAN sync on, and on the same network as your computer. Even then Wi-Fi
+can lose the question, because it goes to all devices at once and none of them
+confirms it. `discover()` repeats it six times in 33 seconds. You can run it
+again, or call `discover(first=True)` to stop at the first answer. It asks on
+the default network interface only, so a VPN can get in the way.
 
 ## Copy files
 

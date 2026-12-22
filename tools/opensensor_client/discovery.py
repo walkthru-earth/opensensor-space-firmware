@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterator
+from contextlib import suppress
 from dataclasses import dataclass
 import hashlib
 import socket
@@ -18,6 +19,13 @@ import struct
 
 SERVICE = "_ossync._tcp.local"
 MDNS_GROUP, MDNS_PORT = "224.0.0.251", 5353
+# Wi-Fi sends a multicast question once and without an acknowledgement, and an
+# idle board sleeps between beacons, so many questions get lost. RFC 6762
+# section 5.2 asks for at least 1 s before the second question and for gaps
+# that double. So the questions go out after 0, 1, 3, 7, 15 and 31 s. They
+# carry no known answers, because a false board could then silence a real one.
+FIRST_GAP_S = 1.0
+WAIT_S = 33.0
 _PTR, _TXT, _SRV, _IN = 12, 16, 33, 1
 _MAX_RECORDS, _MAX_BOARDS = 64, 256
 
@@ -115,17 +123,21 @@ def parse_answer(packet: bytes, sender: str) -> list[FoundBoard]:
 class _Answers(asyncio.DatagramProtocol):
     def __init__(self) -> None:
         self.found: dict[tuple[str, str], FoundBoard] = {}
+        self.arrived = asyncio.Event()
 
     def datagram_received(self, data: bytes, addr: tuple[str | int, ...]) -> None:
         for board in parse_answer(data, str(addr[0])):
             if len(self.found) < _MAX_BOARDS:
                 self.found[board.name, board.host] = board
+                self.arrived.set()
 
 
-async def discover(seconds: float = 3.0) -> list[FoundBoard]:
+async def discover(seconds: float = WAIT_S, *, first: bool = False) -> list[FoundBoard]:
     """The candidates that answer within `seconds`, on the default network interface.
 
-    It never connects to one. See FoundBoard."""
+    It waits the whole time, because a second board may answer later. With
+    `first` it returns at the first answer. An empty list does not mean that
+    no board is there. It never connects to a board, see FoundBoard."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         sock.setblocking(False)
@@ -136,9 +148,15 @@ async def discover(seconds: float = 3.0) -> list[FoundBoard]:
         sock.close()
         raise
     try:
-        for _ in range(2):  # a lost packet costs one question
-            transport.sendto(_query(), (MDNS_GROUP, MDNS_PORT))
-            await asyncio.sleep(seconds / 2)
+        with suppress(TimeoutError):
+            async with asyncio.timeout(seconds):
+                gap = FIRST_GAP_S
+                while not (first and answers.found):
+                    transport.sendto(_query(), (MDNS_GROUP, MDNS_PORT))
+                    with suppress(TimeoutError):
+                        async with asyncio.timeout(gap):
+                            await (answers.arrived.wait() if first else asyncio.sleep(gap + 1))
+                    gap *= 2
     finally:
         transport.close()
     return sorted(answers.found.values(), key=lambda board: (board.name, board.host))

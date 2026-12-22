@@ -627,7 +627,7 @@ async def runs_every_block_of_the_guide():
     assert len(blocks) == 3 and page.count("```python") == 3
     assert "PYTHONPATH=tools pixi run python mine.py" in page
 
-    async def found(_seconds=3.0):
+    async def found():
         return [osc.FoundBoard("OS-6b40", "192.0.2.9", 47390, "3", "7f346482", "test")]
 
     saved = osc.Board, osc.discover, os.getcwd(), os.environ.get("HOME")
@@ -838,26 +838,48 @@ async def discovers_boards():
     loop = struct.pack(">6H", 0, 0x8400, 0, 1, 0, 0) + b"\xc0\x0c" + bytes(10)
     assert discovery.parse_answer(loop, "x") == [] and discovery.parse_answer(dns_answer(port=0), "x") == []
 
-    questions = []
+    async def ask(answer_from: int, seconds: float, gap: float = 0.05, **options):
+        """discover() against a board that hears only question `answer_from` and later ones."""
+        questions = []
 
-    class Responder(asyncio.DatagramProtocol):
-        def connection_made(self, transport):
-            self.transport = transport
+        class Responder(asyncio.DatagramProtocol):
+            def connection_made(self, transport):
+                self.transport = transport
 
-        def datagram_received(self, data, addr):
-            questions.append(data)
-            self.transport.sendto(b"junk", addr)
-            self.transport.sendto(packet, addr)
+            def datagram_received(self, data, addr):
+                questions.append((loop.time(), data))
+                if len(questions) >= answer_from:
+                    self.transport.sendto(b"junk", addr)
+                    self.transport.sendto(packet, addr)
 
-    transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
-        Responder, local_addr=("127.0.0.1", 0), family=socket.AF_INET)
-    saved = discovery.MDNS_GROUP, discovery.MDNS_PORT
-    discovery.MDNS_GROUP, discovery.MDNS_PORT = transport.get_extra_info("sockname")
-    try:
-        found = await osc.discover(0.2)
-    finally:
-        discovery.MDNS_GROUP, discovery.MDNS_PORT = saved
-        transport.close()
+        transport, _ = await loop.create_datagram_endpoint(
+            Responder, local_addr=("127.0.0.1", 0), family=socket.AF_INET)
+        saved = discovery.MDNS_GROUP, discovery.MDNS_PORT, discovery.FIRST_GAP_S
+        discovery.MDNS_GROUP, discovery.MDNS_PORT = transport.get_extra_info("sockname")
+        discovery.FIRST_GAP_S = gap
+        started = loop.time()
+        try:
+            return await osc.discover(seconds, **options), questions, loop.time() - started
+        finally:
+            discovery.MDNS_GROUP, discovery.MDNS_PORT, discovery.FIRST_GAP_S = saved
+            transport.close()
+
+    loop = asyncio.get_running_loop()
+    # RFC 6762 section 5.2, with room for the answer to the sixth question.
+    assert discovery.FIRST_GAP_S >= 1 and discovery.WAIT_S >= 31 * discovery.FIRST_GAP_S + 1
+    # Questions at 0, 0.05, 0.15, 0.35 and 0.75 s here.
+    third, fourth, silent = await ask(3, 0.6), await ask(4, 0.6), await ask(99, 0.6)
+    one = await ask(3, 5, gap=0.25, first=True)
+    assert silent[0] == []
+    found, questions = third[0], [data for _, data in third[1]]
+    assert fourth[0] == found and one[0] == found
+    for _, asked, took in (third, fourth, silent):
+        times = [at for at, _ in asked]
+        gaps = [b - a for a, b in zip(times, times[1:], strict=False)]
+        assert len(asked) == 4 and 0.55 < took < 2, (len(asked), took)
+        assert all(gap > want * 0.8 for gap, want in zip(gaps, (0.05, 0.1, 0.2), strict=True)), gaps
+    # The third question goes out after 0.75 s and the fourth would after 1.75 s.
+    assert len(one[1]) == 3 and one[2] < 1.5, "first must return at the first answer"
     # The packet names 192.0.2.7, but only the real sender counts.
     assert found == [dataclasses.replace(expected, host="127.0.0.1")]
     assert questions[0] == bytes.fromhex("000000000001000000000000") + b"\x07_ossync\x04_tcp\x05local\0" + bytes([0, 12, 0, 1])
@@ -938,6 +960,10 @@ MUTANTS = [
     ("limits_a_whole_transfer", "client.py", "TRANSFER_S + size / self.min_speed", "TRANSFER_S"),
     ("applies_every_value_rule", "template.py", "except OverflowError:\n        return False", "except OverflowError:\n        return True"),
     ("discovers_boards", "discovery.py", "host=sender", "host=name"),
+    ("discovers_boards", "discovery.py", "gap *= 2", "gap *= 1"),
+    ("discovers_boards", "discovery.py", "FIRST_GAP_S = 1.0", "FIRST_GAP_S = 0.5"),
+    ("discovers_boards", "discovery.py", "while not (first and answers.found):", "while not answers.found:"),
+    ("discovers_boards", "discovery.py", "self.arrived.set()", "pass"),
 ]
 
 
