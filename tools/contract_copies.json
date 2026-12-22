@@ -52,14 +52,25 @@
           "sha256": "d89848f44251089e7c94064da15a2e89e49c0059ee54c9a74cda2a07bbe6df4a"
         }
       },
-      "named_in": [
-        "THIRD_PARTY_NOTICES.md",
-        "docs/shared/table-and-observation-model.md",
-        "tools/AGENTS.md",
-        "tools/board_template.py",
-        "tools/footer_contract.py",
-        "tools/fixtures/stac/README.md"
-      ]
+      "named_in": {
+        "THIRD_PARTY_NOTICES.md": 1,
+        "docs/shared/stac-contract/README.md": 2,
+        "docs/shared/table-and-observation-model.md": 1,
+        "firmware/common/stac/AGENTS.md": 2,
+        "tools/AGENTS.md": 2,
+        "tools/board_template.py": 1,
+        "tools/footer_contract.py": 2,
+        "tools/fixtures/stac/README.md": 2,
+        "tools/fixtures/stac/cases.json": 1,
+        "tools/fixtures/stac/generate_cases.mjs": 3,
+        "tools/fixtures/stac/generate_collection_cases.mjs": 2,
+        "tools/fixtures/stac/generate_markdown_cases.mjs": 3,
+        "tools/fixtures/stac/markdown_cases.json": 1,
+        "tools/test_stac_collection.py": 3,
+        "tools/test_stac_item.cpp": 1,
+        "tools/test_stac_item.py": 4,
+        "tools/test_stac_markdown.py": 3
+      }
     },
     {
       "repo": "https://github.com/opengeospatial/geoparquet",
@@ -71,9 +82,9 @@
           "sha256": "127bb00d09a733ccadcedfa5314924979432b70b20867a4b8f83d170ec780d15"
         }
       },
-      "named_in": [
-        "THIRD_PARTY_NOTICES.md"
-      ]
+      "named_in": {
+        "THIRD_PARTY_NOTICES.md": 1
+      }
     }
   ]
 }

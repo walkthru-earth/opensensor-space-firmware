@@ -38,10 +38,10 @@ the window that holds the earliest row.
   `profile.json` and extension `schema.json`. A new profile commit means copying
   the fixtures again and regenerating `cases.json`, never editing them here.
   The copies come from stac-opensensor commit
-  `732983f0f65a3cb23614c0c589c1886455d420cb`, whose `canonical.mjs` has the
-  same bytes as at `dbcc4a41`. The values of the 88 column Waveshare fixture
-  are synthetic, not measurements (#292). When a board gains a statistics
-  column, the gate fails until the fixture rows hold it. stac-opensensor
+  `732983f0f65a3cb23614c0c589c1886455d420cb`. Move them with
+  `contract-copies-update`, see `tools/AGENTS.md`. The values of the 88
+  column Waveshare fixture are synthetic, not measurements (#292). When a
+  board gains a statistics column, the gate fails until the fixture rows hold it. stac-opensensor
   copies its templates from this repository, so the firmware change goes
   first. Until stac-opensensor has the column, add synthetic rows in a
   temporary file of ours, as `waveshare_added_rows.json` did at `e98a247b`,

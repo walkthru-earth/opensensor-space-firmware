@@ -62,7 +62,7 @@ C++ contract tests and cannot prove behavior on a physical board.
 | desc pre-build header check and post-build check that the app image holds the template bytes and their NUL, run by `build-idf-board.sh` | `check_board_template.py <board dir> [--build <dir>]`, `board-template-check-test` |
 | Column semantics, classes and derived tables against the FIELD tables, each defect proved by a negative case | `column-semantics-test` |
 | Formatting and static diagnostics, no board-name `#if` in `firmware/common` (`check_board_conditionals.py`), no product BLE name prefix literal in shared code or host tools (`check_name_prefix.py`), no retired AQ wire, NVS, Kconfig, serial, CMake, build variable, manifest, SDK cache, pixi, board component, logger source or common source file name outside history (`check_retired_names.py`, #93, #111) | `fmt-check`, `lint`, `board-conditionals-test`, `retired-names-test` |
-| Copies of outside contracts (stac-opensensor and GeoParquet). `contract_copies.json` names each copy, its commit and its SHA-256. The check fails on a changed, missing or unlisted copy, a `PROFILE.md` link at another commit, a document that names another commit, or a STAC fixture that differs from the same contract file. No network, so it cannot see that upstream moved. After a refresh set the commit by hand and run `check_contract_copies.py --write` | `contract-copies-test` (`contract-copies` prints the list) |
+| Copies of outside contracts (stac-opensensor and GeoParquet). `contract_copies.json` names each copy, its commit and its SHA-256. The check fails on a changed, missing or unlisted copy, a `PROFILE.md` link at another commit, a listed document that does not name the commit as often as its entry says, or a STAC fixture that differs from the same contract file. No network, so it cannot see that upstream moved. Move the copies with `contract-copies-update`, see [the steps](#update-the-stac-opensensor-copies) | `contract-copies-test` (`contract-copies` prints the list) |
 | Versions in current docs match the code (#111). The root README status table has one row per board with its `kFirmware` version, `kSchemaName`, `kDictionaryVersion` and FIELD count. In the root README and AGENTS.md, `docs/README.md`, `development.md`, the common README and each board's app README, app AGENTS.md and `docs/boards/<slug>/README.md`, every firmware identity, schema or dictionary name, column count, ESP-IDF version and bold M5Unified, M5GFX, mDNS, led_strip, embedded-h3-location or LZ4 version matches its source. Dated history is never read. Each claim kind is proved by mutation | `version-drift`, `version-drift-test` |
 | Sign app images with the owner key in `secrets/` (owner machine only, never CI), verify them and write SHA256SUMS. Tests use throwaway keys in a temp dir | `release-sign --out <dir> <app.bin>`, `release-sign-test` |
 | Tag release workflow keeps least privilege per job, no credentials, cache or secrets, the push tag gate, `--draft`, the existing release guard, the tag pattern, `SOURCE_DATE_EPOCH` and the identity check per board, each rule proved by mutation | `release-workflow-test` |
@@ -149,3 +149,67 @@ C++ contract tests and cannot prove behavior on a physical board.
 - Firmware builds use the pinned native ESP-IDF wrapper and exact managed
   component pins. Host tests remain in Pixi. Never introduce an Arduino build
   route or infer physical native behavior from fixture compilation.
+
+## Update the stac-opensensor copies
+
+The schemas, registries, profile text and STAC test fixtures here are copies
+from [stac-opensensor](https://github.com/walkthru-earth/stac-opensensor).
+Never edit them by hand. A change goes into that repository first, and one
+command brings it here.
+
+You need Node and a checkout of stac-opensensor.
+
+The update runs code. `npm ci` installs packages, and the command then runs
+them with the scripts of the commit you name, all with the rights of your user.
+Use only a commit from the main branch of the official repository. The command
+refuses any other commit, but it cannot check what `npm ci` installed.
+
+1. Get stac-opensensor and install what its scripts use.
+
+   ```sh
+   git clone https://github.com/walkthru-earth/stac-opensensor ../stac-opensensor
+   npm ci --prefix ../stac-opensensor
+   ```
+
+   If you already have it, run `git -C ../stac-opensensor fetch origin` and the
+   `npm ci` line.
+2. Print the full id of the newest commit on its main branch. Use a commit from
+   main, because the command refuses one of a branch or a fork.
+
+   ```sh
+   git -C ../stac-opensensor rev-parse origin/main
+   ```
+3. On a new branch of this repository, run the update with that id.
+
+   ```sh
+   pixi run contract-copies-update ../stac-opensensor <commit>
+   ```
+
+   It lists each file it changed. When it refuses, it says why and changes
+   nothing. If it stops in the middle, run the same command again and it
+   finishes the update. To go back instead, look at `git status`, then use
+   `git restore -- <file>` for each changed or deleted file and
+   `git clean -f -- <file>` for each new one. Name only files of the update,
+   because both commands drop your own edits.
+
+   It refuses when a file of yours is in a template folder of the fixtures.
+   Move that file away first.
+4. Read the lines about `dict` and `desc`. If it warns that `desc` would move,
+   ask the owner before you go on.
+5. Read `git diff`, then run the checks.
+
+   ```sh
+   pixi run contract-copies-test
+   pixi run gate
+   ```
+
+   A failing STAC test often means that the firmware builder needs the same
+   change as the upstream script.
+6. Open a pull request that names the old and the new commit.
+
+To check that the copies are still right, run step 3 with the current commit
+from `pixi run contract-copies`. It must say that nothing changed.
+
+When you add the commit to another file, add the file and the number of
+mentions to `named_in` in `contract_copies.json`. The GeoParquet copy is not
+part of the command. Copy that file, its commit and its hash by hand.
