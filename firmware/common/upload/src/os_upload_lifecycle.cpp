@@ -14,7 +14,7 @@ bool Lifecycle::update(const Settings &settings) {
       settings.reloads != settings_.reloads) {
     // A new commit, a forget or the stored target checked again. An error of
     // the old target no longer holds, as in Engine::reload(). A running
-    // engine clears its own.
+    // engine clears its own on the next turn, or turn() does at the end.
     failures_ = 0;
     if (phase_ != Phase::Running) {
       status_.err = ErrClass::None;
@@ -83,8 +83,16 @@ Lifecycle::Turn Lifecycle::turn() {
   if (!wanted()) {
     phase_ = Phase::Ended;
     status_.state = State::Off;
+    if (turn_generation_ != settings_.generation ||
+        turn_reloads_ != settings_.reloads) {
+      // The engine takes no more step to see the new commit or the forget.
+      status_.err = ErrClass::None;
+      status_.code.clear();
+    }
     return {};
   }
+  turn_generation_ = settings_.generation;
+  turn_reloads_ = settings_.reloads;
   const Turn out{.run = true, .retry = retry_, .test = test_pending_};
   retry_ = test_pending_ = false;
   return out;

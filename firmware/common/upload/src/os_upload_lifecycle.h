@@ -34,6 +34,25 @@ struct Settings {
   bool operator==(const Settings &) const = default;
 };
 
+// The memory floor of a start (#297). The stack must fit and the rest must
+// still carry Wi-Fi, BLE, the SD card and TLS. Both count free internal DMA
+// memory, which is what those four take.
+//
+// Free before the start. The 12,288 byte stack plus 6,144. On CoreS3 the free
+// DMA memory fell by about 5.8 KB under upload, BLE and LAN load together
+// (11,739 to 5,972 bytes, bench 2026-12-21).
+inline constexpr std::uint32_t kStartFreeBytes = 18432;
+// The largest free block once the stack is taken. SD and flash sectors are
+// 4,096 bytes, and the AES driver takes up to two 1,600 byte buffers.
+inline constexpr std::uint32_t kStartBlockBytes = 4096;
+
+[[nodiscard]] constexpr bool start_has_free(std::uint32_t free_bytes) {
+  return free_bytes >= kStartFreeBytes;
+}
+[[nodiscard]] constexpr bool start_leaves_room(std::uint32_t largest_bytes) {
+  return largest_bytes >= kStartBlockBytes;
+}
+
 class Lifecycle {
 public:
   // What the storage worker does next.
@@ -60,9 +79,9 @@ public:
   // Start counts as running from here on, so the new task may take its first
   // turn before the create call returns.
   Action next(std::uint64_t mono_ms);
-  // The task did not start for want of memory. A pending test fails with io,
-  // and upload backs off with io from 30 s, doubling to 1 h. `utc_s` is 0
-  // without a trusted clock.
+  // The task did not start for want of memory, or below the floor above. A
+  // pending test fails with io, and upload backs off with io from 30 s,
+  // doubling to 1 h. `utc_s` is 0 without a trusted clock.
   void start_failed(std::uint64_t mono_ms, std::int64_t utc_s);
   void reaped();
   // up.test. False while one is pending or runs.
@@ -99,6 +118,9 @@ private:
   Phase phase_ = Phase::Idle;
   Settings settings_{};
   Status status_{};
+  // The target the last turn worked on, so its error can go with it.
+  std::uint32_t turn_generation_ = 0;
+  std::uint32_t turn_reloads_ = 0;
   bool retry_ = false;
   // A test waits for a turn, and a test waits or runs.
   bool test_pending_ = false;

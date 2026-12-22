@@ -24,7 +24,8 @@ stays 3.
 - The upload task runs only while `up.on` is 1 with a complete target, or for
   one `up.test`. It ends after the PUT in flight and gives its 12,288 byte
   internal stack back.
-- When there is no internal memory for that stack, page 11 shows `state`
+- The task starts only with at least 18,432 bytes of free DMA memory and with
+  a free block of 4,096 bytes left after its stack. Below that, page 11 shows `state`
   `backoff`, `err` `io` and `retry_s`. The device tries again after 30 s,
   doubling to 1 h. `up.retry` or a new commit tries at once. An `up.test`
   that cannot start ends with `result` `failed` and `err` `io`. Sampling and
@@ -32,22 +33,27 @@ stays 3.
 - `test.state` now reads `running` from the reply to `up.test` until the test
   ends, and a second `up.test` in that time answers `ERROR` 7 `up-test`.
   Before this, page 11 kept the previous test result until the new test ended.
-- Page 11 changes to `no_target`, `off` or a new `collection` value with the
-  reply to the request. It no longer waits for the upload task.
+- While no task runs, page 11 changes to `no_target`, `off` or a new
+  `collection` value with the reply to the request. A running task finishes
+  its step first. After `up.on=0` or `up.forget` inside a PUT, page 11 shows
+  `uploading` until that PUT ends, then `off` or `no_target`. A forget or a
+  new commit clears `err` and `code` then.
 - `DIAG heap` gains `dma_low=<bytes>` and `dma_low_largest=<bytes>` at the end.
   `dma_low` is the lowest total of free internal DMA memory seen after an
   allocation since the logger started. `dma_low_largest` is the largest free
   block at that moment. `dma_min` stays and keeps its meaning, the sum of the
-  minimum of each heap region. The real low lies between `dma_min` and
-  `dma_low`.
+  minimum of each heap region. The real low lies at or above `dma_min` and
+  close to `dma_low`.
 - `DIAG tasks` gains `os-upload=<bytes>` at the end, `-1` while the task does
   not run.
 - The boot line `UPLOAD task=started stack=12288` becomes `UPLOAD task=ready`.
   `UPLOAD task=started stack=12288` now shows at each start of the task and
   `UPLOAD task=stopped stack_free=<bytes>` at each end. A failed start logs
-  `UPLOAD ERROR operation=start reason=no-task stack=12288
-  internal_largest=<bytes> retry_s=<s>` on one line, or `reason=no-memory`
-  when PSRAM is the one that is full.
+  `UPLOAD ERROR operation=start reason=<reason> stack=12288
+  dma_free=<bytes> dma_largest=<bytes> retry_s=<s>` on one line. `low-memory`
+  is less than 18,432 bytes free, `no-room` is no 4,096 byte block left beside
+  the stack, `no-task` is no block for the stack and `no-memory` is full
+  PSRAM.
 
 **Why.** With upload off the task and its request buffer held about 18 KB of
 internal memory on every board. On the ePaper-3.97 only 5,507 bytes were left

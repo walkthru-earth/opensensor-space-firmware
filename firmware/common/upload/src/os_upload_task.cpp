@@ -31,6 +31,10 @@ const char *task_error_name(TaskError error) {
     return "no-memory";
   case TaskError::NoTask:
     return "no-task";
+  case TaskError::LowMemory:
+    return "low-memory";
+  case TaskError::NoRoom:
+    return "no-room";
   }
   return "unknown";
 }
@@ -52,6 +56,8 @@ struct Context {
   std::array<char, kOwnerProviderMax> provider{};
   std::array<char, kOwnerUrlMax> url{};
 };
+
+static_assert(kStartFreeBytes >= kTaskStackBytes + kStartBlockBytes);
 
 // The lifecycle, its lock and the stack mark. The storage worker alone uses
 // `context`, `handle` and `configured` once `ready` is set, and the task
@@ -142,6 +148,9 @@ void log_change(Context &c, const Status &before, const Status &after) {
 // worker then deletes it, which frees the stack at once. A task that deletes
 // itself leaves that to the idle task.
 void upload_task(void *) {
+  // create() reads the heap with this stack taken and then lets the task go
+  // or deletes it here. Nothing else notifies it before that.
+  (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
   Context &c = *context;
   Status last{};
   for (;;) {
@@ -174,7 +183,35 @@ void log_line(const char *line) {
     p.log(line, p.context);
 }
 
-std::expected<void, TaskError> create() {
+// Waits the few ticks until the task rests in `rest`, so vTaskDelete frees the
+// stack now. Deleting it earlier is safe too, FreeRTOS then frees it in the
+// idle task.
+void delete_task(eTaskState rest) {
+  for (int i = 0; i < 5 && eTaskGetState(handle) != rest; ++i)
+    vTaskDelay(1);
+  vTaskDelete(handle);
+  handle = nullptr;
+}
+
+// Free internal DMA memory, for the floor and its log line.
+struct Dma {
+  std::uint32_t free = 0;
+  std::uint32_t largest = 0;
+};
+
+Dma dma_now() {
+  constexpr auto kDma = MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL;
+  return {.free = static_cast<std::uint32_t>(heap_caps_get_free_size(kDma)),
+          .largest = static_cast<std::uint32_t>(
+              heap_caps_get_largest_free_block(kDma))};
+}
+
+// `dma` is the reading the result rests on. For NoRoom that is with the stack
+// taken.
+std::expected<void, TaskError> create(Dma &dma) {
+  dma = dma_now();
+  if (!start_has_free(dma.free))
+    return std::unexpected(TaskError::LowMemory);
   if (!context) {
     void *memory =
         heap_caps_malloc(sizeof(Context), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -189,12 +226,21 @@ std::expected<void, TaskError> create() {
     handle = nullptr;
     return std::unexpected(TaskError::NoTask);
   }
+  // The heap cannot say beforehand which block the stack will take, so look
+  // once it is taken and give it back when too little is left.
+  dma = dma_now();
+  if (!start_leaves_room(dma.largest)) {
+    delete_task(eBlocked);
+    return std::unexpected(TaskError::NoRoom);
+  }
+  xTaskNotifyGive(handle);
   return {};
 }
 
 void start() {
-  const auto created = create();
-  std::array<char, 112> line{};
+  Dma dma{};
+  const auto created = create(dma);
+  std::array<char, 144> line{};
   if (created) {
     std::snprintf(line.data(), line.size(), "UPLOAD task=started stack=%lu",
                   static_cast<unsigned long>(kTaskStackBytes));
@@ -210,28 +256,23 @@ void start() {
   // whole statement.
   Locked()->start_failed(now, utc_s);
   const Status status = Locked()->snapshot(now);
-  std::snprintf(
-      line.data(), line.size(),
-      "UPLOAD ERROR operation=start reason=%s stack=%lu internal_largest=%lu "
-      "retry_s=%lu",
-      task_error_name(created.error()),
-      static_cast<unsigned long>(kTaskStackBytes),
-      static_cast<unsigned long>(heap_caps_get_largest_free_block(
-          MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
-      static_cast<unsigned long>(status.retry_s));
+  std::snprintf(line.data(), line.size(),
+                "UPLOAD ERROR operation=start reason=%s stack=%lu dma_free=%lu "
+                "dma_largest=%lu retry_s=%lu",
+                task_error_name(created.error()),
+                static_cast<unsigned long>(kTaskStackBytes),
+                static_cast<unsigned long>(dma.free),
+                static_cast<unsigned long>(dma.largest),
+                static_cast<unsigned long>(status.retry_s));
   log_line(line.data());
 }
 
 void reap() {
-  // The task only suspends itself from here on. Wait the few ticks that
-  // takes, so vTaskDelete frees the stack now. Deleting it earlier is safe
-  // too, FreeRTOS then frees it in the idle task.
-  for (int i = 0; i < 5 && eTaskGetState(handle) != eSuspended; ++i)
-    vTaskDelay(1);
-  vTaskDelete(handle);
-  handle = nullptr;
+  // The task only suspends itself from here on.
+  delete_task(eSuspended);
   const long unused = stack_free.exchange(-1);
-  // No secret waits in memory while no task runs.
+  // Only after the delete, the task used these. No buffer of ours holds a
+  // secret while no task runs.
   context->engine.park();
   Locked()->reaped();
   std::array<char, 64> line{};

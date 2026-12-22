@@ -209,9 +209,16 @@ from the source and `GLUE_MUTATIONS` breaks each one and requires
   a worker job. It then suspends itself and the worker deletes it, which frees
   the stack at once. Never call `vTaskDelete(nullptr)` here, the idle task
   would free the stack later and a restart could miss it.
-- A start needs one free internal block of 12,288 bytes. Without it page 11
-  shows `backoff` with `io`, a pending test fails with `io`, and the worker
-  tries again after 30 s, doubling to 1 h. Sampling never waits for it.
+- A start needs `kStartFreeBytes` (18,432) of free DMA memory, and a free
+  block of `kStartBlockBytes` (4,096) must stay once the stack is taken. The
+  reasons stand beside the constants in `os_upload_lifecycle.h`. `create()`
+  makes the task, reads the heap with the stack taken, then either notifies
+  the task to go or deletes it. The task touches nothing before that. Too
+  little memory shows as `backoff` with `io` on page 11, a pending test fails
+  with `io`, and the worker tries again after 30 s, doubling to 1 h. Sampling
+  never waits for it.
+- A forget or a commit that ends the task clears `err` and `code` in
+  `Lifecycle::turn()`, because the engine takes no more step to do it.
 - The PSRAM block with the engine is allocated at the first start and kept. It
   holds the counters since boot, the probe number and a stop, which page 11
   promises across an off and on. `Engine::park()` wipes the stored target, the

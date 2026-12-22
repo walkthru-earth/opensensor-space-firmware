@@ -71,6 +71,8 @@ enum class [[nodiscard]] TaskError : std::uint8_t {
   BadConfig, // a required pointer or probe is missing
   NoMemory,  // the engine did not fit in PSRAM
   NoTask,    // no internal block for the stack, xTaskCreatePinnedToCore failed
+  LowMemory, // free DMA memory is below kStartFreeBytes
+  NoRoom,    // the stack would leave no free block of kStartBlockBytes
 };
 
 [[nodiscard]] const char *task_error_name(TaskError error);

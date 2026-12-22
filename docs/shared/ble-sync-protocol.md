@@ -1232,7 +1232,7 @@ Error classes. *Stop* means the uploader waits for a new commit (a changed
 | `server` | any other 5xx | backoff |
 | `sts` | the source.coop STS exchange failed without an auth answer | backoff |
 | `dns`, `connect`, `tls`, `timeout` | name lookup, TCP, TLS handshake or verification, or a 30 s request timeout failed | backoff |
-| `io` | the storage worker could not read a file or append the ledger, or the device had no internal memory to start the upload task (#297) | backoff |
+| `io` | the storage worker could not read a file or append the ledger, or the device had too little internal memory to start the upload task (#297) | backoff |
 | `offline`, `clock` | only in `test.err`, the test found no network or no trusted UTC | |
 
 A 412, or an Azure 409 `BlobAlreadyExists`, on a create only PUT means the

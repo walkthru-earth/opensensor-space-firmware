@@ -4470,6 +4470,22 @@ void test_no_memory() {
         s.test.at == 55);
   CHECK(t.next(0) == Action::None);
   CHECK(t.request_test() && t.next(0) == Action::Start);
+  t.start_failed(0, 55);
+  // A test with upload off is no failed upload start, so on starts at once.
+  (void)t.update(kOn);
+  CHECK(t.failures() == 0 && t.next(0) == Action::Start);
+  // A code of an earlier upload does not sit beside the io of a start.
+  CHECK(t.turn().run);
+  Status old = engine_status(State::Stopped, ErrClass::Auth);
+  old.code.set("AccessDenied");
+  t.publish(old);
+  (void)t.update(kOff);
+  CHECK(!t.turn().run && t.next(0) == Action::Reap);
+  t.reaped();
+  (void)t.update(kOn);
+  CHECK(t.next(0) == Action::Start);
+  t.start_failed(0, 0);
+  CHECK(t.snapshot(0).err == ErrClass::Io && t.snapshot(0).code.size == 0);
   // With upload on a test tries inside the backoff.
   Lifecycle b;
   (void)b.update(kOn);
@@ -4496,6 +4512,75 @@ void test_settings_clear_error() {
   next.generation = 2;
   CHECK(!l.update(next));
   CHECK(l.snapshot(0).err == ErrClass::None && l.snapshot(0).code.size == 0);
+
+  // The stored target checked again counts too, with the same generation.
+  CHECK(l.next(0) == Action::Reap);
+  l.reaped();
+  (void)l.update(kOn);
+  CHECK(l.next(0) == Action::Start && l.turn().run);
+  l.publish(s);
+  (void)l.update(kOff);
+  CHECK(!l.turn().run && l.snapshot(0).err == ErrClass::Auth);
+  next = kOff;
+  ++next.reloads;
+  CHECK(!l.update(next));
+  CHECK(l.snapshot(0).err == ErrClass::None && l.snapshot(0).code.size == 0);
+}
+
+// A forget or a commit that ends a running task takes the old error with it.
+// up.on=0 alone keeps it.
+void test_end_clears_error() {
+  Status s = engine_status(State::Stopped, ErrClass::Auth);
+  s.code.set("AccessDenied");
+  Settings forget{.on = false, .generation = 2, .reloads = 2};
+  Settings commit = kOff;
+  commit.generation = 2;
+  Settings reload = kOff;
+  reload.reloads = 2;
+  for (const Settings &end : {forget, commit, reload, kOff}) {
+    // 0 in stopped, asleep between two turns. 1 inside a PUT that then fails.
+    for (const bool inside_put : {false, true}) {
+      Lifecycle l;
+      (void)l.update(kOn);
+      CHECK(l.next(0) == Action::Start && l.turn().run);
+      if (!inside_put)
+        l.publish(s);
+      CHECK(l.update(end));
+      if (inside_put) {
+        CHECK(l.running());
+        l.publish(s);
+      }
+      CHECK(!l.turn().run && l.next(0) == Action::Reap);
+      const Status after = l.snapshot(0);
+      const bool kept = end == kOff;
+      CHECK(after.state == State::Off && after.done == 7);
+      CHECK(after.err == (kept ? ErrClass::Auth : ErrClass::None));
+      CHECK((after.code.size == 0) == !kept);
+      l.reaped();
+      CHECK(l.snapshot(0).err == after.err);
+    }
+  }
+}
+
+// The floor of a start, at its edges and against the bench records.
+void test_memory_floor() {
+  CHECK(start_has_free(18432) && !start_has_free(18431) && !start_has_free(0));
+  CHECK(start_leaves_room(4096) && !start_leaves_room(4095));
+  // CoreS3 bench of 2026-12-22, both must start. {free before, largest block
+  // after}. A clean boot, and a restart after the first TLS upload, where the
+  // largest block was 13,824 before the start too.
+  struct Start {
+    std::uint32_t free_before, free_after, largest_after;
+  };
+  for (const Start &c :
+       {Start{29427, 16271, 13824}, Start{29159, 16271, 13824}}) {
+    CHECK(start_has_free(c.free_before) && start_leaves_room(c.largest_after));
+    // The free floor counts before the stack is taken. Asked after it, it
+    // would refuse this board every time.
+    CHECK(!start_has_free(c.free_after));
+    // One block for the stack and the rest would refuse the restart.
+    CHECK(c.largest_after < 12288 + kStartBlockBytes);
+  }
 }
 
 // Random orders of the worker, the task, the owner and failed starts, against
@@ -4631,6 +4716,25 @@ void test_engine_park() {
   ++target.gen;
   (void)e.step(env);
   CHECK(e.status().state != State::Stopped || cloud.sent.size() > sent);
+
+  // A source.coop target also holds an STS session. Both it and the key go.
+  MemFs coop_fs;
+  sample_archive(coop_fs);
+  FakeCloud coop_cloud;
+  FakeStorage coop_storage(coop_fs);
+  FakeTarget coop;
+  Engine c(kDevConfig, coop, hash, coop_cloud, coop_storage);
+  const auto coop_holds = [&](std::string_view text) {
+    const std::string_view bytes(reinterpret_cast<const char *>(&c), sizeof(c));
+    return bytes.contains(text);
+  };
+  CHECK(put_step(c, running()).verdict == Verdict::Created);
+  CHECK(c.has_credentials() && coop_holds(coop.sc_key));
+  c.park();
+  CHECK(!c.has_credentials() && !coop_holds(coop.sc_key));
+  // The next task takes a new session and goes on.
+  CHECK(put_step(c, running()).verdict == Verdict::Created);
+  CHECK(c.has_credentials());
 }
 } // namespace lifetest
 
@@ -5699,6 +5803,8 @@ int main(int argc, char **argv) {
   lifetest::test_probe();
   lifetest::test_no_memory();
   lifetest::test_settings_clear_error();
+  lifetest::test_end_clears_error();
+  lifetest::test_memory_floor();
   lifetest::test_random_orders();
   lifetest::test_engine_park();
   cfgtest::test_config_empty_and_pages();

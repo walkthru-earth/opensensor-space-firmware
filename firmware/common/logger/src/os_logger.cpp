@@ -4187,8 +4187,8 @@ void report_runtime(std::int64_t now, bool force = false) {
   constexpr auto kInternal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
   constexpr auto kDma = MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL;
   // dma_min adds the minimum of each heap region and reads too low. dma_low
-  // is the lowest total seen after an allocation (#297). The true low lies
-  // between the two.
+  // is the lowest total seen after an allocation (#297). It reads
+  // close to the true low, see README.md.
   const auto low = opensensor::heap::dma_low();
   oslog.printf(
       "DIAG heap internal_free=%lu internal_min=%lu internal_largest=%lu "

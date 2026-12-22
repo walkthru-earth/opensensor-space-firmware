@@ -293,9 +293,10 @@ public:
   [[nodiscard]] bool request_test();
   // The upload task ended, the engine stays for the next one (#297). Wipes
   // the stored target, the STS session and every request buffer, so no
-  // secret waits in memory while upload is off. The counters since boot, the
-  // probe number and a stop or backoff stay, the next step loads the target
-  // again and drops them only for a new commit.
+  // buffer of ours holds a secret while upload is off. Copies that
+  // esp_http_client freed are not wiped, see decision 0006. The counters since
+  // boot, the probe number and a stop or backoff stay, the next step loads the
+  // target again and drops them only for a new commit.
   void park();
 
   [[nodiscard]] const Status &status() const { return status_; }
