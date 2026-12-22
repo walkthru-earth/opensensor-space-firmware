@@ -180,3 +180,70 @@ endurance and power-cut durability.
   `battery=0`.
 - Not shown yet. The digits on the glass, whether a change from one to two
   whole digits leaves no half digit behind, and any energy saving.
+
+## 2026-12-21, main 21ca104, long run, SEN63C product type and free DMA memory
+
+Same owner unit, MAC `44:b1:76:b6:a1:2c`, reflashed from `a662d1a` to `main`
+at `21ca104`. All times are UTC, the work ended on 2026-12-22 at about 01:12.
+There were ten writes, three of `21ca104` and seven of temporary bench images
+that never merge. Each write had its own `ports`, `chip`, `flash-id`, `efuse`
+and 16,777,216 byte backup after a confirmed `parquet flush`, and esptool
+verified the hash of each region. Secure boot and flash encryption are off. The
+backup that still holds `a662d1a` is
+`backup/waveshare-epaper-397-flash-20261221T231948Z.bin`, SHA-256
+`e8885dd699f37ee6ee7f41f93646fd954d47e0b43743f2b36b2bb15b63941c8f`.
+
+- Image `opensensor_epaper397.bin`, SHA-256
+  `2379d22fab3617db4a8c94d66bb90b1659971099973f3a37f34fe919074ae08d`, app
+  version `v0.0.1-rc.1-38-g21ca104`, 2,148,048 bytes. The board ends on it.
+
+| Check | Result |
+| :--- | :--- |
+| Boot | `SELFTEST result=healthy reason=ok sd=pass sensor=pass radio=pass`, `PARQUET TIME ... source=rtc`, then `source=network` |
+| Sampling | 450 rows in 75 minutes, sequence 8 to 457 with none missing, intervals 9.95 to 10.03 s, `dropped=0` |
+| Files | Five finalized, rows 0 to 367 with no gap |
+| Display | 21 full refreshes at 2,533 to 2,537 ms and 429 partial at 653 to 669 ms, all `ok=1` |
+| Battery | `OS POWER vbus=1 battery=1 battery_mv=3477 battery_percent=3`. In November the board reported `battery=0` |
+| Heap at 32 s and to the end of the run | `internal_free=18527 internal_min=11140 dma_free=10739 dma_min=3352 dma_largest=7424` at 32 s. `dma_min` stayed at 3352 |
+| Upload | Blocked. `UPLOAD config gen=0 on=0 complete=0`, no target is stored |
+
+### SEN63C product type (#292)
+
+A temporary bench image read the sensor bus, idle and measuring. Get Product
+Type (0xD002) answered `00085700`, Get Product Name (0xD014) `SEN63C`, sensor
+firmware 5.2, every CRC correct. `identify()` of codecs v1.2.0 returned no
+variant for it. With codecs commit `3dbcdd283ed504608a41ae10a28d8e2afb549d3d`
+it returned variant 2, the SEN63C. That fix is merged there but not released,
+and this firmware does not pin it yet.
+
+### Free DMA memory fell since a662d1a
+
+With Wi-Fi on, `a662d1a` had `dma_free=25215` and `dma_min=20932` at 152 s.
+`21ca104` has 10,739 and 3,352.
+
+**`dma_min` reads low.** `heap_caps_get_minimum_free_size()` in the pinned
+ESP-IDF adds the lowest free size of each heap region, and those lows need not
+happen at the same moment. Temporary images with heap hooks recorded the real
+low, and the largest free DMA block at that moment.
+
+| Temporary image, one boot each, 45 s | Real free low | Largest block at the low | `dma_min` | `dma_free` | `dma_largest` |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `21ca104` plus the hooks | 5,507 | 3,328 | 3,352 | 9,683 | 7,424 |
+| Same, upload `scratch` buffer in PSRAM | 11,587 | 10,752 | 11,220 | 15,919 | 15,360 |
+| Same, `os-upload` task not started | 17,967 | 15,360 | 15,644 | 22,263 | 19,456 |
+
+- The steady loss is mostly the `os-upload` task. Its 12,288 byte stack is
+  internal RAM and is taken at boot even with no upload target.
+- Static internal RAM also grew by 8,072 bytes in the link maps. 6,221 of them
+  are the `scratch` buffer in `os_upload_device.cpp`.
+- The low itself came 8.4 to 8.9 s after boot in all three images. The
+  `parquet-sd` task reads internal flash through wear levelling into a PSRAM
+  buffer, and `esp_flash_read` takes a temporary 4,096 byte internal buffer.
+
+The hooks use some internal RAM of their own, so compare the rows with each
+other and not with the clean image. No firmware fix is in this record.
+
+Not tested. BLE and LAN sync, because this Mac is not bonded with the board.
+Upload and TLS. Both memory changes in one image. The picture on the glass, the
+battery charging or powering the board, and a power cut. Logs are in ignored
+`firmware/esp-idf-waveshare-epaper-397/artifacts/2026-12-22-bench-21ca104/`.

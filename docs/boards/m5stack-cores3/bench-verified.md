@@ -1067,7 +1067,8 @@ wrote four regions and esptool verified each hash. The board ran
 **`dma_min` 5,972 bytes is below the 6,212 bytes of the #298 bench.** Nothing
 failed. No floor has been agreed yet, so this is flagged and not judged. The
 value adds up the lowest free size of each heap region, and those lows need
-not happen at the same moment, so the real low is this or higher.
+not happen at the same moment, so the real low is this or higher. The
+ePaper-3.97 record of the same night measured that difference.
 
 **Files.** 109 Parquet files of 2026-12-20 and 2026-12-21, copied over BLE and
 LAN, open in DuckDB, 9,504 rows. Each STAC sidecar matches its Parquet on file
