@@ -59,7 +59,9 @@ def require(condition: bool, description: str) -> None:
         raise AssertionError(description)
 
 
-OFF_SLOT = ("data_2301.parquet", "data_2310_02.parquet", "data_2359.parquet")
+# The last two hold a digit that is not ASCII.
+OFF_SLOT = ("data_2301.parquet", "data_2310_02.parquet", "data_2359.parquet",
+            "data_2\u066300.parquet", "data_2300_1\u0662.parquet")
 
 
 def compile_fixture(inc: Path, exe: Path, sanitize: bool) -> None:
@@ -100,7 +102,7 @@ def build_tree(work: Path, fixtures: dict[str, Path]) -> tuple[Path, int]:
     # A file with another name is left alone.
     first = sorted((raw / f"thing={THINGS[0][0]}").rglob("*.parquet"))[0]
     shutil.copyfile(first, first.with_name(f"{first.stem}_{THINGS[0][3]}_0-1-0.parquet"))
-    # So is one whose minutes start no 15 minute slot.
+    # So is one that is no slot name.
     for name in OFF_SLOT:
         shutil.copyfile(first, first.with_name(name))
     # A file from a writer without field ids, at a dated Thing path.

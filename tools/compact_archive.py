@@ -74,8 +74,8 @@ ROW_KEY = ("device_id", "boot_id_hi", "boot_id_lo", "sequence")
 ROW_GROUP_SIZE = 122_880
 DATED = re.compile(
     r"(?:^|/)thing=(?P<thing>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
-    r"/year=(?P<year>\d{4})/month=(?P<month>\d{2})/day=(?P<day>\d{2})"
-    r"/data_(?:[01]\d|2[0-3])(?:00|15|30|45)(?:_(?:0[2-9]|[1-9]\d))?\.parquet$"
+    r"/year=(?P<year>[0-9]{4})/month=(?P<month>[0-9]{2})/day=(?P<day>[0-9]{2})"
+    r"/data_(?:[01][0-9]|2[0-3])(?:00|15|30|45)(?:_(?:0[2-9]|[1-9][0-9]))?\.parquet$"
 )
 
 
