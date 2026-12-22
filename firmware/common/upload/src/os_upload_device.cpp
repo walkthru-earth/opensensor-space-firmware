@@ -1,7 +1,5 @@
 #include "os_upload_device.h"
 
-#include "os_upload_scratch.h"
-
 #include "sdkconfig.h"
 
 #include <esp_crt_bundle.h>
@@ -110,11 +108,6 @@ TransportError io_error(esp_http_client_handle_t client) {
                                                : TransportError::Io;
 }
 
-// Buffers for one request. Static, so send() adds no large stack frame to
-// the task that calls it. A ScratchLease allows one request at a time and
-// wipes every buffer when send() returns.
-TransportScratch scratch;
-
 } // namespace
 
 PsaSha256::PsaSha256() {
@@ -159,6 +152,8 @@ HttpsTransport::send(const HttpRequest &request, std::span<char> body_out) {
       (request.body_bytes > 0 && request.body == nullptr) ||
       !request.path.starts_with('/'))
     return std::unexpected(TransportError::Body);
+  // The lease wipes every buffer of the scratch on each return below.
+  TransportScratch &scratch = scratch_;
   const ScratchLease lease(scratch);
   if (!lease.owned())
     return std::unexpected(TransportError::Busy);
