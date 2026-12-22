@@ -723,6 +723,11 @@ CI proves compilation and host logic only. It never flashes a board, and board
 runs stay manual and dated in each bench record. Every action is pinned to a
 full commit SHA. Check the latest stable release before changing a pin.
 
+CodeRabbit skips a pull request with more than 100 files. `.coderabbit.yaml`
+leaves copied and generated files, fixtures and tests out of its review. The
+gate covers those. Use only patterns that start with `!`, any other pattern
+turns the list into an allowlist.
+
 #### Required checks
 
 Make only `CI result` required for `main`. In Settings, Rules, Rulesets, open

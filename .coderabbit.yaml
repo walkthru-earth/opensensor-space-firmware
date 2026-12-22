@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+#
+# CodeRabbit skips a pull request with too many files. These are copies,
+# generated files, fixtures and tests, checked by `pixi run gate`. The product
+# code, the tools and the docs stay in the review.
+reviews:
+  path_filters:
+    - "!tools/fixtures/**"
+    - "!tools/stac_opensensor/**"
+    - "!tools/geoparquet/**"
+    - "!tools/stack_budget.json"
+    - "!tools/contract_copies.json"
+    - "!tools/gate_shards.txt"
+    - "!tools/test_*"
+    - "!tools/*_test.cpp"
+    - "!tools/*_fixture.*"
+    - "!firmware/**/tests/**"
+    - "!firmware/common/vendor/**"
+    - "!**/*dependencies.lock"
