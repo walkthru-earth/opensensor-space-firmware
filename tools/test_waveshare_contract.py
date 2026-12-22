@@ -1,4 +1,4 @@
-"""Check the Waveshare PMS5003T dictionary and synthetic files with two readers.
+"""Check the Waveshare PMS5003T, SEN63C and SPS30 dictionary and synthetic files with two readers.
 
 Host fixtures establish field mapping and file contracts, not SD endurance,
 power-loss durability, environmental accuracy or device sampling timing.
@@ -32,6 +32,32 @@ def require(condition: bool, message: str) -> None:
         raise AssertionError(message)
 
 
+def close(value: float | None, expected: float) -> bool:
+    return value is not None and abs(value - expected) < 1e-4
+
+
+def check_i2c_sensors(row: dict, i: int) -> None:
+    """The SEN63C and SPS30 columns (#292). Rows 0 to 3 hold statuses 0 to 3."""
+    valid = i > 3
+    require(row["sen6x_status"] == row["sps30_status"] == min(i, 4), "SEN63C and SPS30 status")
+    require(row["sen6x_device_status"] == (None if i == 0 else 1 << 11 if i == 3 else 0), "SEN63C device status")
+    require(row["sps30_device_status"] == (None if i in (0, 5) else 1 << 4 if i == 3 else 0), "SPS30 device status")
+    for name, expected in (("pm1_mass_ug_m3", 1.1), ("pm25_mass_ug_m3", 2.2), ("pm4_mass_ug_m3", 3.3),
+                           ("pm10_mass_ug_m3", 4.4), ("co2_ppm", 612), ("sps30_pm1_mass_ug_m3", 1.5),
+                           ("sps30_pm25_mass_ug_m3", 2.5), ("sps30_pm4_mass_ug_m3", 3.5),
+                           ("sps30_pm10_mass_ug_m3", 4.5), ("sps30_nc05_per_cm3", 10.5),
+                           ("sps30_nc1_per_cm3", 11.5), ("sps30_nc25_per_cm3", 12.5),
+                           ("sps30_nc4_per_cm3", 13.5), ("sps30_nc10_per_cm3", 14.5),
+                           ("sps30_typical_particle_size_um", 0.5)):
+        require(close(row[name], expected) if valid else row[name] is None, f"valid gate: {name}")
+    for name, expected in (("sen6x_nc05_per_cm3", 10.1), ("sen6x_nc1_per_cm3", 10.2), ("sen6x_nc25_per_cm3", 10.3),
+                           ("sen6x_nc4_per_cm3", 10.4), ("sen6x_nc10_per_cm3", 10.5)):
+        require(close(row[name], expected) if valid and i != 5 else row[name] is None, f"number gate: {name}")
+    # The climate needs a fresh result only, not the PM warm-up.
+    for name, expected in (("sen6x_temperature_c", -1.0), ("sen6x_humidity_percent", 45.67)):
+        require(row[name] is None if i in (0, 2) else close(row[name], expected), f"climate gate: {name}")
+
+
 def check_file(path: Path, dictionary: dict, anchored: bool, compressed: bool, located: bool) -> None:
     parquet = pq.ParquetFile(path)
     table = parquet.read()
@@ -54,8 +80,8 @@ def check_file(path: Path, dictionary: dict, anchored: bool, compressed: bool, l
     footer = footer_contract.check_file(path, dict_sha=dict_sha, desc=desc, bbox=bbox)
     footer_contract.check_document(footer, dictionary, "waveshare-esp32-s3-sim7670g", compressed=compressed,
                                    rotation=900, row_groups=1)
-    require(dictionary["schema"] == "waveshare-sim7670g-telemetry-v6", "schema identity")
-    require(dictionary["dictionary"] == "waveshare-sim7670g-telemetry-v9", "dictionary identity")
+    require(dictionary["schema"] == "waveshare-sim7670g-telemetry-v7", "schema identity")
+    require(dictionary["dictionary"] == "waveshare-sim7670g-telemetry-v10", "dictionary identity")
     require(parquet.metadata.created_by ==
             f"opensensor-space-firmware version 0.3 (build {dictionary['firmware']})", "Waveshare writer identity")
     config = json.loads(footer["acquisition"]["config"])
@@ -68,6 +94,14 @@ def check_file(path: Path, dictionary: dict, anchored: bool, compressed: bool, l
         "low_enter_mv": 3500, "critical_enter_mv": 3350, "hysteresis_mv": 75,
         "debounce_samples": 3, "settling_minutes": 60, "calibration": "uncalibrated-defaults",
         "critical_action": "finalize-and-pause-until-recovery"}, "battery health thresholds")
+    require((config["i2c_sda"], config["i2c_scl"], config["i2c_hz"]) == (15, 16, 100000), "gauge bus mapping")
+    require(config["sen6x"] == {
+        "model": "SEN63C", "address": 0x6B, "pm_warmup_us": 30000000, "stale_after_us": 3000000,
+        "temperature_range_c": [-40, 80], "humidity_range_percent": [0, 100],
+        "settings": "power-on-defaults"}, "SEN63C configuration")
+    require(config["sps30"] == {
+        "address": 0x69, "format": "float32", "warmup_us": 30000000, "stale_after_us": 3000000,
+        "max_value": 65535}, "SPS30 configuration")
     group = parquet.metadata.row_group(0)
     require(parquet.metadata.num_row_groups == 1 and group.num_rows == 90, "row groups")
     by_name = {field["name"]: i for i, field in enumerate(fields)}
@@ -90,7 +124,7 @@ def check_file(path: Path, dictionary: dict, anchored: bool, compressed: bool, l
                       for name, column in zip(table.column_names, table.columns, strict=True)})
     for i, row in enumerate(table.to_pylist()):
         now = 10000000 + i * 10000000
-        require(row["schema_version"] == 6 and row["sequence"] == i, "row identity")
+        require(row["schema_version"] == 7 and row["sequence"] == i, "row identity")
         require(row["monotonic_us"] == now and row["scheduled_us"] == now - 123 and
                 row["sample_jitter_us"] == 123, "synthetic cadence")
         require(row["collection_completed_mono_us"] == now + 1234, "collection completion")
@@ -128,6 +162,7 @@ def check_file(path: Path, dictionary: dict, anchored: bool, compressed: bool, l
                 "battery health null, unknown until debounced, then ok")
         require(row["battery_minutes_to_empty"] == (None if i < 4 else 2177),
                 "minutes to empty only once trusted")
+        check_i2c_sensors(row, i)
         require(row["clock_status"] == row["clock_epoch"] == int(anchored), "clock provenance")
         require(row["clock_anchor_mono_us"] == (15000000 if anchored else None) and
                 row["clock_anchor_utc_us"] == (1788890000000000 if anchored else None), "anchor")
@@ -199,15 +234,27 @@ def main() -> None:
                                                    separators=(",", ":")).encode()).hexdigest()
         require(thing_baseline == "c02fb9a145db666870c571b459ad2e86f862a4a296a70789e664727dc1c7593c",
                 "Thing baseline 62-column prefix changed")
-        require([(f["name"], f["type"], f["live"]) for f in fields[56:]] == [
+        require([(f["name"], f["type"], f["live"]) for f in fields[56:62]] == [
             ("battery_soc_raw_percent", 4, ""), ("battery_charge_rate_percent_per_h", 4, ""),
             ("gauge_status_flags", 1, ""), ("gauge_hibernating", 1, ""),
             ("battery_health_state", 1, "bstate"), ("battery_minutes_to_empty", 1, "")],
                 "schema v5 battery columns")
-        require(len(fields) == len(names) == 62, "unique versioned fields")
+        require(len(fields) == len(names) == 88, "unique versioned fields")
+        # Schema v7 (#292). The SEN63C climate is renamed and out of LIVE.
+        require([(f["name"], f["type"], f["live"]) for f in fields[62:]] == [
+            ("sen6x_status", 1, "sen"), ("sen6x_device_status", 2, ""), ("pm1_mass_ug_m3", 4, "m1"),
+            ("pm25_mass_ug_m3", 4, "m25"), ("pm4_mass_ug_m3", 4, "m4"), ("pm10_mass_ug_m3", 4, "m10"),
+            ("sen6x_temperature_c", 4, ""), ("sen6x_humidity_percent", 4, ""), ("co2_ppm", 1, "co2"),
+            ("sen6x_nc05_per_cm3", 4, ""), ("sen6x_nc1_per_cm3", 4, ""), ("sen6x_nc25_per_cm3", 4, ""),
+            ("sen6x_nc4_per_cm3", 4, ""), ("sen6x_nc10_per_cm3", 4, ""),
+            ("sps30_status", 1, "sps"), ("sps30_device_status", 2, ""), ("sps30_pm1_mass_ug_m3", 4, ""),
+            ("sps30_pm25_mass_ug_m3", 4, "s25"), ("sps30_pm4_mass_ug_m3", 4, ""),
+            ("sps30_pm10_mass_ug_m3", 4, ""), ("sps30_nc05_per_cm3", 4, ""), ("sps30_nc1_per_cm3", 4, ""),
+            ("sps30_nc25_per_cm3", 4, ""), ("sps30_nc4_per_cm3", 4, ""), ("sps30_nc10_per_cm3", 4, ""),
+            ("sps30_typical_particle_size_um", 4, "")], "schema v7 SEN63C and SPS30 columns")
         require([f["live"] for f in fields if f["live"]] == [
             "seq", "mono", "utc", "pms", "c1", "c25", "c10", "pm1", "pm25", "pm10", "n03", "n05", "n1", "n25",
-            "t", "rh", "bat", "pct", "bstate"], "LIVE keys in field order")
+            "t", "rh", "bat", "pct", "bstate", "sen", "m1", "m25", "m4", "m10", "co2", "sps", "s25"], "LIVE keys in field order")
         inc = (firmware / "telemetry_fields.inc").read_text()
         rows = re.findall(r'^FIELD\((\w+), .*, "([a-z0-9_]*)", ([0-9])\)$', inc, re.M)
         require(rows == [(f["name"], f["live"], str(f["decimals"])) for f in fields],
@@ -215,12 +262,14 @@ def main() -> None:
         require(all(f["decimals"] == 0 if f["type"] != 4 else 0 <= f["decimals"] <= live_key_fixture.MAX_LIVE_DECIMALS
                     for f in fields),
                 f"decimals is 0 for integer fields and at most {live_key_fixture.MAX_LIVE_DECIMALS} for Float")
-        require([f["field_id"] for f in fields] == list(range(1, 63)), "append-only 1-based field ids")
-        require(len({field["property"] for field in fields}) == len(fields), "property identifiers")
+        require([f["field_id"] for f in fields] == list(range(1, 89)), "append-only 1-based field ids")
+        # Two sensors may measure one property. One procedure never repeats it.
+        require(len({(field["property"], field["procedure"]) for field in fields}) == len(fields),
+                "one column per property and procedure")
         require(not names.intersection({"particles_gt50_per_01l", "particles_gt100_per_01l",
                                         "imu_temperature_c", "accel_x_g", "rtc_read_ok", "touch_points"}),
                 "no invented PMS5003T bins or CoreS3 peripherals")
-        require(dictionary["firmware"] == "idf-waveshare-parquet-v2.33", "firmware identity")
+        require(dictionary["firmware"] == "idf-waveshare-parquet-v2.34", "firmware identity")
         footer_contract.check_board(executable, firmware, dictionary, "waveshare-esp32-s3-sim7670g")
         live = subprocess.check_output([str(executable), "live"], text=True).strip()
         live_key_fixture.assert_rejects_drift("waveshare", dictionary["sha256"], dictionary["firmware"], live)
@@ -243,12 +292,12 @@ def main() -> None:
                                     "anchored" if anchored else "unsynced",
                                     "located" if located else "unset"], check=True)
                     check_file(path, dictionary, anchored, compressed, located)
-                    print(f"PASS Waveshare 90 x 62: anchored={anchored} lz4={compressed} location={located}; both readers", flush=True)
+                    print(f"PASS Waveshare 90 x 88: anchored={anchored} lz4={compressed} location={located}; both readers", flush=True)
         if args.dictionary_out:
             with args.dictionary_out.open("x") as output:
                 json.dump(dictionary, output, indent=2)
                 output.write("\n")
-    print("PASS PMS5003T mapping, null gates, dictionary, clock epochs and provenance")
+    print("PASS PMS5003T, SEN63C and SPS30 mapping, null gates, dictionary, clock epochs and provenance")
 
 
 if __name__ == "__main__":

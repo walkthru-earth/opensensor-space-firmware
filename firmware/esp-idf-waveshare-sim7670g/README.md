@@ -1,13 +1,14 @@
 # Waveshare V2 native ESP-IDF / PMS5003T logger
 
 The current source is pure **ESP-IDF 6.1.1**, firmware identity
-**`idf-waveshare-parquet-v2.33`**, with **62-column** schema
-`waveshare-sim7670g-telemetry-v6` and dictionary `waveshare-sim7670g-telemetry-v9`.
+**`idf-waveshare-parquet-v2.34`**, with **88-column** schema
+`waveshare-sim7670g-telemetry-v7` and dictionary `waveshare-sim7670g-telemetry-v10`.
 The original 52 columns retain their order and types, with four nullable
 location fields (`h3_cell_id`, `h3_resolution`, `location_source` and the WKB
 Point `geometry`) and, since v2.7, six battery health columns appended (raw SOC,
 CRATE, gauge STATUS flags, hibernation, `battery_health_state` and
-`battery_minutes_to_empty`). The shared `power/` classifier reports
+`battery_minutes_to_empty`) and, since v2.34, 26 columns of an optional SEN63C
+and SPS30 (#292). The shared `power/` classifier reports
 unknown, external power likely, ok, low, critical or settling. A critical
 entry asks the storage worker to finalize the open file once per discharge,
 with bounded retries while the card is busy. It never resets or sleeps. Thresholds are
@@ -90,7 +91,11 @@ The V2 adapter owns PMS5003T UART1 at **9600 8N1, RX GPIO1 / TX GPIO2**,
 one-bit SDMMC **CLK5 / CMD4 / D0=6** mounted at `/sd`, MAX17048 I²C
 **SDA15 / SCL16**, and RGB **GPIO38**. It keeps the explicit
 `kBatteryInstalled` setting and read-failure/null behavior. Charger state has
-no verified ESP32 signal. Modem data and camera remain outside this logger.
+no verified ESP32 signal. An optional SEN63C (0x6B) and SPS30 (0x69) share the
+gauge bus at 100 kHz. `logger/sensor_bringup.h` probes, starts and polls them
+on the board task, and an absent one writes status 0 and nulls. The header 5 V
+is USB VBUS only, so the PMS5003T and the SPS30 are off on battery. See
+[wiring, power and bench steps](../../docs/boards/waveshare-esp32-s3-sim7670g/i2c-sensors.md). Modem data and camera remain outside this logger.
 From v2.17 the logger reads GNSS from the SIM7670G on `UART_NUM_2`, ESP TX
 GPIO18 and RX GPIO17 at 115200, after latching the modem enable GPIO21 high.
 A moving Thing labels each row with the fresh GNSS cell (`location_source`

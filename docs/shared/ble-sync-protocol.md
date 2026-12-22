@@ -179,9 +179,9 @@ Base UUID `255f595e-XXXX-47ed-8e0d-59994199b680`; the 16-bit field selects the a
 ```
 
 `schema`, `cols`, `dict` and `fw` describe the consuming board image. The example
-is CoreS3, while Waveshare advertises its own 62-column schema
-`waveshare-sim7670g-telemetry-v6`, dictionary `waveshare-sim7670g-telemetry-v9`
-and firmware `idf-waveshare-parquet-v2.33`. Clients use that identity to interpret shortened LIVE keys. `thing`, `dev`
+is CoreS3, while Waveshare advertises its own 88-column schema
+`waveshare-sim7670g-telemetry-v7`, dictionary `waveshare-sim7670g-telemetry-v10`
+and firmware `idf-waveshare-parquet-v2.34`. Clients use that identity to interpret shortened LIVE keys. `thing`, `dev`
 and `boot` match the archive identities. `dev` is the salted `device_id`
 (#172), the first six bytes of SHA-256 over `opensensor-device-id-v1`, the
 device salt in NVS `parquet/devsalt` and the Wi-Fi MAC, never the MAC itself. `max_read` is the largest `length` the
@@ -236,7 +236,7 @@ Notified once per sample. Each board declares a short `live_key` next to the fie
 
 **LIVE rule.** Every LIVE key the board declares is present in every LIVE object. Its value is a number, or JSON `null` when the sample has no usable reading for it. That covers a value that is invalid or unavailable, a non-finite float (NaN or Inf), a value whose printed text is 32 characters or longer (at the decimals the boards use today, only a float of magnitude 1e27 or more gets there). Null is never sent as zero. An absent key means only that the board has no such field. The set of keys a board can send comes from its dictionary, the `live_key` in its `telemetry_fields.inc` (later the template `firmware.live_keys`). Clients parse the object by key name and ignore keys they do not know. Breaking changes are listed in [mobile-migration.md](mobile-migration.md).
 
-Each field's `live_key` and `decimals` are part of the board's `telemetry_fields.inc`, so the `info.dict` digest covers the LIVE key map and how each float prints. The current digests are CoreS3 `336d7e6c…`, Waveshare V2 `c99e8c95…`, CrowPanel `c0d0e077…` and Waveshare ePaper-3.97 `ebe7a1c2…`. The full values are in [`templates/index.json`](templates/index.json). The digest hashes raw bytes, so a comment, whitespace or line ending edit to `telemetry_fields.inc` moves it. A client reads what each key means from the board template, `firmware.live_keys` and the column it names, and may show LIVE for any template whose SHA-256 it has verified, see [LIVE key stability](#live-key-stability).
+Each field's `live_key` and `decimals` are part of the board's `telemetry_fields.inc`, so the `info.dict` digest covers the LIVE key map and how each float prints. The current digests are CoreS3 `336d7e6c…`, Waveshare V2 `b872d333…`, CrowPanel `c0d0e077…` and Waveshare ePaper-3.97 `ebe7a1c2…`. The full values are in [`templates/index.json`](templates/index.json). The digest hashes raw bytes, so a comment, whitespace or line ending edit to `telemetry_fields.inc` moves it. A client reads what each key means from the board template, `firmware.live_keys` and the column it names, and may show LIVE for any template whose SHA-256 it has verified, see [LIVE key stability](#live-key-stability).
 
 **Float precision.** Integers print with no point. A float prints rounded to the `decimals` its field declares, chosen from the sensor resolution, so `1.00` and `1.0` are both possible and both mean the number one. Today CoreS3 prints `t` with two decimals (SHT20 steps 0.01 degC) and `imu_t` and `rh` with one. Waveshare prints `t` and `rh` with one (PMS5003T steps 0.1). Clients parse the value as a number and keep their own display rounding.
 
@@ -261,13 +261,15 @@ Each field's `live_key` and `decimals` are part of the board's `telemetry_fields
 | `bstate` | Waveshare `battery_health_state` code: 0 unknown, 1 external power likely, 2 ok, 3 low, 4 critical, 5 settling after a gauge reset. Inferred from cell voltage only, thresholds are uncalibrated |
 | `als` | CoreS3 `light_ch0_raw`. Null unless `lst == 3` |
 | `lst` | CoreS3 `light_status` code: 0 unavailable, 1 not fresh, 2 invalid, 3 valid, 4 I/O error. Always sent |
-| `sen` | CrowPanel `sen6x_status` code: 0 absent, 1 warming, 2 stale, 3 sensor error, 4 valid. A SEN63C fan speed warning alone stays 4 |
-| `m1`,`m25`,`m4`,`m10` | CrowPanel `pm*_mass_ug_m3`, SEN63C mass concentration, the values to display. Null unless `sen == 4` |
-| `co2` | CrowPanel `co2_ppm`, SEN63C CO2 in ppm. Null unless `sen == 4`, and null while the sensor reports no value, as in the first 24 s after a start |
+| `sen` | CrowPanel, ePaper-3.97 and Waveshare V2 `sen6x_status` code: 0 absent, 1 warming, 2 stale, 3 sensor error, 4 valid. A SEN63C fan speed warning alone stays 4 |
+| `m1`,`m25`,`m4`,`m10` | CrowPanel, ePaper-3.97 and Waveshare V2 `pm*_mass_ug_m3`, SEN63C mass concentration, the values to display. Null unless `sen == 4` |
+| `co2` | CrowPanel, ePaper-3.97 and Waveshare V2 `co2_ppm`, SEN63C CO2 in ppm. Null unless `sen == 4`, and null while the sensor reports no value, as in the first 24 s after a start |
+| `sps` | Waveshare V2 `sps30_status` code: 0 absent, 1 warming, 2 stale, 3 sensor error, 4 valid. An SPS30 fan speed warning alone stays 4 |
+| `s25` | Waveshare V2 `sps30_pm25_mass_ug_m3`, SPS30 PM2.5 mass concentration. Null unless `sps == 4` |
 
-PM keys hold values only when `pms == 4` (CrowPanel `sen == 4`) and are null otherwise. The snapshot is the same row that was queued for storage; it is a display convenience, not a substitute for the stored file.
+PM keys hold values only when the status of their own sensor is 4 (`pms`, `sen` or `sps`) and are null otherwise. On the Waveshare V2 `t` and `rh` are always the PMS5003T. The snapshot is the same row that was queued for storage; it is a display convenience, not a substitute for the stored file.
 
-The whole object must fit 480 bytes. The firmware never sends a truncated object. When a row would need more, the device publishes the object with every declared key set to `null` for that sample over BLE and LAN, instead of keeping the previous snapshot. A phone gets that all-null object as its LIVE notification and as the cached value, so it never shows an old sample as current. The next row that fits restores the full object. The device logs `PARQUET LIVE overflow bytes=<n> max=480` to serial and `LOG_TAIL`, where `n` is the exact size the full object needed without the terminating NUL. The line repeats at most once an hour while overflows continue. The host contract tests build each board's widest real row, every declared key at the widest value its producer can write or at `null` where null is wider, with `seq`, `mono` and `utc` at INT64_MAX, 19 digits. Measured with per field decimals it is 344 bytes on CoreS3 (2026-11-18) and 268 bytes on Waveshare (2026-11-18, `t` at its -10.0 gate), and the all-null object is 276 and 211 bytes. Measured 2026-11-17 the CrowPanel widest object is 175 bytes and its all-null object 118 bytes. The tests fail if any of them passes 480.
+The whole object must fit 480 bytes. The firmware never sends a truncated object. When a row would need more, the device publishes the object with every declared key set to `null` for that sample over BLE and LAN, instead of keeping the previous snapshot. A phone gets that all-null object as its LIVE notification and as the cached value, so it never shows an old sample as current. The next row that fits restores the full object. The device logs `PARQUET LIVE overflow bytes=<n> max=480` to serial and `LOG_TAIL`, where `n` is the exact size the full object needed without the terminating NUL. The line repeats at most once an hour while overflows continue. The host contract tests build each board's widest real row, every declared key at the widest value its producer can write or at `null` where null is wider, with `seq`, `mono` and `utc` at INT64_MAX, 19 digits. Measured with per field decimals it is 344 bytes on CoreS3 (2026-11-18) and 367 bytes on Waveshare (2026-12-22, with an SEN63C and SPS30), and the all-null object is 276 and 297 bytes. Measured 2026-11-17 the CrowPanel widest object is 175 bytes and its all-null object 118 bytes. The tests fail if any of them passes 480.
 
 #### LIVE key stability
 

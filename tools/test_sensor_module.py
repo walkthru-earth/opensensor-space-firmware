@@ -6,7 +6,9 @@ os_sensor_module.h and the checked-in header of every module the board.json
 lists. It resolves each module's kColumns against std::span{kFields} at
 compile time, static_asserts the indices equal the positions the plugin gate
 expands, and checks at run time that each index names its column and that
-each Column enumerator is its kColumns position.
+each Column enumerator is its kColumns position. A column the board renames
+(#292) resolves through the same rename list board.json gives, and no two
+modules of a board may share a slot.
 
 A second unit compiles the example BME280 header, which has an InitError,
 into a Module table with a fake init and collect.
@@ -71,12 +73,10 @@ def compiler(sanitize: bool, include: Path) -> list[str]:
     return command
 
 
-def board_unit(columns: list[gate.Column], modules: dict[str, gate.Module]) -> tuple[str, int]:
-    # Keyed by the module column name. A board that renames a column fails
-    # here today. The ossensor::resolve forms used here match by name only, so
-    # the static_assert and check() below refuse the slot of a renamed column.
-    # That is the safety net until the rename aware harness lands with the
-    # first board that renames (#292).
+def board_unit(columns: list[gate.Column], modules: dict[str, gate.Module]) -> tuple[str, int, set[str]]:
+    # Keyed by the module column name, so a renamed column is found under the
+    # name its header knows. The renames come from the overrides of board.json,
+    # and the unit passes them to ossensor::resolve as the board app does.
     position = {(c.module, c.module_name): index for index, c in enumerate(columns)}
     shipped_segments = {(c.module, c.segment) for c in columns}
     used = list(dict.fromkeys(c.module for c in columns if c.module != "system"))
@@ -85,6 +85,7 @@ def board_unit(columns: list[gate.Column], modules: dict[str, gate.Module]) -> t
     lines += [f'#include "{gate.header_path(modules[m]).as_posix()}"' for m in used]
     lines += ["", "namespace {", f"constexpr std::span kBoard{{{FIELDS}}};"]
     checks = []
+    renamed = set()
     for module_id in used:
         segments = modules[module_id].manifest["segments"]
         names = [c["name"] for cols in segments.values() for c in cols]
@@ -94,11 +95,19 @@ def board_unit(columns: list[gate.Column], modules: dict[str, gate.Module]) -> t
                           for s, cols in segments.items() for c in cols)
         ns = f"ossensor::{module_id}"
         selected = ", ".join(f"{ns}::Segment::{s}" for s in shipped)
+        # The board name of every shipped column that has another module name.
+        renames = [(c.module_name, c.name) for c in columns if c.module == module_id and c.module_name != c.name]
+        rename = ""
+        if renames:
+            renamed.add(module_id)
+            pairs = ", ".join(f'embedded_sensor_codecs::Rename{{"{old}", "{new}"}}' for old, new in renames)
+            lines.append(f"constexpr std::array r_{module_id}{{{pairs}}};")
+            rename = f"r_{module_id}, "
         if len(shipped) == len(segments):
-            lines.append(f"constexpr auto k_{module_id} = ossensor::resolve({ns}::kColumns, kBoard);")
+            lines.append(f"constexpr auto k_{module_id} = ossensor::resolve({ns}::kColumns, {rename}kBoard);")
         else:
             lines += [f"constexpr auto k_{module_id} = ossensor::resolve({ns}::kColumns, {ns}::kColumnSegments,",
-                      f"                                                std::array{{{selected}}}, kBoard);"]
+                      f"                                                std::array{{{selected}}}, {rename}kBoard);"]
         lines += [f"static_assert(k_{module_id} == ossensor::Slots<{len(names)}>{{{slots}}},",
                   f'              "{module_id} resolves to the positions the plugin gate expands");']
         for index, name in enumerate(names):
@@ -108,8 +117,14 @@ def board_unit(columns: list[gate.Column], modules: dict[str, gate.Module]) -> t
         tags = ", ".join(f"{ns}::Segment::{s}" for s, cols in segments.items() for _ in cols)
         lines.append(f"static_assert({ns}::kColumnSegments == std::array{{{tags}}});")
         lines += [f"static_assert(ossensor::resolve({ns}::kColumns, {ns}::kColumnSegments,",
-                  f"                                std::array{{{selected}}}, kBoard) == k_{module_id});"]
-        checks.append(f"  failures += check(k_{module_id}, {ns}::kColumns);")
+                  f"                                std::array{{{selected}}}, {rename}kBoard) == k_{module_id});"]
+        # The names the board table must show at each slot.
+        shown = {c.module_name: c.name for c in columns if c.module == module_id}
+        wanted = ", ".join(f'std::string_view{{"{shown.get(name, name)}"}}' for name in names)
+        checks.append(f"  failures += check(k_{module_id}, std::array{{{wanted}}});")
+    # No two modules of the board write one column.
+    lines.append("static_assert(embedded_sensor_codecs::slots_disjoint("
+                 + ", ".join(f"k_{module_id}" for module_id in used) + "));")
     lines += [
         "template <std::size_t N>",
         "int check(const ossensor::Slots<N> &slots, const std::array<std::string_view, N> &names) {",
@@ -131,7 +146,7 @@ def board_unit(columns: list[gate.Column], modules: dict[str, gate.Module]) -> t
         "}",
         "",
     ]
-    return "\n".join(lines), len(used)
+    return "\n".join(lines), len(used), renamed
 
 
 EXAMPLE = """#include <os_sensor_module.h>
@@ -325,14 +340,17 @@ def main() -> None:
         for board in boards:
             label = board.manifest["board"]
             modules = {**common, **board.modules}
-            unit, count = board_unit(gate.expand(board, common), modules)
+            unit, count, renamed = board_unit(gate.expand(board, common), modules)
             source = directory / f"{label}.cpp"
             source.write_text(unit)
             executable = directory / label
             run([*compiler(args.sanitize, board.directory), str(source), "-o", str(executable)], f"{label} unit")
             run([str(executable)], f"{label} run")
             units[label] = board
-            print(f"PASS {label} resolves {count} module headers against its kFields", flush=True)
+            print(f"PASS {label} resolves {count} module headers against its kFields"
+                  + (f", with renames in {', '.join(sorted(renamed))}" if renamed else ""), flush=True)
+            if label == WAVESHARE:
+                require(renamed == {"sen63c"}, "the Waveshare board renames SEN63C columns and nothing else")
 
         # The example module carries init_errors, like the board sensor modules.
         example = gate.load_module(ROOT, ROOT / gate.EXAMPLES / "bme280.module.json", checks)
@@ -343,6 +361,19 @@ def main() -> None:
         run([*compiler(args.sanitize, directory), str(source), "-o", str(executable)], "example unit")
         run([str(executable)], "example run")
         print("PASS the example InitError, status constants and Module table compile and run", flush=True)
+
+        # The board app hands ossensor::resolve its own rename list. It must be
+        # the list board.json gives, or a value lands in another column.
+        columns = [c for c in gate.expand(units[WAVESHARE], common) if c.module == "sen63c"]
+        order = {name: i for i, name in enumerate(
+            c["name"] for cols in common["sen63c"].manifest["segments"].values() for c in cols)}
+        first = [c.name for c in gate.expand(units[WAVESHARE], common)]
+        slots = ", ".join(str(first.index(c.name)) for c in sorted(columns, key=lambda c: order[c.module_name]))
+        app = directory / "app-renames.cpp"
+        app.write_text('#include "sensor_modules.h"\n'
+                       f"static_assert(board_modules::kSen63cSlots == ossensor::Slots<{len(columns)}>{{{slots}}});\n")
+        run([*compiler(False, units[WAVESHARE].directory), "-fsyntax-only", str(app)], "the board app rename unit")
+        print("PASS the Waveshare app resolves its SEN63C renames to the board.json positions", flush=True)
 
         # resolve() stops the build when a name is missing.
         cores3 = units[CORES3]

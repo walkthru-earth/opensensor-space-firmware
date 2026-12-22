@@ -39,8 +39,9 @@
   `plugin-contract-test` and `sensor-module-test` fail on a stale header.
 - Shared manifests are `pmsa003`, `pms5003t`, `ltr553`, `sht20`,
   `max17048`, `battery_health`, `sen63c` and `sps30`. The SPS30 driver is
-  `embedded_sensor_codecs/sps30.h` (codecs 1.2.0 and later). No board wires
-  an SPS30 yet (#292).
+  `embedded_sensor_codecs/sps30.h` (codecs 1.2.0 and later). The
+  Waveshare V2 is the first board with an SPS30, and has the SEN63C with both
+  segments (#292).
 - A board that ships only some segments of a module, such as the CrowPanel
   and ePaper-3.97 with `sen63c` `core` but not `numbers`, resolves its slots
   with the segment form `ossensor::resolve(kColumns, kColumnSegments,
@@ -49,14 +50,14 @@
   board and fails to compile otherwise.
 - A board may rename a module column with a segment `overrides` entry in
   `board.json`, never on a `system` segment. The generated header keeps the
-  module name, and the `ossensor::resolve` forms that `os_sensor_module.h`
-  uses match by name only. A clashing column, such as the PMS5003T `ambient_temperature_c`
-  next to the SEN63C one, would silently resolve to the other module's
-  slot. `sensor-module-test` fails any board that renames, which is the real
-  safety net today. A board that renames must pass the codecs `Rename` list
-  (`embedded_sensor_codecs/module.h`, in the pinned library since 1.2.0) to
-  the resolve overload that takes it in its `sensor_modules.h`, which the
-  Waveshare wiring PR does (#292). See
+  module name, and `ossensor::resolve` without a rename list matches by name
+  only, so a clashing column would silently resolve to the other module's
+  slot. A board that renames passes the codecs `Rename` list
+  (`embedded_sensor_codecs/module.h`) to the resolve overload that takes it in
+  its `sensor_modules.h`, and asserts `slots_disjoint` over all its modules.
+  The Waveshare V2 does both for the SEN63C climate (#292). `sensor-module-test`
+  resolves every board with the renames of its `board.json`, checks that no two
+  modules share a slot and that the Waveshare list equals `board.json`. See
   `docs/shared/plugins/README.md#segment-overrides`.
 - A board-only part keeps its manifest under the board's own `modules/`
   folder, not here, and lists it in that board's `board.json`

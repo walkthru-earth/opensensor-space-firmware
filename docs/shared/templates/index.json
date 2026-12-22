@@ -1,9 +1,9 @@
 {
   "by_desc": {
-    "4a5c4c3c0d337a3ab2797cb4d86cc2f54244b9c83a3a676df5fc1dcbe9363a3b": {
+    "1e60a35ec77fd9e63cb5e14420ed4a51df71b099b39b6e898e95bdfd891f5028": {
       "board": "waveshare-esp32-s3-sim7670g",
-      "dict": "c99e8c9551568c4e98dd47663b98cec4f3b25c856aa94b5d8dd878bd6a655d40",
-      "href": "waveshare-esp32-s3-sim7670g/c99e8c9551568c4e98dd47663b98cec4f3b25c856aa94b5d8dd878bd6a655d40.json"
+      "dict": "b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8",
+      "href": "waveshare-esp32-s3-sim7670g/b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8.json"
     },
     "621353313c10c6aaa7242bb9b67cc10b578a7635956a012a4f8fcdb46cf8d319": {
       "board": "m5stack-cores3",
@@ -28,17 +28,17 @@
       "href": "m5stack-cores3/336d7e6c887e32ec5f6c8daf707883a3da584868dae01a9ce310f8745fe50309.json",
       "schema": "cores3-telemetry-v6"
     },
+    "b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8": {
+      "board": "waveshare-esp32-s3-sim7670g",
+      "desc": "1e60a35ec77fd9e63cb5e14420ed4a51df71b099b39b6e898e95bdfd891f5028",
+      "href": "waveshare-esp32-s3-sim7670g/b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8.json",
+      "schema": "waveshare-sim7670g-telemetry-v7"
+    },
     "c0d0e077186369e6bb68ec598748a538f3d781012cb101ff1d73423ebdd19243": {
       "board": "elecrow-crowpanel-epaper-42",
       "desc": "838a4e0627abc976a774a7d06a390b42e3d08ab008a2804f09a7959c2c71ecca",
       "href": "elecrow-crowpanel-epaper-42/c0d0e077186369e6bb68ec598748a538f3d781012cb101ff1d73423ebdd19243.json",
       "schema": "crowpanel-epaper-telemetry-v1"
-    },
-    "c99e8c9551568c4e98dd47663b98cec4f3b25c856aa94b5d8dd878bd6a655d40": {
-      "board": "waveshare-esp32-s3-sim7670g",
-      "desc": "4a5c4c3c0d337a3ab2797cb4d86cc2f54244b9c83a3a676df5fc1dcbe9363a3b",
-      "href": "waveshare-esp32-s3-sim7670g/c99e8c9551568c4e98dd47663b98cec4f3b25c856aa94b5d8dd878bd6a655d40.json",
-      "schema": "waveshare-sim7670g-telemetry-v6"
     },
     "ebe7a1c200fb2e94d94df6dd6bb1bde8a6633fa6efe34b48e2d833de8bb727db": {
       "board": "waveshare-esp32-s3-epaper-397",

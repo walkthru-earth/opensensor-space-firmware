@@ -84,3 +84,36 @@ FIELD(gauge_status_flags, Int32, max17048, "bitmask", battery_installed_status_r
 FIELD(gauge_hibernating, Int32, max17048, "boolean", battery_installed_mode_read_ok, "", 0)
 FIELD(battery_health_state, Int32, battery_health, "code", battery_installed, "bstate", 0)
 FIELD(battery_minutes_to_empty, Int32, battery_health, "min", battery_soc_trusted_discharging_within_7_days, "", 0)
+
+// Schema v7: Sensirion SEN63C and SPS30 on the gauge I2C bus (#292), beside
+// the PMS5003T for co-location. The SEN63C climate columns are renamed for
+// this board, ambient_temperature_c and relative_humidity_percent stay the
+// PMS5003T ones. SEN63C number concentrations and every SPS30 column but the
+// status and PM2.5 stay out of LIVE. Both sensors are optional, an absent one
+// writes its status 0 and nulls.
+FIELD(sen6x_status, Int32, sen63c, "code", always, "sen", 0)
+FIELD(sen6x_device_status, Int64, sen63c, "bitmask", sen6x_present, "", 0)
+FIELD(pm1_mass_ug_m3, Float, sen63c, "ug/m3", sen6x_valid, "m1", 1)
+FIELD(pm25_mass_ug_m3, Float, sen63c, "ug/m3", sen6x_valid, "m25", 1)
+FIELD(pm4_mass_ug_m3, Float, sen63c, "ug/m3", sen6x_valid, "m4", 1)
+FIELD(pm10_mass_ug_m3, Float, sen63c, "ug/m3", sen6x_valid, "m10", 1)
+FIELD(sen6x_temperature_c, Float, sen63c, "degC", sen6x_present, "", 1)
+FIELD(sen6x_humidity_percent, Float, sen63c, "%", sen6x_present, "", 1)
+FIELD(co2_ppm, Int32, sen63c, "ppm", sen6x_valid, "co2", 0)
+FIELD(sen6x_nc05_per_cm3, Float, sen63c, "count/cm3", sen6x_valid, "", 1)
+FIELD(sen6x_nc1_per_cm3, Float, sen63c, "count/cm3", sen6x_valid, "", 1)
+FIELD(sen6x_nc25_per_cm3, Float, sen63c, "count/cm3", sen6x_valid, "", 1)
+FIELD(sen6x_nc4_per_cm3, Float, sen63c, "count/cm3", sen6x_valid, "", 1)
+FIELD(sen6x_nc10_per_cm3, Float, sen63c, "count/cm3", sen6x_valid, "", 1)
+FIELD(sps30_status, Int32, sps30, "code", always, "sps", 0)
+FIELD(sps30_device_status, Int64, sps30, "bitmask", sps30_present, "", 0)
+FIELD(sps30_pm1_mass_ug_m3, Float, sps30, "ug/m3", sps30_valid, "", 1)
+FIELD(sps30_pm25_mass_ug_m3, Float, sps30, "ug/m3", sps30_valid, "s25", 1)
+FIELD(sps30_pm4_mass_ug_m3, Float, sps30, "ug/m3", sps30_valid, "", 1)
+FIELD(sps30_pm10_mass_ug_m3, Float, sps30, "ug/m3", sps30_valid, "", 1)
+FIELD(sps30_nc05_per_cm3, Float, sps30, "count/cm3", sps30_valid, "", 1)
+FIELD(sps30_nc1_per_cm3, Float, sps30, "count/cm3", sps30_valid, "", 1)
+FIELD(sps30_nc25_per_cm3, Float, sps30, "count/cm3", sps30_valid, "", 1)
+FIELD(sps30_nc4_per_cm3, Float, sps30, "count/cm3", sps30_valid, "", 1)
+FIELD(sps30_nc10_per_cm3, Float, sps30, "count/cm3", sps30_valid, "", 1)
+FIELD(sps30_typical_particle_size_um, Float, sps30, "um", sps30_valid, "", 2)

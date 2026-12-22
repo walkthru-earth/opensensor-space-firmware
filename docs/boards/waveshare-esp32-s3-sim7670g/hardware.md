@@ -14,6 +14,7 @@ Source-checked 2026-09-28 for PCB revision **V2.0**, as confirmed by the owner. 
 | PMS5003T UART | Host RX GPIO1, TX GPIO2, per owner's four-wire connection | Dedicated native `UART_NUM_1`, 9600 8N1; sensor TX crosses to host RX |
 | TF slot | SDMMC CLK GPIO5, CMD GPIO4, DATA0 GPIO6. The vendor example calls GPIO46 card detect, but the schematic routes it to camera U13 pin 8 (unverified on the board) | One storage worker; use SDMMC one-bit mode, not CoreS3 SPI pins |
 | Battery gauge MAX17048 | SDA GPIO15, SCL GPIO16 on V2 | Logger adapter owns this I²C bus with explicit installed-battery configuration; V1 GPIO3/GPIO2 mapping is wrong here. A bounded USB-attached readback succeeded on 2026-09-30. |
+| SEN63C and SPS30, optional | The gauge bus, 0x6B and 0x69 at 100 kHz. P3 pin 8 is GPIO15 SDA and P3 pin 9 is GPIO16 SCL | The board task owns the bus and every part on it, see [i2c-sensors.md](i2c-sensors.md). The on-board pull-ups need the CAM DIP switch on |
 | Camera | V2 mapping includes XCLK GPIO39 and PCLK GPIO46 | Camera and TF card detect need a conflict check before use together |
 | RGB LED | GPIO38 | Logger implements startup/card/sensor state; visual operation unverified; no file-copy or durability claim |
 | SIM7670G GNSS AT port | ESP TX GPIO18 to modem RXD, ESP RX GPIO17 from modem TXD, through the TXB0104 level shifter. Modem supply enable GPIO21, active high | Logger v2.17 owns `UART_NUM_2` at 115200 8N1 for GNSS AT queries only and latches GPIO21 high. It never drives GPIO21 low, because the pin ORs with the 4G DIP switch. GPIO45 (DTR, a strapping pin) and GPIO40 stay unconfigured. The diagnostic does not touch the modem |
@@ -25,7 +26,7 @@ Before any first flash write on another unit, run the root `ports`, `chip`, `fla
 
 The board's UART download and BOOT+RESET recovery are described in the [Waveshare FAQ](https://docs.waveshare.com/ESP32-S3-SIM7670G-4G/FAQ). Verify the actual port and recovery behavior on this V2 unit before treating CoreS3 serial-control observations as portable. Strapping pin GPIO46 is already used for card detect in the vendor example; do not add a pull or driver to it.
 
-The pictured PMS power connection uses the exposed 5 V and GND. Confirm the selected 5 V rail is present under the board's chosen USB/battery supply mode before attributing absent UART frames to the sensor. No board power measurement has been made here.
+The pictured PMS power connection uses the exposed 5 V and GND. In the V2.0 schematic that 5 V pin (P3 pin 18, net UVBUS) is USB VBUS and nothing else. There is no boost from the battery or the solar input, so **the PMS5003T and an SPS30 have no supply without USB**. A battery Thing needs its own VBAT to 5 V converter. The 3V3 header pins stay powered on battery. No board power measurement has been made here, see [power on battery and solar](i2c-sensors.md#power-on-battery-and-solar).
 
 ### GNSS (logger v2.17, owner approved 2026-10-27)
 

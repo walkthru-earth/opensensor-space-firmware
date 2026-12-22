@@ -2,6 +2,22 @@
 
 Newest first. Versions follow section 7 of the [README](README.md).
 
+## 0.1.13, 2026-12-22
+
+- The Waveshare V2 is the first board with `sps30.core`, `sen63c.numbers` and
+  segment `overrides` (#292). It renames the SEN63C `ambient_temperature_c`
+  to `sen6x_temperature_c` and `relative_humidity_percent` to
+  `sen6x_humidity_percent`, and retitles the other SEN63C value columns.
+- `sensor-module-test` resolves each board with the renames of its
+  `board.json`, checks that no two modules share a slot and that the rename
+  list of the Waveshare app equals `board.json`. It used to refuse every
+  board that renames.
+- `semantics::well_formed` in `column_semantics.h` now has the gate's rule, an
+  `opensensor:property` repeats only across procedures. It still refused any
+  repeat, so no such board could build.
+- New Waveshare `dict` and `desc`. No schema rule moves, and no other board
+  changes.
+
 ## 0.1.12, 2026-12-21
 
 - The gate checks every board column name as a C++ identifier (#295 follow

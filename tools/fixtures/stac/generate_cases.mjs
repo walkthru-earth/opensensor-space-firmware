@@ -9,7 +9,7 @@
 //   node tools/fixtures/stac/generate_cases.mjs <stac-opensensor>/scripts/canonical.mjs tools/fixtures/stac > tools/fixtures/stac/cases.json
 // It refuses any canonical.mjs other than the one at commit dbcc4a41.
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -39,20 +39,32 @@ const BASES = {
   },
   waveshare: {
     rows: "fixtures/thing=7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46/data_0815_5e9d0c7b31a84f62b8d47a10c3e6f295_412-487-0.rows.json",
-    template: "templates/waveshare-esp32-s3-sim7670g/a8605aafb6f76b794e9e7fb32927be6d203afeeb14527206c0e49c1eb0436809.json",
+    // The board has columns the pinned fixture lacks (#292). Their rows come
+    // from this repository, and so does the template that names them.
+    added: "waveshare_added_rows.json",
+    published: "../../../docs/shared/templates/waveshare-esp32-s3-sim7670g",
   },
   crowpanel: {
     rows: "fixtures/thing=b4d9e2a7-5c31-4f08-9e6a-1a7c3f2d8e54/data_0900_c81d4e2f9a3b47d6b0e5f1a2c7d93e48_1-90-0.rows.json",
     template: "templates/elecrow-crowpanel-epaper-42/e7279c4edbe87071e4a51889124a43d7ffcd1977c79c8575887ae35bdee10903.json",
   },
 };
+const templateOf = ({ template, published }) => {
+  if (template) return read(template);
+  const files = readdirSync(join(root, published)).filter((f) => f.endsWith(".json"));
+  if (files.length !== 1) throw new Error(`${published} holds ${files.length} templates, not 1`);
+  return read(join(published, files[0]));
+};
 const load = (base) => {
   const fixture = read(BASES[base].rows);
   return {
     file: { ...fixture.file },
-    rows: structuredClone(fixture.rows),
+    rows: {
+      ...structuredClone(fixture.rows),
+      ...(BASES[base].added ? read(BASES[base].added).rows : {}),
+    },
     footer: structuredClone(read(fixture.footer)),
-    template: read(BASES[base].template),
+    template: templateOf(BASES[base]),
   };
 };
 
@@ -154,6 +166,18 @@ const CASES = [
   ["crowpanel-gates-fail", "crowpanel", [{ op: "set", column: "sen6x_status", rows: "all", value: 1 }]],
   ["crowpanel-no-cell", "crowpanel", [{ op: "set", column: "h3_cell_id", rows: "all", value: null }]],
   ["crowpanel-moving", "crowpanel", [{ op: "thing", key: "mobility", value: "moving" }]],
+  // The fixture with the added sensor columns, unedited.
+  ["waveshare-added-columns", "waveshare", []],
+  // Both added sensors warming, then a null status. No added reading counts
+  // but the SEN63C climate, which has no status gate.
+  ["waveshare-added-warming", "waveshare", [
+    { op: "set", column: "sen6x_status", rows: "all", value: 1 },
+    { op: "set", column: "sps30_status", rows: "all", value: 1 },
+  ]],
+  ["waveshare-added-null-gate", "waveshare", [
+    { op: "set", column: "sen6x_status", rows: "all", value: null },
+    { op: "set", column: "sps30_status", rows: "all", value: null },
+  ]],
   ["waveshare-fixed", "waveshare", [
     { op: "thing", key: "mobility", value: "fixed" },
     { op: "set", column: "h3_cell_id", rows: "all", value: home },

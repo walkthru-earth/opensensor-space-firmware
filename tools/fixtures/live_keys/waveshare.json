@@ -2,11 +2,11 @@
   "board": "waveshare",
   "convention": "Every field valid with integers 1 and floats 1.0, rendered by the shared emitter through tools/live_sample.h. utc is the stored microseconds, sent as is.",
   "digests": {
-    "c99e8c9551568c4e98dd47663b98cec4f3b25c856aa94b5d8dd878bd6a655d40": {
-      "note": "Dictionary waveshare-sim7670g-telemetry-v9 (#172). The field table comments document the salted device_id. The LIVE keys and decimals are those of waveshare-sim7670g-telemetry-v8. Older digests are retired and no longer listed.",
+    "b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8": {
+      "note": "Dictionary waveshare-sim7670g-telemetry-v10 (#292). It adds the SEN63C keys sen, m1, m25, m4, m10 and co2 and the SPS30 keys sps and s25 after the keys of waveshare-sim7670g-telemetry-v9. t and rh stay the PMS5003T climate, the SEN63C climate is not in LIVE. Older digests are retired and no longer listed.",
       "builds": [
         {
-          "firmware": "idf-waveshare-parquet-v2.33",
+          "firmware": "idf-waveshare-parquet-v2.34",
           "emitter": "board field table through oslogger::format_live",
           "fields": {
             "seq": "sequence",
@@ -27,9 +27,17 @@
             "rh": "relative_humidity_percent",
             "bat": "battery_mv",
             "pct": "battery_percent",
-            "bstate": "battery_health_state"
+            "bstate": "battery_health_state",
+            "sen": "sen6x_status",
+            "m1": "pm1_mass_ug_m3",
+            "m25": "pm25_mass_ug_m3",
+            "m4": "pm4_mass_ug_m3",
+            "m10": "pm10_mass_ug_m3",
+            "co2": "co2_ppm",
+            "sps": "sps30_status",
+            "s25": "sps30_pm25_mass_ug_m3"
           },
-          "payload": "{\"seq\":1,\"mono\":1,\"utc\":1,\"pms\":1,\"c1\":1,\"c25\":1,\"c10\":1,\"pm1\":1,\"pm25\":1,\"pm10\":1,\"n03\":1,\"n05\":1,\"n1\":1,\"n25\":1,\"t\":1.0,\"rh\":1.0,\"bat\":1,\"pct\":1,\"bstate\":1}"
+          "payload": "{\"seq\":1,\"mono\":1,\"utc\":1,\"pms\":1,\"c1\":1,\"c25\":1,\"c10\":1,\"pm1\":1,\"pm25\":1,\"pm10\":1,\"n03\":1,\"n05\":1,\"n1\":1,\"n25\":1,\"t\":1.0,\"rh\":1.0,\"bat\":1,\"pct\":1,\"bstate\":1,\"sen\":1,\"m1\":1.0,\"m25\":1.0,\"m4\":1.0,\"m10\":1.0,\"co2\":1,\"sps\":1,\"s25\":1.0}"
         }
       ]
     }

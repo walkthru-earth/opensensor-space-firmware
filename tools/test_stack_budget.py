@@ -663,6 +663,8 @@ SOURCE_READS = {
         "read_gauge": ("telemetry::contract::BatteryHealth {anonymous}::read_gauge(int64_t)", WAVESHARE_MAIN),
         "check_gauge_reset": ("void {anonymous}::check_gauge_reset()", WAVESHARE_MAIN),
         "check_thresholds": ("bool {anonymous}::check_thresholds()", WAVESHARE_MAIN),
+        "start_sen63c": ("bool {anonymous}::start_sen63c()", WAVESHARE_MAIN),
+        "start_sps30": ("bool {anonymous}::start_sps30()", WAVESHARE_MAIN),
     },
     "esp-idf-crowpanel-epaper": {
         "start_sensor": ("bool {anonymous}::start_sen63c()", "firmware/esp-idf-crowpanel-epaper/logger/main.cpp"),

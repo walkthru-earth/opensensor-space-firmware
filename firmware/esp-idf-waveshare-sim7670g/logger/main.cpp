@@ -1,4 +1,5 @@
 #include "../board_io.h"
+#include "sensor_bringup.h"
 #include "sensor_modules.h"
 #include "telemetry_contract.h"
 #include <debug_log.h>
@@ -105,6 +106,8 @@ BatteryHealth read_gauge(std::int64_t now) {
 // lost power or reset, so its SOC needs the settling window. Clear it once
 // so a later reset is visible again.
 void check_gauge_reset() {
+  if (!kBatteryInstalled)
+    return;
   const auto ext = gauge.read_extended();
   const bool ri =
       ext.status_bit(embedded_sensor_codecs::Max17048Extended::kStatusRi);
@@ -130,19 +133,51 @@ bool check_thresholds() {
   return false;
 }
 
+// The SEN63C and the SPS30 on the gauge bus (#292), see sensor_bringup.h.
+// Board task only.
+constexpr board_modules::Host kSensorHost{
+    .now_us = esp_timer_get_time,
+    .print = [](const char *line) { oslog.printf("%s", line); },
+    .bus_error = board::sensor_last_error,
+};
+constinit board_modules::Sen63cSnapshot sen63c_snapshot{};
+constinit board_modules::Sps30Snapshot sps30_snapshot{};
+constinit board_modules::Sen63cSensor sen63c_sensor{
+    {.write = board::sensor_write,
+     .read = board::sensor_read,
+     .delay_ms = board::sensor_delay_ms},
+    kSensorHost,
+    sen63c_snapshot};
+constinit board_modules::Sps30Sensor sps30_sensor{
+    {.write = board::sensor_write,
+     .read = board::sensor_read,
+     .delay_ms = board::sensor_delay_ms},
+    kSensorHost,
+    sps30_snapshot};
+bool start_sen63c() { return sen63c_sensor.begin(); }
+bool start_sps30() { return sps30_sensor.begin(); }
+
 // The sensor modules of board.json (#17 step 5). config::get and read_gauge
-// run once per row, in table order, as before the split. The two init
+// run once per row, in table order, as before the split. The four init
 // entries run once from init_board.
 constinit board_modules::Sources sources{
     .latest = &latest,
     .settings = config::get,
     .read_gauge = read_gauge,
+    .sen63c = &sen63c_snapshot,
+    .sps30 = &sps30_snapshot,
     .check_gauge_reset = check_gauge_reset,
     .check_thresholds = check_thresholds,
+    .start_sen63c = start_sen63c,
+    .start_sps30 = start_sps30,
 };
 static constexpr auto kModules = board_modules::table(sources);
 
-void collect(oslogger::Row &row, std::int64_t now, std::int64_t, void *) {
+// The deadline of the last sample, for the sensor polls. Board task only.
+std::int64_t last_deadline_us = 0;
+void collect(oslogger::Row &row, std::int64_t now, std::int64_t deadline_us,
+             void *) {
+  last_deadline_us = deadline_us;
   board_modules::collect(kModules, row, now);
 }
 
@@ -280,7 +315,8 @@ bool init_board() {
   board::start_indicator();
   vTaskDelay(pdMS_TO_TICKS(500));
   board::indicator(0, 0, 8);
-  oslog.printf("OS BOARD waveshare-sim7670g-v2 firmware=%s sensor=PMS5003T "
+  oslog.printf("OS BOARD waveshare-sim7670g-v2 firmware=%s "
+               "sensor=PMS5003T optional=SEN63C,SPS30 "
                "battery=%s display=absent rtc=absent\n",
                kFirmware, kBatteryInstalled ? "installed" : "absent");
   const bool psram_ok =
@@ -300,14 +336,17 @@ bool init_board() {
     return false;
   }
   // The board starts the gauge bus, the modules bring up their sensors on
-  // it in table order (the max17048 reset check, then the battery_health
-  // thresholds), then the board starts the PMS UART.
-  if (kBatteryInstalled) {
-    gauge_bus_ready = board::start_gauge();
-    oslog.printf("OS GAUGE bus_ready=%u sda=%d scl=%d addr=0x%02x\n",
-                 gauge_bus_ready, kGaugeSda, kGaugeScl,
-                 embedded_sensor_codecs::Max17048::kAddress);
-  }
+  // it in table order (the max17048 reset check, the battery_health
+  // thresholds, then the SEN63C and SPS30 probes), then the board starts the
+  // PMS UART. The bus also starts without a battery, for the two sensors.
+  gauge_bus_ready = board::start_gauge();
+  oslog.printf("OS GAUGE bus_ready=%u sda=%d scl=%d addr=0x%02x "
+               "sen63c=0x%02x sps30=0x%02x hz=%lu\n",
+               gauge_bus_ready, kGaugeSda, kGaugeScl,
+               embedded_sensor_codecs::Max17048::kAddress,
+               embedded_sensor_codecs::Sen6x::kAddress,
+               embedded_sensor_codecs::Sps30::kAddress,
+               static_cast<unsigned long>(board::kGaugeI2cHz));
   sources.gauge_bus_ready = gauge_bus_ready;
   ossensor::init_all(kModules);
   const bool sensor_ready = board::start_sensor();
@@ -347,6 +386,17 @@ void poll_board() {
   latest.length_errors = parser.length_failures();
   if (logging)
     oslogger::poll();
+  // After the logger poll, so a sample that is due now goes first. A sensor
+  // read takes well under 0.1 s and may delay a sample that falls due inside
+  // it. A probe, stop or start takes up to about 1.5 s, so none begins in the
+  // 2 s before a sample.
+  const auto next_sample_us =
+      last_deadline_us +
+      oslogger::cadence::period_us(oslogger::cadence::kDefaultSampleIntervalMs);
+  sen63c_sensor.poll(
+      board_modules::may_block(esp_timer_get_time(), next_sample_us));
+  sps30_sensor.poll(
+      board_modules::may_block(esp_timer_get_time(), next_sample_us));
   // Board-local indicator only: startup/card state and latest sensor validity.
   // It does not promise that a file was finalized or copied to another device.
   const auto now = esp_timer_get_time();

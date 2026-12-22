@@ -54,9 +54,25 @@ pinned ESP-IDF toolchain, component manifests and partition files. Never borrow 
   `battery_health_state`, which is always written and reads 0 when unknown.
   Charger state has no verified ESP32 signal. No external RTC: UTC remains null until a real host or network anchor,
   and a reboot starts a new unanchored clock epoch.
-- Current firmware is `idf-waveshare-parquet-v2.33`, schema v6/dictionary v9
-  with 62 fields. Fields 57 to 62 hold MAX17048 diagnostics and the shared
-  `power/` battery health state. Battery thresholds live in
+- An optional SEN63C (0x6B) and SPS30 (0x69) share the gauge bus, GPIO15 SDA
+  and GPIO16 SCL, header P3 pins 8 and 9 (#292). Pin 7 is GPIO46, a strapping
+  pin. `logger/sensor_bringup.h` holds their probe, start and poll, pure and
+  host tested through `tools/waveshare_sensor_bus.h`. Board task only. An
+  absent or failed sensor gives nulls and never blocks the gauge or the
+  PMS5003T. Do not call `Sen6x::identify()` or the codecs scan planner here. A
+  real SEN63C answers 0xD002 with `00085700` (#292), codecs v1.2.0 does not
+  match it and then refuses the values reads. The fix is codecs commit
+  `3dbcdd283ed504608a41ae10a28d8e2afb549d3d`, not released yet. Wait until a
+  release with it is pinned. A failing status read goes null after 8 s, and no
+  probe, stop or start begins in the 2 s before a sample. Header 5 V is USB
+  VBUS only, so the PMS5003T and SPS30 have no supply on battery. Wiring, power
+  and bench steps are in
+  `docs/boards/waveshare-esp32-s3-sim7670g/i2c-sensors.md`.
+- Current firmware is `idf-waveshare-parquet-v2.34`, schema v7/dictionary v10
+  with 88 fields. Fields 57 to 62 hold MAX17048 diagnostics and the shared
+  `power/` battery health state. Fields 63 to 76 are the SEN63C and 77 to 88 the
+  SPS30. `board.json` renames the SEN63C climate, and `kSen63cRenames` in
+  `sensor_modules.h` must list the same renames. Battery thresholds live in
   `telemetry_contract.h` (`kBatteryThresholds`) and are uncalibrated until a
   dated discharge run. VCELL senses the VBAT rail, so external power is only
   inferred. The gauge ALRT pin is tied to ground, so never rely on alerts. Preserve the original 52-field order. Field ids are the

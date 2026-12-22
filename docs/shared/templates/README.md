@@ -114,5 +114,7 @@ the dictionary digest or the LIVE fixture, so do these steps in order.
    `pixi run gate`.
 9. Add a newest-first entry to [mobile-migration.md](../mobile-migration.md)
    with the new `dict` and `desc`.
-10. Land the PR with a merge commit, never squash or rebase. After a rebase,
-    run `pixi run pin-uris` again so the pins name the rebased commits.
+10. Land the PR with a merge commit, never squash or rebase. Once a branch has
+    its pin commits, take a newer main with `git merge origin/main`, never with
+    a rebase. A rebase gives the pinned commits new ids, so `desc` moves and
+    the template must be published and pinned again.

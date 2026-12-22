@@ -82,6 +82,10 @@ Know these six things before you compare Things.
    boards. Match columns by `opensensor:property`, which is the same URI on
    both. It is in the Collection and in the
    [board template](templates/README.md).
+   A Waveshare V2 with an SEN63C or SPS30 beside its PMS5003T has several
+   columns of one property. `opensensor:procedure` tells the sensors apart.
+   There the query above uses the SEN63C in rows where the PMS5003T is not
+   valid, so drop that line to keep one sensor.
 2. **Filter on the status column.** A measured column names its rule in
    `opensensor:valid_when`, such as `pms_status = 4`. A null means not
    measured, never zero.

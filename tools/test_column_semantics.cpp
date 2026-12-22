@@ -15,10 +15,12 @@ namespace {
 
 struct Name {
   const char *name;
+  const char *procedure;
 };
 
 constexpr Name kCores3Fields[] = {
-#define FIELD(name, type, procedure, unit, validity, live, decimals) {#name},
+#define FIELD(name, type, procedure, unit, validity, live, decimals)           \
+  {#name, #procedure},
 #include "../firmware/esp-idf-cores3/bringup/telemetry_fields.inc"
 #undef FIELD
 };
@@ -43,7 +45,8 @@ constexpr opensensor::semantics::Column kCores3Semantics[] = {
 };
 
 constexpr Name kWaveshareFields[] = {
-#define FIELD(name, type, procedure, unit, validity, live, decimals) {#name},
+#define FIELD(name, type, procedure, unit, validity, live, decimals)           \
+  {#name, #procedure},
 #include "../firmware/esp-idf-waveshare-sim7670g/logger/telemetry_fields.inc"
 #undef FIELD
 };
@@ -68,7 +71,7 @@ constexpr opensensor::semantics::Column kWaveshareSemantics[] = {
 };
 
 static_assert(std::size(kCores3Semantics) == 81);
-static_assert(std::size(kWaveshareSemantics) == 62);
+static_assert(std::size(kWaveshareSemantics) == 88);
 static_assert(opensensor::semantics::aligned(kCores3Fields, kCores3Semantics));
 static_assert(opensensor::semantics::aligned(kWaveshareFields,
                                              kWaveshareSemantics));
@@ -210,18 +213,33 @@ static_assert(kotlin_mismatch(kWaveshareSemantics, kKotlin) == 0);
 static_assert(kotlin_mismatch(kWaveshareSemantics, kKotlinWaveshare) == 0);
 // PMS_VALID is "shared by every particle metric" (Metrics.kt:86), and
 // PMS_SETTLE_S is 180 (Metrics.kt:90), so the other bins and CF=1 columns
-// carry the same gate and settle.
+// carry the same gate and settle. The Sensirion columns beside them (#292)
+// have the gate of their own status and the 30 s of their datasheets.
 constexpr bool
 particle_rows_follow_pms(std::span<const opensensor::semantics::Column> rows) {
   for (const auto &r : rows)
     if (r.ucum == "ug/m3" || r.ucum == "{particles}/dL")
-      if (r.role == physicalMeasurement &&
+      if (r.role == physicalMeasurement && r.sensor_vendor == "Plantower" &&
           (r.valid_when != "pms_status == 4" || r.settle_s != 180))
         return false;
   return true;
 }
+constexpr bool sensirion_rows_follow_status(
+    std::span<const opensensor::semantics::Column> rows) {
+  for (const auto &r : rows) {
+    if (r.sensor_vendor != "Sensirion" ||
+        (r.ucum != "ug/m3" && r.ucum != "{particles}/cm3"))
+      continue;
+    const auto gate =
+        r.sensor_model == "SPS30" ? "sps30_status == 4" : "sen6x_status == 4";
+    if (r.valid_when != gate || r.settle_s != 30)
+      return false;
+  }
+  return true;
+}
 static_assert(particle_rows_follow_pms(kCores3Semantics));
 static_assert(particle_rows_follow_pms(kWaveshareSemantics));
+static_assert(sensirion_rows_follow_status(kWaveshareSemantics));
 static_assert(row(kWaveshareSemantics, "pm25_batch_candidate_ug_m3").role ==
               modelResult);
 
@@ -348,7 +366,18 @@ void check_board(const char *board, const Fields &fields,
     auto broken = copy(rows);
     broken[12].property = broken[13].property;
     expect(!well_formed(fields, std::span{broken}),
-           "duplicate property is caught");
+           "duplicate property in one procedure is caught");
+  }
+  {
+    // Another procedure may measure the same quantity (#292).
+    auto shared = copy(rows);
+    shared[12].property = shared[1].property;
+    expect(well_formed(fields, std::span{shared}),
+           "a property of another procedure is accepted");
+    // Out of order rows are found by name, never by position.
+    std::swap(shared[13], shared[1]);
+    expect(well_formed(fields, std::span{shared}),
+           "rows out of order still find their procedure");
   }
   {
     auto broken = copy(rows);
@@ -362,6 +391,11 @@ void check_board(const char *board, const Fields &fields,
     expect(!well_formed(fields, std::span{broken}),
            "non snake case quantity is caught");
   }
+  expect(opensensor::semantics::same_name("pm1", "pm1") &&
+             !opensensor::semantics::same_name("pm10", "pm1") &&
+             !opensensor::semantics::same_name("pm1", "pm10") &&
+             !opensensor::semantics::same_name(nullptr, "pm1"),
+         "a name matches whole, never as a prefix");
   expect(opensensor::semantics::property_of(std::span{rows}, rows[12].name) ==
              rows[12].property.data(),
          "property_of returns the row property");

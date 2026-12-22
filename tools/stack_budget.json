@@ -644,6 +644,26 @@
               "to": [
                 "firmware/esp-idf-waveshare-sim7670g/logger/main.cpp::*{anonymous}::check_thresholds()"
               ]
+            },
+            {
+              "about": "init_sen63c calls start_sen63c, the boot probe of the SEN63C (#292).",
+              "exact": true,
+              "from": [
+                "firmware/esp-idf-waveshare-sim7670g/logger/sensor_modules.h::*board_modules::init_sen63c(void*)"
+              ],
+              "to": [
+                "firmware/esp-idf-waveshare-sim7670g/logger/main.cpp::*{anonymous}::start_sen63c()"
+              ]
+            },
+            {
+              "about": "init_sps30 calls start_sps30, the boot probe of the SPS30 (#292).",
+              "exact": true,
+              "from": [
+                "firmware/esp-idf-waveshare-sim7670g/logger/sensor_modules.h::*board_modules::init_sps30(void*)"
+              ],
+              "to": [
+                "firmware/esp-idf-waveshare-sim7670g/logger/main.cpp::*{anonymous}::start_sps30()"
+              ]
             }
           ],
           "measured": 4896,
@@ -660,18 +680,18 @@
       },
       "sections": {
         ".iram0.text": 123904,
-        ".dram0.data": 35840,
-        ".dram0.bss": 66048,
-        ".flash.text": 1473792,
-        ".flash.rodata": 484096,
+        ".dram0.data": 36352,
+        ".dram0.bss": 66560,
+        ".flash.text": 1491456,
+        ".flash.rodata": 514304,
         ".noinit": 0
       },
       "sections_measured": {
         ".iram0.text": 121275,
-        ".dram0.data": 35076,
-        ".dram0.bss": 64664,
-        ".flash.text": 1444854,
-        ".flash.rodata": 474504,
+        ".dram0.data": 35460,
+        ".dram0.bss": 65144,
+        ".flash.text": 1462138,
+        ".flash.rodata": 504072,
         ".noinit": 0
       }
     },

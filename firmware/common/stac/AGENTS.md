@@ -37,6 +37,9 @@ the window that holds the earliest row.
   copied fixtures in `tools/fixtures/stac/`, and valid against the pinned
   `profile.json` and extension `schema.json`. A new profile commit means copying
   the fixtures again and regenerating `cases.json`, never editing them here.
+  A board column the pinned fixture lacks gets synthetic rows in a file of ours
+  beside it, such as `waveshare_added_rows.json` (#292), and `cases.json` is
+  regenerated with the pinned script. The gate fails until that is done.
 - The same gate pins the device only sidecar lines of `os_logger.cpp` with
   source checks and listed mutants. These are the SHA-256 feed from the CRC
   read, the digest finish after the Parquet rename, the `O_EXCL` partial and

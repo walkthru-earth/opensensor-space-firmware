@@ -2,13 +2,14 @@
   "type": "OpenSensorBoard",
   "board_version": "0.1.0",
   "board": "waveshare-esp32-s3-sim7670g",
-  "schema": "waveshare-sim7670g-telemetry-v6",
+  "schema": "waveshare-sim7670g-telemetry-v7",
   "sample_interval_s": 10,
-  "title": "Waveshare ESP32-S3-SIM7670G-4G V2.0 with Plantower PMS5003T and Analog Devices MAX17048",
+  "title": "Waveshare ESP32-S3-SIM7670G-4G V2.0 with Plantower PMS5003T, Sensirion SEN63C, Sensirion SPS30 and Analog Devices MAX17048",
   "keywords": [
     "air quality",
     "particulate matter",
     "PM2.5",
+    "carbon dioxide",
     "air temperature",
     "relative humidity",
     "low-cost sensor"
@@ -109,6 +110,90 @@
     },
     {
       "module": "battery_health",
+      "segment": "core"
+    },
+    {
+      "module": "sen63c",
+      "segment": "core",
+      "overrides": {
+        "pm1_mass_ug_m3": {
+          "title": "SEN63C PM1 mass concentration",
+          "opensensor:title_i18n": {
+            "ar": "تركيز كتلة الجسيمات PM1 من SEN63C"
+          }
+        },
+        "pm25_mass_ug_m3": {
+          "title": "SEN63C PM2.5 mass concentration",
+          "opensensor:title_i18n": {
+            "ar": "تركيز كتلة الجسيمات PM2.5 من SEN63C"
+          }
+        },
+        "pm4_mass_ug_m3": {
+          "title": "SEN63C PM4 mass concentration",
+          "opensensor:title_i18n": {
+            "ar": "تركيز كتلة الجسيمات PM4 من SEN63C"
+          }
+        },
+        "pm10_mass_ug_m3": {
+          "title": "SEN63C PM10 mass concentration",
+          "opensensor:title_i18n": {
+            "ar": "تركيز كتلة الجسيمات PM10 من SEN63C"
+          }
+        },
+        "ambient_temperature_c": {
+          "name": "sen6x_temperature_c",
+          "title": "SEN63C air temperature",
+          "opensensor:title_i18n": {
+            "ar": "درجة حرارة الهواء من SEN63C"
+          }
+        },
+        "relative_humidity_percent": {
+          "name": "sen6x_humidity_percent",
+          "title": "SEN63C relative humidity",
+          "opensensor:title_i18n": {
+            "ar": "الرطوبة النسبية من SEN63C"
+          }
+        }
+      }
+    },
+    {
+      "module": "sen63c",
+      "segment": "numbers",
+      "overrides": {
+        "sen6x_nc05_per_cm3": {
+          "title": "SEN63C PM0.5 number concentration",
+          "opensensor:title_i18n": {
+            "ar": "تركيز عدد الجسيمات PM0.5 من SEN63C"
+          }
+        },
+        "sen6x_nc1_per_cm3": {
+          "title": "SEN63C PM1 number concentration",
+          "opensensor:title_i18n": {
+            "ar": "تركيز عدد الجسيمات PM1 من SEN63C"
+          }
+        },
+        "sen6x_nc25_per_cm3": {
+          "title": "SEN63C PM2.5 number concentration",
+          "opensensor:title_i18n": {
+            "ar": "تركيز عدد الجسيمات PM2.5 من SEN63C"
+          }
+        },
+        "sen6x_nc4_per_cm3": {
+          "title": "SEN63C PM4 number concentration",
+          "opensensor:title_i18n": {
+            "ar": "تركيز عدد الجسيمات PM4 من SEN63C"
+          }
+        },
+        "sen6x_nc10_per_cm3": {
+          "title": "SEN63C PM10 number concentration",
+          "opensensor:title_i18n": {
+            "ar": "تركيز عدد الجسيمات PM10 من SEN63C"
+          }
+        }
+      }
+    },
+    {
+      "module": "sps30",
       "segment": "core"
     }
   ],
