@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <expected>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -105,9 +106,9 @@ public:
   // The highest number of `slot` that may be used, 0 when it has no file.
   // nullopt when that is unknown.
   [[nodiscard]] constexpr std::optional<std::uint8_t> highest(Slot slot) const {
-    for (const auto &count : counts())
-      if (count.slot == slot)
-        return count.number;
+    if (const auto found = std::ranges::find(counts(), slot, &Count::slot);
+        found != counts().end())
+      return found->number;
     if (!used(slot))
       return 0;
     if (floor_number_ == 0 || slot > floor_)
@@ -118,9 +119,9 @@ public:
   }
 
   // Marks data_HHMM with this number as used, and with it every lower one.
-  constexpr void add(Slot slot, std::uint8_t number) {
-    if (number > 1)
-      add_count(slot, number);
+  constexpr void add(Slot slot, std::uint8_t taken) {
+    if (taken > 1)
+      add_count(slot, taken);
     add_run(slot);
   }
 
@@ -206,27 +207,27 @@ private:
   static constexpr std::size_t kCrcAt = kNumbersAt + kMaxCounts;
   static_assert(kCrcAt + 4 == kBlobBytes);
 
-  constexpr void add_count(Slot slot, std::uint8_t number) {
-    const auto used = std::span(counts_).first(count_count_);
-    if (const auto found = std::ranges::find(used, slot, &Count::slot);
-        found != used.end()) {
-      found->number = std::max(found->number, number);
+  constexpr void add_count(Slot slot, std::uint8_t taken) {
+    const auto held = std::span(counts_).first(count_count_);
+    if (const auto found = std::ranges::find(held, slot, &Count::slot);
+        found != held.end()) {
+      found->number = std::max(found->number, taken);
       return;
     }
     if (count_count_ < kMaxCounts) {
-      counts_[count_count_++] = {.slot = slot, .number = number};
+      counts_[count_count_++] = {.slot = slot, .number = taken};
       return;
     }
     // Full. Drop the smallest number, the oldest slot first, and never the
     // slot in use, which is the new entry. The floor keeps the highest number
     // that was dropped, so the next one is still free.
     const auto drop =
-        std::ranges::min_element(used, [](const Count &a, const Count &b) {
+        std::ranges::min_element(held, [](const Count &a, const Count &b) {
           return a.number != b.number ? a.number < b.number : a.slot < b.slot;
         });
     floor_ = std::max(floor_, drop->slot);
     floor_number_ = std::max(floor_number_, drop->number);
-    *drop = {.slot = slot, .number = number};
+    *drop = {.slot = slot, .number = taken};
   }
 
   constexpr void add_run(Slot slot) {
@@ -373,10 +374,10 @@ public:
         damaged_ ? std::optional<std::uint8_t>{} : record_.highest(slot);
     if (!known)
       return choose_random(0, random, state);
-    const auto number = first_free(*known + 1U, data_name::kMaxNumber, state);
-    if (!number)
-      return std::unexpected(number.error());
-    return Choice{.number = *number};
+    const auto next = first_free(*known + 1U, data_name::kMaxNumber, state);
+    if (!next)
+      return std::unexpected(next.error());
+    return Choice{.number = *next};
   }
 
   // Fixes the number of a finished file, right before its rename. It saves
@@ -452,8 +453,8 @@ private:
     return Choice{.number = *number, .random = true};
   }
 
-  [[nodiscard]] bool save(const Store &store, const Record &record) {
-    record.encode(thing_, blob_);
+  [[nodiscard]] bool save(const Store &store, const Record &content) {
+    content.encode(thing_, blob_);
     return store.save(store.context, blob_);
   }
 
@@ -468,7 +469,7 @@ inline constexpr std::size_t kSlotStemBytes = 13; // data_HHMM_NN and its NUL
 
 // Writes "data_HHMM" or "data_HHMM_NN" and a NUL.
 constexpr void format_stem(std::span<char, kSlotStemBytes> out, Slot slot,
-                           std::uint8_t number) {
+                           std::uint8_t piece) {
   const auto minute =
       slot % (24 * 60 / data_name::kSlotMinutes) * data_name::kSlotMinutes;
   std::size_t used = 0;
@@ -480,9 +481,9 @@ constexpr void format_stem(std::span<char, kSlotStemBytes> out, Slot slot,
     out[used++] = c;
   two(minute / 60);
   two(minute % 60);
-  if (number > 1) {
+  if (piece > 1) {
     out[used++] = '_';
-    two(number);
+    two(piece);
   }
   out[used] = '\0';
 }
@@ -541,7 +542,7 @@ public:
 private:
   struct Level {
     std::string_view key;
-    std::size_t digits;
+    std::size_t digits = 0;
   };
   static constexpr std::array<Level, 3> kLevels = {
       {{.key = "year=", .digits = 4},
@@ -586,9 +587,11 @@ private:
             !name.starts_with(want.key) ||
             !data_name::detail::digits(name.substr(want.key.size())))
           return;
-        unsigned value = 0;
-        for (const char c : name.substr(want.key.size()))
-          value = value * 10 + static_cast<unsigned>(c - '0');
+        const auto digits = name.substr(want.key.size());
+        const unsigned value = std::accumulate(
+            digits.begin(), digits.end(), 0U, [](unsigned sum, char c) {
+              return sum * 10 + static_cast<unsigned>(c - '0');
+            });
         if (value < below && (!best || value > *best))
           best = value;
       });

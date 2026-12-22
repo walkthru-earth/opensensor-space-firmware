@@ -122,7 +122,7 @@ public:
   void changed(std::string_view name, std::uint32_t new_objects);
   // One more Parquet or File Item is in the ledger. A `taken` Parquet takes its
   // File Item out of `queued` with it.
-  void recorded(std::string_view name, bool taken);
+  void recorded(std::string_view name, bool name_taken);
 
   [[nodiscard]] std::uint32_t queued() const { return queued_; }
   [[nodiscard]] std::uint32_t taken() const { return taken_; }

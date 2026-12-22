@@ -166,9 +166,9 @@ void Planner::changed(std::string_view name, std::uint32_t new_objects) {
         std::uint64_t{queued_} + new_objects, UINT32_MAX - 1));
 }
 
-void Planner::recorded(std::string_view name, bool taken) {
+void Planner::recorded(std::string_view name, bool name_taken) {
   std::uint32_t gone = 1;
-  if (taken) {
+  if (name_taken) {
     if (taken_ != kQueuedUnknown && taken_ < UINT32_MAX - 1)
       ++taken_;
     // The day it was planned from is still loaded.

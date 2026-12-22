@@ -18,7 +18,7 @@ from host_cxx import CXX_STD
 HEADER = "os_logger_slot_names.h"
 MUTATIONS = (
     ("no record, a used slot looks free", "    if (!used(slot))\n      return 0;", "    if (true)\n      return 0;"),
-    ("the number of a slot is not counted", "    if (number > 1)\n      add_count(slot, number);\n", ""),
+    ("the number of a slot is not counted", "    if (taken > 1)\n      add_count(slot, taken);\n", ""),
     ("the floor is ignored", "if (floor_number_ == 0 || slot > floor_)", "if (true)"),
     ("a dropped number leaves no floor", "    floor_ = std::max(floor_, drop->slot);\n", ""),
     ("the dropped number is forgotten", "std::max(floor_number_, drop->number)", "std::uint8_t{1}"),

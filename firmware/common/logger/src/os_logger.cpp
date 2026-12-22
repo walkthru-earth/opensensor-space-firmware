@@ -940,9 +940,9 @@ void restore_name_record(slot_names::Slot now) {
 // extension. The record already holds the names of a card that is out.
 slot_names::NameState slot_name_state(const char *partition,
                                       slot_names::Slot slot,
-                                      std::uint8_t number) {
-  char stem[slot_names::kSlotStemBytes];
-  slot_names::format_stem(stem, slot, number);
+                                      std::uint8_t piece) {
+  char stem[slot_names::kSlotStemBytes]{};
+  slot_names::format_stem(stem, slot, piece);
   char name[paths::kRelativeBytes];
   const int length =
       std::snprintf(name, sizeof(name), "%s/%s", partition, stem);

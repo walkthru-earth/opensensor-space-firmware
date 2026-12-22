@@ -26,14 +26,14 @@ std::uint64_t get_le(std::span<const std::uint8_t> in, std::size_t at) {
 } // namespace
 
 bool SentPut::set(std::string_view object, std::uint64_t object_bytes,
-                  std::uint32_t object_crc32, std::uint32_t ledger_id) {
+                  std::uint32_t object_crc32, std::uint32_t destination) {
   if (object.size() > name.size())
     return false;
   std::ranges::copy(object, name.begin());
   size = static_cast<std::uint16_t>(object.size());
   bytes = object_bytes;
   crc32 = object_crc32;
-  ledger = ledger_id;
+  ledger = destination;
   return true;
 }
 

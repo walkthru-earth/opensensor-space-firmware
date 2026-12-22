@@ -32,13 +32,13 @@ struct SentPut {
   [[nodiscard]] std::string_view view() const { return {name.data(), size}; }
   // False when `object` does not fit.
   [[nodiscard]] bool set(std::string_view object, std::uint64_t object_bytes,
-                         std::uint32_t object_crc32, std::uint32_t ledger_id);
+                         std::uint32_t object_crc32, std::uint32_t destination);
   [[nodiscard]] bool matches(std::string_view object,
                              std::uint64_t object_bytes,
                              std::uint32_t object_crc32,
-                             std::uint32_t ledger_id) const {
+                             std::uint32_t destination) const {
     return view() == object && bytes == object_bytes && crc32 == object_crc32 &&
-           ledger == ledger_id;
+           ledger == destination;
   }
 };
 
