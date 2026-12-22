@@ -417,3 +417,27 @@ byte backup.
 Not tested. Upload, BLE and LAN sync, the picture on the glass and a power cut. Logs
 are in ignored
 `firmware/esp-idf-waveshare-epaper-397/artifacts/2026-12-22-bench-hookfix/`.
+
+## 2026-12-22, refresh BUSY time in the log (#319)
+
+Same owner unit on the exact head `afd9e1830622bdc88a017680269a13715d51f72c`,
+merged as `4f526344a8e62eef76d12bacab8f23edbd520ad1` with the same files. Firmware
+`idf-epaper397-parquet-v0.14`, image SHA-256
+`d834e335bbf6a47ae47434301b29b42b3068fb16de92534da6155de4feb38b03`. The flash had
+the full pre-flash sequence, a confirmed `parquet flush` and its own 16,777,216
+byte backup.
+
+17 minutes from 14:17 UTC, one start, boot 112, no crash line,
+`SELFTEST result=healthy`. Sequence 0 to 100, none missing, `dropped=0`.
+
+| Refresh | Count | `ms` | `busy_ms` |
+| :--- | ---: | ---: | ---: |
+| Full | 5 | 4,530 to 4,535 | 4,074 to 4,079 |
+| Partial | 97 | 644 to 667 | 519 to 520 |
+
+All 102 ended with `ok=1`. The full ones have the long waveform the panel picks when
+it is cool, see [the temperature test](#long-full-refreshes-and-the-panel-temperature).
+
+Not tested. The picture on the glass, the keys, rotation, the fast refresh, a failed
+refresh, upload, BLE and LAN sync and a power cut. Logs are in ignored
+`firmware/esp-idf-waveshare-epaper-397/artifacts/2026-12-22-bench-pr319b/`.
