@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| Status | Accepted, decided by the lead on 2026-12-22 under the owner's overnight delegation. The owner may reverse it. Not built |
+| Status | Proposed. The lead recommends it after independent review on 2026-12-22, pending owner sign off on [#145](https://github.com/walkthru-earth/opensensor-space-firmware/issues/145). Not built |
 | Date | 2026-12-22 |
 | Review | [Independent review](https://github.com/walkthru-earth/opensensor-space-firmware/pull/306#issuecomment-7931356060) of `22669d9` and the [second check](https://github.com/walkthru-earth/opensensor-space-firmware/pull/306#issuecomment-7931839794) of `c4567c7`, whose narrower first version is taken here |
 | Issue | [#145](https://github.com/walkthru-earth/opensensor-space-firmware/issues/145), owner questions of 2026-12-22 |
@@ -17,7 +17,7 @@
 2. Other systems, such as OpenAQ, will ask for files by name and wait for them.
    Can they work out the name from the time alone?
 
-## Decision in short
+## Proposal in short
 
 One new object answers both. The Parquet and File Item names stay as they are.
 
@@ -267,13 +267,16 @@ special case.
 
 **What changes `gap through`.** A card change moves it forward to today,
 never back, as soon as UTC is trusted. The new serial and the date are saved
-together, so a restart before UTC is trusted does not hide the change. The logger already reads the FAT volume serial of the card
-through a hook (`os_logger.h:134`), and all four board apps set it. The last
-value goes to NVS, 4 bytes. It must be the raw serial and not the LIST_SINCE
+together, so a restart before UTC is trusted does not hide the change. The
+serial is compared at each mount and before every index write, closed ones
+included, also when the new card has sent no Item. The logger already reads the
+FAT volume serial of the card through a hook (`os_logger.h:134`), and all four
+board apps set it. The last value goes to NVS, 4 bytes. It must be the raw serial and not the LIST_SINCE
 mount epoch, which also counts copies from flash. Today the worker reads the raw
 serial in `measure_volume()` (`os_logger.cpp:2570`) and keeps only the shifted
-`mount_epoch`, so the firmware PR must keep the raw value there. A serial of 0 means unknown and counts as a
-change. A cloned card has the same serial, and then only the hash can notice.
+`mount_epoch`, so the firmware PR must keep the raw value there. A
+serial of 0 means unknown and counts as a change. A cloned card has the same
+serial, and then only the hash can notice.
 
 **The price.** The archive from before the feature, the day it starts and the
 day of each destination change get no `_items.json`. Only a host that lists
@@ -467,6 +470,7 @@ PR 2. An OpenAQ adapter waits for the owner action below and blocks nothing.
 13. A listed sidecar is missing or changed on the card. The index is not sent.
 14. A card serial of 0, and a copy back from flash with the same card. The first
     counts as a card change and the second does not.
+15. Card B goes in before midnight and sends no Item. The day never says closed.
 
 ### Bench gate
 
@@ -483,12 +487,13 @@ inside a window, one late flash copy, one card swap and no sample gap.
 A tool that globs every `*.json` in a day folder will now see the index too. It
 must use `data_*.json`.
 
-## Decisions
+## Recommended decisions
 
-Taken by the lead on 2026-12-22 under the owner's overnight delegation. The
-owner may reverse any of them.
+The lead recommends these after independent review on 2026-12-22. They are not
+final until the owner signs off on
+[#145](https://github.com/walkthru-earth/opensensor-space-firmware/issues/145).
 
-| # | Decision | Reason |
+| # | Recommended decision | Reason |
 | --- | --- | --- |
 | 1 | The Parquet and Item names stay unique and unchanged | A fixed name can lose rows after a card swap with no error |
 | 2 | The board publishes one day file per Thing and UTC day | It is the only option that works with a board and no server |
