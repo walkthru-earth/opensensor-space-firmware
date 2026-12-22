@@ -203,7 +203,7 @@ backup that still holds `a662d1a` is
 | Sampling | 450 rows in 75 minutes, sequence 8 to 457 with none missing, intervals 9.95 to 10.03 s, `dropped=0` |
 | Files | Five finalized, rows 0 to 367 with no gap |
 | Display | 21 full refreshes at 2,533 to 2,537 ms and 429 partial at 653 to 669 ms, all `ok=1` |
-| Battery | `OS POWER vbus=1 battery=1 battery_mv=3477 battery_percent=3`. In November the board reported `battery=0` |
+| Battery | Charges on USB. `OS POWER` at each boot read 3,410 mV and 0 percent at 23:03, 3,477 mV and 3 percent at 23:28, 3,632 mV and 15 percent at 00:47, 3,661 mV and 18 percent at 01:13, all with `vbus=1 battery=1`. No log line prints the charging bit. In November the board reported `battery=0` |
 | Heap at 32 s and to the end of the run | `internal_free=18527 internal_min=11140 dma_free=10739 dma_min=3352 dma_largest=7424` at 32 s. `dma_min` stayed at 3352 |
 | Upload | Blocked. `UPLOAD config gen=0 on=0 complete=0`, no target is stored |
 
@@ -244,6 +244,6 @@ The hooks use some internal RAM of their own, so compare the rows with each
 other and not with the clean image. No firmware fix is in this record.
 
 Not tested. BLE and LAN sync, because this Mac is not bonded with the board.
-Upload and TLS. Both memory changes in one image. The picture on the glass, the
-battery charging or powering the board, and a power cut. Logs are in ignored
+Upload and TLS. Both memory changes in one image. The picture on the glass, a
+full charge, the board running from the battery, and a power cut. Logs are in ignored
 `firmware/esp-idf-waveshare-epaper-397/artifacts/2026-12-22-bench-21ca104/`.
