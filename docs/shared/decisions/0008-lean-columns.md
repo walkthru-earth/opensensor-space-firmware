@@ -133,16 +133,20 @@ order of columns in a file carries no meaning and can follow the module segments
 They go after `acquisition` and before `file`.
 
 - **`clock`** is the anchor of the last row of the file. The time since boot of a row is
-  `event_time_utc_us - anchor_utc_us + anchor_mono_us`. One anchor is enough. A
-  correction above 2 s starts a new file (`starts_new_epoch` in `utc_clock.h`), and
-  in 2,470 files the last anchor was wrong by at most 1.08 s.
-- **`sensors`** lists the main sensor first, then each second sensor that answered
-  since boot. Write the product name a SEN63C reports. A Plantower reports no model,
+  `event_time_utc_us - anchor_utc_us + anchor_mono_us`. It is exact for
+  rows after the last correction. An earlier row is off by the sum of the corrections
+  after it. One above 2 s starts a new file (`starts_new_epoch` in `utc_clock.h`), so
+  each is small, but the sum has no fixed limit. In 2,470 files the error was at most
+  1.08 s. The status, set from the board's own clock, says if a row is settled.
+- **`sensors`** lists each sensor that answered since boot, the main one first with an
+  empty prefix. A V2 with only a SEN63C has one entry, `sen6x_`, and no main sensor. Write the product name a SEN63C reports. A Plantower reports no model,
   so there it is the one the build expects, and a swap shows at most in `firmware`.
 - **`serial` only when the owner typed it**, as `sensor.serial` today. The SEN63C
   also reports one, and the CrowPanel already reads it. It must not go in a file. It
   would name the hardware for ever, also after a factory reset, which the salted
-  device id exists to prevent (#172).
+  device id exists to prevent (#172). The footer has one value per file, so **a change of
+  `sensor.serial` starts a new file**, as a new deployment id does
+  (`same_file_labels` in `os_logger_location.h`).
 - **`health`** holds the values at file close. The three `sensor_` counters are for a
   Plantower. An e-paper board leaves them out.
 - `acquisition.time_semantics` and `acquisition.config` name dropped columns today
@@ -173,20 +177,24 @@ and by 0007 no boot in its name.
 
 ## Rules for readers
 
-The spec has these with full examples, in PROFILE under Reading.
+The spec has these with full examples, in PROFILE under Reading. They are for files of
+this layout only. Older files have no `sensor_status`, so a filter on it drops their rows.
 
 1. **Drop repeats by Thing, `boot_id` and `sequence`**, with
    `SELECT DISTINCT ON (thing, boot_id, sequence) *`. Never by time, since a clock
    correction can give two rows one time. `device_id` was never a stable key.
 2. `pm25_ug_m3` is PM2.5 of the main sensor on every board. A V2 with only a SEN63C
    has nulls there. A reader who accepts a mix of instruments writes
-   `coalesce(pm25_ug_m3, sen6x_pm25_ug_m3, sps30_pm25_ug_m3)`.
+   `coalesce(pm25_ug_m3, sen6x_pm25_ug_m3, sps30_pm25_ug_m3)`. Only a V2 has the last two
+   columns, so without a V2 file under the glob the query fails. Name only what is there.
 3. The model of each file comes from the footer, for a whole glob.
 
    ```sql
    SELECT * FROM read_parquet('**/*.parquet', union_by_name = true, filename = true)
-   JOIN (SELECT file_name AS filename, decode(value)::JSON->>'$.sensors[0].model' AS main_sensor
-         FROM parquet_kv_metadata('**/*.parquet') WHERE decode(key) = 'opensensor') USING (filename);
+   JOIN (SELECT file_name AS filename, (footer->>'$.sensors[*].model')[
+           list_position(footer->>'$.sensors[*].prefix', '')] AS main_sensor
+         FROM (SELECT file_name, decode(value)::JSON AS footer
+               FROM parquet_kv_metadata('**/*.parquet') WHERE decode(key) = 'opensensor')) USING (filename);
    ```
 
 4. After a merge with no footers, a `pm25_cf1_ug_m3` value marks a Plantower row and a
@@ -248,7 +256,7 @@ No fallback and no branch for old columns. Search for each dropped name after.
 | --- | --- |
 | `telemetry_fields.inc`, `_semantics.inc`, `_classes.inc`, `telemetry_contract.h`, `sensor_modules.h`, `board.json` of each board | The new tables. The id comes from the list and not from `i + 1` |
 | `firmware/common/logger/src/os_logger.cpp` | `collect`, `stamp_clock`, `begin_hold`, `drain_hold`, `create_file` and the window test read plain sample members. `h3_resolution` is asked for in `location_fields`, so without a change **no row gets a location**. `begin()` asks for an INT64 `sequence`, `clock_epoch` and `monotonic_us`, so without a change **logging stays off**. Line 573 also sets ids by position |
-| `os_logger_hold.h`, `os_logger.h`, `os_logger_footer.h`, `os_logger_power.h` | The three clock members, the footer members, `gauge=` |
+| `os_logger_hold.h`, `os_logger.h`, `os_logger_footer.h`, `os_logger_location.h`, `os_logger_power.h` | The clock members, the footer members, a new file on a new `sensor.serial`, `gauge=` |
 | `modules/*/module.json` and headers, `system.module.json` | The new names. The SEN63C module has the plain names, and the V2 `board.json` renames them to `sen6x_`, as it does for temperature today |
 | `tools/plugin_contract.py`, `lock.json` schema, the four `shipped.lock` | **The gate refuses this change today.** `check_baseline` lets no release drop rows or move a segment. Add one release kind that starts a new baseline, for the owner's decision only |
 | `tools/board_template.*`, `rebuild_partial.py`, `test_footer.cpp`, `test_footer_capacity.cpp`, the compactor and partial fixtures | Ids from the list |
@@ -286,10 +294,12 @@ firmware ship together with 0007, and the lead moves the old files away first.
   type for each name.
 - `boot_id` equals the first 16 characters of the footer value, also when the top bit
   is set, and `sequence` and the flags keep bit 31.
-- The time since boot from `clock` equals the sample's own time, for a file with two
-  small corrections within 2 s and for held rows dated later.
+- The time since boot from `clock` equals the sample's own time for rows after the last
+  correction and for held rows dated later. In a file with two small corrections, earlier
+  rows are off by exactly the sum of the later corrections.
 - A V2 row with only a SEN63C has null plain PM names. A row with both keeps them apart.
-- `serial` is in the footer when the owner typed one, and a SEN63C serial never is.
+- `serial` is in the footer when the owner typed one, a change of it starts a new file,
+  and a SEN63C serial never is there.
 - `sensors` and `health` in every footer, checked with the spec schema, and the largest
   footer fits.
 - Held rows keep time since boot, epoch and anchor. A row held before the first anchor
