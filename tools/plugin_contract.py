@@ -1064,9 +1064,16 @@ def reserved_ids(root: Path) -> frozenset[str]:
     return frozenset(names | SHADOWED)
 
 
+# The firmware reader keeps a column name in kMaxNameLength bytes, the NUL
+# counted. The writer takes a longer name, and then no board can read the file.
+MAX_NAME = int(re.search(r"\bkMaxNameLength = (\d+);",
+                         (ROOT / "firmware/common/src/parquet_reader.h").read_text()).group(1)) - 1
+
+
 def identifier(name: str, where: str) -> str:
     require(IDENTIFIER.match(name) is not None and name not in CXX_KEYWORDS and "__" not in name,
             f"{where}: {name!r} is not a C++ identifier")
+    require(len(name) <= MAX_NAME, f"{where}: {name!r} has {len(name)} letters, the firmware reader takes {MAX_NAME}")
     return name
 
 

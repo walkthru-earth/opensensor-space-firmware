@@ -307,7 +307,9 @@ values. Beyond that, the gate enforces seven rules, each proved by mutation in
   with a using-directive, and the CoreS3 `telemetry_logger.cpp` with
   `using namespace contract`. The schema pattern lets through names that
   break the build, so the gate refuses a C++ keyword such as `for`, a name
-  with `__` and a reserved name. Reserved are
+  with `__` and a reserved name. It also refuses a name of 64 letters, which
+  the schema takes, because the firmware reader takes 63 (`kMaxNameLength`
+  with its NUL). Reserved are
   - `field_count` and the functions every `telemetry_contract.h` declares
     or calls (`live_or_null`, `decimals_fit`, `logical_type`,
     `logical_for`, `prepare_columns`, `apply_clock`),

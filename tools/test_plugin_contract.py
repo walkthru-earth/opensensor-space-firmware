@@ -325,6 +325,11 @@ def overrides_test(scratch: Path) -> None:
                 f"example-colocation column: '{macro}' is reserved", f"a rename to the toolchain macro {macro}")
     refused(lambda d: tail(d)["ambient_temperature_c"].update(name="pms5003t__temperature_c"),
             "renames ambient_temperature_c: 'pms5003t__temperature_c' is not a C++ identifier", "a rename with a double underscore")
+    # The schema takes 64 letters, the firmware reader 63 (#292).
+    refused(lambda d: tail(d)["ambient_temperature_c"].update(name="t" * 64),
+            "renames ambient_temperature_c: '" + "t" * 64 + "' has 64 letters, the firmware reader takes 63",
+            "a rename to 64 letters")
+    gate.column_name("t" * 63, "63 letters")  # raises when refused
     refused(lambda d: tail(d)["ambient_temperature_c"].update(live_key="T!"), "schema", "an override with a bad LIVE key")
     refused(lambda d: tail(d).update(pms_error={}), "schema", "an empty override")
     refused(lambda d: segment(d, "sps30", "core").update(overrides={}), "schema", "an empty overrides object")
