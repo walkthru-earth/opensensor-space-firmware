@@ -374,6 +374,10 @@ void check_board(const char *board, const Fields &fields,
     shared[12].property = shared[1].property;
     expect(well_formed(fields, std::span{shared}),
            "a property of another procedure is accepted");
+    // Out of order rows are found by name, never by position.
+    std::swap(shared[13], shared[1]);
+    expect(well_formed(fields, std::span{shared}),
+           "rows out of order still find their procedure");
   }
   {
     auto broken = copy(rows);
@@ -387,6 +391,11 @@ void check_board(const char *board, const Fields &fields,
     expect(!well_formed(fields, std::span{broken}),
            "non snake case quantity is caught");
   }
+  expect(opensensor::semantics::same_name("pm1", "pm1") &&
+             !opensensor::semantics::same_name("pm10", "pm1") &&
+             !opensensor::semantics::same_name("pm1", "pm10") &&
+             !opensensor::semantics::same_name(nullptr, "pm1"),
+         "a name matches whole, never as a prefix");
   expect(opensensor::semantics::property_of(std::span{rows}, rows[12].name) ==
              rows[12].property.data(),
          "property_of returns the row property");

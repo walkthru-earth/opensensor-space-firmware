@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+
+import boards as registry
 from host_cxx import CXX_STD
 
 
@@ -69,6 +71,77 @@ def check_logger_wiring(root: Path) -> None:
             raise SystemExit(f"FAIL os_logger.cpp: {what}")
 
 
+# A held row is 1 label byte, the validity bits and the fields at their widths.
+CAPACITY = r"""
+#include <cstdio>
+#include <os_logger_hold.h>
+#include <os_logger_cadence.h>
+using telemetry::PhysicalType;
+namespace {
+constexpr PhysicalType kTypes[] = {
+#define FIELD(name, type, ...) PhysicalType::type,
+#include "telemetry_fields.inc"
+#undef FIELD
+};
+constexpr auto kLayout = oslogger::hold::layout(kTypes);
+constexpr auto kSampleMs = oslogger::cadence::kDefaultSampleIntervalMs;
+}
+int main() {
+  std::printf("%zu %zu %zu\n", kLayout.record_bytes,
+              oslogger::hold::capacity(kLayout, HOURS, kSampleMs, SIZE_MAX),
+              oslogger::hold::capacity(kLayout, HOURS, kSampleMs,
+                                       std::size_t{MAX_KIB} * 1024));
+}
+"""
+# The owner chose 24 hours on 2026-12-15 (decision record 0005).
+OWNER_HOURS = 24
+
+
+def hold_setting(root: Path, board: registry.Board, name: str) -> int:
+    """The value the telemetry image gets, the last sdkconfig default that
+    sets it in the order the project CMakeLists.txt lists them, else Kconfig."""
+    kconfig = (root / "firmware/common/logger/Kconfig").read_text(encoding="utf-8")
+    entry = re.search(rf"^config {name}\n(?:[ \t]+.*\n)*?[ \t]+default (\d+)$", kconfig, re.M)
+    if entry is None:
+        raise SystemExit(f"FAIL Kconfig has no default for {name}")
+    value = int(entry.group(1))
+    cmake = (root / board.project / "CMakeLists.txt").read_text(encoding="utf-8")
+    own = f"{board.telemetry_variant}/sdkconfig.defaults"
+    for path in (root / "tools/idf-sdkconfig.defaults", root / "tools/idf-connectivity-sdkconfig.defaults",
+                 root / board.project / "sdkconfig.defaults", root / board.project / own):
+        # Only the Waveshare V2 project also lists a file of the variant.
+        if path.exists() and (path.parent.name != board.telemetry_variant or own in cmake):
+            for found in re.findall(rf"^CONFIG_{name}=(\d+)$", path.read_text(encoding="utf-8"), re.M):
+                value = int(found)
+    return value
+
+
+def check_board_capacity(root: Path, directory: Path) -> None:
+    """Every registered board holds the full 24 hours, with the layout() and
+    capacity() of the logger on its own field table (#292)."""
+    source = directory / "capacity.cpp"
+    source.write_text(CAPACITY, encoding="utf-8")
+    for board in registry.boards(root):
+        hours = hold_setting(root, board, "OS_LOGGER_HOLD_HOURS")
+        if hours < OWNER_HOURS:
+            raise SystemExit(f"FAIL {board.alias}: CONFIG_OS_LOGGER_HOLD_HOURS is {hours}, not {OWNER_HOURS}")
+        kib = hold_setting(root, board, "OS_LOGGER_HOLD_MAX_KIB")
+        executable = directory / f"capacity-{board.alias}"
+        subprocess.run(["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror", f"-DHOURS={hours}",
+                        f"-DMAX_KIB={kib}", "-I", str(root / board.app),
+                        "-I", str(root / "firmware/common/src"), "-I", str(root / "firmware/common/logger/src"),
+                        str(source), "-o", str(executable)], check=True)
+        record, wanted, held = map(int, subprocess.run(
+            [str(executable)], check=True, capture_output=True, text=True).stdout.split())
+        need = -(-wanted * record // 1024)
+        if held < wanted:
+            raise SystemExit(
+                f"FAIL {board.alias}: {kib} KiB hold {held} rows of {record} bytes, not the {wanted} of {hours} h. "
+                f"Set CONFIG_OS_LOGGER_HOLD_MAX_KIB to at least {need} in the sdkconfig.defaults of {board.project}, "
+                "after a check that the board has the PSRAM")
+        print(f"{board.alias}: {held} rows of {record} bytes, {hours} h, {need} of {kib} KiB")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sanitize", action="store_true")
@@ -87,8 +160,9 @@ def main() -> None:
                         "-fno-omit-frame-pointer"]
         subprocess.run(command, check=True)
         subprocess.run([str(executable)], check=True)
+        check_board_capacity(root, Path(directory))
     print("Hold ring: packed widths, drop oldest, label slots, capacity "
-          "bounds, ordered drain and logger wiring passed")
+          "bounds, 24 h on every board, ordered drain and logger wiring passed")
 
 
 if __name__ == "__main__":

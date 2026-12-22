@@ -723,6 +723,11 @@ void assert_sensors_absent() {
          climate_null(row) && all_null(row, kSen63cGated) &&
          all_null(row, kSps30Gated));
   assert(count_of("OS SEN6X absent") == 1 && count_of("OS SPS30 absent") == 1);
+  // An absent SPS30 gets one command per probe. The waits have grown to 60 s
+  // by now, so an hour takes about 60 probes, not one per second.
+  fakebus::sps30.unanswered = 0;
+  rig.run(3600);
+  assert(fakebus::sps30.unanswered >= 55 && fakebus::sps30.unanswered <= 61);
   // Plugged in later, both are found within the longest back-off.
   fakebus::sen63c.power_on();
   fakebus::sps30.power_on();
@@ -840,6 +845,96 @@ void assert_sensor_errors() {
   assert(warning.data[sps30_status] == 4 && all_set(warning, kSps30Gated) &&
          warning.data[sps30_device_status] == Sps30Status::kFanSpeedWarning);
 }
+// Only the status read fails, for 10 minutes. The readings go on, the column
+// keeps no old value, the change is logged once and a good read ends it.
+void assert_sensor_status_read_failure() {
+  using embedded_sensor_codecs::Sen6xStatus;
+  using embedded_sensor_codecs::Sps30Status;
+  fakebus::reset();
+  fakebus::Rig rig;
+  assert(rig.sen63c.begin() && rig.sps30.begin());
+  rig.run(70);
+  fakebus::sen63c.status = Sen6xStatus::kFanSpeedWarning;
+  fakebus::sps30.status = Sps30Status::kFanSpeedWarning;
+  rig.run(6);
+  const auto good = rig.row();
+  assert(good.data[sen6x_device_status] == Sen6xStatus::kFanSpeedWarning &&
+         good.data[sps30_device_status] == Sps30Status::kFanSpeedWarning);
+  fakebus::sen63c.failing = fakebus::sps30.failing = 0xD206;
+  rig.run(2);
+  const auto recent = rig.row(); // the last good read is not stale yet
+  assert(recent.valid[sen6x_device_status] &&
+         recent.valid[sps30_device_status]);
+  rig.run(10);
+  for (int row = 0; row < 60; ++row) {
+    const auto stale = rig.row();
+    assert(!stale.valid[sen6x_device_status] &&
+           !stale.valid[sps30_device_status]);
+    assert(stale.data[sen6x_status] == 4 && stale.data[sps30_status] == 4 &&
+           all_set(stale, kSen63cGated) && all_set(stale, kSps30Gated));
+    rig.run(10);
+  }
+  assert(count_of("OS SEN6X status_read=stale") == 1 &&
+         count_of("OS SPS30 status_read=stale") == 1 &&
+         count_of("status_read=ok") == 0 && count_of(" lost ") == 0);
+  fakebus::sen63c.failing = fakebus::sps30.failing = 0;
+  fakebus::sen63c.status = fakebus::sps30.status = 0;
+  rig.run(1); // tried again at every poll, so no 5 s wait
+  assert(rig.row().valid[sen6x_device_status] &&
+         rig.row().valid[sps30_device_status]);
+  rig.run(6); // a row keeps the bits seen since the row before it
+  const auto back = rig.row();
+  assert(back.valid[sen6x_device_status] && back.valid[sps30_device_status] &&
+         back.data[sen6x_device_status] == 0 &&
+         back.data[sps30_device_status] == 0);
+  assert(count_of("status_read=ok") == 2);
+  // An error seen before the reads fail still nulls the next row.
+  fakebus::sen63c.status = Sen6xStatus::kFanError;
+  fakebus::sps30.status = Sps30Status::kFanError;
+  rig.run(6);
+  fakebus::sen63c.failing = fakebus::sps30.failing = 0xD206;
+  rig.run(30);
+  const auto blind = rig.row();
+  assert(blind.data[sen6x_status] == 3 && blind.data[sps30_status] == 3 &&
+         !blind.valid[sen6x_device_status] &&
+         !blind.valid[sps30_device_status]);
+  assert(!blind.valid[pm25_mass_ug_m3] && !blind.valid[sps30_pm25_mass_ug_m3]);
+}
+// Shortly before a sample no probe or start begins, but reads go on.
+void assert_sensors_quiet_before_sample() {
+  using board_modules::may_block;
+  static_assert(may_block(5000000, 0) && may_block(5000000, 4999999));
+  static_assert(may_block(5000000, 7000001) && !may_block(5000000, 7000000) &&
+                !may_block(5000000, 5000000));
+  fakebus::reset();
+  fakebus::sen63c.powered = fakebus::sps30.powered = false;
+  fakebus::Rig rig;
+  assert(!rig.sen63c.begin() && !rig.sps30.begin());
+  fakebus::sen63c.power_on();
+  fakebus::sps30.power_on();
+  fakebus::seen.clear();
+  rig.run(100, false);
+  assert(fakebus::seen.empty());
+  rig.run(100);
+  assert(rig.row().data[sen6x_status] == 4 &&
+         rig.row().data[sps30_status] == 4);
+  // A running sensor is still read, and no poll takes the task for long.
+  fakebus::longest_poll_us = 0;
+  rig.run(60, false);
+  assert(rig.row().data[sen6x_status] == 4 &&
+         rig.row().data[sps30_status] == 4);
+  assert(fakebus::longest_poll_us < 200000);
+  // The longest step of a silent SEN63C fits the quiet window.
+  fakebus::sen63c.silent = true;
+  rig.run(120);
+  assert(fakebus::longest_poll_us > 1000000 &&
+         fakebus::longest_poll_us < board_modules::kQuietBeforeSampleUs);
+}
+// A running sensor without a result yet is stale, never valid with zeros.
+static_assert(!board_modules::fresh(
+    board_modules::Sps30Snapshot{
+        .present = true, .measuring = true, .received_mono_us = 1000000},
+    1000000, kSps30StaleAfterUs));
 // Each sensor is lost and found on its own, and rows go null meanwhile.
 void assert_sensor_loss() {
   fakebus::reset();
@@ -934,6 +1029,8 @@ void assert_i2c_sensors() {
   assert_sensors_valid();
   assert_sensor_value_gates();
   assert_sensor_errors();
+  assert_sensor_status_read_failure();
+  assert_sensors_quiet_before_sample();
   assert_sensor_loss();
   assert_sensor_silence();
   assert_sensors_warm_reboot();
@@ -1325,7 +1422,8 @@ int main(int argc, char **argv) {
         .values = {.mass = Sen6xDriver::decode_sen63c(
                        {11, 22, 33, 44, 4567, 0xFF38, 612})},
         .has_device_status = true,
-        .device_status = i == 3 ? 1U << 11 : 0U};
+        .device_status = i == 3 ? 1U << 11 : 0U,
+        .status_mono_us = now};
     if (i != 5)
       sen63c.values.number =
           Sen6xDriver::decode_number_concentrations({101, 102, 103, 104, 105});
@@ -1348,7 +1446,8 @@ int main(int argc, char **argv) {
                    .pm10_per_cm3 = 14.5F,
                    .typical_particle_size_um = 0.5F},
         .has_device_status = i != 5,
-        .device_status = i == 3 ? 1U << 4 : 0U};
+        .device_status = i == 3 ? 1U << 4 : 0U,
+        .status_mono_us = now};
     board_modules::write_sps30(row, board_modules::sps30_reading(sps30, now));
   }
   prepare_columns(columns, rows);

@@ -173,7 +173,11 @@ constinit board_modules::Sources sources{
 };
 static constexpr auto kModules = board_modules::table(sources);
 
-void collect(oslogger::Row &row, std::int64_t now, std::int64_t, void *) {
+// The deadline of the last sample, for the sensor polls. Board task only.
+std::int64_t last_deadline_us = 0;
+void collect(oslogger::Row &row, std::int64_t now, std::int64_t deadline_us,
+             void *) {
+  last_deadline_us = deadline_us;
   board_modules::collect(kModules, row, now);
 }
 
@@ -382,9 +386,17 @@ void poll_board() {
   latest.length_errors = parser.length_failures();
   if (logging)
     oslogger::poll();
-  // After the logger poll, so a sample that is due never waits for a sensor.
-  sen63c_sensor.poll();
-  sps30_sensor.poll();
+  // After the logger poll, so a sample that is due now goes first. A sensor
+  // read takes well under 0.1 s and may delay a sample that falls due inside
+  // it. A probe, stop or start takes up to about 1.5 s, so none begins in the
+  // 2 s before a sample.
+  const auto next_sample_us =
+      last_deadline_us +
+      oslogger::cadence::period_us(oslogger::cadence::kDefaultSampleIntervalMs);
+  sen63c_sensor.poll(
+      board_modules::may_block(esp_timer_get_time(), next_sample_us));
+  sps30_sensor.poll(
+      board_modules::may_block(esp_timer_get_time(), next_sample_us));
   // Board-local indicator only: startup/card state and latest sensor validity.
   // It does not promise that a file was finalized or copied to another device.
   const auto now = esp_timer_get_time();

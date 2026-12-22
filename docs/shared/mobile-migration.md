@@ -37,6 +37,10 @@ stays 3. No opcode, STATUS key, config key or frame layout changes.
   `relative_humidity_percent`. The PMS5003T already has those two names on
   this board and keeps them. The renamed columns carry the same
   `opensensor:property` as before and no LIVE key.
+- `sen6x_device_status` and `sps30_device_status` go null when the board could
+  not read them for more than 8 s. The log then has one
+  `OS SEN6X status_read=stale` or `OS SPS30 status_read=stale` line, and one
+  `status_read=ok` line when it works again. Readings are not affected.
 - LIVE gains `sen`, `m1`, `m25`, `m4`, `m10` and `co2`, with the meaning they
   have on the e-paper boards, and two keys no board sent before. `sps` is
   `sps30_status` and `s25` is `sps30_pm25_mass_ug_m3` with one decimal. LIVE

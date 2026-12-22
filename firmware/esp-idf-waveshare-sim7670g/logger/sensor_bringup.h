@@ -39,6 +39,15 @@ struct Host {
 inline constexpr std::int64_t kSensorPollUs = 500000;
 // The device status is read every 10th poll, every 5 s.
 inline constexpr unsigned kStatusEveryPolls = 10;
+static_assert(kSensorPollUs * kStatusEveryPolls == kStatusReadUs);
+// A probe, a stop or a start can hold the bus task for about 1.5 s, most of it
+// the wait after a SEN63C stop. None begins this close before a sample is due.
+inline constexpr std::int64_t kQuietBeforeSampleUs = 2000000;
+// True when such a step may begin. `due_us` is the next sample deadline. One
+// that has passed, as when no sample was taken yet, holds nothing back.
+[[nodiscard]] constexpr bool may_block(std::int64_t now, std::int64_t due_us) {
+  return due_us < now || due_us - now > kQuietBeforeSampleUs;
+}
 // Consecutive failed transactions before a sensor counts as gone.
 inline constexpr unsigned kLostAfterFailures = 5;
 inline constexpr std::int64_t kRetryMinUs = 1000000;
@@ -100,8 +109,11 @@ protected:
   void found() {
     snapshot_ = {};
     snapshot_.present = true;
+    snapshot_.status_mono_us = now();
     stop_pending_ = false;
     status_logged_ = false;
+    status_retry_ = false;
+    status_stale_logged_ = false;
     refusal_logged_ = false;
     failures_ = 0;
     polls_ = 0;
@@ -131,6 +143,23 @@ protected:
     snapshot_.device_status |= raw;
     snapshot_.device_status_latest = latest;
     snapshot_.has_device_status = true;
+    snapshot_.status_mono_us = now();
+    status_retry_ = false;
+    if (status_stale_logged_)
+      log("OS %s status_read=ok\n", name_);
+    status_stale_logged_ = false;
+  }
+  // The status read failed while the readings still arrive, so the sensor is
+  // not lost. It is tried again at the next poll. Once the last good read is
+  // stale the column goes null, and that change is logged once.
+  void status_failed(const char *error) {
+    status_retry_ = true;
+    const auto age = now() - snapshot_.status_mono_us;
+    if (status_stale_logged_ || age <= kStatusStaleAfterUs)
+      return;
+    log("OS %s status_read=stale age_us=%lld error=%s i2c_error=%d\n", name_,
+        static_cast<long long>(age), error, host_.bus_error());
+    status_stale_logged_ = true;
   }
   // True once a running sensor gave no new result for `limit_us`. Rows go
   // null at once and the next start sends the stop first.
@@ -160,7 +189,7 @@ protected:
   // One poll with no failed transaction. True when the status is due.
   [[nodiscard]] bool polled() {
     failures_ = 0;
-    return ++polls_ % kStatusEveryPolls == 0;
+    return ++polls_ % kStatusEveryPolls == 0 || status_retry_;
   }
 
   const char *name_;
@@ -178,6 +207,8 @@ private:
   unsigned polls_ = 0;
   bool refusal_logged_ = false;
   bool status_logged_ = false;
+  bool status_retry_ = false;
+  bool status_stale_logged_ = false;
   std::uint32_t logged_status_ = 0;
 };
 
@@ -197,15 +228,16 @@ public:
     return snapshot_.present;
   }
 
-  // Call on every main loop pass. It does nothing until a poll is due.
-  void poll() {
+  // Call on every main loop pass. It does nothing until a poll is due. With
+  // `blocking` false it reads a running sensor and begins no probe or start.
+  void poll(bool blocking = true) {
     if (!poll_due())
       return;
     if (!snapshot_.present) {
-      if (attempt_due())
+      if (blocking && attempt_due())
         probe();
     } else if (!snapshot_.measuring) {
-      if (attempt_due())
+      if (blocking && attempt_due())
         start();
     } else {
       measure();
@@ -219,9 +251,11 @@ private:
 
   // The same steps as the two e-paper boards, a stop and then Get Product Name
   // (0xD014), which both of their SEN63C answered. It never calls the driver's
-  // identify(), which needs Get Product Type (0xD002), and no real sensor has
-  // answered that yet (#292). The SEN6x family shares one address and each
-  // member has its own layout, so another name is refused, not stored.
+  // identify(). A real SEN63C with firmware 5.2 answers Get Product Type
+  // (0xD002) with "00085700" (#292, 2026-12-21). codecs v1.2.0 does not match
+  // that text, so it would name no variant and refuse the values reads. The
+  // SEN6x family shares one address and each member has its own layout, so
+  // another name is refused, not stored.
   void probe() {
     // An ESP32 reset does not reset the sensor, so it may still measure, and
     // its last start is unknown. The driver then holds the next start back
@@ -311,7 +345,7 @@ private:
   void read_status() {
     const auto status = driver_.read_device_status();
     if (!status) {
-      failed("read-status", text(status.error()));
+      status_failed(text(status.error()));
       return;
     }
     auto raw = status->raw;
@@ -350,15 +384,16 @@ public:
     return snapshot_.present;
   }
 
-  // Call on every main loop pass. It does nothing until a poll is due.
-  void poll() {
+  // Call on every main loop pass. It does nothing until a poll is due. With
+  // `blocking` false it reads a running sensor and begins no probe or start.
+  void poll(bool blocking = true) {
     if (!poll_due())
       return;
     if (!snapshot_.present) {
-      if (attempt_due())
+      if (blocking && attempt_due())
         probe();
     } else if (!snapshot_.measuring) {
-      if (attempt_due())
+      if (blocking && attempt_due())
         start();
     } else {
       measure();
@@ -449,7 +484,7 @@ private:
       return;
     const auto status = driver_.read_device_status();
     if (!status) {
-      failed("read-status", text(status.error()));
+      status_failed(text(status.error()));
       return;
     }
     auto latest = status->raw;

@@ -95,9 +95,15 @@ a run on battery.
 - `sensor_bringup.h` probes each sensor once at boot and again while it is
   absent, after 1 s and then up to every 60 s.
 - The SEN63C probe is the one the e-paper boards use, a stop and then Get
-  Product Name (0xD014). It never calls the driver's `identify()`, which needs
-  Get Product Type (0xD002), and no real SEN63C has answered that yet. Another
-  product name is refused.
+  Product Name (0xD014). Another product name is refused. It never calls the
+  driver's `identify()`. A real SEN63C with firmware 5.2 answers Get Product
+  Type (0xD002) with `00085700`
+  ([bench result](https://github.com/walkthru-earth/opensensor-space-firmware/issues/292#issuecomment-7930943594),
+  measured on the ePaper-3.97). codecs v1.2.0 does not match that text, so
+  `identify()` would name no variant and the driver would then refuse to read
+  values. The fix is codecs commit `3dbcdd283ed504608a41ae10a28d8e2afb549d3d`,
+  not released yet. Do not call `identify()` here before a release with that
+  fix is pinned.
 - The SPS30 probe reads the firmware version, then the product type. A
   readable type other than `00080000` is refused. An unreadable one is logged
   and accepted.
@@ -112,6 +118,14 @@ a run on battery.
 - Five failed transactions in a row mark a sensor missing. The other parts on
   the bus carry on.
 - Error bits are latched into the next row and then cleared in the sensor.
+- A device status read that fails is tried again every 500 ms. When the last
+  good read is more than 8 s old (the 5 s interval plus the 3 s stale limit),
+  `sen6x_device_status` or `sps30_device_status` goes null. The log says
+  `status_read=stale` once, and `status_read=ok` once it works again. The
+  readings carry on. An error seen before that still nulls them in the next row.
+- A probe, stop or start can hold the board task for about 1.5 s, so none
+  begins in the 2 s before a sample. A plain read is short, but it can still
+  delay a sample that falls due while it runs.
 - `sps30_device_status` is null on SPS30 firmware before 2.2, which has no
   status register.
 - The firmware changes no sensor setting. Altitude, CO2 self calibration, the
@@ -124,33 +138,163 @@ already owns `ambient_temperature_c` and `relative_humidity_percent`.
 
 ## Bench steps
 
-Each step needs a dated entry in [bench-verified.md](bench-verified.md) with
-the image hash.
+Do them in order. Write one dated entry in [bench-verified.md](bench-verified.md)
+with the image hash from step 1 and the result of each step. Stop at the first
+fail and post the log on #292.
 
-1. With no sensor wired, flash v2.34 after the full
-   [backup sequence](../../../AGENTS.md#before-any-physical-flash-write). Check
-   that `OS SEN6X absent` and `OS SPS30 absent` appear once each, that the
-   gauge and PMS5003T rows are as before and that no row is late.
-2. Power off. Check CAM (DIP 1) is on. With USB power on and nothing wired,
-   measure P3 pin 18 at 4.5 to 5.5 V and P3 pin 1 at 3.15 to 3.6 V.
-3. Wire the SEN63C alone. Check `OS SEN6X present product=SEN63C`, then status
-   4 about 55 s after boot and plausible CO2, PM, temperature and humidity.
-   Measure 3V3 at the sensor during the fan start.
-4. Wire the SPS30 with SEL to GND. Check `OS SPS30 present product=00080000`,
-   note its firmware version, and check status 4 within 35 s. Compare the three
-   PM2.5 columns over at least one hour.
-5. Unplug USB and run on the 18650. P3 pin 18 must read 0 V. Check that the
-   gauge and SEN63C rows still arrive with the unpowered SPS30 attached. If
-   they do not, the SPS30 holds the bus.
-6. Plug USB back in. Both 5 V sensors must come back within about 60 s and warm
-   up again.
-7. Unplug and replug each sensor's data lines in turn. Only its own columns may
-   go null.
-8. Reset the ESP32 while all sensors run. The SEN63C must start without a CO2
-   error bit in `sen6x_device_status`.
-9. In a separate bench build, run the
-   [0xD002 check and the bus scan](https://github.com/walkthru-earth/opensensor-space-firmware/issues/292#issuecomment-7929362798).
-   Record the 0xD002 and 0xD014 replies idle and measuring, and scan once cold
-   and once warm. Read the gauge before and after.
-10. Read one finalized file back over USB, BLE and LAN and check 88 columns,
-    the new dict and desc, and the values of steps 3 and 4.
+**Before you start.** You need this board with phone setup finished and a TF
+card in it, a multimeter, the PMS5003T, the SEN63C and the SPS30. Run
+everything from the repository root in one terminal window. Replace `<port>`
+with the port that `pixi run ports` shows for this board. Close the phone app
+and every other serial program.
+
+**The shared capture.** Steps 1, 3, 4, 7 and 8 use it. It restarts the board,
+sets its clock from this computer, records 20 rows, closes the file and prints
+the memory report. It takes about 4 minutes. Set `NAME` to the name in the step.
+
+```sh
+A=firmware/esp-idf-waveshare-sim7670g/artifacts
+NAME=step1
+pixi run capture --port <port> --reset --seconds 260 --out $A/$NAME.log \
+  --send-on "OS READY" "parquet time $(date +%s)" \
+  --send-on "PARQUET ROW sequence=20 " "parquet flush" \
+  --send-on "PARQUET READY" "parquet mem"
+grep -o 'PARQUET READY name=[^ ]*' $A/$NAME.log | tail -1
+```
+
+The last line is `PARQUET READY name=<file>`. Fetch that file, with its folders
+in the name. If the fetch times out, run it once more.
+
+```sh
+pixi run parquet-device fetch --port <port> "<file>" --out $A/$NAME
+F=$(find $A/$NAME -name '*.parquet' | head -1)
+```
+
+**The row table.** This prints one line per row with the columns to judge.
+
+```sh
+pixi run python - "$F" <<'PY'
+import duckdb, sys
+duckdb.read_parquet(sys.argv[1]).project("""
+  sequence AS seq, sample_jitter_us // 1000 AS late_ms,
+  sample_deadlines_missed AS missed, rows_dropped AS dropped,
+  gauge_status AS gauge, battery_mv, pms_status AS pms, sen6x_status AS sen,
+  sps30_status AS sps, sen6x_device_status AS sen_dev,
+  sps30_device_status AS sps_dev, pm25_atmospheric_ug_m3 AS pms_pm25,
+  pm25_mass_ug_m3 AS sen_pm25, sps30_pm25_mass_ug_m3 AS sps_pm25, co2_ppm,
+  sen6x_temperature_c AS t, sen6x_humidity_percent AS rh
+""").order("seq").show(max_rows=200, max_width=250)
+PY
+```
+
+In every table `missed` and `dropped` must be 0 and `late_ms` below 200. A
+status of 4 means valid and 0 means missing.
+
+1. **New image, no new sensor.** Leave the PMS5003T and the 18650 connected as
+   they are. Do not connect the SEN63C or the SPS30. Build the image, run the
+   five commands of
+   [before any physical flash write](../../../AGENTS.md#before-any-physical-flash-write),
+   then flash with the backup file they made.
+
+   ```sh
+   pixi run waveshare-build logger
+   shasum -a 256 firmware/esp-idf-waveshare-sim7670g/build/logger/opensensor_waveshare.bin
+   pixi run waveshare-flash <port> backup/waveshare-sim7670g-v2-flash-<timestamp>.bin
+   ```
+
+   Run the shared capture with `NAME=step1`, then the row table.
+
+   ```sh
+   grep -E 'firmware=|OS GAUGE bus_ready|OS SEN6X|OS SPS30|PARQUET HOLD|DIAG heap' $A/step1.log
+   ```
+
+   - Expected lines. `firmware=idf-waveshare-parquet-v2.34`,
+     `OS GAUGE bus_ready=1`, one `OS SEN6X absent`, one `OS SPS30 absent` and
+     `PARQUET HOLD state=ready rows=8640 row_bytes=492`.
+   - Pass when all lines are there, `gauge` and `battery_mv` look as before,
+     `pms` is 4 in the last 10 rows, `sen` and `sps` are 0, the other SEN63C and
+     SPS30 columns are empty, and `psram_min` in the last `DIAG heap` line is
+     above 1000000. That limit is our margin, not a datasheet value. Write the
+     measured number in the entry.
+   - Fail when a line is missing, `rows` is below 8640 or a limit above is
+     broken.
+2. **Supply voltages.** Keep USB in. Check that the CAM DIP switch is on.
+   Measure against P3 pin 19 (GND).
+   - Pass when P3 pin 18 reads 4.5 to 5.5 V and P3 pin 1 reads 3.15 to 3.6 V.
+   - Fail otherwise. Do not connect a sensor.
+3. **SEN63C.** Unplug USB, switch the battery off and wire the SEN63C from the
+   table above. Plug USB in, switch the battery on and run the shared capture
+   with `NAME=step3`, then the row table. Measure 3V3 at the sensor when the
+   fan starts, about 24 s into the capture.
+   - Expected lines. `OS SEN6X present product=SEN63C` and `OS SEN6X started`.
+   - Pass when `sen` is 4 in the last 10 rows, `co2_ppm`, `t` and `rh` fit the
+     room, `sen_dev` is 0, `gauge` is as in step 1 and 3V3 stays above 3.15 V.
+   - Fail when `OS SEN6X lost` appears or `sen` stays below 4.
+4. **SPS30.** Power off as in step 3 and wire the SPS30 from the table above,
+   with SEL to GND. Power on and run the shared capture with `NAME=step4`, then
+   the row table.
+   - Expected line. `OS SPS30 present product=00080000`. Note its `version`.
+   - Pass when `sps` and `sen` are both 4 in the last 10 rows and `gauge` is as
+     in step 1. `sps_dev` is 0, or empty when `version` is below 2.2.
+   - Leave the board running in one room for an hour and compare the three
+     PM2.5 columns. This has no pass limit, write the numbers down.
+5. **Battery only.** Leave everything wired, unplug USB and read the board over
+   BLE for ten minutes.
+
+   ```sh
+   pixi run ble-sync live --seconds 600
+   ```
+
+   - Pass when P3 pin 18 reads 0 V, `sen` stays 4, `co2` and `bat` stay numbers
+     and `sps` goes to 0.
+   - Fail when `sen` or `bat` stops too. The unpowered SPS30 then holds the bus.
+     Unplug it, check that both come back, and write that down.
+6. **USB back.** Plug USB in while the command of step 5 runs again.
+   - Pass when `pms` and `sps` are both 4 again within two minutes.
+7. **Loose data wires.** Run the shared capture with `NAME=step7`, but with
+   `--seconds 560` and `sequence=50 `. After row 10 pull the SDA wire of the
+   SPS30 and put it back after row 20. After row 25 pull the SDA wire of the
+   SEN63C and put it back after row 35. Then print the row table.
+   - Expected lines. `OS SPS30 lost`, `OS SPS30 present`, `OS SEN6X lost` and
+     `OS SEN6X present`.
+   - Pass when only the pulled sensor goes empty and both are at 4 at the end.
+8. **Reset while measuring.** Leave both sensors measuring for a minute, then
+   run the shared capture with `NAME=step8`. The capture itself resets the
+   ESP32 while the sensors keep their power. Print the row table.
+   - Pass when `sen` reaches 4 and `sen_dev` is 0 in every row that has it.
+   - Fail when `sen_dev` holds any other number.
+9. **All parts on one bus.** No separate build, no 0xD002 command and no bus
+   scan are needed here. The product type was already read on another board, see
+   the [result](https://github.com/walkthru-earth/opensensor-space-firmware/issues/292#issuecomment-7930943594).
+   This step only reads the log of step 4.
+
+   ```sh
+   grep -cE 'OS (SEN6X|SPS30) present' $A/step4.log
+   grep -E 'OS (SEN6X|SPS30) (lost|stale|status)|OS GAUGE' $A/step4.log
+   ```
+
+   - Pass when the first command prints 2, and the second prints
+     `OS GAUGE bus_ready=1` and no `lost`, `stale` or `status_read=stale` line.
+   - Fail when a sensor was lost with nobody touching the wires.
+10. **One file over USB, BLE and LAN.** Use the file of step 4, which came over
+    USB. `<file>` is its name from step 4. The board must be on your Wi-Fi.
+    `<ip>` is the `ip` that the first command prints. Accept the pairing request
+    and type the device PIN if the computer asks.
+
+    ```sh
+    pixi run ble-sync config
+    pixi run ble-sync fetch "<file>" --out $A/step10-ble
+    pixi run ble-sync token --save $A/lan-token.txt
+    pixi run ble-sync --lan <ip> --token-file $A/lan-token.txt fetch "<file>" --out $A/step10-lan
+    find $A/step4 $A/step10-ble $A/step10-lan -name '*.parquet' -exec shasum -a 256 {} +
+    F=$(find $A/step4 -name '*.parquet' | head -1)
+    pixi run python tools/inspect_parquet.py "$F"
+    for digest in b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8 1e60a35ec77fd9e63cb5e14420ed4a51df71b099b39b6e898e95bdfd891f5028; do
+      grep -a -q $digest "$F" && echo "$digest found" || echo "$digest MISSING"
+    done
+    rm $A/lan-token.txt
+    ```
+
+    - Pass when `shasum` prints three equal hashes, the inspect output says
+      `88 columns` and ends with `PASS`, and both digests are found.
+    - Fail otherwise. Never post the token file.

@@ -70,7 +70,22 @@ template <class Values> struct Snapshot {
   std::uint32_t device_status = 0;
   // The most recent status read, what the latch restarts from.
   std::uint32_t device_status_latest = 0;
+  // Monotonic time of that read, or of the probe before the first one.
+  std::int64_t status_mono_us = 0;
 };
+// The board reads the device status every 5 s. As with the readings, a value
+// that is more than 3 s overdue is stale, and its column goes null. The last
+// known error bits still gate the next row, a failed read clears no error.
+inline constexpr std::int64_t kStatusReadUs = 5000000;
+inline constexpr std::int64_t kStatusStaleAfterUs =
+    kStatusReadUs + contract::kSen6xStaleAfterUs;
+static_assert(contract::kSps30StaleAfterUs == contract::kSen6xStaleAfterUs);
+template <class Values>
+[[nodiscard]] constexpr bool status_fresh(const Snapshot<Values> &s,
+                                          std::int64_t now) {
+  return s.present && s.has_device_status &&
+         now - s.status_mono_us <= kStatusStaleAfterUs;
+}
 // The SEN63C sends its number concentrations in a second command. They are
 // empty when that read failed, never kept from an earlier result.
 struct Sen63cResult {
@@ -360,7 +375,7 @@ struct Sen63cReading {
   Sen63cReading r{};
   r.status = status_code(s, now, contract::kSen6xPmWarmupUs,
                          contract::kSen6xStaleAfterUs, device.sen63c_error());
-  if (s.present && s.has_device_status)
+  if (status_fresh(s, now))
     r.device_status = s.device_status;
   // RH and T settle in seconds and stay good through the PM warm-up and a
   // PM, CO2 or fan error. Their own error bit nulls them. A value outside
@@ -427,7 +442,7 @@ struct Sps30Reading {
   Sps30Reading r{};
   r.status = status_code(s, now, contract::kSps30WarmupUs,
                          contract::kSps30StaleAfterUs, device.error());
-  if (s.present && s.has_device_status)
+  if (status_fresh(s, now))
     r.device_status = s.device_status;
   if (r.status == sps30::kStatusValid)
     r.values = s.values;

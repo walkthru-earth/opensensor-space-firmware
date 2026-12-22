@@ -50,7 +50,11 @@ gap adds error, the same drift forward rows already carry.
    `CONFIG_OS_LOGGER_HOLD_MAX_KIB` bytes. A held row keeps only the board's
    own fields, each at its Parquet width (4 bytes for Int32 and Float, 8 for
    Int64 and for the packed geometry point), plus a validity bitset and a
-   label slot byte. A CoreS3 row takes 460 bytes, so 24 hours is about 4 MB. At the default 4 MiB budget that is 24 hours on every current board.
+   label slot byte. The default 4096 KiB holds
+   24 hours of CoreS3 rows (452 bytes) and of the e-paper rows (262 bytes). A
+   Waveshare V2 row takes 492 bytes since it has 88 columns (#292), so that
+   board sets 4160 KiB. `pixi run logger-hold-test` computes this for every
+   registered board and fails when a wider row no longer fits 24 hours.
    When the queue is full the oldest held row drops, counted in
    `rows_dropped`, and the notice `hold_full` shows.
 4. **No `unsynced` files from this release on.** Files that older firmware

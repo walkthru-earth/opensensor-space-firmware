@@ -3,6 +3,10 @@
 # Mount the internal flash volume at /flash for cardless logging, decision
 # record 0004. The partition table stays as it is.
 CONFIG_OS_LOGGER_FLASH_FALLBACK=y
+# Room for 24 hours of rows before the first UTC anchor, decision record 0005.
+# A held row of 88 columns takes 492 bytes, so 8,640 rows need 4,152 KiB.
+# `pixi run logger-hold-test` fails when a wider row no longer fits.
+CONFIG_OS_LOGGER_HOLD_MAX_KIB=4160
 # Upload to object storage (#144, decision record 0006). The task, TLS and
 # the up. config keys are in the image. Nothing uploads until the owner
 # commits a target and sets up.on=1 from the app.

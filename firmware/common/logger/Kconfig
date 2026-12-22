@@ -53,7 +53,7 @@ config OS_LOGGER_HOLD_MAX_KIB
     default 4096
     help
         Upper bound on the hold queue, which is the smaller of this and
-        OS_LOGGER_HOLD_HOURS of rows. A CoreS3 row takes 460 bytes, so 24 hours
+        OS_LOGGER_HOLD_HOURS of rows. A CoreS3 row takes 452 bytes, so 24 hours
         at 10 s needs about 3.8 MiB. The block is allocated at begin() only
         when the RTC did not date the boot, and freed once the queue drains.
 

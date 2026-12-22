@@ -7,6 +7,7 @@
 // host model proves the board logic only, never the real sensors.
 
 #include "../firmware/esp-idf-waveshare-sim7670g/logger/sensor_bringup.h"
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cassert>
@@ -25,6 +26,8 @@ using embedded_sensor_codecs::Sen6x;
 using embedded_sensor_codecs::Sps30;
 
 inline std::int64_t clock_us = 0;
+// The longest pass over both sensors since the last reset.
+inline std::int64_t longest_poll_us = 0;
 inline std::string logged;
 
 struct Sensor {
@@ -38,6 +41,7 @@ struct Sensor {
   std::int64_t read_second = 0; // the result second read last
   unsigned starts = 0;
   unsigned stops = 0;
+  unsigned unanswered = 0; // commands sent while it had no power
   unsigned clears = 0;
   std::uint16_t command = 0;
   std::string name;
@@ -75,8 +79,10 @@ inline Sensor &at(std::uint8_t address) {
 inline bool write(void *, std::uint8_t address,
                   std::span<const std::uint8_t> data) {
   auto &sensor = at(address);
-  if (!sensor.powered)
+  if (!sensor.powered) {
+    ++sensor.unanswered;
     return false;
+  }
   assert(data.size() >= 2);
   const auto command = static_cast<std::uint16_t>((data[0] << 8) | data[1]);
   seen.push_back(command);
@@ -106,7 +112,9 @@ inline bool write(void *, std::uint8_t address,
     return true;
   case 0xD014: // Get Product Name exists on the SEN6x only
     return !sps;
-  case 0xD002: // no SEN63C has answered this yet, so the board must not ask
+  // codecs v1.2.0 does not match the "00085700" a real SEN63C answers (#292),
+  // so the board must not ask one.
+  case 0xD002:
     assert(sps);
     return true;
   case 0x0202:
@@ -200,6 +208,7 @@ inline constexpr board_modules::Host kHost{
 // Fresh sensors, both powered and idle, with plausible values.
 inline void reset() {
   clock_us = 600000;
+  longest_poll_us = 0;
   logged.clear();
   seen.clear();
   sen63c = {.powered = true, .name = "SEN63C", .version = 0x0503};
@@ -225,11 +234,14 @@ struct Rig {
       sps30_snapshot};
 
   // The main loop for `seconds`, one pass every 100 ms.
-  void run(double seconds) {
+  // `blocking` is what the board passes, false shortly before a sample.
+  void run(double seconds, bool blocking = true) {
     const auto end = clock_us + static_cast<std::int64_t>(seconds * 1000000);
     while (clock_us < end) {
-      sen63c.poll();
-      sps30.poll();
+      const auto before = clock_us;
+      sen63c.poll(blocking);
+      sps30.poll(blocking);
+      longest_poll_us = std::max(longest_poll_us, clock_us - before);
       clock_us += 100000;
     }
   }
