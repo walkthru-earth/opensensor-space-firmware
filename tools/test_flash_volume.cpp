@@ -1,8 +1,11 @@
+#include "../firmware/common/src/flash_read.h"
 #include "../firmware/common/src/flash_volume.h"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -257,9 +260,46 @@ void longest_lines_fit() {
   assert(written.ends_with("formatted=1\n"));
 }
 
+// The wl_read stand-in (#297). Every size and offset gives the same bytes as
+// one read, no piece passes the buffer, and an error stops it.
+void reads_through_a_small_buffer() {
+  std::array<std::uint8_t, 9000> flash{};
+  for (std::size_t i = 0; i < flash.size(); ++i)
+    flash[i] = static_cast<std::uint8_t>(i * 7 + i / 256);
+  std::array<std::uint8_t, 512> buffer{};
+  for (const std::size_t size :
+       {0U, 1U, 511U, 512U, 513U, 1024U, 4096U, 8192U}) {
+    std::array<std::uint8_t, 8194> out{};
+    out.fill(0xa5);
+    std::size_t next = 300, calls = 0;
+    const int result = st::read_through(
+        buffer, 300, std::span(out).subspan(1, size),
+        [&](std::size_t from, std::span<std::uint8_t> piece) {
+          assert(from == next && !piece.empty() && piece.size() <= 512 &&
+                 piece.data() == buffer.data());
+          std::ranges::copy(std::span(flash).subspan(from, piece.size()),
+                            piece.begin());
+          next += piece.size();
+          ++calls;
+          return 0;
+        });
+    assert(result == 0 && calls == (size + 511) / 512);
+    assert(std::ranges::equal(std::span(out).subspan(1, size),
+                              std::span(flash).subspan(300, size)));
+    assert(out[0] == 0xa5 && out[size + 1] == 0xa5);
+  }
+  std::array<std::uint8_t, 4096> out{};
+  int calls = 0;
+  const int failed = st::read_through(buffer, 0, out, [&](std::size_t, auto) {
+    return ++calls == 3 ? 0x105 : 0;
+  });
+  assert(failed == 0x105 && calls == 3);
+}
+
 } // namespace
 
 int main() {
+  reads_through_a_small_buffer();
   mounts_without_format();
   formats_once_and_sets_flag();
   transient_failure_retries_without_format();
