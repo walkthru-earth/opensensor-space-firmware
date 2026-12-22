@@ -15,7 +15,8 @@ change here reaches every e-paper board.
   UI cannot draw. No board name and no pin lives here.
 - A driver that meets the `epd::Panel` concept (`panel.h`),
   `show(span frame, Refresh, Rect window)` returning
-  `std::expected<void, epd::Error>` plus `sleep()`. A concept, not a
+  `std::expected<void, epd::Error>` plus `sleep()`. It also meets
+  `epd::RefreshReport`, `busy_ms()` and `drawn()`, for the refresh log. A concept, not a
   virtual base. The frame convention is in `panel.h`. A driver refuses a
   mode it lacks with `Unsupported`.
 - One small transfer block in internal DMA memory for that driver. It sends

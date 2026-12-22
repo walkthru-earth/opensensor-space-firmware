@@ -252,7 +252,11 @@ std::expected<void, Error> Ssd1677::update(std::uint8_t sequence) {
     return r;
   if (auto r = cmd(0x20); !r)
     return r;
-  return wait_idle(kRefreshTimeoutMs);
+  const std::int64_t started = esp_timer_get_time();
+  const auto idle = wait_idle(kRefreshTimeoutMs);
+  busy_ms_ =
+      static_cast<std::uint32_t>((esp_timer_get_time() - started) / 1000);
+  return idle;
 }
 
 std::expected<void, Error>
@@ -397,6 +401,8 @@ std::expected<void, Error> Ssd1677::begin() {
 
 std::expected<void, Error> Ssd1677::show(std::span<const std::uint8_t> frame,
                                          Refresh mode, Rect window) {
+  busy_ms_ = 0;
+  drawn_ = mode;
   if (!started_)
     return std::unexpected(Error::NotReady);
   if (frame.size() != kFrameBytes)
@@ -407,7 +413,7 @@ std::expected<void, Error> Ssd1677::show(std::span<const std::uint8_t> frame,
   // now would refresh against stale RAM, so the frame goes out whole with
   // the clean waveform instead.
   if (mode == Refresh::Partial && !base_valid_)
-    mode = Refresh::Full;
+    drawn_ = mode = Refresh::Full;
   std::expected<void, Error> result;
   switch (mode) {
   case Refresh::Full:

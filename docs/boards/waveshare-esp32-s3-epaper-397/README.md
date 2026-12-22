@@ -168,6 +168,26 @@ differs, the raw values show which IMU axis points down in each pose. Fix
 epaper-ui-test`, then record the result in the bench record. Until then the
 UI orientation is unverified.
 
+## Refresh time in the log
+
+Each refresh logs `OS DISPLAY refresh=... ok=... ms=... error=...`, and from
+v0.14 also `busy_ms` at the end. `refresh` is the mode the driver used, so a
+partial one that had to go out as a full one reads `full`. `ms` is the whole
+refresh. `busy_ms` is the time the panel itself worked, from the refresh command
+to the end of BUSY. A slow refresh with a long `busy_ms` comes from the panel,
+not from the transfer. Polling adds up to about 20 ms.
+
+A full refresh of about 4.5 s in a cool room is normal, and the usual time is
+about 2.5 s. The panel controller picks its waveform by temperature, and the
+colder one takes 2.0 s longer. In the
+[bench test of 2026-12-22](https://github.com/walkthru-earth/opensensor-space-firmware/issues/297#issuecomment-7942390016)
+a panel set to 24.0 °C took about 2,530 ms and one set to 10.5 °C about
+4,530 ms. The step lies somewhere between the two. Partial refreshes take the
+same time in both cases.
+
+The panel temperature is not logged. The driver only writes to the panel, and
+reading register `0x1B` over the shared data pin is not proven on this board.
+
 ## Battery
 
 The board task reads the TG28 PMIC about every 30 s and caches the charge,

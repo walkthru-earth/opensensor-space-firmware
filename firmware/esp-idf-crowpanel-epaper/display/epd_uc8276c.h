@@ -60,6 +60,10 @@ public:
 
   [[nodiscard]] bool ready() const { return ready_; }
 
+  // About the last show(), see epd::RefreshReport.
+  [[nodiscard]] std::uint32_t busy_ms() const { return busy_ms_; }
+  [[nodiscard]] Refresh drawn() const { return drawn_; }
+
 private:
   enum class Mode : std::uint8_t { Full, Partial };
   enum class State : std::uint8_t { Deep, Standby, On };
@@ -87,11 +91,14 @@ private:
   std::uint8_t *block_ = nullptr; // Internal DMA RAM, the transfer block.
   std::uint8_t *prev_ = nullptr;  // PSRAM, the last frame shown.
   State state_ = State::Deep;
+  std::uint32_t busy_ms_ = 0;
+  Refresh drawn_ = Refresh::Full;
   bool have_prev_ = false;
   bool ready_ = false;
   bool started_ = false;
 };
 
 static_assert(Panel<Uc8276c>);
+static_assert(RefreshReport<Uc8276c>);
 
 } // namespace opensensor::epd

@@ -61,4 +61,21 @@ concept Panel = requires(P &panel, std::span<const std::uint8_t> frame,
   panel.sleep();
 };
 
+// What a driver tells the refresh log about its last show(). Apart from Panel,
+// so the drivers from before it still build for `epd-bus-test --baseline`.
+//
+// busy_ms() is how long the controller drove the glass, from the refresh
+// command until it released BUSY, up to one poll step too long. It leaves out
+// the reset, the setup and the frame transfer, so a slow refresh in a log tells
+// the panel from the firmware. A timeout counts too, and it is 0 when that
+// show() sent no refresh command.
+//
+// drawn() is the mode the driver used. It differs from the one asked for when
+// a Partial had no base image and went out as a Full.
+template <typename P>
+concept RefreshReport = requires(const P &panel) {
+  { panel.busy_ms() } -> std::same_as<std::uint32_t>;
+  { panel.drawn() } -> std::same_as<Refresh>;
+};
+
 } // namespace opensensor::epd
