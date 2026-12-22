@@ -1,348 +1,227 @@
 # 0007 Predictable file names
 
-| | |
-| --- | --- |
-| Status | **Accepted by the owner on 2026-12-22. Not built.** Boards still write the names with a boot id |
-| Date | 2026-12-22 |
-| Issue | [#145](https://github.com/walkthru-earth/opensensor-space-firmware/issues/145) |
-| Spec | stac-opensensor [#40](https://github.com/walkthru-earth/stac-opensensor/pull/40), decision OD-2026-12-22-1. It owns the name, the fields and the reader rule |
-| Read at | Firmware `3f9cc9f3`, stac-opensensor `732983f0`, mobile `87ce92ee` |
-| Replaces | The [first version](https://github.com/walkthru-earth/opensensor-space-firmware/blob/3f9cc9f36c79f6bf727c8be4b616af35b4cb9675/docs/shared/decisions/0007-predictable-names-and-day-index.md) of this record, which kept the old names and added a day index |
-| Related | [0001](0001-standalone-thing-stac.md), [0002](0002-small-parquet-files.md), [0004](0004-flash-fallback-archive.md), [0005](0005-record-only-with-time-and-setup.md), [0006](0006-upload-to-any-object-storage.md) |
+**Accepted by the owner on 2026-12-22. Not built.** Boards still write names
+with a boot id.
 
-The page keeps its old file name so that links to it still work.
-
-## Decision
-
-The owner wants file names that are "simple and predictable and easy to
-integrate into other systems". An outside system works out the name from the
-clock and the Thing UUID.
+## The naming rule
 
 ```text
-<prefix>/thing=<uuid>/year=2026/month=10/day=24/data_1300.parquet
-<prefix>/thing=<uuid>/year=2026/month=10/day=24/data_1300.json
+<prefix>/thing=<uuid>/year=2026/month=10/day=24/data_1300.parquet      13:00 to 13:15 UTC
+<prefix>/thing=<uuid>/year=2026/month=10/day=24/data_1300.json         its STAC Item
+<prefix>/thing=<uuid>/year=2026/month=10/day=24/data_1300_02.parquet   a second file of that slot
 ```
 
-1. `HHMM` is the UTC start of the slot. A slot is **15 minutes on every
-   board**. No setting changes it, see [One slot length](#one-slot-length).
-2. A further file of the same slot is `data_1300_02`, then `data_1300_03`, up
-   to `_99`. In the rare case that the board cannot prove a name is free, it
-   uses the old name with the boot id, which is always unique.
-3. The board uploads a file once, and never while its slot is the one in use.
-4. The boot id, the row range and the file counter move into the File Item and
-   the Parquet footer.
-5. The board writes no `_items.json`.
-6. Readers drop repeated rows by Thing, boot id and `sequence`, never by time.
-
-### The name as a regex
+1. `HHMM` is the UTC start of a slot of **15 minutes, on every board**.
+2. A further file of a slot gets `_02`, then `_03`, up to `_99`.
+3. When the board cannot prove that a name is free, it uses the **boot name**,
+   `data_HHMM_<boot>_<first>-<last>-<n>` as today. It is always unique.
+4. A file is uploaded once, and never while its slot is the one in use.
+5. Boot id, row range and file counter move to the Item and the footer.
 
 ```text
 ^data_(?:[01][0-9]|2[0-3])(?:00|15|30|45)(?:_(?:0[2-9]|[1-9][0-9]))?\.(?:parquet|json)$
 ```
 
-- An open file is `data_1300.partial` and has the number it will keep.
-- `.` sorts before `_`, so names in byte order are in time order.
-- Old names, `data_HHMM_<32 hex>_<first>-<last>-<n>`, never match it.
-- The longest name is 20 characters, shorter than today's. So the FAT and LIST
-  limits hold (`firmware/common/src/sync_codec.h`, 384 bytes for a path).
-- `unsynced/` and benchmark names do not change. They are never uploaded.
+Names in byte order are in time order. An open file is `data_1300.partial`.
+`unsynced/` and benchmark names do not change and are never uploaded.
 
-### What the lead proposed and what changed
-
-| Proposal | Result |
+| | |
 | --- | --- |
-| `data_HHMM.parquet` and `data_HHMM.json` | Kept |
-| One file per slot | **Changed.** A second file gets `_02`. One file per slot cannot be kept without losing rows or merging files on the board, see [Options](#options) |
-| Lists of boot ids and ranges in one Item | **Changed.** Single values. Each file has its own Item and one boot |
-| The Item `id` is the file name | **Changed.** The `id` is `2026-10-24_data_1300`. `data_1300` comes back every day, and STAC asks for an `id` that is unique in the Collection |
-| Keep `_items.json` if it earns its place | **Dropped**, see [below](#no-day-index) |
+| Issue | [#145](https://github.com/walkthru-earth/opensensor-space-firmware/issues/145) |
+| Spec | stac-opensensor [#40](https://github.com/walkthru-earth/stac-opensensor/pull/40), OD-2026-12-22-1. It owns the name, the fields and the reader rule |
+| Read at | Firmware `3f9cc9f3`, stac-opensensor `732983f0`, mobile `87ce92ee` |
+| Replaces | The [first version](https://github.com/walkthru-earth/opensensor-space-firmware/blob/3f9cc9f36c79f6bf727c8be4b616af35b4cb9675/docs/shared/decisions/0007-predictable-names-and-day-index.md), old names with a day index. The page keeps its file name so links still work |
 
-## Options
+## What we do not do
 
-Many slots have one file, and some do not. In two card copies from the bench,
-15 of 316 slots on CoreS3 and 15 of 2,005 on the ePaper-3.97 have more than
-one file. The largest has 9. In 24 of these 30 slots the board had restarted.
-
-| | A. Join the files on the board | **B. A number for each further file** | C. Reopen the slot file after a restart |
-| --- | --- | --- | --- |
-| Files per slot | One, for rows that arrive in time | One, sometimes more | One |
-| New code | A Parquet merge on the board, with all rows decoded again for the Item statistics | A small record of used names | A Parquet writer that can continue a file |
-| Rows at risk | A cut during the join, and rows that arrive after the upload | None found, see [the cases](#each-case) | All rows of the file. A cut `.partial` has no footer and cannot be read |
-| Limits | One footer holds one boot, location and schema, so joined files need a new format | A few files keep the old name, see [below](#the-record-of-used-names) | Finalized Parquet is never changed, and FLUSH must finalize |
-| Late rows | Still need a second name | The next number | Still need a second name |
-
-**B is chosen.** It is the only one that keeps every rule we have, and A and C
-need its second name anyway. The lead accepted this on 2026-12-22, and a
-second independent review agrees.
-
-**The price of a join.** The writer only appends and takes its rows from the
-RAM batch (`append_group` in `os_logger.cpp`), so a join decodes every piece,
-writes a whole new file with one footer and deletes the finished pieces, which
-today never change. `parquet_columns.h` can decode pages on the board but
-refuses the geometry column, and the Item statistics need all rows a second
-time. After that work, 24 of the 30 split slots would still hold rows of more
-than one boot under a footer with one boot id, and a swapped card or a late
-piece would still need `_02`.
-
-### Why a plain name alone is not safe
-
-Uploads are create only, and the board cannot read the store. Take one Thing
-and two cards.
-
-1. Card A holds 13:00 to 13:05 as `data_1300.parquet`. It is uploaded.
-2. The owner puts in card B at 13:06. The card is empty, so the board writes
-   13:06 to 13:15 as `data_1300.parquet` again.
-3. The PUT gets 412, and the board books the file as uploaded
-   (`firmware/common/upload/src/os_upload_policy.cpp:458`).
-4. Nine minutes of rows never reach the store, and nothing says so. A store
-   without create only, such as Backblaze B2, loses the first file instead.
-
-Waiting for the slot to end does not help when the clock is set back or card A
-returns later. So the board must remember the names it has used, and not on the
-card.
+| Idea | Why not |
+| --- | --- |
+| One plain name per slot | In two card copies 30 of 2,321 slots have more than one file, up to 9. A second `data_1300` is refused or replaces the first |
+| Join the pieces on the board | It decodes and rewrites finished files, mixes boots under a footer with one boot id, and a late piece still needs `_02` |
+| Reopen the slot file after a restart | A cut file has no footer and cannot be read, and a finished file never changes |
+| A day index `_items.json` | Readers can work out the names. The host's month Catalog lists the rest that have an Item |
+| Take the next number after a 412 | It renames a finished file that a phone may hold, and does nothing on a store that never answers 412 |
+| Use a number again when only its `.partial` exists | A card pulled with an open `data_1300.partial` never saved the number. The next card can use it, and then the first card comes back |
 
 ## The record of used names
 
-One NVS blob in the namespace `parquet`, bound to the Thing id, about 250
-bytes.
+The card cannot tell which names are used, since the owner can swap it. So the
+board keeps one NVS blob in the namespace `parquet`, bound to the Thing id,
+about 250 bytes.
 
 | Part | Content |
 | --- | --- |
-| Runs | Up to 8 ranges of used slots. A board that runs without a break has one |
+| Runs | Up to 8 ranges of used slots |
 | Counts | Up to 32 slots with more than one file, each with its highest number |
 | Floor | The newest slot whose count was dropped |
 
-**To name a file**
+| The slot is | Name |
+| --- | --- |
+| In the counts | The next number, or the boot name past 99 |
+| In no run | `data_HHMM` |
+| In a run, after the floor | `_02` |
+| In a run, not after the floor | The boot name |
 
-1. The slot is in the counts. Take the next number.
-2. The slot is in no run. Take the plain name.
-3. The slot is in a run and after the floor. Take `_02`.
-4. The slot is in a run and not after the floor. Use the **boot name**, the
-   `data_HHMM_<boot>_<first>-<last>-<n>` of today. It needs no record.
-5. The number would pass 99. Use the boot name.
-6. If the card or the flash volume already has a slot name with any extension,
-   take the next free number.
-
-**To close a file**, save the record first and rename the `.partial` second. A
-cut between the two skips a number and never repeats one. A cut before both
-leaves a `.partial` for quarantine, and its number is used again.
-
-When the counts are full, drop the smallest count, the oldest slot first and
-never the slot in use. When the runs are full, join the two nearest. Neither
-can repeat a name.
+If the card or the flash already has that slot name, take the next free number.
+To close a file, **save the record first and rename the `.partial` second**. A
+cut between the two skips a number and never repeats one. When the counts are
+full, drop the smallest, the oldest slot first and never the slot in use. When
+the runs are full, join the two nearest. Neither can repeat a name.
 
 **When NVS fails**
 
-- A failed save prints a `PARQUET ERROR` line, and the file is finalized under
-  its boot name. So no slot name exists that the record does not know.
+- A save that fails gives the file its boot name and a `PARQUET ERROR` line.
 - A **missing or damaged** record counts as damaged, unless the Thing id was
-  made in this same boot. ESP-IDF 6.1.1 erases an entry that fails its check
-  and then answers `ESP_ERR_NVS_NOT_FOUND` (`nvs_page.cpp`, `findItem`), so a
-  damaged record can look like one that never existed.
-- The board replaces such a record by one whose run and floor reach the later
-  of now and the newest file on the card and in flash. Old slots then get boot
-  names and new slots get plain names. A line says so. The first boot after
-  the update takes this path too, so its first slot has a boot name.
+  made in this same boot. ESP-IDF 6.1.1 erases a damaged entry and then answers
+  `ESP_ERR_NVS_NOT_FOUND` (`nvs_page.cpp`, `findItem`). The new record has one
+  run and a floor up to the later of now and the newest file on the card and in
+  flash. So old slots get boot names and new slots get plain names.
+- The first boot after the update takes this path, so its first slot has boot
+  names.
 - An erased NVS gives a new Thing id, and so a new folder.
 
-**Cost.** One save per file, about 96 a day. By the NVS layout a save takes
-about 10 of the 630 entries, so each page is erased one or two times a day.
-This is arithmetic and not a measurement. The build PR measures free entries.
+**Cost.** About 96 saves a day of about 10 of the 630 NVS entries, so each page
+is erased one or two times a day. This is arithmetic, not a measurement.
 
-**Checked with a model**, not on a board. Anyone can run it again with
-`python3 docs/shared/decisions/0007-slot-name-model.py`. It has three cards and
-the flash, restarts, clock jumps up to a day, power cuts, failed saves and a
-damaged record. The fault rates are made up and set high on purpose. The last
-column counts files behind two skipped numbers, which only a listing finds.
+**A model, not a measurement.** It has three cards and the flash, restarts,
+clock jumps, cuts and a damaged record, with made-up fault rates set high. The
+script is not kept in the repo, because it tests the rule and not our code. It
+can be read at
+[23f25f64](https://github.com/walkthru-earth/opensensor-space-firmware/blob/23f25f64447fe8cf1b28835f3abe747ca5394b82/docs/shared/decisions/0007-slot-name-model.py).
 
-| Naming | Files | Names used twice | Boot names | Behind two gaps |
-| --- | ---: | ---: | ---: | ---: |
-| By what the card holds | 4,498,151 | 6,256 | 0 | 0 |
-| A smaller record, 4 runs and only the last slot | 4,498,198 | 0 | 59,241 | 1 |
-| **The record above** | 4,498,198 | **0** | 923 | 1 |
-| *Faults ten times more frequent* | | | | |
-| By what the card holds | 4,481,847 | 194,300 | 0 | 0 |
-| The record, a missing one read as a first boot | 4,482,060 | 4,007 | 128,109 | 219 |
-| A smaller record | 4,482,069 | 792 | 541,452 | 59 |
-| **The record above** | 4,482,068 | 746 | 135,295 | 221 |
+| About 4.5 million files | Used twice | Boot names | Used twice, 10x faults |
+| --- | ---: | ---: | ---: |
+| By what the card holds | 6,256 | 0 | 194,300 |
+| A smaller record, 4 runs and the last slot | 0 | 59,241 | 792 |
+| **The record above** | **0** | **923** | 746 |
 
-The smaller record is as safe. It is not chosen, because after the clock is set
-back by a day it gives every slot of that day a boot name, and the owner wants
-names that can be worked out.
+The larger record is chosen for its few boot names. The smaller one gives a
+boot name to every slot that is used again after the clock was set back.
 
-A number stays skipped after a cut between save and rename, even when its
-`.partial` is still there. Giving it out again is not safe. A card pulled with
-an open `data_1300.partial` leaves the number unsaved, the next card can use
-`data_1300`, and the first card then comes back.
-
-**One hole is left**, the 746 above. It needs three faults together, a damaged
-record, a clock that was ahead before, and the file from that time on another
-card. With all cards in view the same run had none. The next section says what
-the board does then.
+**One hole is left.** It needs a damaged record, a clock that was ahead before,
+and the file from that time on another card. The next section says what happens
+then.
 
 ## When the store already has the name
 
-Today every 412 is booked as done (`os_upload_policy.cpp`, `classify_put`). That
-is right for a retry and hides a lost file. The build tells them apart.
+Today every 412 counts as done (`classify_put` in `os_upload_policy.cpp`). That
+hides a lost file. The build tells two cases apart. Azure 409
+`BlobAlreadyExists` is treated the same way.
 
-| 412 on | Meaning | The board |
-| --- | --- | --- |
-| The last PUT that has no ledger line yet | Our own retry, after a lost reply or a failed ledger write | Books it with the etag `exists`. No error |
-| Any other name | The store may hold other bytes | Books it with the etag `taken`, prints a `PARQUET ERROR` line and adds one to a new count in the upload status, page 11. The app shows it. The file stays on the card |
+| 412 on | The board |
+| --- | --- |
+| The last PUT that has no ledger line yet, so our own retry | Ledger etag `exists`. Counts in `done` |
+| Any other name | Ledger etag `taken`, a `PARQUET ERROR operation=upload reason=taken` line, `last_err` set. **Never counts in `done`**. The upload goes on with the next file, and this one stays on the card |
 
-The name of that PUT is kept in RAM, so a restart can give one false error. A
-card copied without its `upload/ledger` folder gives one for each file. Both
-are safe. The error also shows two boards with one copied NVS, which the boot id
-kept apart until now.
+**Status.** Page 11 gets one new key, `taken`, a u32. It is the number of
+objects with a `taken` ledger line, counted by the archive walk like `queued`
+and null before the first walk. So it is still there after a restart. `err` alone
+is not enough, because the next success clears it.
 
-**A store with create only off gives no 412.** The presets for Backblaze B2 and
-Garage are such stores. There the second file replaces the first and answers
-200, so in the case of the hole the first file is lost from the store with no
-error. It stays on its card. `upload-providers.md` says so.
+**App.** `UploadStatus` in `UploadTarget.kt` reads `taken`. Above 0, the cloud
+upload card shows a warning, in both languages, that the store already holds
+these names and the files are still on the card.
+
+**Wire contract.** It changes by this one added key. `proto` stays 3. Readers
+take keys by name and ignore unknown ones, and the app of today does so. It
+just shows no warning. Page 11 grows from at most 448 to 467 bytes, under the
+470 of `kStatusJsonMax` and the 480 of a page.
+
+- The name of the last PUT is kept in RAM. A restart after a lost reply can give
+  one false error, and a card copied without `upload/ledger` one per object.
+  No rows are lost.
+- The Item is uploaded on its own, also when its Parquet is `taken`. A reader
+  can compare `file:checksum`.
+- The error also shows two boards with one copied NVS.
+- **A store with create only off gives no 412**, such as the presets for
+  Backblaze B2 and Garage. There the second file replaces the first with no
+  error. The first stays on its card. `upload-providers.md` says so.
 
 ## Each case
 
-| Case | What happens | Rows |
-| --- | --- | --- |
-| Restart in a slot | The open `.partial` goes to quarantine, as today. New rows go to a new file. It is `data_1300` when no file of the slot was finalized before, else the next number | Rows of the cut file are in quarantine, as today |
-| FLUSH | The open file is finalized as `data_1300`, the next is `data_1300_02`. Both upload when the slot is no longer in use | Kept |
-| Clock set back in one boot | A slot that was used gets the next number | Kept |
-| Clock wrong far ahead, then fixed | The wrong slots stay in the record as their own run. Real slots keep plain names. The files upload at once, because their slot is not the one in use. Waiting for the slot to end could take months | Kept. `updated` in the Collection stays ahead |
-| Card swap | The record is in NVS, so card B continues with `_02` | Kept |
-| Old card comes back | Its files upload late under their own names | Kept |
-| Flash fallback and copy back (0004) | Card and flash share the record, so names never meet. The copy uploads late | Kept |
-| Rows held before the first UTC (0005) | They are dated and named by their own slot | Kept |
-| Upload retry after a lost reply | The PUT gets 412 for the same bytes and is booked as a retry, see [above](#when-the-store-already-has-the-name) | Kept |
-| 412 on a key with other bytes | Needs someone else who writes the key, or the three faults [above](#the-record-of-used-names). An error line and the upload status show it | Kept on the card, not in the store |
-| Location, mobility, deployment or codec change | The open file is finalized, the next number follows. One file still has one location rule and one footer | Kept |
-| A slot needs more than 99 files | Further files get the boot name | Kept |
-| NVS cannot be read or written | Boot names, see above | Kept |
-| Factory reset | New Thing id, new folder, new record | Kept |
+No case below loses a finished file, except where it says so.
+
+| Case | What happens |
+| --- | --- |
+| Restart in a slot | The open `.partial` goes to quarantine with its rows, as today. New rows get `data_1300` when the slot has no finished file, else the next number |
+| FLUSH, or a location, mobility, deployment or codec change | The open file is finished, the next number follows |
+| Clock set back | A used slot gets the next number, or a boot name when it is not after the floor |
+| Clock far ahead, then fixed | The wrong slots are a run of their own. Their files upload at once, since they are not in the slot in use. Real slots get plain names. `updated` in the Collection stays ahead |
+| Card swap in a slot | The record is in NVS, so card B goes on with `_02` |
+| Old card comes back | Its files upload late under their own names |
+| Flash fallback and copy back ([0004](0004-flash-fallback-archive.md)) | Card and flash share the record, so names never meet |
+| Rows held before the first UTC ([0005](0005-record-only-with-time-and-setup.md)) | Named by their own slot |
+| 412 on a key with other bytes | An error, see [above](#when-the-store-already-has-the-name). The file is on the card and not in the store |
+| Factory reset | New Thing id, new folder, new record |
 
 ## What holds the facts now
 
-| Fact | Before | After |
-| --- | --- | --- |
-| Boot id | Name, footer `firmware.boot_id`, row columns `boot_id_hi` and `boot_id_lo` | Item `opensensor:boot_id`, footer, rows |
-| Row range | Name, row column `sequence` | Item `opensensor:sequence_range`, rows |
-| File counter | **Only the name** | Footer `file.counter`, Item `opensensor:file_counter` |
-| Slot length | Footer `file.rotation_interval_s` | The same, always 900 |
+| Fact | After |
+| --- | --- |
+| Boot id | Item `opensensor:boot_id`, footer, rows |
+| Row range | Item `opensensor:sequence_range`, rows |
+| File counter, only in the name before | Footer `file.counter`, Item `opensensor:file_counter` |
+| Item `id` | `2026-10-24_data_1300`. `data_1300` comes back every day, and STAC asks for an `id` that is unique in the Collection |
 
-The Item copies let a reader of the JSON alone put files in order and see
-missing rows. The counter needs the footer because an Item must be rebuildable
-from its Parquet. The footer change does not move `dict` or `desc`.
+The footer change does not move `dict` or `desc`.
 
 ## One slot length
 
-The owner fixed the slot at 15 minutes on every board on 2026-12-22. Nothing
-in NVS, `SET_CONFIG` or the app sets it today. One serial command does, and it
-is lost at a restart. So little has to go.
+No stored setting, `SET_CONFIG` key or app control sets the length today. One
+serial command does, and it is lost at a restart.
 
 | Where | What goes | What stays |
 | --- | --- | --- |
-| Firmware settings | The serial command `parquet interval 600\|900\|1800\|3600` and its `PARQUET CONFIG interval_s=` line, the variable `rotation_seconds` in `os_logger.cpp`, `interval_seconds` in `os_logger_status.h` and `interval_s=` in the `PARQUET STATUS` and `PARQUET BEGIN` lines | One constant of 900 in `os_logger_cadence.h`, used by `os_logger_rotation.h`. The bench script `tools/parquet_device.py` loses the four commands |
-| Wire contract | `int_s` in STATUS over BLE and LAN | Nothing else on the wire holds it. `proto` stays 3 |
-| App | `intervalSeconds` in `JsonModels.kt`, the row "new file every" in `TodayCards.kt` with its strings in both languages, and `int_s` in the demo sensor. The app has no control for it | The four lengths in `OpenSensorFooter.kt` and `FileItems.kt`, for older files |
-| Spec | `opensensor:rotation_interval_s` in the Item and the Collection, which the first draft had added | The footer `file.rotation_interval_s`, 900 for a slot name and else one of four |
-
-`int_s` goes and does not stay as a constant, because a key that never changes
-tells the app nothing. An app from before the change reads it as missing and
-shows no value.
-
-`opensensor:rotation_interval_s` **does not earn its place**. It would say 900
-in every Item, and the name already says so. The footer keeps the number,
-because files from before this change can have 600, 1800 or 3600, and their
-Item cannot be rebuilt without it. If the slot length ever changes, that is a
-new name rule in the spec and not a new value in a field.
+| Firmware | The command `parquet interval 600\|900\|1800\|3600` with its `PARQUET CONFIG` line, `rotation_seconds` in `os_logger.cpp`, and `interval_s=` in the `PARQUET STATUS` and `PARQUET BEGIN` lines | One constant of 900 in `os_logger_cadence.h` |
+| Wire contract | `int_s` in STATUS. An old app shows no value for it | `proto` stays 3 |
+| App | `intervalSeconds` and the row "new file every" | The four lengths, for older files |
+| Spec | `opensensor:rotation_interval_s`, which would always say 900 | The footer `file.rotation_interval_s`, since older files can have 600, 1800 or 3600 |
 
 ## How a reader finds a file
 
-The rule for readers is in [integrating.md](../integrating.md#find-a-file-from-the-time)
-and in the spec. Three board rules make it true.
+The rule is in [integrating.md](../integrating.md#find-a-file-from-the-time) and
+the spec. It needs these from the board.
 
-- Uploads go oldest first, and the files of one slot in number order.
-- The Collection goes last, so `updated` never passes a file still waiting on
-  the same card, unless the clock was wrong.
-- The board sends `Cache-Control: no-cache` with `collection.json`, README.md
-  and AGENTS.md, and `x-ms-blob-cache-control` on Azure. Google Cloud Storage
-  lets caches keep a public object for
-  [one hour](https://docs.cloud.google.com/storage/docs/metadata#cache-control)
-  without it.
+- Uploads go oldest first, the files of a slot in number order, and the
+  Collection last.
+- `Cache-Control: no-cache` goes with `collection.json`, README.md and
+  AGENTS.md, and `x-ms-blob-cache-control` on Azure. Without it Google Cloud
+  Storage lets caches keep a public object for
+  [one hour](https://docs.cloud.google.com/storage/docs/metadata#cache-control).
 
-**Late files.** There is no upper limit on how late a file can be, so a look
-back of 7 days is too short. Readers look at today and yesterday each hour, at
-this and last month each day and at the whole Thing each month.
-
-**Files with no Item.** A file with no location has no Item, so it is in no Item
-list and no month Catalog, and it does not move `updated`. It follows the same
-name rule. So readers ask for the `.parquet` and never for the `.json` first.
-
-**Limits.** Only a listing is complete.
-Amazon S3 answers [403 and not 404](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)
-for a missing file when the reader may not list. A file name repeats every
-day, so a tool that puts files of many days in one folder must rename them.
-
-## No day index
-
-`_items.json` had one job, to give a reader names it could not guess. It can
-guess them now. These rules go away, and each removal has a cost.
-
-| Removed | Cost |
-| --- | --- |
-| `_items.json`, one GET per day | A reader sends about two or three GETs per slot, so about 200 to 300 for a full day of 15 minute slots |
-| `opensensor:closed` | No end of day sign. `updated` says how far uploads are |
-| `since`, `gap through`, the eight day records, the stored destination and card serial | None. The record of used names replaces them and needs no destination |
-| `_items_rebuilt.json` from a host | Old names in a store are found by a listing or the host's month Catalog (`npm run catalog` in stac-opensensor) |
-| The wider overwrite right in each owner's key | None. Keys stay as they are |
-| Its own error path in the uploader and about 5 MB of upload a day | None |
-| One JSON per day for readers such as OpenAQ | OpenAQ would read one Item per slot. A daily file can still come from a host, see [0002](0002-small-parquet-files.md) |
-
-## Review by an outside developer
-
-A developer who did not know this record reviewed the names on 2026-12-22, with
-copies of the cards of one CoreS3 and one ePaper-3.97 and with the store. They
-prefer unique names and a listing. The owner chose names from the time, so each
-finding is answered for those. The counts marked "again" were taken again from
-the same two copies for this record.
-
-| Finding | Checked | Answer |
-| --- | --- | --- |
-| With one plain name per slot, 1,227 rows are lost in a create only store and 1,045 in a store that overwrites | **True.** Again gives 1,272 and 1,053 of 207,227 dated rows, with the files of a slot in time order. The small gap is not explained, and the order of the files changes both counts | No file shares a name. The second file is `_02`, and the [record of used names](#the-record-of-used-names) holds across cards. So these rows are kept without a join |
-| Boot id and time alone are not unique | True. Again gives 13 further files of the same slot and boot, in 8 slots | A counter and not the boot id tells files apart |
-| Four files have no Item, 193 rows with no location | True, again the same | They have the same names, and readers ask for the `.parquet`, see [above](#how-a-reader-finds-a-file) |
-| Drop repeats by boot id and sequence, not by time | **True.** `sequence` starts at 0 in each boot and only grows, and a clock change does not reset it. Again gives no repeat by either key in both copies | Changed in the spec, its example query and `integrating.md` |
-| `closed`, `gap through`, `since` and `_items_rebuilt.json` are more than a reader needs | Agreed | All are gone, see [No day index](#no-day-index) |
-| A look back of 7 days is too short. 250 of 343 CoreS3 files came over a day late and 502 ePaper files 23 to 30 days late | The times are from the store and were not taken again. The code sets no limit on how late a file can be | Three looks, up to the whole Thing each month |
-| Do not continue a listing from the last key | True. A late file has an older name and sorts before it | In the spec |
-| A 404 does not say late, off or never | True, and no name can fix that | The spec says an empty slot is empty for now. `updated` helps, and the later looks find the file |
-| Many requests, 193 GETs for a full day and about 71 listing pages a year | Follows from 96 files and 96 Items a day | A plain name does not change the number of files. A listing is the cheap way for the wide looks |
-| No `catalog.json` or `collection.json` in the store | Not taken again. The board needs the owner fields, and the host job must run | Not part of this record. `integrating.md` has the steps |
-| `month` and `day` come back as different types in DuckDB | True | `integrating.md` now sets `hive_types` |
-| PM2.5 has two column names | True | Not part of this record. `integrating.md` explains it |
-| 4,656 rows without a time are only on the ePaper card | True, again the same | `unsynced/` files are never uploaded. Since [0005](0005-record-only-with-time-and-setup.md) no new ones are written |
-
-No finding shows a row loss that names from the time cannot avoid. The one
-that is left needs [three faults together](#the-record-of-used-names).
-
-A second independent review came on the PR the same day. Its findings are in
-the rules above. They are a missing record read as damaged, two results for a
-412, stores with create only off, files from a clock that was ahead, and the
-model in this repo.
+Only a listing is complete. It finds boot names, files with no Item and a file
+behind two skipped numbers. Amazon S3 answers
+[403 and not 404](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)
+for a missing file when the reader may not list.
 
 ## Files with old names
 
-They stay on cards, phones and stores for ever, and are never renamed or
-rewritten.
+They stay for ever and are never renamed. Board, phone and crosslink check
+accept both forms. Readers find them with a listing, the glob or the month
+Catalog.
 
-| Who | What it does |
+## Review by an outside developer
+
+They read the store and copies of two cards on 2026-12-22 and prefer unique
+names and a listing. The owner chose names from the time. "Again" marks what was
+counted again for this record.
+
+| Finding | Answer |
 | --- | --- |
-| Board | Lists, serves and uploads them under their old name, with the Item they have. Writes a new one only by the rules above |
-| Crosslink check | A new pair has the same stem. The old rule stays for old pairs |
-| Phone | Accepts both forms, in the archive, in the Item check and in the cloud |
-| Reader | Finds them with a listing, the glob or the month Catalog. Names cannot be guessed. The same holds for the few new files with a boot name |
+| Plain names alone lose 1,227 rows in a create only store, 1,045 in one that overwrites | True. Again gives 1,272 and 1,053 of 207,227 rows, and the small gap is not explained. `_02` and the record keep these rows without a join |
+| Boot id and time are not unique | True, again 13 further files in 8 slots. A number tells them apart |
+| Four files, 193 rows, have no Item | True, again the same. They follow the same name rule, and readers ask for the `.parquet` first |
+| Drop repeats by boot id and sequence, not by time | True. `sequence` starts at 0 in each boot and only grows. Changed in the spec and `integrating.md` |
+| `closed`, `gap through`, `since` and a rebuilt index are too much | All are gone |
+| 7 days of looking back is too short, 502 files came 23 to 30 days late | Not counted again, but the code sets no limit. Readers look at the whole Thing each month |
+| Never continue a listing from the last key | True, a late file sorts before it. In the spec |
+| A 404 does not say late, off or never | True, and no name can fix it. An empty slot is empty for now |
+| Many requests, 193 GETs for a day | It follows from 96 files and 96 Items a day. A listing is cheaper for the wide looks |
+| No `collection.json` in the store, two PM2.5 names, mixed DuckDB types, 4,656 undated rows only on the card | Not part of this record. `integrating.md` covers the first three. Undated rows are never uploaded, and since 0005 no new ones are written |
 
-The first slot after the update can hold old names only, since the board has no
-record yet. Plain names start with the next slot.
+None shows a row loss that names from the time cannot avoid. A second review on
+[#326](https://github.com/walkthru-earth/opensensor-space-firmware/pull/326)
+led to the rules for a missing record, a 412 and a clock that was ahead.
 
 ## Files to change in the build
 
@@ -361,8 +240,8 @@ record yet. Plain names start with the next slot.
 | `firmware/common/src/sync_codec.h` | `dated_parquet_shape` takes both forms |
 | `firmware/common/stac/src/os_stac_item.{h,cpp}`, `os_stac_collection.{h,cpp}` | Name forms, Item `id` with the date, the three fields. A slot name needs 900 s, a boot name keeps the four lengths |
 | `firmware/common/upload/src/os_upload_policy.{h,cpp}` | `finalized_dated` for both forms, no upload while the slot is in use |
-| `firmware/common/upload/src/os_upload_planner.*`, `os_upload_engine.cpp`, `os_upload_request.cpp` | Order in a slot, the name of the PUT with no ledger line, `exists` and `taken`, `Cache-Control` |
-| `firmware/common/upload/src/os_upload_status.{h,cpp}` | The count of taken names on page 11 |
+| `firmware/common/upload/src/os_upload_planner.*`, `os_upload_engine.cpp`, `os_upload_request.cpp` | Order in a slot, the name of the PUT with no ledger line, `exists` and `taken`, the `taken` count of the walk, `Cache-Control` |
+| `firmware/common/upload/src/os_upload_status.{h,cpp}` | The key `taken` on page 11, see [above](#when-the-store-already-has-the-name) |
 | `firmware/esp-idf-crowpanel-epaper/logger/history_restore.cpp`, `restore_order.h` | They read boot and first row from the name. Order by day, `HHMM` and number, and take the boot from the footer. The shortest slot is now 15 minutes, so a day has 96 slots |
 | `tools/compact_archive.py`, `tools/compactor_fixture.cpp`, `tools/parquet_device.py`, `tools/opensensor_client/client.py`, `tools/analyze_discharge.py` | Both forms. `analyze_discharge.py` reads the boot from the name today and takes it from the footer. `parquet_device.py` loses `parquet interval` |
 | `tools/contract_copies.json`, `tools/stac_opensensor/`, `tools/fixtures/stac/` | Move the pin to the merged spec commit with `pixi run contract-copies-update` |
@@ -378,7 +257,8 @@ record yet. Plain names start with the next slot.
 | `core/stac/.../FileItems.kt`, `ThingCollections.kt` | Both forms, the `id` and the three fields |
 | `core/history/.../OpenSensorFooter.kt` | `file.counter` |
 | `feature/files/.../FileGrouping.kt` | `WINDOW` needs a `_` after `HHMM` today. Show the number of a further file |
-| `core/protocol/.../JsonModels.kt`, `feature/today/.../TodayCards.kt` and its strings, `core/sync/.../DeviceSession.kt` | No `int_s`, see [One slot length](#one-slot-length). The new count of taken names. The comment at `ReplyLimits` counts in 10 minute files, its limit stays |
+| `core/protocol/.../JsonModels.kt`, `feature/today/.../TodayCards.kt` and its strings, `core/sync/.../DeviceSession.kt` | No `int_s`, see [One slot length](#one-slot-length). The comment at `ReplyLimits` counts in 10 minute files, its limit stays |
+| `core/protocol/.../UploadTarget.kt`, `feature/device/.../CloudUploadCard.kt` and its strings in `values` and `values-ar`, `DeviceSessionTest.kt`, `DeviceUploadControllerTest.kt` | `taken` and its warning |
 | `core/demo/.../DemoSensor.kt`, `tools/make_parquet_fixtures.py` | New names, no `int_s` |
 | `core/archive/.../HivePartition.kt`, `ArchivePorts.kt`, `ArchiveRecord.kt`, `core/sync/.../SyncPlanner.kt`, `core/database/.../ArchivedFile.kt`, `RoomArchiveIndex.kt`, `IosArchiveDatabase.kt`, `core/history/.../ArchiveIndexRepair.kt`, `feature/files/.../FilesController.kt`, `FilesScreen.kt`, `app/.../PlanFlow.kt` | Check that each keys files by the full path, and correct the comments |
 | Fixtures and tests | `core/stac/src/commonTest/fixtures/stac-opensensor/`, and the tests of the files above, first `FileIdentityTest`, `ArchiveLayoutTest`, `FileItemsTest`, `ThingCollectionsTest`, `FileGroupingTest`, `SafeNameTest`, `SyncPlannerTest`, `CloudCatchUpHistoryTest` |
@@ -387,46 +267,48 @@ record yet. Plain names start with the next slot.
 ### Order
 
 1. The spec PR merges.
-2. The mobile PR accepts both forms. It can ship first.
+2. The mobile PR accepts both forms and reads `taken`. It can ship first.
 3. The firmware PR writes the new names, with a new firmware identity and an
    entry in `mobile-migration.md`.
 
-### Tests the firmware PR must have
+### Host tests the firmware PR must have
 
-- Each row of [Each case](#each-case) that a host test can reach, with a
-  mutant that fails without the record.
+- Each row of [Each case](#each-case) that a host test can reach, with a mutant
+  that fails without the record.
+- A random run like the model, on the real `os_logger_slot_names.h`. No name
+  twice while the record is intact.
 - A cut before the save, between save and rename, and after the rename.
-- A card swap inside one slot against a store double that answers 412 to a
-  repeated key. No file with other bytes may be booked as `exists`.
 - A missing record with an old Thing id, and one with a new Thing id.
-- A file of a future slot uploads while the clock is right again.
+- A store double that answers 412, for our own retry and for other bytes. The
+  second is never in `done`, and `taken` is still there after a restart.
+- A file of a future slot uploads after the clock is right again.
 - Old and new names in one folder through LIST, LIST_SINCE, crosslink check,
-  flash copy and upload.
-- CrowPanel charts restored from new names, from old names and from both.
+  flash copy, upload and the CrowPanel chart restore.
 
 ### Bench tests before it ships
 
-A host test cannot show these. Each needs a dated bench record. Until then the
-new names must not ship.
+**Every row must pass, with a dated bench record, before a release.** A host
+test cannot show these. **R** marks the tests the independent reviewer asked for.
 
-| # | Open risk | Test and pass |
+| # | Test | Pass |
 | --- | --- | --- |
-| 1 | The NVS save is slow, fills the 20 KB partition or fails while Wi-Fi, BLE and an upload run | Time each save on every board, read free entries before and after a day. No sample deadline missed, no entry count that keeps falling |
-| 2 | A power cut repeats a name or loses more than the open file | Cut before the save, between save and rename, after the rename and between Parquet and Item. No name twice, finished files intact, cut file in quarantine |
-| 3 | A card swap in a slot repeats a name | Swap cards inside one slot, with a real store. `_02` arrives, no `taken`, every row in the store. Then PUT other bytes under the next name first, and see the error in the log and the app |
-| 4 | An old card or the flash fallback brings a name back | Run without a card, put it in, then put in an older card. Every file uploads once under its own name |
-| 5 | FLUSH and a restart in one slot | Both files upload when the slot is no longer in use, in number order |
-| 6 | A clock set back, or far ahead and then fixed | Do both. No name twice, the files from the future upload, real slots get plain names, note what `updated` says |
-| 7 | An unreadable or full NVS record | Damage it and also remove it. Files of old slots get boot names, upload, and one line says so |
-| 8 | Stores answer a repeated PUT or `Cache-Control` in another way | Upload to each supported provider. Only CoreS3 with source.coop has upload evidence today. A store without create only must be named in `upload-providers.md` |
-| 9 | CrowPanel charts after a restart | Restore from old names, new names and a card with both |
-| 10 | The phone mixes two days with the same `data_1300` | Sync two days over BLE and LAN and open both days in the app and in the cloud view. Every file once, in the right day |
-| 11 | Stack, internal memory and image size | Static stack check and free memory on every board, CrowPanel image within its limit |
-| 12 | The first boot after the update | Update a board with old files on its card. One slot has boot names, then plain names, and nothing uploads twice |
-| 13 | More further files or boot names than expected | Run each board for 48 hours. Count `_02`, boot names and missing `sequence` numbers |
+| 1 R | Run with NVS full, and also for a day with Wi-Fi, BLE and upload. Time each save and read the free entries, on every board | No missed sample deadline, free entries do not keep falling, a failed save gives a boot name |
+| 2 R | Cut power between save and rename, several times in one slot. Also before the save, after the rename, and between Parquet and Item | No name twice, finished files intact, the cut file in quarantine |
+| 3 R | Delete only the name record, keep the Thing id, and swap the card in the same slot. Also damage the record | Old slots get boot names, one line says so, every row is in the store |
+| 4 R | Lose an upload reply, with and without a restart after it | Without a restart no error. With one, at most one false `taken`. The file is in the store |
+| 5 R | Set the clock ahead, close a file, then correct the clock. Also set it back | The file uploads at once, no name twice, real slots get plain names |
+| 6 R | Fall back to flash in a slot, then copy back to a different card. Then put in an older card | Every file uploads once under its own name |
+| 7 R | Swap cards in a slot on a store with create only off, and on one with it on | `_02` arrives and both files are in the store |
+| 8 | PUT other bytes under the next name first | `taken` shows in the log, on page 11 and in the app, also after a restart. `done` does not count it |
+| 9 | FLUSH and restart in one slot | Both files upload after the slot, in number order |
+| 10 | Upload to each supported provider. Only CoreS3 with source.coop has upload evidence today | A repeated PUT and `Cache-Control` work as `upload-providers.md` says |
+| 11 | Restart the CrowPanel with old names, new names and both on the card | The charts come back |
+| 12 | Sync two days with the same `data_1300` over BLE and LAN | Every file once, in the right day, in the app and in the cloud view |
+| 13 | Update a board that has old files on its card | One slot of boot names, then plain names, and nothing uploads twice |
+| 14 | Run each board for 48 hours. Read free memory and check stacks and image size | `_02`, boot names and missing `sequence` numbers are counted and explained, all limits hold |
 
 ## What would reopen this
 
 - A reader that cannot send more than one GET per day.
-- A bench measurement that the NVS save is too slow or wears too much.
+- NVS saves that are too slow or wear too much on a board.
 - Boot names in new files more often than a few per thousand.
