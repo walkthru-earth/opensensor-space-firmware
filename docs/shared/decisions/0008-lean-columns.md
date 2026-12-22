@@ -204,7 +204,8 @@ this layout only. Older files have no `sensor_status`, so a filter on it drops t
 
 4. **Status 4 means valid, not settled.** A row is settled when its status is 4 and its
    time since boot, from `clock`, is at least the `settle_s` of the column. A glob reader
-   uses 180, the largest of all boards. In a file with no footer that time is not known.
+   uses 180, the largest of all boards. A row close to the limit can be judged wrong by
+   the size of a later clock correction. In a file with no footer that time is not known.
    After a sensor lost power alone, count from its first row with status 1. PROFILE has
    the query.
 5. After a merge with no footers, a `pm25_cf1_ug_m3` value marks a Plantower row and a
