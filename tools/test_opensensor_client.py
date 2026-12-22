@@ -630,10 +630,11 @@ async def runs_every_block_of_the_guide():
     async def found(_seconds=3.0):
         return [osc.FoundBoard("OS-6b40", "192.0.2.9", 47390, "3", "7f346482", "test")]
 
-    saved = osc.Board, osc.discover, os.getcwd()
+    saved = osc.Board, osc.discover, os.getcwd(), os.environ.get("HOME")
     async with FakeBoard(drop_after=30_000) as fake:
         with tempfile.TemporaryDirectory() as folder:
             os.chdir(folder)
+            os.environ["HOME"] = folder
             try:
                 Path("lan-token.txt").write_text(TOKEN.hex() + "\n")
                 osc.Board = functools.partial(osc.Board, port=fake.port)
@@ -651,6 +652,9 @@ async def runs_every_block_of_the_guide():
             finally:
                 osc.Board, osc.discover = saved[:2]
                 os.chdir(saved[2])
+                os.environ.pop("HOME")
+                if saved[3] is not None:
+                    os.environ["HOME"] = saved[3]
         assert fake.drop_after is None and fake.sessions == 5, "the copy must resume once"
 
 

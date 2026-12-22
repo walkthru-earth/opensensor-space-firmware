@@ -23,7 +23,7 @@ Use it only on a network you trust, and only with an address you
 You need [the token](#get-the-token) in a file and
 [the address](#find-the-address) of your board. Clone this repo,
 [set up pixi](development.md) and save this in the repo folder as `mine.py`.
-Change the two lines in capitals.
+Change `HOST` and `TOKEN_FILE`. Keep the token file outside the repo.
 
 ```python
 import asyncio
@@ -32,7 +32,7 @@ from pathlib import Path
 from opensensor_client import Board
 
 HOST = "192.168.1.42"
-TOKEN_FILE = Path("lan-token.txt")
+TOKEN_FILE = Path.home() / "lan-token.txt"
 PM25 = "http://vocab.nerc.ac.uk/collection/P07/current/YUDG9DXK/"
 
 
@@ -141,7 +141,7 @@ on the default network interface only.
 
 ## Copy files
 
-This copies the newest file into the folder `copies`. It writes to a temporary
+This copies the newest dated file into the folder `copies`. It writes to a temporary
 name first, so a stopped program leaves no half file under the real name.
 
 ```python
@@ -151,14 +151,16 @@ from pathlib import Path
 from opensensor_client import Board, ConnectionLostError, Partial
 
 HOST = "192.168.1.42"
-TOKEN_FILE = Path("lan-token.txt")
+TOKEN_FILE = Path.home() / "lan-token.txt"
 
 
 async def main():
     board = Board(HOST, TOKEN_FILE.read_text())
     async with board:
         listing = await board.list()
-        name = max(file.name for file in listing.files if file.name.endswith(".parquet"))
+        folder = f"thing={board.info.thing}/"
+        names = [file.name for file in listing.files if file.name.startswith(folder)]
+        name = max(name for name in names if name.endswith(".parquet"))
         partial = Partial()
         try:
             file = await board.fetch(name, partial=partial)
@@ -217,8 +219,8 @@ All are `OpenSensorError`.
   them at its next regular run, about every 15 minutes on Android. Do not
   list more than you need.
 - **Limits.** Every call ends. A value waits at most 35 seconds and a list 10
-  minutes. The data of one file or template gets 60 seconds plus its size at 2 KiB per second,
-  so about 10 minutes for the largest file. Set `Board(..., min_speed=...)`
+  minutes. The data of one file or template gets 60 seconds plus its size at
+  2 KiB per second, so about 10 minutes for the largest file. Set `Board(..., min_speed=...)`
   in bytes per second for a slower or a stricter limit. A late or cancelled
   request ends the session. Nothing is retried behind your back.
 - **Text from a board.** A board has seen your token, so the client removes
