@@ -1030,3 +1030,59 @@ flashed here and still owe their own upload bench runs, and Waveshare V2
 also waits on #294 for its data path. The `parquet mem` and `parquet status`
 commands ran over USB with no secret command, and the capture holds no
 credential output.
+
+## 2026-12-21, main 21ca104 upload memory readback
+
+Board 1 was reflashed with `main` at `21ca104` for the readback that #297
+still owed. This is the first CoreS3 run with #302 and #296. All times are UTC.
+
+The full pre-flash sequence ran in order after a confirmed `parquet flush`.
+`ports`, `chip` (MAC 44:1b:f6:e2:6b:40), `flash-id` (16 MB), `efuse` (secure
+boot and flash encryption off), then a full 16,777,216 byte backup
+`backup/m5stack-cores3-flash-20261221T231438Z.bin`, SHA-256
+`6a3d5f3a204719c553d899ee700129c4cbfef04aea548f764e387f135276b598`. Rows taken
+after the backup were flushed again before the write. `pixi run cores3-flash`
+wrote four regions and esptool verified each hash. The board ran
+`v0.0.1-rc.1-33-g2778254` before.
+
+- Image `opensensor_cores3.bin`, SHA-256
+  `6e42d176717361f021b4f252cb3d791d2bffa761e7025a4fa35a199d5da70ffc`, app
+  version `v0.0.1-rc.1-38-g21ca104`, firmware `idf-cores3-parquet-v6.40`.
+- The stored target was used as it was, `up.kind=sourcecoop`, prefix
+  `dev/test2`. It was not changed, so this run did not use a fresh prefix.
+
+| Check | Result |
+| :--- | :--- |
+| Boot | `SELFTEST result=healthy reason=ok sd=pass sensor=pass radio=pass elapsed_ms=30071 ota_state=valid`, `PARQUET TIME ... source=rtc`, then `source=network` at 8.5 s |
+| Test action | `up.test=1` ended with `result=ok`, `create_only=honoured`, `overwrite=ok`, `http=200` |
+| Upload | Five windows closed in the capture and each uploaded its Parquet and its sidecar. The last line is `UPLOAD state=idle err= http=200 queued=0 done=10`. No backoff, no `err=tls`, no `-0x008D` |
+| BLE load | 30 files, 378,315 bytes in 34.7 s, every CRC-32 correct |
+| LAN load | 192 files, 2,572,345 bytes in 82.4 s. A second run of the same size overlapped the upload of the 23:45 window |
+| Heap after boot | `DIAG heap internal_free=19527 internal_min=15136 internal_largest=11264 dma_free=11739 dma_min=7348 dma_largest=11264 psram_free=7358232 psram_min=7356412 psram_largest=7340032` |
+| Heap after the first upload and the test action, before the bulk copies | `dma_min=6300`, `internal_min=14088`, `psram_min=7310324` |
+| Heap after the BLE and LAN copies and the overlapped upload | `DIAG heap internal_free=18971 internal_min=13760 internal_largest=7680 dma_free=11183 dma_min=5972 dma_largest=7424 psram_free=7356992 psram_min=7295692 psram_largest=7340032`. It stayed at 5972 to the end, uptime 4,332 s |
+| Sampling | 450 rows in the 75 minute capture, sequence 69 to 518 with none missing, intervals 9.98 to 10.02 s, `dropped=0`. The five files hold rows 0 to 429 with no gap |
+| Card | `sd_used_kib` grew by 416 KiB over the whole evening, no 4 GiB jump |
+
+**`dma_min` 5,972 bytes is below the 6,212 bytes of the #298 bench.** Nothing
+failed. No floor has been agreed yet, so this is flagged and not judged. The
+value adds up the lowest free size of each heap region, and those lows need
+not happen at the same moment, so the real low is this or higher. The
+ePaper-3.97 record of the same night measured that difference.
+
+**Files.** 109 Parquet files of 2026-12-20 and 2026-12-21, copied over BLE and
+LAN, open in DuckDB, 9,504 rows. Each STAC sidecar matches its Parquet on file
+name, size, SHA-256 and row count. The `ble-sync list`, `fetch` and `sync`
+commands of `21ca104` stop on the first sidecar (#143), so a scratch script
+around the same client did the copy. Its output, the script and the check are
+in the `60-*`, `pull.py` and `check.py` files of the artifacts folder.
+
+`write_us` in `PARQUET READY` is not the time of the write alone. It counts
+from the moment the file is opened. A full 90 row batch opens the file, and the
+window closes about one 10 s sample later, so the four full windows read 10.03
+to 10.47 s here and 10.01 to 10.08 s on the ePaper-3.97. The first, short
+window read 0.62 s and 0.14 s.
+
+Not tested. The `os-upload` stack high water mark, which no log line prints.
+The screen was not looked at. No endurance, power cut or phone run. Logs are in
+ignored `firmware/esp-idf-cores3/artifacts/2026-12-22-bench-21ca104/`.

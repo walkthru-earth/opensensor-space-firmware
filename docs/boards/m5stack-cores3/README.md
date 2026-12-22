@@ -129,3 +129,4 @@ Bench recipe, about 75 min.
 
 | Date | Image hash | Exercised | cores3-board | parquet-sd | os-lan | os_ble_error | nimble_host | tcpip | esp_timer | sys_evt | internal_min | internal_largest | dma_largest | psram_largest |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2026-12-22 | `6e42d176` (21ca104) | BLE and LAN sync, `up.test`, five windows closed and uploaded, uptime 4,332 s | 12156 | 16200 | 5020 | 3372 | 4512 | 1584 | 3020 | 1256 | 13760 | 7680 | 7424 | 7340032 |
