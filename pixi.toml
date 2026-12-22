@@ -113,6 +113,8 @@ version-drift-test = "python tools/test_version_drift.py"
 # Copies of outside contracts, each with its commit and SHA-256 in tools/contract_copies.json.
 contract-copies = "python tools/check_contract_copies.py"
 contract-copies-test = "python tools/test_contract_copies.py"
+# Move the stac-opensensor copies, pixi run contract-copies-update <checkout> <40 hex commit>
+contract-copies-update = "python tools/update_contract_copies.py"
 # Component versions agree across manifests, board locks, dependencies.env and THIRD_PARTY_NOTICES.md.
 component-pins-test = "python tools/test_component_pins.py"
 pms-frame-test = "python tools/test_sensor_codecs.py pms_frame --sanitize"

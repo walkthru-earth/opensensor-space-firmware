@@ -179,7 +179,7 @@ Raspberry Pi Enviro+ stations. They do not register an ESP32 Thing.
 | Driver for a new part | [embedded-sensor-codecs](https://github.com/walkthru-earth/embedded-sensor-codecs#readme), which may have it already | Its own host tests |
 | Sensor module, columns, units | [Sensor plugins](plugins/README.md) | `pixi run plugin-contract` |
 | New board app | [Board porting](board-porting.md), and [Add your own board or sensor](https://github.com/walkthru-earth/opensensor-space-mobile/blob/main/docs/your-first-board.md) for what the app shows | `pixi run plugin-new-board`, then `pixi run gate` |
-| New measured property | stac-opensensor [CONTRIBUTING](https://github.com/walkthru-earth/stac-opensensor/blob/main/CONTRIBUTING.md) | Its `npm ci`, then `npm run validate -- <file>` |
+| New measured property | stac-opensensor [CONTRIBUTING](https://github.com/walkthru-earth/stac-opensensor/blob/main/CONTRIBUTING.md) | Its `npm ci`, then `npm run validate -- <file>`. After the merge there, [bring it here](../../tools/AGENTS.md#update-the-stac-opensensor-copies) |
 
 Start with the working example in
 [`plugins/examples/`](plugins/examples/), a weather board with a BME280.

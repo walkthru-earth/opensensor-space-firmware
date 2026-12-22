@@ -52,6 +52,13 @@ Collection with a few edits, with the README.md and AGENTS.md portolan.mjs
 renders for it. The `refused` list holds Collections the firmware refuses,
 each with its error, and all of them make portolan.mjs throw.
 
+## Move to a new commit
+
+`pixi run contract-copies-update` copies the fixtures, runs the three
+generators and writes `SHA256SUMS`, see
+[Update the stac-opensensor copies](../../AGENTS.md#update-the-stac-opensensor-copies).
+The next two parts are for a change to a generator alone.
+
 ## Regenerate
 
 Use a stac-opensensor checkout at the pinned commit, with `npm ci` run so that
