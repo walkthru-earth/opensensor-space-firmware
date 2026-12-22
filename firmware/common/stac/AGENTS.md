@@ -41,7 +41,11 @@ the window that holds the earliest row.
   `732983f0f65a3cb23614c0c589c1886455d420cb`, whose `canonical.mjs` has the
   same bytes as at `dbcc4a41`. The values of the 88 column Waveshare fixture
   are synthetic, not measurements (#292). When a board gains a statistics
-  column, the gate fails until a pinned fixture holds it.
+  column, the gate fails until the fixture rows hold it. stac-opensensor
+  copies its templates from this repository, so the firmware change goes
+  first. Until stac-opensensor has the column, add synthetic rows in a
+  temporary file of ours, as `waveshare_added_rows.json` did at `e98a247b`,
+  and remove that file when the published fixture arrives.
 - The same gate pins the device only sidecar lines of `os_logger.cpp` with
   source checks and listed mutants. These are the SHA-256 feed from the CRC
   read, the digest finish after the Parquet rename, the `O_EXCL` partial and

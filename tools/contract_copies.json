@@ -1,0 +1,79 @@
+{
+  "sources": [
+    {
+      "repo": "https://github.com/walkthru-earth/stac-opensensor",
+      "commit": "732983f0f65a3cb23614c0c589c1886455d420cb",
+      "folder": "tools/stac_opensensor",
+      "files": {
+        "PROFILE.md": {
+          "from": "PROFILE.md",
+          "sha256": "a3455c9678aa896ad87eded40b54e367277d7f10989b11e9927ba49130b2d0f5",
+          "links_rewritten": true
+        },
+        "footers/m5stack-cores3.json": {
+          "from": "footers/m5stack-cores3.json",
+          "sha256": "eed798429a15ff6119d90123a903681ec8e19800a3ad6845dcb44fbea8f6c673",
+          "same_as": [
+            "tools/fixtures/stac/footers/m5stack-cores3.json"
+          ]
+        },
+        "registry/properties.json": {
+          "from": "registry/properties.json",
+          "sha256": "c4f8a170edb2dc614409f115cbd190dc86104aff4047b06bf13c93909bc48352"
+        },
+        "registry/scales.json": {
+          "from": "registry/scales.json",
+          "sha256": "1b0bd3aa8ddf81dfa1d44068c3e133fb9b9edb145da1dae6e100b62f2aa6cc3e",
+          "same_as": [
+            "tools/fixtures/stac/registry/scales.json"
+          ]
+        },
+        "v0.1.0/footer.json": {
+          "from": "json-schema/footer.json",
+          "sha256": "0ae54f3bb0a034a2bd6b3f604c7025ebf11a6b1bbc0f4fe68f2cda28cdbfee86"
+        },
+        "v0.1.0/profile.json": {
+          "from": "json-schema/profile.json",
+          "sha256": "7811e126330766a6a90a71f685acef40197c704eb275f5746c0910d733de7259",
+          "same_as": [
+            "tools/fixtures/stac/json-schema/profile.json"
+          ]
+        },
+        "v0.1.0/registry.json": {
+          "from": "json-schema/registry.json",
+          "sha256": "3fa0fc6c119f51ea70e43ec535830eb2343dc77a0ac7dddcf9c577100f6dad5a"
+        },
+        "v0.1.0/schema.json": {
+          "from": "json-schema/schema.json",
+          "sha256": "61246a25eeb073ffd1c171efd560722fed778a8a168a31d1757ad13536648138"
+        },
+        "v0.1.0/template.json": {
+          "from": "json-schema/template.json",
+          "sha256": "d89848f44251089e7c94064da15a2e89e49c0059ee54c9a74cda2a07bbe6df4a"
+        }
+      },
+      "named_in": [
+        "THIRD_PARTY_NOTICES.md",
+        "docs/shared/table-and-observation-model.md",
+        "tools/AGENTS.md",
+        "tools/board_template.py",
+        "tools/footer_contract.py",
+        "tools/fixtures/stac/README.md"
+      ]
+    },
+    {
+      "repo": "https://github.com/opengeospatial/geoparquet",
+      "commit": "1edd56fb020a188fcb35fd8babe89c41e241288e",
+      "folder": "tools/geoparquet/v2.0.0",
+      "files": {
+        "schema.json": {
+          "from": "format-specs/schema.json",
+          "sha256": "127bb00d09a733ccadcedfa5314924979432b70b20867a4b8f83d170ec780d15"
+        }
+      },
+      "named_in": [
+        "THIRD_PARTY_NOTICES.md"
+      ]
+    }
+  ]
+}

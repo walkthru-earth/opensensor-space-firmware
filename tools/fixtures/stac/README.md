@@ -20,7 +20,8 @@ Every file in `examples/`, `fixtures/`, `footers/`, `json-schema/`, `registry/` 
 copy from [walkthru-earth/stac-opensensor](https://github.com/walkthru-earth/stac-opensensor)
 at commit `732983f0f65a3cb23614c0c589c1886455d420cb`, at the same path.
 `json-schema/profile.json` is the profile schema of that commit, used only by the
-STAC tests. The board template and footer gates keep `tools/stac_opensensor/v0.1.0`.
+STAC tests. The board template and footer gates read `tools/stac_opensensor/v0.1.0`,
+and `contract-copies-test` keeps both folders at one commit.
 Those files are CC-BY-4.0, Copyright (c) 2025-2026 Walkthru.Earth, the license of
 that repository. Never edit them here. Copy them again from a new pinned commit.
 
@@ -31,8 +32,8 @@ built from the fixture files with a few edits, each with the result that
 and Item id results from the same script. Node is not part of the pixi
 environment, so the results are generated once and checked in.
 
-The Waveshare V2 fixture holds all 88 columns of the board (#292). Its values
-are synthetic, not measurements.
+The Waveshare V2 rows file holds 87 of the 88 board columns (#292), all but
+`geometry`. Its values are synthetic, not measurements.
 
 `generate_collection_cases.mjs` and the `collection_cases.json` it writes
 also belong to this repository under the same license. Each Collection case

@@ -165,19 +165,18 @@ PyPI. The ESP-IDF Python venv is a separate hashed lock in
 [`tools/idf-python`](tools/idf-python), see
 [docs/shared/development.md](docs/shared/development.md#idf-python-lock).
 
-The JSON Schemas `template.json`, `profile.json`, `schema.json` and
-`registry.json` in [`tools/stac_opensensor/v0.1.0`](tools/stac_opensensor/v0.1.0),
-the registries
+The JSON Schemas `template.json`, `profile.json`, `schema.json`,
+`registry.json` and `footer.json` in
+[`tools/stac_opensensor/v0.1.0`](tools/stac_opensensor/v0.1.0), the registries
 [`tools/stac_opensensor/registry/properties.json`](tools/stac_opensensor/registry/properties.json)
 and
-[`tools/stac_opensensor/registry/scales.json`](tools/stac_opensensor/registry/scales.json)
+[`tools/stac_opensensor/registry/scales.json`](tools/stac_opensensor/registry/scales.json),
+the example
+[`tools/stac_opensensor/footers/m5stack-cores3.json`](tools/stac_opensensor/footers/m5stack-cores3.json)
 and the profile text
 [`tools/stac_opensensor/PROFILE.md`](tools/stac_opensensor/PROFILE.md) are
 copies of [stac-opensensor](https://github.com/walkthru-earth/stac-opensensor)
-at commit `204365f929e6f77bcaa6e70a0245c96cadc5c115`. `footer.json` in the
-same folder and the example
-[`tools/stac_opensensor/footers/m5stack-cores3.json`](tools/stac_opensensor/footers/m5stack-cores3.json)
-are copies at commit `83787768cc8451109d48a03d4ef5493ffcd403dd`. The schemas,
+at commit `732983f0f65a3cb23614c0c589c1886455d420cb`. The schemas,
 registries and the example are unmodified. In `PROFILE.md` only the relative
 links that do not resolve in this tree are rewritten as absolute links at its
 commit. Copyright (c) 2025-2026 Walkthru.Earth, licensed

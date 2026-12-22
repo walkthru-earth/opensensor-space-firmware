@@ -43,7 +43,11 @@
         "partition:strategy",
         "partition:keys",
         "partition:glob",
+        "title",
+        "description",
+        "updated",
         "providers",
+        "assets",
         "item_assets",
         "links"
       ],
@@ -64,6 +68,9 @@
             },
             {
               "$ref": "#/definitions/hasPartition"
+            },
+            {
+              "$ref": "#/definitions/hasPortolan"
             }
           ]
         },
@@ -114,7 +121,8 @@
         },
         "partition:glob": {
           "type": "string",
-          "pattern": "/thing=[0-9a-f-]{36}/year=\\*/month=\\*/day=\\*/\\*\\.parquet$"
+          "pattern": "^(s3|gs|az)://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/([A-Za-z0-9][A-Za-z0-9._-]*/)*thing=[0-9a-f-]{36}/year=\\*/month=\\*/day=\\*/\\*\\.parquet$",
+          "$comment": "An absolute listable URL. s3 for Amazon S3, Source Cooperative and other S3 compatible stores, gs for Google Cloud Storage, az for Azure Blob Storage."
         },
         "providers": {
           "type": "array",
@@ -146,6 +154,49 @@
                   "roles"
                 ]
               }
+            },
+            {
+              "$comment": "The host is last and reachable, by url or email.",
+              "items": {
+                "if": {
+                  "properties": {
+                    "roles": {
+                      "contains": {
+                        "const": "host"
+                      }
+                    }
+                  },
+                  "required": [
+                    "roles"
+                  ]
+                },
+                "then": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "url"
+                      ],
+                      "properties": {
+                        "url": {
+                          "type": "string",
+                          "pattern": "^https?://[^\\s]+$"
+                        }
+                      }
+                    },
+                    {
+                      "required": [
+                        "email"
+                      ],
+                      "properties": {
+                        "email": {
+                          "type": "string",
+                          "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
             }
           ]
         },
@@ -167,7 +218,19 @@
           },
           "contains": {
             "$ref": "#/definitions/dictionaryLink"
-          }
+          },
+          "allOf": [
+            {
+              "contains": {
+                "$ref": "#/definitions/readmeLink"
+              }
+            },
+            {
+              "contains": {
+                "$ref": "#/definitions/agentsLink"
+              }
+            }
+          ]
         },
         "extent": {
           "type": "object",
@@ -199,6 +262,92 @@
             }
           },
           "$comment": "The temporal extent stays open, its end is null while the Thing publishes."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          },
+          "$comment": "No control characters, so the README.md first line and tables stay intact."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "not": {
+            "pattern": "[\\u0000-\\u001f\\u007f]"
+          },
+          "$comment": "No control characters, so the README.md first line and tables stay intact."
+        },
+        "license": {
+          "const": "CC-BY-4.0",
+          "$comment": "An SPDX license identifier, as Portolan asks. The profile publishes every Thing under CC-BY-4.0."
+        },
+        "updated": {
+          "type": "string",
+          "format": "date-time",
+          "$comment": "The end_datetime of the latest uploaded File Item."
+        },
+        "assets": {
+          "type": "object",
+          "required": [
+            "thumbnail"
+          ],
+          "properties": {
+            "thumbnail": {
+              "type": "object",
+              "required": [
+                "href",
+                "type",
+                "roles"
+              ],
+              "properties": {
+                "href": {
+                  "$ref": "#/definitions/relativeHref"
+                },
+                "type": {
+                  "enum": [
+                    "image/png",
+                    "image/jpeg",
+                    "image/webp"
+                  ]
+                },
+                "roles": {
+                  "type": "array",
+                  "contains": {
+                    "const": "thumbnail"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "storage:schemes": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "type",
+              "platform"
+            ]
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "storage:schemes"
+        ]
+      },
+      "then": {
+        "properties": {
+          "stac_extensions": {
+            "contains": {
+              "const": "https://stac-extensions.github.io/storage/v2.0.0/schema.json"
+            }
+          }
         }
       }
     },
@@ -332,6 +481,14 @@
                 },
                 "file:checksum": {
                   "$ref": "#/definitions/checksum"
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "description": {
+                  "type": "string",
+                  "minLength": 1
                 }
               }
             }
@@ -396,7 +553,101 @@
             }
           }
         }
-      }
+      },
+      "allOf": [
+        {
+          "$comment": "The current form, whose parent is the month Catalog, has a data asset title and description. The earlier form, whose parent is the Collection, has neither, see scripts/checks.mjs ITEM_PARENTS.",
+          "if": {
+            "properties": {
+              "links": {
+                "contains": {
+                  "type": "object",
+                  "required": [
+                    "rel",
+                    "href"
+                  ],
+                  "properties": {
+                    "rel": {
+                      "const": "parent"
+                    },
+                    "href": {
+                      "const": "../catalog.json"
+                    }
+                  }
+                }
+              }
+            },
+            "required": [
+              "links"
+            ]
+          },
+          "then": {
+            "properties": {
+              "assets": {
+                "properties": {
+                  "data": {
+                    "required": [
+                      "title",
+                      "description"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "$comment": "The earlier form, whose parent is the Collection, has no data asset title and no description, so an Item cannot mix the two forms. See scripts/checks.mjs ITEM_PARENTS.",
+          "if": {
+            "properties": {
+              "links": {
+                "contains": {
+                  "type": "object",
+                  "required": [
+                    "rel",
+                    "href"
+                  ],
+                  "properties": {
+                    "rel": {
+                      "const": "parent"
+                    },
+                    "href": {
+                      "const": "../../../collection.json"
+                    }
+                  }
+                }
+              }
+            },
+            "required": [
+              "links"
+            ]
+          },
+          "then": {
+            "properties": {
+              "assets": {
+                "properties": {
+                  "data": {
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "title"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "description"
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "hasTable": {
       "contains": {
@@ -416,6 +667,11 @@
     "hasPartition": {
       "contains": {
         "const": "https://schemas.portolan-sdi.org/incubating/partition/v1.0.0/schema.json"
+      }
+    },
+    "hasPortolan": {
+      "contains": {
+        "const": "https://schemas.portolan-sdi.org/portolan/v0.3.0/schema.json"
       }
     },
     "partitionKey": {
@@ -447,6 +703,44 @@
         },
         "file:checksum": {
           "$ref": "#/definitions/checksum"
+        }
+      }
+    },
+    "readmeLink": {
+      "type": "object",
+      "required": [
+        "rel",
+        "href",
+        "type"
+      ],
+      "properties": {
+        "rel": {
+          "const": "describedby"
+        },
+        "href": {
+          "const": "./README.md"
+        },
+        "type": {
+          "const": "text/markdown"
+        }
+      }
+    },
+    "agentsLink": {
+      "type": "object",
+      "required": [
+        "rel",
+        "href",
+        "type"
+      ],
+      "properties": {
+        "rel": {
+          "const": "agents"
+        },
+        "href": {
+          "const": "./AGENTS.md"
+        },
+        "type": {
+          "const": "text/markdown"
         }
       }
     },
