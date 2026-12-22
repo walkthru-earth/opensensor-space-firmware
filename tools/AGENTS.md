@@ -96,6 +96,10 @@ C++ contract tests and cannot prove behavior on a physical board.
   `test_ble_sync.py` proves
   each rule, and that `fetch` refuses a device declared size over the 32 MiB
   serial cap and any CHUNK past the asked window.
+- Global `ble-sync` options and the sub command arguments share one argparse
+  namespace. A sub command argument with a global dest replaces the global
+  value, as the file name of `fetch` once did with `--name`. `test_ble_sync.py`
+  parses every sub command and refuses that.
 - `LIST` names two kinds of file, a `.parquet` and the STAC sidecar `.json`
   of a dated Parquet (#143). A tool that reads a radio listing checks names
   with `parquet_device.safe_archive_name`, sorts with `archive_order` so each
@@ -103,12 +107,13 @@ C++ contract tests and cannot prove behavior on a physical board.
   `ble_sync.py` stores a sidecar only when its id, collection, href, size,
   SHA-256 and row count match the Parquet already saved beside it. A sidecar
   the device refuses on `OPEN` or `READ`, or with a wrong size, CRC, shape or
-  content (`FileError`, `SidecarError`), is not stored. `sync` goes on with the
-  other files, lists it under `sidecar_failures` in `manifest.json` and exits
-  1. A rerun into the same `--out` checks every file again and keeps the old
-  report as `manifest-<n>.json`. A lost link, a broken frame sequence or a bad
-  Parquet stops the sync at once and writes no manifest. The serial `parquet list`
-  carries Parquet files only, so the serial tools keep `safe_name`.
+  content (`FileError`, `SidecarError`), is not stored. `sync` goes on with
+  the other files, lists it under `sidecar_failures` in `manifest.json` and
+  exits 1. A rerun into the same `--out` checks every file again and keeps the
+  old report as `manifest-<n>.json`. A failure the rerun does not reach stays
+  on the report. A lost link, a broken frame sequence or a bad Parquet stops
+  the sync at once and writes no manifest. The serial `parquet list` carries
+  Parquet files only, so the serial tools keep `safe_name`.
 - Write paths refuse symlinks before they write and protect the leaf with
   `O_NOFOLLOW`, an exclusive create or an atomic replace. `plugin_contract.py`
   also walks every folder from the root by descriptor, so a folder swapped
