@@ -142,10 +142,10 @@ public:
   // stay valid until the next call on the port.
   [[nodiscard]] virtual std::expected<std::span<const char>, RenderError>
   render(ObjectKind kind, const CollectionContext &context) = 0;
-  // Reads NVS `osup/put` into `out`. False when there is none, or a damaged
-  // one, which can only make a 412 of our own read as `taken`.
+  // Reads NVS `osup/put` of this Thing into `out`. False when there is none, or
+  // a damaged one, which can only make a 412 of our own read as `taken`.
   [[nodiscard]] virtual std::expected<bool, StorageError>
-  load_put(SentPut &out) = 0;
+  load_put(std::string_view own_thing, SentPut &out) = 0;
   // Writes `put` to NVS `osup/put`, or erases it when null.
   [[nodiscard]] virtual std::expected<void, StorageError>
   save_put(const SentPut *put) = 0;
@@ -328,7 +328,9 @@ private:
   void wipe_secrets();
   [[nodiscard]] CollectionState collection_state(const Environment &env) const;
   [[nodiscard]] State gate(const Environment &env);
-  StepResult run(const Environment &env);
+  // Puts the next planned file. nullopt when no file is left to put, then
+  // step() calls run_collection(), after the frame of run() is gone (#145).
+  std::optional<StepResult> run(const Environment &env);
   StepResult run_collection(const Environment &env);
   void run_test(const Environment &env);
   [[nodiscard]] std::optional<ErrClass> resolve(std::int64_t utc_s);
@@ -392,6 +394,9 @@ private:
   std::array<char, kMaxObjectKey> key_{};
   std::array<char, kMaxEtag> etag_{};
   std::array<char, kResponseMax> response_{};
+  // The STS request with the API key in it. Here and not on the stack, the
+  // TLS handshake below it is the deepest path of the task.
+  std::array<char, kStsBodyMax> sts_body_{};
   std::array<std::uint8_t, kChunkBytes> chunk_{};
 };
 

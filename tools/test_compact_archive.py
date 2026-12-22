@@ -59,6 +59,9 @@ def require(condition: bool, description: str) -> None:
         raise AssertionError(description)
 
 
+OFF_SLOT = ("data_2301.parquet", "data_2310_02.parquet", "data_2359.parquet")
+
+
 def compile_fixture(inc: Path, exe: Path, sanitize: bool) -> None:
     command = [
         "clang++", CXX_STD, "-Wall", "-Wextra", "-Werror",
@@ -97,6 +100,9 @@ def build_tree(work: Path, fixtures: dict[str, Path]) -> tuple[Path, int]:
     # A file with another name is left alone.
     first = sorted((raw / f"thing={THINGS[0][0]}").rglob("*.parquet"))[0]
     shutil.copyfile(first, first.with_name(f"{first.stem}_{THINGS[0][3]}_0-1-0.parquet"))
+    # So is one whose minutes start no 15 minute slot.
+    for name in OFF_SLOT:
+        shutil.copyfile(first, first.with_name(name))
     # A file from a writer without field ids, at a dated Thing path.
     without_ids = first.parent / "data_2345_99.parquet"
     pq.write_table(pa.table({"sequence": pa.array([1, 2], pa.int32())}), without_ids)
@@ -157,7 +163,8 @@ def check_compact(raw: Path, rows: int, work: Path) -> None:
     require(tree_digest(raw) == before, "sources unchanged after a month run")
     require(report["totals"]["rows"] == rows, f"month rows {report['totals']['rows']} != {rows}")
     reasons = sorted(item["reason"] for item in report["skipped"])
-    require(reasons == ["no field ids", "not a data_HHMM file in a Thing day folder"], f"skip reasons {reasons}")
+    require(reasons == ["no field ids"] + ["not a data_HHMM file in a Thing day folder"] * (1 + len(OFF_SLOT)),
+            f"skip reasons {reasons}")
     dirs = sorted(Path(o["path"]).parent.as_posix() for o in report["outputs"])
     require(dirs == [
         "board=elecrow-crowpanel-epaper-42/year=2026/month=10", "board=elecrow-crowpanel-epaper-42/year=2026/month=11",

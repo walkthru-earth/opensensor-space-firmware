@@ -26,6 +26,8 @@
 #include "../firmware/common/upload/src/os_upload_target.h"
 #include "../firmware/common/upload/src/os_upload_text.h"
 
+#include <os_crc32.h>
+
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -1557,7 +1559,7 @@ void test_globs_and_hrefs() {
     return g ? std::string(g->scheme) + "://" + std::string(out.data(), g->size)
              : std::string();
   };
-  // The forms of stac-opensensor canonical.mjs targetOf at dbcc4a41.
+  // The forms of stac-opensensor canonical.mjs targetOf at a2d9d426.
   CHECK(glob(kCoopTarget, dev) == "s3://walkthru-earth/opensensor-space/dev/"
                                   "opensensor-space-firmware/cores3");
   CHECK(glob(kAwsTarget, dev) ==
@@ -1664,7 +1666,7 @@ void test_globs_and_hrefs() {
   CHECK(storage_platform(resolved(kAwsTarget), tiny).error() ==
         TargetError::Overflow);
 
-  // Every storage:schemes member, as the dbcc4a41 collection_cases.json
+  // Every storage:schemes member, as the a2d9d426 collection_cases.json
   // "s3 aws", "s3 generic with region", "s3 generic bucket host",
   // "sourcecoop with prefix", "azure with prefix" and "s3 gcs" entries.
   const auto fields = [&](const Target &t, std::string_view region) {
@@ -2445,10 +2447,12 @@ struct FakeStorage final : StoragePort {
   }
   // NVS osup/put lives in MemFs, so it survives a new FakeStorage. It needs
   // no card, so `ready` does not count.
-  std::expected<bool, StorageError> load_put(SentPut &out) override {
+  std::expected<bool, StorageError> load_put(std::string_view own_thing,
+                                             SentPut &out) override {
     if (fail_load)
       return std::unexpected(StorageError::Io);
-    return fs.sent_put && decode_sent_put(*fs.sent_put, out).has_value();
+    return fs.sent_put &&
+           decode_sent_put(*fs.sent_put, own_thing, out).has_value();
   }
   std::expected<void, StorageError> save_put(const SentPut *put) override {
     ++saves;
@@ -2456,11 +2460,9 @@ struct FakeStorage final : StoragePort {
       return std::unexpected(StorageError::Io);
     fs.sent_put.reset();
     if (put) {
-      std::array<std::uint8_t, kSentPutMax> blob{};
-      const auto n = encode_sent_put(*put, blob);
-      CHECK(n.has_value());
-      fs.sent_put.emplace(blob.begin(),
-                          blob.begin() + static_cast<std::ptrdiff_t>(*n));
+      std::array<std::uint8_t, kSentPutBytes> blob{};
+      CHECK(encode_sent_put(*put, blob));
+      fs.sent_put.emplace(blob.begin(), blob.end());
     }
     return {};
   }
@@ -2495,8 +2497,9 @@ struct ChangingStorage final : StoragePort {
   render(ObjectKind kind, const CollectionContext &context) override {
     return inner.render(kind, context);
   }
-  std::expected<bool, StorageError> load_put(SentPut &out) override {
-    return inner.load_put(out);
+  std::expected<bool, StorageError> load_put(std::string_view own_thing,
+                                             SentPut &out) override {
+    return inner.load_put(own_thing, out);
   }
   std::expected<void, StorageError> save_put(const SentPut *put) override {
     return inner.save_put(put);
@@ -2740,6 +2743,20 @@ void test_engine_lost_ledger_is_taken() {
     ++target.gen;
     CHECK(put_step(c, running(2000)).state == State::Idle);
     CHECK(c.status().taken == 1);
+    // Another destination has its own count. Page 11 says null, never the
+    // count of the old one, until the census of the new one ends.
+    target.t.product = "other-product";
+    ++target.gen;
+    auto r = c.step(running(4000));
+    CHECK(r.state == State::Uploading && !r.attempted);
+    CHECK(c.status().taken == kQueuedUnknown);
+    while (c.status().taken == kQueuedUnknown) {
+      CHECK(!r.attempted);
+      r = c.step(running(4000));
+    }
+    CHECK(c.status().taken == 0);
+    target.t.product = kCoopTarget.product;
+    ++target.gen;
   }
   CHECK(fs.card == before);
   // A torn last line is fenced off by the next append.
@@ -3485,41 +3502,88 @@ void test_engine_power_loss() {
 }
 
 void test_sent_put_format() {
+  // One NVS data entry, see "NVS budget" in ble-sync-protocol.md.
+  static_assert(kSentPutBytes <= 32);
   SentPut put;
   const std::string name = dated(27, 845, 12);
-  CHECK(put.set(name, 0x0102030405060708ULL, 0xcbf43926, 0x5eed0001));
-  std::array<std::uint8_t, kSentPutMax> blob{};
-  const auto n = encode_sent_put(put, blob);
-  CHECK(n && *n == kSentPutHeader + name.size() + 4);
-  // Little endian, whatever the host is.
+  CHECK(put.set(name, 0x01020304U, 0xcbf43926, 0x5eed0001));
+  std::array<std::uint8_t, kSentPutBytes> blob{};
+  CHECK(encode_sent_put(put, blob));
+  // Little endian, whatever the host is. The object is 0, 26, 10, 27, 35, 12.
   constexpr std::array<std::uint8_t, 20> head = {
       'O',  'S',  'P',  '1',  0x01, 0x00, 0xed, 0x5e, 0x26, 0x39,
-      0xf4, 0xcb, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01};
+      0xf4, 0xcb, 0x04, 0x03, 0x02, 0x01, 0x8c, 0xd1, 0x56, 0x0d};
   CHECK(std::ranges::equal(std::span(blob).first(head.size()), head));
   SentPut back;
-  const auto data = std::span<const std::uint8_t>(blob).first(*n);
-  CHECK(decode_sent_put(data, back));
-  CHECK(back.matches(name, 0x0102030405060708ULL, 0xcbf43926, 0x5eed0001));
+  CHECK(decode_sent_put(blob, kThingId, back));
+  CHECK(back.matches(name, put.bytes, 0xcbf43926, 0x5eed0001));
   CHECK(!back.matches(dated(27, 845), put.bytes, put.crc32, put.ledger));
   CHECK(!back.matches(name, put.bytes + 1, put.crc32, put.ledger));
   CHECK(!back.matches(name, put.bytes, put.crc32 + 1, put.ledger));
   CHECK(!back.matches(name, put.bytes, put.crc32, put.ledger + 1));
-  // One flipped bit or a cut anywhere is damaged.
-  for (std::size_t i = 0; i < *n; ++i) {
+  // Another Thing, one flipped bit or a cut anywhere is damaged.
+  CHECK(!decode_sent_put(blob, kOtherThingId, back));
+  const auto data = std::span<const std::uint8_t>(blob);
+  for (std::size_t i = 0; i < blob.size(); ++i) {
     auto bad = blob;
     bad[i] ^= 0x10;
-    CHECK(!decode_sent_put(std::span(bad).first(*n), back));
-    CHECK(!decode_sent_put(data.first(i), back));
+    CHECK(!decode_sent_put(bad, kThingId, back));
+    CHECK(!decode_sent_put(data.first(i), kThingId, back));
   }
-  std::array<std::uint8_t, kSentPutMax + 1> longer{};
-  CHECK(!decode_sent_put(longer, back));
-  // The longest name fits, a name no upload has is refused.
-  CHECK(put.set(std::string(kMaxArchiveName, 'a'), 1, 2, 3));
-  const auto m = encode_sent_put(put, blob);
-  CHECK(m && *m == kSentPutMax && !decode_sent_put(blob, back));
+  std::array<std::uint8_t, kSentPutBytes + 1> longer{};
+  std::ranges::copy(blob, longer.begin());
+  CHECK(!decode_sent_put(longer, kThingId, back));
+  // Every name of a data file comes back as it was, and no two are one value.
+  std::set<std::vector<std::uint8_t>> seen;
+  std::size_t names = 0;
+  const auto round = [&](const std::string &object) {
+    CHECK(put.set(object, UINT32_MAX, 2, 3) && encode_sent_put(put, blob));
+    CHECK(decode_sent_put(blob, kThingId, back) && back.view() == object);
+    seen.emplace(blob.begin(), blob.end());
+    ++names;
+  };
+  for (int slot = 0; slot < 96; ++slot)
+    for (int number = 1; number <= 99; ++number) {
+      const std::string parquet =
+          dated(27, slot / 4 * 100 + slot % 4 * 15, number);
+      round(parquet);
+      round(sidecar_of(parquet));
+    }
+  for (const char *day :
+       {"year=2024/month=01/day=01", "year=2024/month=12/day=31",
+        "year=2099/month=12/day=31"})
+    round(replace(dated(27, 0), "year=2026/month=10/day=27", day));
+  CHECK(seen.size() == names);
+  // A value no name packs to is refused, also with a good CRC.
+  const auto sealed = [&](std::uint32_t object) {
+    auto bytes = std::vector<std::uint8_t>(blob.begin(), blob.end() - 4);
+    for (std::size_t i = 0; i < 4; ++i)
+      bytes[16 + i] = static_cast<std::uint8_t>(object >> (8 * i));
+    auto all = bytes;
+    for (const char c : std::string_view(kThingId))
+      all.push_back(static_cast<std::uint8_t>(c));
+    const std::uint32_t sum = opensensor::crc::crc32(all);
+    for (std::size_t i = 0; i < 4; ++i)
+      bytes.push_back(static_cast<std::uint8_t>(sum >> (8 * i)));
+    return decode_sent_put(bytes, kThingId, back).has_value();
+  };
+  constexpr std::uint32_t kGood = 0x0d56d18c;
+  CHECK(sealed(kGood));
+  CHECK(!sealed(kGood | 1U << 31));       // the bit above the object
+  CHECK(!sealed(kGood & ~0x7fU));         // number 0
+  CHECK(!sealed((kGood & ~0x7fU) | 100)); // number 100
+  CHECK(!sealed(kGood | 0x7fU << 7));     // slot 127 of the day
+  CHECK(!sealed(kGood & ~(0x0fU << 19))); // month 0
+  // What does not fit is never saved. The copy in RAM still answers.
+  CHECK(put.set(name, std::uint64_t{UINT32_MAX} + 1, 2, 3));
+  CHECK(!encode_sent_put(put, blob));
+  for (const std::string &other :
+       {std::string(kThing) + "/collection.json",
+        replace(name, "year=2026", "year=2128"), std::string("a.parquet")}) {
+    CHECK(put.set(other, 1, 2, 3));
+    CHECK(!encode_sent_put(put, blob));
+  }
   CHECK(!put.set(std::string(kMaxArchiveName + 1, 'a'), 1, 2, 3));
-  std::array<std::uint8_t, 16> small{};
-  CHECK(encode_sent_put(put, small).error() == SentPutError::Overflow);
 }
 
 // Time past every backoff these tests reach.
@@ -3946,6 +4010,67 @@ void test_engine_slot_in_use() {
   CHECK(r && !r->next && !r->more && r->queued == 2);
   r = p.plan(night, kThingId, kLedger, kMidnight);
   CHECK(r && r->next && r->next->view() == late);
+
+  // A file of an earlier day comes while the walk is past the day whose files
+  // wait. The walk goes back and passes that day twice, and counts it once.
+  MemFs back;
+  back.card[early] = "ee";
+  back.card[dated(28, 0)] = "f";
+  FakeStorage again(back);
+  Planner &q = again.planner;
+  const auto step = [&] {
+    auto x = q.plan(back, kThingId, kLedger, kMidnight);
+    CHECK(x.has_value());
+    return *x;
+  };
+  while (step().queued == kQueuedUnknown) {
+  }
+  // The day of the slot in use is walked, then the later file is offered.
+  auto s = step();
+  CHECK(!s.next && s.more);
+  s = step();
+  CHECK(s.next && s.next->view() == dated(28, 0));
+  const auto put = [&](const std::string &name) {
+    CHECK(again.record({.name = name, .bytes = 1, .etag = "-"}, kLedger));
+  };
+  put(dated(28, 0));
+  back.card[late] = "l";
+  q.changed(late, 1);
+  s = step();
+  CHECK(s.next && s.next->view() == late);
+  put(late);
+  do
+    s = step();
+  while (s.more);
+  CHECK(!s.next && s.queued == 1);
+}
+
+// The census goes back when a file of an earlier day is finalized while it
+// walks. A day it passes twice counts its taken files once (0007).
+void test_census_goes_back() {
+  MemFs fs;
+  const std::string first = dated(26, 1000);
+  const std::string second = dated(27, 1000);
+  fs.card[first] = "a";
+  fs.card[second] = "b";
+  FakeStorage storage(fs);
+  for (const std::string &name : {first, second})
+    CHECK(storage.record({.name = name, .bytes = 1, .etag = kEtagTaken},
+                         kLedger));
+  Planner &p = storage.planner;
+  p.reset();
+  auto r = p.plan(fs, kThingId, kLedger, kNow);
+  CHECK(r && r->more && r->taken == kQueuedUnknown);
+  fs.card[dated(26, 1100)] = "c";
+  p.changed(dated(26, 1100), 1);
+  int steps = 1;
+  while (r && r->queued == kQueuedUnknown) {
+    CHECK(r->taken == kQueuedUnknown);
+    r = p.plan(fs, kThingId, kLedger, kNow);
+    ++steps;
+  }
+  // Day 26, day 26 again, day 27, the end.
+  CHECK(steps == 4 && r && r->taken == 2);
 }
 
 // Files with other names are in no plan, no count and no request, and stay
@@ -4050,8 +4175,9 @@ void test_engine_flash_source() {
     plan(std::string_view t, std::uint32_t l, std::int64_t utc) override {
       return inner.plan(t, l, utc);
     }
-    std::expected<bool, StorageError> load_put(SentPut &out) override {
-      return inner.load_put(out);
+    std::expected<bool, StorageError> load_put(std::string_view own_thing,
+                                               SentPut &out) override {
+      return inner.load_put(own_thing, out);
     }
     std::expected<void, StorageError> save_put(const SentPut *put) override {
       return inner.save_put(put);
@@ -5450,6 +5576,8 @@ void test_engine_park() {
   };
   CHECK(put_step(c, running()).verdict == Verdict::Created);
   CHECK(c.has_credentials() && coop_holds(coop.sc_key));
+  // The stored key stays while upload is on, the STS request with it does not.
+  CHECK(!coop_holds("WebIdentityToken"));
   c.park();
   CHECK(!c.has_credentials() && !coop_holds(coop.sc_key));
   // Nor in the request or the response buffer.
@@ -6510,6 +6638,7 @@ int main(int argc, char **argv) {
   test_engine_happy_and_rerun();
   test_engine_lost_ledger_is_taken();
   test_sent_put_format();
+  test_census_goes_back();
   test_engine_remembered_put();
   test_engine_not_remembered();
   test_engine_remembered_replaced();

@@ -231,7 +231,26 @@ MUTATIONS = (
     ("a store etag reads as taken", "os_upload_ledger.cpp",
      "etag == kEtagExists || etag == kEtagTaken ?", "etag == kEtagExists ?"),
     ("a damaged osup/put is trusted", "os_upload_sent.cpp",
-     "get_le<4>(data, body) != crc::crc32(data.first(body))", "false"),
+     "      sync::get_u32(data.data() + kSealAt) !=\n          seal(data.first(kSealAt), own_thing))", "      false)"),
+    ("osup/put of another Thing is trusted", "os_upload_sent.cpp",
+     "  for (const char c : thing) {", "  for (const char c : thing.substr(0, 0)) {"),
+    ("osup/put with a packed name that is none", "os_upload_sent.cpp",
+     "  if (!again || again->object != object)", "  if (!again)"),
+    ("a remembered PUT forgets Parquet or Item", "os_upload_sent.cpp",
+     "*kind == ObjectKind::Sidecar ? 1 : 0;", "0;"),
+    ("a remembered size past 4 GiB is cut", "os_upload_sent.cpp",
+     "!packed || put.bytes > UINT32_MAX", "!packed"),
+    ("the census counts a day of taken files twice", "os_upload_planner.cpp",
+     "    if (d.order() >= census_taken_from_) {", "    if (true) {"),
+    ("a walk that goes back counts waiting files twice", "os_upload_planner.cpp",
+     "    if (d.order() <= held_day_) {", "    if (false) {"),
+    ("a new target keeps the old taken count", "os_upload_engine.cpp",
+     "    status_.taken = kQueuedUnknown;\n", ""),
+    # The STS request buffer lives in the Engine (#145).
+    ("the API key stays in the STS buffer", "os_upload_engine.cpp",
+     "                                  response_);\n  text::secure_zero(sts_body_);", "                                  response_);"),
+    ("the Collection goes while files wait for a put", "os_upload_engine.cpp",
+     "  if (const auto put_file = run(env))\n    return *put_file;", "  if (const auto put_file = run(env); put_file && put_file->attempted)\n    return *put_file;"),
     # #281 review.
     ("a day ledger of 64 KiB", "os_upload_planner.h",
      "inline constexpr std::size_t kDayLedgerBytes = kMaxDayFiles * kLedgerLineMax;",
@@ -506,7 +525,7 @@ GLUE_NAMES = (
         r"\n  \}\n  //[^\n]*\n  body_sent = true;\n\n  if \(const auto fetched"),
      "send() must say the body went out only after its last byte"),
     ("firmware/common/logger/src/os_logger_upload.cpp", re.compile(
-        r"if \(j\.kind == Kind::LoadPut\) \{\s*j\.loaded = load_put\(\*j\.load\);\s*return;\s*\}\s*"
+        r"if \(j\.kind == Kind::LoadPut\) \{\s*j\.loaded = load_put\(start_config\.thing, \*j\.load\);\s*return;\s*\}\s*"
         r"if \(j\.kind == Kind::SavePut\) \{\s*j\.saved = save_put\(j\.save\);\s*return;\s*\}\s*"
         r"(?://[^\n]*\n\s*)*if \(!storage_ready\)"),
      "osup/put must not wait for the card, whose loss is what it is for"),

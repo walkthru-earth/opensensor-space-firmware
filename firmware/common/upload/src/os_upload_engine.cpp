@@ -191,6 +191,7 @@ void Engine::wipe_secrets() {
   creds_.wipe();
   request_.wipe();
   text::secure_zero(response_);
+  text::secure_zero(sts_body_);
 }
 
 bool Engine::request_test() {
@@ -291,7 +292,9 @@ StepResult Engine::step(const Environment &env) {
     status_.state = state;
     return {.state = state};
   }
-  return run(env);
+  if (const auto put_file = run(env))
+    return *put_file;
+  return run_collection(env);
 }
 
 std::optional<ErrClass> Engine::resolve(std::int64_t utc_s) {
@@ -321,22 +324,21 @@ std::optional<ErrClass> Engine::refresh(std::int64_t utc_s) {
   arn.put("arn:aws:iam::");
   arn.put(stored_.service_account.view());
   arn.put(":role/FullAccess");
-  std::array<char, kStsBodyMax> body{};
   const auto size =
       arn.ok() ? build_sts_body({.role_arn = arn.view(),
                                  .session_name = config_.board,
                                  .web_identity_token = stored_.sc_key.view(),
                                  .duration_s = kStsDurationSeconds},
-                                body)
+                                sts_body_)
                : std::unexpected(StsBuildError::Overflow);
   if (!size) {
-    text::secure_zero(body);
+    text::secure_zero(sts_body_);
     return ErrClass::Config;
   }
   const std::array headers = {
       Header{.name = "content-type", .value = kStsContentType},
   };
-  SpanBody source(std::span<const char>(body.data(), *size));
+  SpanBody source(std::span<const char>(sts_body_.data(), *size));
   // SourceCoop takes no endpoint, so the key only ever goes to
   // https://data.source.coop.
   auto response = transport_.send({.method = "POST",
@@ -348,7 +350,7 @@ std::optional<ErrClass> Engine::refresh(std::int64_t utc_s) {
                                    .body_bytes = *size,
                                    .body = &source},
                                   response_);
-  text::secure_zero(body);
+  text::secure_zero(sts_body_);
   if (!response)
     return transport_err(response.error().error);
   status_.http = response->status;
@@ -507,7 +509,7 @@ Engine::PutResult Engine::put_once(ObjectKind kind, std::string_view key,
 
 std::expected<void, StorageError> Engine::restore_put() {
   if (!sent_loaded_) {
-    const auto loaded = storage_.load_put(sent_);
+    const auto loaded = storage_.load_put(config_.thing, sent_);
     if (!loaded)
       return std::unexpected(loaded.error());
     sent_loaded_ = true;
@@ -576,7 +578,7 @@ void Engine::fail(ErrClass err, std::uint64_t mono_ms, std::int64_t utc_s) {
   status_.state = State::Backoff;
 }
 
-StepResult Engine::run(const Environment &env) {
+std::optional<StepResult> Engine::run(const Environment &env) {
   StepResult out{.state = State::Uploading};
   const auto stop_or_back_off = [&](ErrClass err) {
     fail(err, env.mono_ms, env.utc_s);
@@ -612,9 +614,9 @@ StepResult Engine::run(const Environment &env) {
       // that only looks again for files that wait stays idle on page 11.
       if (status_.state != State::Idle)
         status_.state = State::Uploading;
-      return {.state = State::Uploading};
+      return StepResult{.state = State::Uploading};
     }
-    return run_collection(env);
+    return std::nullopt;
   }
 
   const PlannedObject &object = *plan->next;

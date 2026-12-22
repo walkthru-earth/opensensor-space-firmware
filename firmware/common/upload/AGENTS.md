@@ -64,7 +64,7 @@ glue is `firmware/common/logger/src/os_logger_upload.*` and
   `static_assert`s. The STAC Collection builder's `kMaxPrefixBytes` must
   stay at least `kMaxGlobLocation`, `tools/test_upload.py` checks it.
 - `glob_location`, `storage_scheme_type` and `storage_platform` match
-  stac-opensensor `targetOf` at dbcc4a41, unchanged since 7af9be2. The glob is `s3://<bucket>`,
+  stac-opensensor `targetOf` at a2d9d426, unchanged since 7af9be2. The glob is `s3://<bucket>`,
   `gs://<bucket>`, `s3://<account>/<product>` for source.coop or
   `az://<container>`, then the prefix and tree folder.
 - `validate_sas` holds the SAS rules. 1 to 512 bytes of
@@ -135,6 +135,10 @@ glue is `firmware/common/logger/src/os_logger_upload.*` and
   both are internal RAM. `ScratchLease` allows one request at a time and wipes host, path, query, header and body buffers on every exit.
   The STS body holds the key, so never read or log the scratch outside a
   lease.
+- The STS request body is `Engine::sts_body_`, in the same PSRAM block, and is
+  wiped right after the request. `step()` calls `run_collection()` only after
+  `run()` returned, so the frame of `run()` is not under the TLS handshake. Both
+  keep the `os-upload` stack low (#145), do not move either back.
 - The transport refuses a header that fails `text::header_safe()` (a token
   name and a printable ASCII value, never CR, LF or another control byte)
   before `esp_http_client_set_header`, so no value can split the request.
@@ -185,7 +189,8 @@ from the source and `GLUE_MUTATIONS` breaks each one and requires
   (`TransportFailure::body_sent`) and no answer came, after a 5xx that is not
   throttling, or when the ledger write failed. Never set it for a failure
   before the end of the body or for a 3xx or 4xx, that would hide a lost file
-  as `exists`. NVS `osup/put` keeps it over a restart. It is cleared when the
+  as `exists`. NVS `osup/put` keeps it over a restart, in 24 bytes, because a
+  larger entry costs more of the little NVS a CoreS3 has free. It is cleared when the
   ledger line of its name is written and when the ledger id changes.
 - The engine copies the target into its own `StoredTarget` when
   `generation()` or `reloads()` changes and wipes secrets on change, forget

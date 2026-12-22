@@ -406,6 +406,11 @@ async def lists_and_fetches():
         assert not (await board.fetch(f"{STEM}.parquet")).sha256_checked
         both = await asyncio.gather(board.fetch(BARE), board.fetch(f"{STEM}.parquet"), board.status())
         assert both[1].data == PARQUET
+        # Only a data_HHMM name of a 15 minute slot has an Item to ask for (0007).
+        for tail in ("data_1310", "data_1359_02", "data_1300_01", "data_1300_0123456789abcdef0123456789abcdef_0-89-0"):
+            name = STEM.removesuffix("data_1300") + tail
+            fake.files |= {f"{name}.parquet": PARQUET, f"{name}.json": item(PARQUET)}
+            assert not (await board.fetch(f"{name}.parquet")).sha256_checked, tail
         with raises(osc.DeviceError, "not-finalized"):
             await board.fetch("missing.parquet")
         for name in ("../x.parquet", "/x.parquet", "a//b.parquet", "a/./b.parquet", "A.parquet", "x.txt", "", "a\n.parquet"):
@@ -947,6 +952,8 @@ MUTANTS = [
     ("ends_the_session_on_broken_frames", "client.py", "if name in files or", "if"),
     ("lists_and_fetches", "client.py", "async with self._file_lock:", "if True:"),
     ("lists_and_fetches", "client.py", "if sha256 is None and _DATED", "if False and _DATED"),
+    ("lists_and_fetches", "client.py", "(?:00|15|30|45)(?:_", "[0-5][0-9](?:_"),
+    ("lists_and_fetches", "client.py", "(?:_(?:0[2-9]|[1-9][0-9]))?\\.parquet", "(?:_[0-9a-z_-]+)?\\.parquet"),
     ("refuses_damaged_files", "client.py", "if not low <= size <= high:", "if False:"),
     ("refuses_damaged_files", "client.py", "if binascii.crc32(data) != crc32", "if False"),
     ("refuses_damaged_files", "client.py", "if sha256 is not None and digest != sha256.lower() else None", "if False else None"),
