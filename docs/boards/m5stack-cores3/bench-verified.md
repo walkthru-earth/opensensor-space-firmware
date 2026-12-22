@@ -8,6 +8,9 @@ old API/tool commands and performance figures belong to historical Arduino
 builds; retain those identities when using this evidence.
 
 
+**Read each capture for a crash before it counts.** See the rule in
+[development](../../shared/development.md#lan-ota-and-core-dump-readback).
+
 [Router](../../README.md) · Everything else in `docs/` is source-checked against schematics and vendor code. This file records only what was **measured on real hardware in this project**, with the date and the method. If a claim elsewhere disagrees with this file, this file wins for the board listed here.
 
 ## Board 1, native LAN memory and complete-list recovery
@@ -1089,6 +1092,12 @@ The screen was not looked at. No endurance, power cut or phone run. Logs are in
 ignored `firmware/esp-idf-cores3/artifacts/2026-12-22-bench-21ca104/`.
 
 ## 2026-12-22, upload memory fix (#311)
+
+**Correction, 2026-12-22.** These images carry the `dma_low` hook, which can
+overflow the stack of the `ipc0` task while Bluetooth starts. It crashed the
+ePaper-3.97, see [its record](../waveshare-esp32-s3-epaper-397/bench-verified.md#start-crashes-from-the-dma_low-hook). No panic is
+in the logs of the starts below. That does not prove them clean, since an
+overflow can damage memory without a crash.
 
 Board 1 ran three heads of #311 before its merge as `98c2b8f`, 02:16 to 04:26
 UTC. #311 moves the upload request buffer to PSRAM, runs the `os-upload` task

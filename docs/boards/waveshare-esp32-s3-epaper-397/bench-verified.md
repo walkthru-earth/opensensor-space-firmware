@@ -5,6 +5,9 @@ ESP32-S3-ePaper-3.97 (SKU 33810) with a Sensirion SEN63C. Each entry names
 the image it ran and its limits. Nothing moves into the board README as a
 claim without a dated entry here.
 
+**Read each capture for a crash before it counts.** See the rule in
+[development](../../shared/development.md#lan-ota-and-core-dump-readback).
+
 ## Image identity, 2026-11-20
 
 - Firmware `idf-epaper397-parquet-v0.1`, schema and dictionary
@@ -253,6 +256,12 @@ full charge, the board running from the battery, and a power cut. Logs are in ig
 
 ## 2026-12-22, upload memory fix (#311)
 
+**Correction, 2026-12-22.** These images carry the `dma_low` hook, which can
+overflow the stack of the `ipc0` task while Bluetooth starts. It crashed later
+images, see [below](#start-crashes-from-the-dma_low-hook). No panic is
+in the logs of the starts below. That does not prove them clean, since an
+overflow can damage memory without a crash.
+
 Same owner unit, on three heads of #311 before its merge as `98c2b8f`, 02:16 to
 04:26 UTC. Upload stays off, no target is stored. There were three writes, each
 after the full pre-flash sequence with its own 16,777,216 byte backup and a
@@ -291,3 +300,95 @@ and its low came 8.8 s after boot, when the logger already ran.
 Not tested. Upload and TLS, BLE and LAN sync, a fetch from the flash archive and
 the time it takes, the picture on the glass and a power cut. Logs are in ignored
 `firmware/esp-idf-waveshare-epaper-397/artifacts/2026-12-22-bench-pr311/`.
+
+## 2026-12-22, display frames in PSRAM (#315), panel temperature and #319
+
+Same owner unit, 05:11 to 08:08 UTC. Each write had the full pre-flash
+sequence, its own 16,777,216 byte backup and a confirmed `parquet flush`. The
+backup before the first write is
+`backup/waveshare-epaper-397-flash-20261222T051114Z.bin`, SHA-256
+`54bb4621f4c9da1d6458a4e333b336bfbfe9d09ddd8026f341117c991e56dc28`.
+
+| Head | Used for | Image SHA-256 |
+| :--- | :--- | :--- |
+| `7e278717`, #315, v0.11 | Compare with `73cee970`, 600 rows | `cf1103a047898ee659d891711e007b818a283da76dccac6ce1573d3dd77b9b56` |
+| Temporary, on `7e278717` | Panel temperature | `18859a3e444afdf100a4cf4b5b1512ae248ad65df6fba906a2f8a651dafea473` |
+| `2835fdb4`, #319, v0.13 | First look, stopped by the crash | `9cd7f16729a3c4019f48047419b3fff40260178989a1dc5d808a33c64cf1584d` |
+
+### Start crashes from the dma_low hook
+
+**4 of 9 starts crashed, boot 38 to 46.** Boot 39 and 40 on `7e278717`, boot 43
+on the temporary image and boot 45 on `2835fdb4`. Each was a `LoadProhibited`
+panic in the task `ipc0` about 2 s after the start, while Bluetooth took its
+interrupt. The board restarted by itself and the next start ran, once after two
+crashes in a row. No row was stored yet, so none was lost.
+
+| Core dump | `2835fdb4` | Temporary image |
+| :--- | :--- | :--- |
+| Lowest address of the `ipc0` stack, 1,280 bytes | 0x3fcba8dc | 0x3fcbaacc |
+| Saved stack pointer | 0x3fcba8b0 | 0x3fcbaaa0 |
+| Below the stack | 44 bytes | 44 bytes |
+
+`esp_heap_trace_alloc_hook` from #311 walked the whole heap inside the
+allocation of `esp_intr_alloc`. The stack ran over the header of its own heap
+block. The same walk then read that header, which held the address of
+`btdm_intr_alloc`, and followed it to a bad address. An interrupt frame of 240
+bytes at the deepest point fits these numbers. The dumps do not hold that frame,
+so this last part is not proven.
+
+The first report on #315 said that no start crashed. That was wrong, three
+crashes were in short captures nobody had searched.
+
+### Display frames in PSRAM (#315)
+
+Compared with `73cee970` on the same day. All values come from starts that ran
+on.
+
+| Check | `73cee970` | `7e278717` |
+| :--- | ---: | ---: |
+| `dma_free` and largest block at 62 s | 28,319 and 27,648 | 28,319 and 27,648 |
+| Partial refresh | 102, 653 to 668 ms, mean 657.2 | 200, 651 to 666 ms, mean 657.4 |
+
+- 210 rows, sequence 7 to 216, and later 390 rows, sequence 225 to 614, none
+  missing.
+- No watchdog, SPI or `display-show` line.
+
+### Long full refreshes and the panel temperature
+
+A full refresh takes about 2.5 s or about 4.5 s. The long one came on every
+image counted, 25 of 55 on `7e278717`, 3 of 14 on `73cee970`, 2 of 26 on
+`34c23980`, none of 11 on `0d95c5f1` and none of 44 on `21ca104`.
+
+The temporary image wrote the temperature to the panel controller by hand, six
+full refreshes for each value.
+
+| Temperature given to the panel | BUSY | Whole refresh |
+| :--- | ---: | ---: |
+| 24.0 C | 2,079 to 2,080 ms | 2,531 to 2,533 ms |
+| 10.5 C | 4,079 to 4,080 ms | 4,530 to 4,532 ms |
+| Read by the panel itself | 4,079 to 4,080 ms | 4,531 to 4,533 ms |
+
+So the panel picks a waveform by temperature, and the long refresh is its choice
+for a cool panel, no fault. The room was near 17 C. The panel temperature is not
+logged and the switching point is not known. 376 rows ran beside the test, none
+missing.
+
+### First look at v0.13 (#319)
+
+Boot 46, after the crash of boot 45. `SELFTEST result=healthy`. The refresh line
+now ends with `busy_ms`, 4,079 for a full refresh of 4,539 ms and 519 to 520 for
+partial ones of 645 to 666 ms.
+
+| At 62 s | `7e278717` | `2835fdb4` |
+| :--- | ---: | ---: |
+| `dma_free` | 28,319 | 32,867 |
+| Largest block | 27,648 | 31,744 |
+| `dma_low` | 27,907 | 32,223 |
+| `psram_free` | 7,585,900 | 7,657,608 |
+
+The planned 20 minutes of rows stopped after two, because of the crash.
+
+Not tested. The picture on the glass, keys, rotation, the fast refresh, upload,
+BLE and LAN sync and a power cut. Logs are in ignored
+`firmware/esp-idf-waveshare-epaper-397/artifacts/`, folders
+`2026-12-22-bench-pr315`, `2026-12-22-bench-pr319` and `2026-12-22-crash-ipc0`.

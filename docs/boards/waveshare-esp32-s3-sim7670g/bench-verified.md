@@ -7,6 +7,9 @@ below belong to historical Arduino builds; retain those identities when using
 this evidence. Native qualification must add a separately dated image/readback.
 
 
+**Read each capture for a crash before it counts.** See the rule in
+[development](../../shared/development.md#lan-ota-and-core-dump-readback).
+
 ## Board identification, 2026-09-28
 
 The owner identified the PCB as V2.0. With the board connected by its USB serial bridge at `/dev/cu.wchusbserial5B901533371`, `pixi run ports` listed the WCH USB serial interface separately from four Qualcomm modem ports. Read-only `pixi run chip --port ...`, `flash-id --port ...`, and `efuse --port ...` returned:
