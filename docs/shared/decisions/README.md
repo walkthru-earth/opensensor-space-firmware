@@ -17,6 +17,7 @@ A later record can supersede an earlier one, and the old one stays as history.
 | [0005 Record only with a real time and after setup](0005-record-only-with-time-and-setup.md) | Owner request 2026-12-15 | Accepted 2026-12-15 by the owner, built |
 | [0006 Upload to any object storage](0006-upload-to-any-object-storage.md) | [#81](https://github.com/walkthru-earth/opensensor-space-firmware/issues/81), [#144](https://github.com/walkthru-earth/opensensor-space-firmware/issues/144), [#261](https://github.com/walkthru-earth/opensensor-space-firmware/issues/261) | Accepted 2026-12-17 by the owner, built, bench evidence on CoreS3 with source.coop only |
 | [0007 Predictable file names](0007-predictable-names-and-day-index.md) | [#145](https://github.com/walkthru-earth/opensensor-space-firmware/issues/145) | Accepted 2026-12-22 by the owner, not built. Files will be `data_HHMM`, then `data_HHMM_02`, with no day index |
+| [0008 Store only what is necessary](0008-lean-columns.md) | Owner request 2026-12-22 | Accepted 2026-12-22, not built. Fewer columns, the same names and `field_id` values on every board |
 
 ## Writing a record
 
