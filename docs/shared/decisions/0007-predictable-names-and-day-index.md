@@ -260,15 +260,19 @@ special case.
   port, bucket or container, product, account and prefix. A new key or region is
   not a change.
 - Two endpoint names for one bucket count as two destinations. So does going
-  back to an earlier one. The board cannot tell, and tomorrow is always safe.
+  back to an earlier one. The board cannot tell, and tomorrow is
+  safe unless the clock is behind.
 - When the table is full the oldest day is dropped, and `since` becomes at least
   the day after it.
 
-**What changes `gap through`.** A card change sets it to today, as soon as
-UTC is trusted. The logger already reads the FAT volume serial of the card
+**What changes `gap through`.** A card change moves it forward to today,
+never back, as soon as UTC is trusted. The new serial and the date are saved
+together, so a restart before UTC is trusted does not hide the change. The logger already reads the FAT volume serial of the card
 through a hook (`os_logger.h:134`), and all four board apps set it. The last
 value goes to NVS, 4 bytes. It must be the raw serial and not the LIST_SINCE
-mount epoch, which also counts copies from flash. A serial of 0 means unknown and counts as a
+mount epoch, which also counts copies from flash. Today the worker reads the raw
+serial in `measure_volume()` (`os_logger.cpp:2570`) and keeps only the shifted
+`mount_epoch`, so the firmware PR must keep the raw value there. A serial of 0 means unknown and counts as a
 change. A cloned card has the same serial, and then only the hash can notice.
 
 **The price.** The archive from before the feature, the day it starts and the
@@ -282,8 +286,13 @@ files for those days, but no day file.
   fewer Items in 50 of 8,000 runs. None of them said closed wrongly. The traced
   one needed a clock ten days ahead, erased records and a swapped card. These
   are model numbers with made-up fault rates, not field rates.
-- The same model gave no failure for one card or for two cards with any single
-  other fault. A second, smaller model by the author gave none in 60,000 runs.
+- A clock that runs behind can break the rules when a second card is involved.
+  In 5,000 runs per case of the same model, two cards gave 7 wrong `closed`
+  values. Two cards with two names for one bucket gave 82 indexes with fewer
+  Items and 18 wrong `closed` values.
+- One card gave no failure with any single fault, the clock ahead or behind
+  included. Two cards with one other fault gave none while the clock was not
+  behind. A second, smaller model by the author gave none in 60,000 runs.
   Neither is the engine.
 - In a failed case a reader sees an index that lost Items it had before. The
   Items themselves are still in the store. The reader keeps what it already
@@ -394,8 +403,10 @@ Real sizes come from one bench Thing on source.coop for UTC day 2026-12-19.
 - **Sampling.** Each read is one bounded worker job. The hash pass reads 4096
   bytes and the send pass 1024 (`os_upload_scratch.h:19`), so 96 Items need
   about 480 reads and 144 Items about 720.
-- **Restart.** A day is due when the ledger has more Items than its record, or
-  when it can now say closed.
+- **Restart.** The record also keeps whether its last send got a 2xx, and the
+  `closed` value it sent. A day is due when the ledger has more Items, when
+  `closed` would change, or when the last send is not confirmed. This flag only
+  decides when to send and never whether a replace is allowed.
 - **NVS.** Eight small records, two dates, the destination id and the card
   serial. The firmware PR measures the free entries first.
 - **Stack.** The upload task measured 10,064 of 11,072 bytes in
@@ -440,7 +451,8 @@ PR 2. An OpenAQ adapter waits for the owner action below and blocks nothing.
 4. The same morning on card A with no record. Then the card fails, flash takes
    the afternoon, and card B goes in the next day. The day never says closed.
 5. The reply to the first write is lost, and power is cut before and after each
-   record write. The index still grows afterwards.
+   record write. The index still grows afterwards. One case ends the day after
+   the lost send and a restart, with no later Item, and the index is still sent.
 6. The reply to the first write is lost, then card B goes in. Card B never
    replaces the index of card A.
 7. An old card with a ledger for a day before `since`. Nothing is sent.
