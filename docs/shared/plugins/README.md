@@ -599,7 +599,8 @@ gate, never ad hoc code.
 New semantics land upstream first. Circular mean and counter delta are a
 stac-opensensor change, raised through the bridge "Open questions" process
 (question 17 already asks it). Then the vendored copy in
-`tools/stac_opensensor/` is refreshed, then the plugin schema moves its
+`tools/stac_opensensor/` is refreshed, with its commit and hashes in
+`tools/contract_copies.json`, then the plugin schema moves its
 `stac_opensensor` const and `$ref` URLs to the new version, then
 `column_semantics.h` and `aggregate_name()` in `tools/board_template.h` gain
 the enumerators. Mobile already reads an unknown aggregate as `point`.

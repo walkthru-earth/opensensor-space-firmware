@@ -76,6 +76,7 @@ tasks=(
   "retired-names-test"
   # Versions in current docs match the code (#111)
   "version-drift-test"
+  "contract-copies-test"
   "component-pins-test"
   # Local signing key guard and sign task, throwaway keys only
   "secrets-check-test"
