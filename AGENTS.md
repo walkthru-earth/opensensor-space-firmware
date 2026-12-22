@@ -70,6 +70,7 @@ in `firmware/common/`. Device protocol and telemetry contracts live in
 | First flash image of a factory board, its layout, guard and docs (#45) | `docs/shared/first-flash.md`, `tools/first_flash.py` |
 | New ESP32-S3 board, logger hooks, sensor modules and plugin manifests | `docs/shared/board-porting.md`, `firmware/common/logger/README.md`, `docs/shared/plugins/README.md` |
 | Outside readers, joiners, makers and client developers | `docs/shared/integrating.md` |
+| Read only Python client for outside developers | `docs/shared/client.md`, `tools/opensensor_client/` |
 | BLE/LAN and mobile compatibility | `docs/shared/ble-sync-protocol.md`, `../opensensor-space-mobile/AGENTS.md` |
 | Telemetry schema, Parquet, UTC, archive paths | `docs/shared/telemetry-pipeline.md`, `docs/shared/table-and-observation-model.md` |
 | Router/local NTP, H3 and country/privacy configuration | `docs/shared/time-and-location.md`, `firmware/common/location/AGENTS.md` |
