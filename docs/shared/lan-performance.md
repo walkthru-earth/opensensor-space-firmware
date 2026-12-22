@@ -44,7 +44,8 @@ settings, flush, delete or rewrite sensor archives for a speed comparison.
    path, never a literal token in a shell command or retained report. Run
    `pixi run ble-sync --lan <discovered-host> --token-file <private-path> info`
    and `list`. Verify the advertised `max_read` is 16384; select one finalized
-   immutable file large enough for several READ windows.
+   immutable `.parquet` file large enough for several READ windows. The list
+   also names the `.json` STAC sidecars, do not time those.
 2. Fetch that exact relative Hive path with one collector into a fresh ignored
    output root:
    `pixi run ble-sync --lan <discovered-host> --token-file <private-path> fetch '<relative-path>' --out <artifacts-root>/one`.
