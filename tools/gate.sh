@@ -122,6 +122,7 @@ tasks=(
   "ble-policy-test"
   "ble-advert-test"
   "ble-sync-test"
+  "client-test"
   "wifi-link-test"
   # Settings, time and location
   "config-test"

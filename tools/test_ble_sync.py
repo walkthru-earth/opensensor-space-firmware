@@ -797,7 +797,7 @@ async def run_sidecars():
         # A lost link is not a bad file. It stops the sync, on a sidecar too,
         # writes no report, and the same folder can be used again.
         for index, (name, error) in enumerate((
-                (sidecar, ble.LinkClosedByDevice(ble.decode_bye(GOLDEN_BYE))),
+                (sidecar, ble.LinkClosedByDevice(ble.wire.decode_bye(GOLDEN_BYE))),
                 (sidecar, ble.ProtocolError("no response frame within deadline")),
                 (sidecar, ble.BleakError("Not connected")), (sidecar, ConnectionResetError("reset")),
                 (sidecar, TimeoutError("write timed out")), (parquet, TimeoutError()),

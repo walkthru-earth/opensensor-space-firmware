@@ -53,6 +53,7 @@ the LAN for devices.
 import argparse
 import asyncio
 import binascii
+import dataclasses
 import datetime as dt
 import errno
 import hashlib
@@ -70,13 +71,50 @@ import warnings
 from bleak import BleakClient, BleakScanner
 from bleak.exc import BleakError
 
+from opensensor_client import wire
+from opensensor_client.wire import (  # noqa: F401, the host tests read every name from here
+    DESCRIPTOR_HEADER,
+    DISCONNECT_REASONS,
+    ERRORS,
+    F_BYE,
+    F_CHUNK,
+    F_CLOSED,
+    F_DESCRIPTOR_CHUNK,
+    F_ERROR,
+    F_FILE,
+    F_HELLO,
+    F_LIST_END,
+    F_LIVE,
+    F_OPENED,
+    F_READ_END,
+    F_STATUS,
+    LAN_PAYLOAD_MAX,
+    LAN_PORT,
+    LAN_TOKEN_BYTES,
+    LinkClosedByDevice,
+    OP_CLOSE,
+    OP_GET_DESCRIPTOR,
+    OP_LIST,
+    OP_OPEN,
+    OP_READ,
+    OP_STATUS,
+    encode_close,
+    encode_get_descriptor,
+    encode_read,
+    reason_name,
+)
 import parquet_device as device
+
+# Every error of the LAN link and of this tool. wire.py owns the base.
+ProtocolError = wire.OpenSensorError
 
 BASE = "255f595e-{:04x}-47ed-8e0d-59994199b680"
 SERVICE = BASE.format(1)
 INFO, STATUS, LIVE, CONTROL, RESPONSE = (BASE.format(i) for i in range(2, 7))
 
-OP_LIST, OP_OPEN, OP_READ, OP_CLOSE, OP_SET_TIME, OP_FLUSH, OP_STATUS = range(1, 8)
+# opensensor_client/wire.py holds the numbers of every read only request. This
+# tool adds the requests that write, the BLE side and the bench reads.
+OP_SET_TIME, OP_FLUSH = 0x05, 0x06
 OP_GET_CONFIG, OP_SET_CONFIG, OP_WIFI_SCAN, OP_REBOOT, OP_LOG_TAIL, OP_GET_TOKEN = range(8, 14)
 # GET_CONFIG pages 0..12. Pages 5 and 6 hold the owner keys (#148), page 7
 # the board keys (#184), and 8 to 12 the upload target, endpoint, prefix and
@@ -86,17 +124,12 @@ OP_GET_DIAG, OP_ABORT = 0x0E, 0x0F
 # Opcodes and frame types are separate number spaces, so OP_LIST_SINCE and
 # F_FILE share the value 0x10.
 OP_LIST_SINCE = 0x10
-OP_GET_DESCRIPTOR = 0x11
 # LAN OTA (#40). LAN only, BLE answers ERROR 13.
 OP_OTA_BEGIN, OP_OTA_WRITE, OP_OTA_END, OP_OTA_CANCEL = 0x12, 0x13, 0x14, 0x15
-F_FILE, F_LIST_END = 0x10, 0x11
-F_OPENED, F_CHUNK, F_READ_END, F_CLOSED = 0x20, 0x21, 0x22, 0x23
-F_TIME_SET, F_FLUSHED, F_ERROR = 0x30, 0x31, 0x7F
+F_TIME_SET, F_FLUSHED = 0x30, 0x31
 F_CONFIG, F_WIFI_AP, F_WIFI_SCAN_END, F_REBOOTING = 0x40, 0x41, 0x42, 0x43
-F_LOG, F_LOG_END, F_TOKEN, F_HELLO, F_STATUS, F_LIVE = 0x44, 0x45, 0x46, 0x47, 0x48, 0x49
-F_CONFIG_CHUNK = 0x4A
-F_BYE, F_DIAG, F_ABORTED, F_LIST_SINCE_END = 0x4B, 0x4C, 0x4D, 0x4E
-F_DESCRIPTOR_CHUNK = 0x4F
+F_LOG, F_LOG_END, F_TOKEN, F_CONFIG_CHUNK = 0x44, 0x45, 0x46, 0x4A
+F_DIAG, F_ABORTED, F_LIST_SINCE_END = 0x4C, 0x4D, 0x4E
 F_OTA_STATE = 0x50
 OTA_PHASES = {0: "idle", 1: "receiving", 2: "ready"}
 # esp_image_header_t, segment header and esp_app_desc_t offsets, as in
@@ -105,12 +138,6 @@ OTA_IMAGE_MAGIC, OTA_DESC_MAGIC = 0xE9, 0xABCD5432
 OTA_HEADER_BYTES = 112
 # esp_app_desc_t::version, which the device orders against its own (#40).
 OTA_VERSION_OFFSET, OTA_VERSION_BYTES = 48, 32
-ERRORS = {1: "malformed", 2: "invalid-name", 3: "not-finalized", 4: "open-failed",
-          5: "bad-handle", 6: "range", 7: "busy", 8: "storage-unavailable",
-          9: "invalid-epoch", 10: "nothing-to-flush", 11: "unknown-op",
-          12: "invalid-config", 13: "not-on-this-link", 14: "auth-failed", 15: "wifi-unavailable",
-          16: "aborted", 17: "no-descriptor", 18: "image-rejected"}
-DESCRIPTOR_HEADER = 9  # type, total u32, offset u32
 CONFIG_CHUNK_HEADER = 6  # type, flags u8, total u16, offset u16
 DESCRIPTOR_TRIES = 3   # attempts per offset before giving up
 # What a person should do about an ERROR. Code 14 is never a busy device, so
@@ -126,15 +153,8 @@ ATT_AUTH_REFUSAL = re.compile(
     r"insufficient (authentication|encryption)|(authentication|encryption) is insufficient"
     r"|not paired|protocol error 0x0?[5cf]\b",
     re.IGNORECASE)
-# Protocol 3 typed disconnect reasons (BYE, DIAG events, STATUS `dr`).
-DISCONNECT_REASONS = ["unknown", "idle-timeout", "handshake-timeout", "auth-failed",
-                      "sessions-full", "slow-peer", "tx-overflow", "malformed", "wifi-lost",
-                      "lan-disabled", "token-rotated", "reboot", "peer-closed", "recv-error",
-                      "send-error", "server-stop", "keepalive-failed"]
 WIFI_AUTH = {0: "open", 1: "WEP", 2: "WPA", 3: "WPA2", 4: "WPA/WPA2", 5: "WPA2-Enterprise",
              6: "WPA3", 7: "WPA2/WPA3", 255: "other"}
-LAN_PORT = 47390
-LAN_PAYLOAD_MAX = 1024
 
 
 class LanLink:
@@ -146,8 +166,8 @@ class LanLink:
     """
 
     def __init__(self, host: str, token: bytes, port: int = LAN_PORT, timeout: float = 10.0):
-        if len(token) != 32:
-            raise ProtocolError("LAN token must be 32 bytes")
+        if len(token) != LAN_TOKEN_BYTES:
+            raise ProtocolError(f"LAN token must be {LAN_TOKEN_BYTES} bytes")
         self.host, self.port, self.token, self.timeout = host, port, token, timeout
         self.callbacks: dict[str, object] = {}
         self.latest = {STATUS: b"{}", LIVE: b"{}"}
@@ -165,51 +185,29 @@ class LanLink:
         self.on_close = None
 
     async def connect(self):
-        self.reader, self.writer = await asyncio.wait_for(
-            asyncio.open_connection(self.host, self.port), self.timeout)
-        self.writer.write(b"OSS1" + self.token)
-        await self.writer.drain()
-        hello = await self._read_frame()
-        if hello[0] == F_BYE:
-            raise LinkClosedByDevice(decode_bye(hello))
-        if hello[0] == F_ERROR:
-            raise ProtocolError(f"LAN handshake refused code={hello[2]} ({ERRORS.get(hello[2], '?')})")
-        if hello[0] != F_HELLO:
-            raise ProtocolError(f"expected HELLO, got 0x{hello[0]:02x}")
-        proto, self.payload_max = struct.unpack_from("<BH", hello, 1)
-        self.info_json = bytes(hello[4:])
+        self.reader, self.writer, hello = await wire.open_lan(self.host, self.port, self.token, self.timeout)
+        self.payload_max, self.info_json = hello.payload_max, hello.info_json
         self.is_connected = True
         self.task = asyncio.create_task(self._pump())
-        print(f"LAN CONNECTED host={self.host} port={self.port} proto={proto} payload_max={self.payload_max}", flush=True)
-
-    async def _read_frame(self) -> bytes:
-        header = await asyncio.wait_for(self.reader.readexactly(2), self.timeout)
-        (length,) = struct.unpack("<H", header)
-        if length == 0 or length > LAN_PAYLOAD_MAX:
-            raise ProtocolError(f"LAN frame length {length} out of range")
-        return await asyncio.wait_for(self.reader.readexactly(length), self.timeout)
+        print(f"LAN CONNECTED host={self.host} port={self.port} proto={hello.proto} payload_max={self.payload_max}", flush=True)
 
     async def _pump(self):
         try:
             while True:
-                header = await self.reader.readexactly(2)
-                (length,) = struct.unpack("<H", header)
-                frame = await self.reader.readexactly(length)
-                if frame and frame[0] == F_STATUS:
+                frame = await wire.read_frame(self.reader)
+                if frame[0] == F_STATUS:
                     self._snapshot(STATUS, frame[1:])
                     self._deliver(STATUS, frame[1:])
-                elif frame and frame[0] == F_LIVE:
+                elif frame[0] == F_LIVE:
                     self._snapshot(LIVE, frame[1:])
                     self._deliver(LIVE, frame[1:])
-                elif frame and frame[0] == F_BYE:
+                elif frame[0] == F_BYE:
                     # The device closes right after BYE, so stop reading here.
-                    try:
-                        self._closed(LinkClosedByDevice(decode_bye(frame)))
-                    except ProtocolError as error:
-                        self._closed(error)
-                    return
+                    raise LinkClosedByDevice(wire.decode_bye(frame))
                 else:
                     self._deliver(RESPONSE, frame)
+        except ProtocolError as error:
+            self._closed(error)
         except (asyncio.IncompleteReadError, ConnectionError):
             # Protocol 3 sends BYE before every device close. EOF without it is
             # reason unknown (the BYE was lost or the peer is older).
@@ -256,7 +254,7 @@ class LanLink:
     async def write_gatt_char(self, _uuid: str, data: bytes, response=True):
         if not self.is_connected:
             raise self.close_error or ProtocolError("LAN link closed")
-        self.writer.write(struct.pack("<H", len(data)) + bytes(data))
+        self.writer.write(wire.pack_frame(bytes(data)))
         await self.writer.drain()
 
     async def disconnect(self):
@@ -265,10 +263,6 @@ class LanLink:
             self.task.cancel()
         if self.writer:
             self.writer.close()
-
-
-class ProtocolError(RuntimeError):
-    pass
 
 
 class FileError(ProtocolError):
@@ -285,23 +279,6 @@ class DeviceError(ProtocolError):
 
 class ListSinceUnsupported(ProtocolError):
     """The device answered LIST_SINCE with ERROR 11, so the client lists with LIST."""
-
-
-class LinkClosedByDevice(ProtocolError):
-    """The device sent BYE (0x4B) and closed the LAN session.
-
-    Carries the decoded BYE fields. `reason` is the DisconnectReason name."""
-
-    def __init__(self, bye: dict):
-        self.bye = dict(bye)
-        self.reason = bye["reason"]
-        self.reason_code = bye["reason_code"]
-        self.generation = bye["generation"]
-        self.err = bye["err"]
-        self.queued_frames = bye["queued_frames"]
-        self.uptime_s = bye["uptime_s"]
-        super().__init__(f"device closed the link: BYE reason={self.reason} generation={self.generation} "
-                         f"err={self.err} queued_frames={self.queued_frames} uptime_s={self.uptime_s}")
 
 
 class Session:
@@ -453,7 +430,7 @@ class Session:
         return handle, size, crc
 
     async def read_window(self, handle: int, offset: int, length: int) -> bytes:
-        await self.request(struct.pack("<BHII", OP_READ, handle, offset, length))
+        await self.request(encode_read(handle, offset, length))
         out = bytearray()
         while True:
             data = await self.frame()
@@ -478,7 +455,7 @@ class Session:
                 raise ProtocolError(f"unexpected frame 0x{data[0]:02x} during READ")
 
     async def close(self, handle: int):
-        await self.request(struct.pack("<BH", OP_CLOSE, handle))
+        await self.request(encode_close(handle))
         data = await self.frame()
         if data[0] != F_CLOSED:
             raise ProtocolError(f"expected CLOSED, got 0x{data[0]:02x}")
@@ -672,7 +649,7 @@ class Session:
         while total is None or len(data) < total:
             offset = len(data)
             for attempt in range(DESCRIPTOR_TRIES):
-                await self.request(struct.pack("<BIH", OP_GET_DESCRIPTOR, offset, length))
+                await self.request(encode_get_descriptor(offset, length))
                 try:
                     chunk = await self._descriptor_chunk(offset)
                 except ProtocolError as error:
@@ -952,23 +929,12 @@ def decode_advert(payload):
     }
 
 
-def reason_name(code: int) -> str:
-    # A newer device may add codes. Show them as unknown, never reject them.
-    return DISCONNECT_REASONS[code] if code < len(DISCONNECT_REASONS) else "unknown"
-
-
 def link_name(link: int) -> str:
     return "ble" if link == 0 else "refused" if link == 0xFF else f"lan{link}"
 
 
 def decode_list_end(frame: bytes) -> dict:
-    """LIST_END (0x11), protocol 3: count u32, partials u16, sd_kib u32, sd_used_kib u32, 15 bytes.
-
-    The 13-byte form with a u16 count is rejected, never read as a short count."""
-    if len(frame) != 15 or frame[0] != F_LIST_END:
-        raise ProtocolError(f"LIST_END must be 15 bytes, got {len(frame)}")
-    count, partials, sd_kib, used_kib = struct.unpack_from("<IHII", frame, 1)
-    return {"count": count, "partials": partials, "sd_kib": sd_kib, "sd_used_kib": used_kib}
+    return dataclasses.asdict(wire.decode_list_end(frame))
 
 
 ZERO_CURSOR = {"mount_epoch": 0, "day": 0, "boot": "00" * 16, "seq": 0}
@@ -1044,12 +1010,7 @@ def save_cursor(path: Path, thing: str, cursor: dict) -> None:
 
 
 def decode_bye(frame: bytes) -> dict:
-    """BYE (0x4B), protocol 3: reason u8, generation u32, err i16, queued_frames u16, uptime_s u32."""
-    if len(frame) != 14 or frame[0] != F_BYE:
-        raise ProtocolError(f"BYE must be 14 bytes, got {len(frame)}")
-    reason, generation, err, queued, uptime = struct.unpack_from("<BIhHI", frame, 1)
-    return {"reason": reason_name(reason), "reason_code": reason, "generation": generation,
-            "err": err, "queued_frames": queued, "uptime_s": uptime}
+    return dataclasses.asdict(wire.decode_bye(frame))
 
 
 def decode_event(raw: bytes) -> dict:

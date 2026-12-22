@@ -129,7 +129,7 @@ async def throttle_check(args, links, sessions, name: str, payload: bytes) -> di
     if not isinstance(error, LinkClosedByDevice) or error.reason_code != SLOW_PEER:
         raise ProtocolError(f"throttled collector did not end with BYE slow-peer: {error!r}")
     return {"fast_seconds": round(fast_seconds, 3), "pipelined_reads": args.throttle_reads,
-            "bye": {k: error.bye[k] for k in ("reason", "err", "queued_frames")}}
+            "bye": {k: getattr(error, k) for k in ("reason", "err", "queued_frames")}}
 
 
 def main() -> None:

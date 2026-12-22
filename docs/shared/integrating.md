@@ -29,6 +29,7 @@ network, and can upload them to one bucket its owner picks.
 | A public network catalog that lists every Thing | Planned, same issue. Today you need the bucket address from the owner |
 | Published firmware images | Planned ([#45](https://github.com/walkthru-earth/opensensor-space-firmware/issues/45)). No release is published, so today you build from source |
 | First flash of a factory board | Built, not bench proven on any board. The release build makes one file per board, see [First flash](first-flash.md) |
+| Python client for the local network | Built in this repo, read only and host tested, see [the guide](client.md). Not a published package |
 | Home Assistant, MQTT, SensorThings service, OpenAQ or Sensor.Community export | None exists |
 
 ## Use the data
@@ -208,11 +209,13 @@ Start with the working example in
 | Path | Use it for | Contract |
 | --- | --- | --- |
 | Object storage | Dashboards, research, anything that can wait for a file | [Use the data](#use-the-data) |
-| LAN | A gateway or home server on the same network | [LAN transport](ble-sync-protocol.md#lan-transport-v3) |
+| LAN | A gateway or home server on the same network | [Python client](client.md), [LAN transport](ble-sync-protocol.md#lan-transport-v3) |
 | BLE | A phone app, first setup and the LAN token | [Sync protocol](ble-sync-protocol.md) |
 
-There is no client library yet. The reference client is
-[`tools/ble_sync.py`](../../tools/ble_sync.py), which speaks BLE and LAN.
+For Python on the same network start with
+[Read a board from Python](client.md). It is a small read only client with an
+example that prints PM2.5 from any board. It is not a published package yet.
+The reference for everything else is [`tools/ble_sync.py`](../../tools/ble_sync.py), which speaks BLE and LAN.
 `pixi run ble-sync --help` lists its commands. Its host tests need no board,
 `pixi run ble-sync-test`.
 
