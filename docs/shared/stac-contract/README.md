@@ -57,5 +57,5 @@ The owner decided these points after both audits were written. They supersede th
 - The footer keys were frozen as `opensensor:template_href` and `opensensor:template_sha256` (#88). The owner then superseded this with stac-opensensor a56dfb0. Each file the firmware finalizes now has one `opensensor` key holding versioned JSON, and the template link and digest sit in its `template` group. A partial file rebuilt by `tools/rebuild_partial.py` has no `opensensor` key (see the #88 entry in `../mobile-migration.md`).
 - Station becomes Thing with a required `mobility`, and the location moves to a
   native `geometry` column with a `geo` footer key (#83, bridge decisions 31 to
-  35). The firmware follows stac-opensensor commit `83787768cc8451109d48a03d4ef5493ffcd403dd`. See the
+  35). The firmware follows stac-opensensor commit `732983f0f65a3cb23614c0c589c1886455d420cb`. See the
   Thing entry in `../mobile-migration.md`.

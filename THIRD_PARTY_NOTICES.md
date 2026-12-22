@@ -178,8 +178,7 @@ and the profile text
 copies of [stac-opensensor](https://github.com/walkthru-earth/stac-opensensor)
 at commit `732983f0f65a3cb23614c0c589c1886455d420cb`. The schemas,
 registries and the example are unmodified. In `PROFILE.md` only the relative
-links that do not resolve in this tree are rewritten as absolute links at its
-commit. Copyright (c) 2025-2026 Walkthru.Earth, licensed
+links to other files are rewritten, as absolute links at its commit. Copyright (c) 2025-2026 Walkthru.Earth, licensed
 [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). The host contract
 tests use them to validate the board templates, the scales the templates
 copy and the `opensensor` Parquet footer each board writes. The files are
