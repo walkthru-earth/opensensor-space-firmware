@@ -17,7 +17,8 @@ owner wipes them and starts again.
 dictionary digest, template digest, LIVE key, STATUS key, config key or frame
 layout changes. `proto` stays 3. Parquet files, Items, `collection.json`,
 `README.md` and `AGENTS.md` of today's boards keep the same bytes, except for
-the firmware string.
+the firmware string and what follows from it. The string is in the Parquet
+footer, so the checksum of the Parquet file in its Item changes too.
 
 **What changed.**
 
