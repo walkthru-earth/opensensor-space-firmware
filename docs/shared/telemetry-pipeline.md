@@ -183,6 +183,10 @@ output/thing=<UUID>/year=YYYY/month=MM/day=DD/data_HHMM_<boot>_<first>-<last>-<a
 The object key has no `output/`. It is the target's prefix and then the same
 name from `thing=<UUID>/` on, see [uploader software](#uploader-software-129).
 
+These names will change to `data_HHMM.parquet`, then `data_HHMM_02.parquet`, by
+[record 0007](decisions/0007-predictable-names-and-day-index.md), accepted and
+not built. Files with the old names stay valid.
+
 Only these dated `data_HHMM_` files are meant for publication. Unsynced files,
 quarantine and bench copies stay in the local archive (stac-opensensor
 PROFILE at 83787768cc8451109d48a03d4ef5493ffcd403dd).

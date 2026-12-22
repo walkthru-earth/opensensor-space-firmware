@@ -25,6 +25,10 @@ glue is `firmware/common/logger/src/os_logger_upload.*` and
   clocks or board names. `os_upload_device.*` (a PSA SHA-256 and an
   esp_http_client transport with the cert bundle) and `os_upload_task.*`
   are the only ESP-IDF code.
+- File names will become `data_HHMM`, then `data_HHMM_02`, uploaded after the
+  slot ends. Record
+  [0007](../../../docs/shared/decisions/0007-predictable-names-and-day-index.md)
+  has the rule. It is accepted and not built, and no day index will be built.
 
 ## Targets (`os_upload_target.*`)
 

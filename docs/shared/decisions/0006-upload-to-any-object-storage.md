@@ -189,6 +189,9 @@ policies in the how-to rely on it.
   _probe/thing=<uuid>/overwrite/<boot>-<n>.json   device, test only, overwrite
 ```
 
+The two `data_` names will change to `data_HHMM`, then `data_HHMM_02`, by
+[0007](0007-predictable-names-and-day-index.md), accepted and not built.
+
 | Object | Content-Type | Write |
 | --- | --- | --- |
 | Parquet | `application/vnd.apache.parquet` | create only, ledger |

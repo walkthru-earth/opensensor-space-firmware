@@ -24,8 +24,8 @@ network, and can upload them to one bucket its owner picks.
 | Upload from the board to the owner's bucket | Built on all four boards, off until the owner sets a target. Bench evidence exists for CoreS3 and source.coop only ([#297](https://github.com/walkthru-earth/opensensor-space-firmware/issues/297)) |
 | STAC File Item beside a Parquet file | Built. A file with no valid location cell, among other [cases](telemetry-pipeline.md#parquet-file-lifecycle-and-optional-recovery-spool), gets no Item and still uploads |
 | Thing Collection, `README.md` and `AGENTS.md` | Built. They need the owner fields in [step 5](#join-with-a-supported-board) |
-| Year, month and root Catalogs | Planned. They need a host job that does not exist yet ([stac-opensensor #14](https://github.com/walkthru-earth/stac-opensensor/issues/14)) |
-| One file per Thing and UTC day at a path you can build from the date | Proposed, not built ([record 0007](decisions/0007-predictable-names-and-day-index.md)). File names hold a boot id, so today list the folder `day=DD/` or the prefix `day=DD/data_HHMM_` |
+| Year, month and root Catalogs | The job that writes them is built in stac-opensensor ([guide](https://github.com/walkthru-earth/stac-opensensor/blob/732983f0f65a3cb23614c0c589c1886455d420cb/docs/catalog-host.md)). The bucket owner runs it, so a bucket without it has none |
+| File names you can work out from the time | Accepted by the owner, **not built** ([record 0007](decisions/0007-predictable-names-and-day-index.md), [how it will work](#find-a-file-from-the-time)). File names still hold a boot id, so today list the folder `day=DD/` or the prefix `day=DD/data_HHMM_` |
 | A public network catalog that lists every Thing | Planned, same issue. Today you need the bucket address from the owner |
 | Published firmware images | Planned ([#45](https://github.com/walkthru-earth/opensensor-space-firmware/issues/45)). No release is published, so today you build from source |
 | First flash of a factory board | Built, not bench proven on any board. The release build makes one file per board, see [First flash](first-flash.md) |
@@ -77,6 +77,22 @@ FROM read_parquet('s3://<bucket>/<prefix>/thing=*/year=*/month=*/day=*/*.parquet
                   hive_partitioning = true, union_by_name = true)
 GROUP BY ALL ORDER BY ALL;
 ```
+
+### Find a file from the time
+
+**Not built yet.** No board writes these names today.
+
+GET `thing=<uuid>/collection.json` and read `opensensor:rotation_interval_s`,
+the slot length, and `updated`, how far the uploads are. A slot that starts
+after `updated` is not uploaded yet. For any other slot GET
+`thing=<uuid>/year=YYYY/month=MM/day=DD/data_HHMM.parquet`, where `HHMM` is the
+UTC slot start, then the extra pieces `data_HHMM_02`, `data_HHMM_03` and so on,
+and stop after two misses in a row. If the first two are missing there is no
+data for that slot. Ask again for recent days, because late files get the next
+number or arrive late under their own name. The `.json` beside each file is its
+STAC Item.
+
+### Compare Things
 
 Know these six things before you compare Things.
 
