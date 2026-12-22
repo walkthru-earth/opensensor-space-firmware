@@ -61,7 +61,10 @@ with the **highest number** ever dropped.
 | Any, but the record cannot be saved | A random free number from 10 to 89 above the one it could not save, and a `PARQUET ERROR` line |
 
 - If the card or the flash already has that slot name **with any extension**,
-  take the next free number, or draw again.
+  take the next free number, or draw again. Only an error of the root the file
+  goes to stops it. If the **other** root cannot answer, the board prints
+  `PARQUET ERROR operation=name-check` and the file takes a random number, so a
+  bad internal flash never stops the card.
 - To close a file, **save the record first and rename the `.partial` second**. A
   cut between the two skips a number and never repeats one.
 - When the counts are full, drop the smallest, the oldest slot first and never
@@ -70,7 +73,10 @@ with the **highest number** ever dropped.
   now and the newest file on the card and in flash. Old slots then get random
   numbers and new slots plain names. ESP-IDF 6.1.1 says `ESP_ERR_NVS_NOT_FOUND`
   for a damaged entry too, so missing means damaged, unless the Thing id was made
-  in this same boot. The first boot after the update takes this path.
+  in this same boot. The first boot after the update takes this path. While a
+  folder cannot be read the record stays damaged and every number is random. The
+  board keeps those names in RAM and puts them in the new record. A restart before
+  that forgets them.
 - **No number left up to 99.** The closed file keeps `.partial` and **moves to
   quarantine at once**, as `close_failed` does today, so the next file of the slot
   can open. It prints `PARQUET ERROR operation=name reason=slot-full` and adds one
@@ -81,15 +87,19 @@ with the **highest number** ever dropped.
 **Why 10 to 89.** A slot seldom has ten files, so a random number in practice only
 meets another random one. A start at 89 still leaves ten numbers.
 
-**Accepted limits.** In these two cases a name can be used twice. Without the
-highest dropped number there was a third, an old day passed twice with an intact
-record. On the real header that gave 1 repeated name in 448,223 files, and none
-since.
+**Accepted limits.** A new Thing whose record was never lost and always saved
+repeats no name. In these three cases a name can be used twice.
 
 - **Lost record, random number.** The record is lost or not saved twice for one
   slot, the first file is on another card, and the draw hits, 1 in 80.
 - **Lost record, plain name.** The record is damaged, the clock was ahead before,
   and the file from that time is on another card.
+- **Record once lost, old slots.** This is **every updated board**, because its
+  first boot finds no record. The highest dropped number is then unknown for the
+  life of the Thing. An old slot whose count was dropped takes a random number
+  again, also with an intact record. It needs a clock that is set back over old
+  slots more than once. On the real header one old day, passed twice on two cards,
+  repeated 258 names in 57,900 files, and none on a new Thing.
 
 **A [model](https://github.com/walkthru-earth/opensensor-space-firmware/blob/23f25f64447fe8cf1b28835f3abe747ca5394b82/docs/shared/decisions/0007-slot-name-model.py), not a measurement**, with the random number in place of its boot
 name and made-up fault rates set high. In 4.5 million files no name was used

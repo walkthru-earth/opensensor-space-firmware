@@ -944,7 +944,8 @@ void restore_name_record(const char *target_root, slot_names::Slot now) {
 }
 
 // Whether `<partition>/data_HHMM[_NN]` is on the card or in flash with any
-// extension. The record already holds the names of a card that is out.
+// extension. The record already holds the names of a card that is out. An error
+// of the root the file does not go to is printed and leaves the name unproven.
 slot_names::NameState slot_name_state(const char *target_root,
                                       const char *partition,
                                       slot_names::Slot slot,
@@ -958,16 +959,24 @@ slot_names::NameState slot_name_state(const char *target_root,
     return slot_names::NameState::Unknown;
   ArchiveDirectoryIO io;
   struct stat info{};
+  using enum slot_names::NameState;
+  auto target = Free, other = Free;
   for (const char *root :
        {card_for_names(target_root), flash_ready ? flash_root : nullptr}) {
     if (!root)
       continue;
     const auto state =
         slot_names::name_state(io, root, name, info, writer_state->name_path);
-    if (state != slot_names::NameState::Free)
-      return state;
+    if (root == target_root && state != Free)
+      return state; // before another call changes errno
+    (root == target_root ? target : other) = state;
+    if (state == Unknown && root != target_root) {
+      ++errors;
+      oslog.printf("PARQUET ERROR operation=name-check root=%s errno=%d\n",
+                   root == kDirectory ? "card" : "flash", errno);
+    }
   }
-  return slot_names::NameState::Free;
+  return slot_names::both_roots(target, other);
 }
 
 // Writes `<partition>/data_HHMM[_NN]` to target.stem. A slot with no number

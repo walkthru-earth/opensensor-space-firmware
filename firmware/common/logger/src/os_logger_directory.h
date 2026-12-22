@@ -267,9 +267,35 @@ constexpr bool own_stem(std::string_view stem) {
   constexpr std::string_view kItem = ".json", kFull = kFullSuffix;
   if (stem.ends_with(kItem))
     stem.remove_suffix(kItem.size());
-  else if (stem.ends_with(kFull))
+  else if (stem.ends_with(kFull)) {
+    // The writer adds it to the name without a number only.
     stem.remove_suffix(kFull.size());
+    const auto name = data_name::parse(stem);
+    return name && name->number == 1;
+  }
   return data_name::parse(stem).has_value();
+}
+
+// Whether `base` is the whole name quarantine_target() gives one of our files,
+// "<stem>-<boot>-<counter>.partial" with a boot id of 32 and a counter of 8
+// lowercase hex digits. A file that only starts like one belongs to the owner.
+constexpr bool own_quarantined(std::string_view base) {
+  constexpr std::string_view kPartial = ".partial";
+  constexpr std::size_t kBoot = 32, kCounter = 8;
+  constexpr std::size_t kTail = 1 + kBoot + 1 + kCounter;
+  if (!base.ends_with(kPartial))
+    return false;
+  base.remove_suffix(kPartial.size());
+  if (base.size() <= kTail)
+    return false;
+  const auto tail = base.substr(base.size() - kTail);
+  for (std::size_t i = 0; i < kTail; ++i) {
+    const char c = tail[i];
+    const bool dash = i == 0 || i == 1 + kBoot;
+    if (dash ? c != '-' : !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+      return false;
+  }
+  return own_stem(base.substr(0, base.size() - kTail));
 }
 
 // Whether this firmware can have written the ".partial" at `relative`. Boot
