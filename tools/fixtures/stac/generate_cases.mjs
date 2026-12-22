@@ -7,9 +7,9 @@
 // Run with Node from the repo root, against a stac-opensensor checkout at the
 // pinned commit with its npm dependencies installed (h3-js 4.5.0).
 //   node tools/fixtures/stac/generate_cases.mjs <stac-opensensor>/scripts/canonical.mjs tools/fixtures/stac > tools/fixtures/stac/cases.json
-// It refuses any canonical.mjs other than the one at commit dbcc4a41.
+// It refuses any canonical.mjs other than the one at commit 732983f0.
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -20,7 +20,7 @@ const CANONICAL_SHA256 =
   "d79d0d34dd6040ab56abad8decd8dcecc6157f6c8547cca177d9b841f190acc5";
 const actual = createHash("sha256").update(readFileSync(canonicalPath)).digest("hex");
 if (actual !== CANONICAL_SHA256)
-  throw new Error(`canonical.mjs is ${actual}, not the dbcc4a41 bytes`);
+  throw new Error(`canonical.mjs is ${actual}, not the 732983f0 bytes`);
 const canonical = await import(pathToFileURL(resolve(canonicalPath)).href);
 const h3 = await import(
   pathToFileURL(join(resolve(canonicalPath), "../../node_modules/h3-js/dist/h3-js.es.js")).href
@@ -35,36 +35,24 @@ const read = (path) => JSON.parse(readFileSync(join(root, path), "utf8"));
 const BASES = {
   cores3: {
     rows: "fixtures/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/data_1300_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_2881-2970-0.rows.json",
-    template: "templates/m5stack-cores3/f4f81218dc80d1a8e6db043197a2f7180c4f075f9e8348df30eaceef44d68370.json",
+    template: "templates/m5stack-cores3/336d7e6c887e32ec5f6c8daf707883a3da584868dae01a9ce310f8745fe50309.json",
   },
   waveshare: {
     rows: "fixtures/thing=7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46/data_0815_5e9d0c7b31a84f62b8d47a10c3e6f295_412-487-0.rows.json",
-    // The board has columns the pinned fixture lacks (#292). Their rows come
-    // from this repository, and so does the template that names them.
-    added: "waveshare_added_rows.json",
-    published: "../../../docs/shared/templates/waveshare-esp32-s3-sim7670g",
+    template: "templates/waveshare-esp32-s3-sim7670g/b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8.json",
   },
   crowpanel: {
     rows: "fixtures/thing=b4d9e2a7-5c31-4f08-9e6a-1a7c3f2d8e54/data_0900_c81d4e2f9a3b47d6b0e5f1a2c7d93e48_1-90-0.rows.json",
-    template: "templates/elecrow-crowpanel-epaper-42/e7279c4edbe87071e4a51889124a43d7ffcd1977c79c8575887ae35bdee10903.json",
+    template: "templates/elecrow-crowpanel-epaper-42/c0d0e077186369e6bb68ec598748a538f3d781012cb101ff1d73423ebdd19243.json",
   },
-};
-const templateOf = ({ template, published }) => {
-  if (template) return read(template);
-  const files = readdirSync(join(root, published)).filter((f) => f.endsWith(".json"));
-  if (files.length !== 1) throw new Error(`${published} holds ${files.length} templates, not 1`);
-  return read(join(published, files[0]));
 };
 const load = (base) => {
   const fixture = read(BASES[base].rows);
   return {
     file: { ...fixture.file },
-    rows: {
-      ...structuredClone(fixture.rows),
-      ...(BASES[base].added ? read(BASES[base].added).rows : {}),
-    },
+    rows: structuredClone(fixture.rows),
     footer: structuredClone(read(fixture.footer)),
-    template: templateOf(BASES[base]),
+    template: read(BASES[base].template),
   };
 };
 
@@ -270,7 +258,7 @@ const itemIds = idNames.map((name) => [name, ITEM_ID.exec(name)?.[1] ?? null]);
 // One entry per line, so a regenerated file diffs by case.
 const list = (entries) => `[\n${entries.map((e) => JSON.stringify(e)).join(",\n")}\n]`;
 process.stdout.write(`{
-"source": ${JSON.stringify("stac-opensensor dbcc4a41050c13460b0f7c129f6e66f6e74c52be scripts/canonical.mjs")},
+"source": ${JSON.stringify("stac-opensensor 732983f0f65a3cb23614c0c589c1886455d420cb scripts/canonical.mjs")},
 "canonical_sha256": ${JSON.stringify(CANONICAL_SHA256)},
 "h3_js": ${JSON.stringify(h3Version)},
 "cases": ${list(cases)},

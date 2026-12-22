@@ -37,9 +37,11 @@ the window that holds the earliest row.
   copied fixtures in `tools/fixtures/stac/`, and valid against the pinned
   `profile.json` and extension `schema.json`. A new profile commit means copying
   the fixtures again and regenerating `cases.json`, never editing them here.
-  A board column the pinned fixture lacks gets synthetic rows in a file of ours
-  beside it, such as `waveshare_added_rows.json` (#292), and `cases.json` is
-  regenerated with the pinned script. The gate fails until that is done.
+  The copies come from stac-opensensor commit
+  `732983f0f65a3cb23614c0c589c1886455d420cb`, whose `canonical.mjs` has the
+  same bytes as at `dbcc4a41`. The values of the 88 column Waveshare fixture
+  are synthetic, not measurements (#292). When a board gains a statistics
+  column, the gate fails until a pinned fixture holds it.
 - The same gate pins the device only sidecar lines of `os_logger.cpp` with
   source checks and listed mutants. These are the SHA-256 feed from the CRC
   read, the digest finish after the Parquet rename, the `O_EXCL` partial and
@@ -147,7 +149,7 @@ and the box are the union of every uploaded File Item.
 
 `src/os_stac_markdown.*` renders the README.md and AGENTS.md a host puts next
 to a Thing Collection, the text of `scripts/portolan.mjs`
-`renderCollectionReadme` and `renderCollectionAgents` at commit `dbcc4a41`,
+`renderCollectionReadme` and `renderCollectionAgents` at commit `732983f0`,
 byte for byte. The storage worker renders both from the Collection bytes
 for the uploader (#144).
 
@@ -157,7 +159,7 @@ for the uploader (#144).
   first, so an error sends no byte.
 - `line` holds one paragraph before the 120 column wrap. Pass
   `kMarkdownLineBytes` (4096), which fits a description of about 2000 bytes
-  that all escape. The fixture cases render up to 10,389 bytes of README and
+  that all escape. The fixture cases render up to 10,525 bytes of README and
   4,719 bytes of AGENTS.
 - The wrap counts UTF-16 code units, as JavaScript `String.length` does, and
   never breaks inside a code span or a link, as `wrapLine` does.

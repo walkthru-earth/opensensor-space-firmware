@@ -1,6 +1,6 @@
 {
   "title": "Cairo bike sensor",
-  "description": "A moving Thing, Waveshare ESP32-S3-SIM7670G-4G V2.0 with Plantower PMS5003T and Analog Devices MAX17048. Each Item is one Parquet file of 10 second samples.",
+  "description": "A moving Thing, Waveshare ESP32-S3-SIM7670G-4G V2.0 with Plantower PMS5003T, Sensirion SEN63C, Sensirion SPS30 and Analog Devices MAX17048. Each Item is one Parquet file of 10 second samples.",
   "providers": [
     {
       "name": "Cairo bike sensor owner",
