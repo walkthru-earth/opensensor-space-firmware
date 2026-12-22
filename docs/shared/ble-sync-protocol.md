@@ -173,7 +173,7 @@ Base UUID `255f595e-XXXX-47ed-8e0d-59994199b680`; the 16-bit field selects the a
 ### `info` (read)
 
 ```json
-{"proto":3,"fw":"idf-cores3-parquet-v6.40","schema":"cores3-telemetry-v6","cols":81,
+{"proto":3,"fw":"idf-cores3-parquet-v6.41","schema":"cores3-telemetry-v6","cols":81,
  "dict":"<64 hex, SHA-256 of telemetry_fields.inc>","desc":"<first 16 hex of desc>",
  "thing":"<uuid>","dev":"<12 hex device_id>","boot":"<32 hex boot id>","max_read":16384}
 ```
@@ -181,7 +181,7 @@ Base UUID `255f595e-XXXX-47ed-8e0d-59994199b680`; the 16-bit field selects the a
 `schema`, `cols`, `dict` and `fw` describe the consuming board image. The example
 is CoreS3, while Waveshare advertises its own 88-column schema
 `waveshare-sim7670g-telemetry-v7`, dictionary `waveshare-sim7670g-telemetry-v10`
-and firmware `idf-waveshare-parquet-v2.34`. Clients use that identity to interpret shortened LIVE keys. `thing`, `dev`
+and firmware `idf-waveshare-parquet-v2.35`. Clients use that identity to interpret shortened LIVE keys. `thing`, `dev`
 and `boot` match the archive identities. `dev` is the salted `device_id`
 (#172), the first six bytes of SHA-256 over `opensensor-device-id-v1`, the
 device salt in NVS `parquet/devsalt` and the Wi-Fi MAC, never the MAC itself. `max_read` is the largest `length` the
@@ -1232,7 +1232,7 @@ Error classes. *Stop* means the uploader waits for a new commit (a changed
 | `server` | any other 5xx | backoff |
 | `sts` | the source.coop STS exchange failed without an auth answer | backoff |
 | `dns`, `connect`, `tls`, `timeout` | name lookup, TCP, TLS handshake or verification, or a 30 s request timeout failed | backoff |
-| `io` | the storage worker could not read a file or append the ledger | backoff |
+| `io` | the storage worker could not read a file or append the ledger, or the device had too little internal memory to start the upload task (#297) | backoff |
 | `offline`, `clock` | only in `test.err`, the test found no network or no trusted UTC | |
 
 A 412, or an Azure 409 `BlobAlreadyExists`, on a create only PUT means the
@@ -1299,6 +1299,8 @@ device never deletes probes. The owner may delete `_probe/` at any time.
 `test.result` is `ok` when step 2 passed, `create_only` is `honoured`,
 `ignored` or `off`, and `overwrite` is `ok`. Otherwise it is `failed`, with
 `err` `rejected` for a rejected header and `auth` for a denied overwrite.
+A test that found no memory to start the upload task ends with `err` `io`, and
+that result stays until a newer test ends.
 Fields a test did not reach read `untested`. `test.state` is `idle` before
 the first test of a boot, then `running` or `done`. `test.at` is the Unix
 second the test ended, null without UTC.
@@ -1898,7 +1900,8 @@ bounded queue, with visible drops when full. Queue depth is a buffer bound,
 not a measured storage-stall budget. The storage worker alone accesses files,
 and board bus locking preserves display/SD ownership and monotonic sampling.
 
-Only the LAN task writes LAN sync sockets. The upload task (#144)
+Only the LAN task writes LAN sync sockets. The upload task (#144) exists
+only while upload is on with a complete target or for one `up.test` (#297). It
 alone owns the upload TLS socket and never touches a file. It asks the
 storage worker for bounded plan, read and ledger steps through the command
 queue, see [decision 0006](decisions/0006-upload-to-any-object-storage.md#storage-worker-handoff).

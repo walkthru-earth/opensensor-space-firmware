@@ -551,8 +551,9 @@ def check_runtime_report() -> None:
     code = " ".join(source.split())
     assert 'std::strcmp(input.text, "parquet mem") == 0) report_runtime(input.received_mono_us, true);' in code
     # New fields go at the end so a reader of the older lines keeps working.
-    assert '"nimble_host=%ld tcpip=%ld uptime_s=%lld esp_timer=%ld sys_evt=%ld\\n"' in code
-    assert '"psram_min=%lu psram_largest=%lu\\n"' in code
+    assert '"nimble_host=%ld tcpip=%ld uptime_s=%lld esp_timer=%ld sys_evt=%ld "' in code
+    assert '"os-upload=%ld\\n"' in code
+    assert '"psram_min=%lu psram_largest=%lu dma_low=%lu dma_low_largest=%lu\\n"' in code
 
     import parquet_device
     tasks = "DIAG tasks os-board=5000 parquet-sd=12000 os-lan=-1 os_ble_error=900"

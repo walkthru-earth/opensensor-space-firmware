@@ -166,7 +166,27 @@ probe_key(std::string_view root, std::string_view thing, bool create,
   return w.size();
 }
 
-Engine::~Engine() {
+CollectionState collection_state(std::string_view host_name,
+                                 std::string_view host_url,
+                                 std::string_view source_url,
+                                 std::string_view owner_provider,
+                                 std::string_view owner_url) {
+  if (owner_provider.empty())
+    return CollectionState::NoProvider;
+  if (host_name.empty())
+    return owner_url.empty() ? CollectionState::NoHostUrl : CollectionState::Ok;
+  if (host_url.empty())
+    return CollectionState::NoHostUrl;
+  // The Collection builder's mirror rule, JavaScript trim() and an ASCII
+  // case fold (#287).
+  if (!js::same_provider_name(host_name, owner_provider) && source_url.empty())
+    return CollectionState::NoSourceUrl;
+  return CollectionState::Ok;
+}
+
+Engine::~Engine() { wipe_secrets(); }
+
+void Engine::wipe_secrets() {
   stored_.wipe();
   creds_.wipe();
   request_.wipe();
@@ -184,21 +204,24 @@ bool Engine::request_test() {
 void Engine::reload() {
   const std::uint32_t generation = source_.generation();
   const std::uint32_t reloads = source_.reloads();
-  if (loaded_ && generation == generation_ && reloads == reloads_)
+  const bool same = seen_ && generation == generation_ && reloads == reloads_;
+  if (loaded_ && same)
     return;
-  // A new commit, a forget or the stored target checked again. The old
-  // target, its secrets and the STS session go, and a stop or backoff of the
-  // old target no longer holds.
+  // The old target, its secrets and the STS session go.
   stored_.wipe();
   creds_.wipe();
-  loaded_ = true;
-  generation_ = generation;
-  reloads_ = reloads;
-  policy_ = PolicyState{};
-  stop_err_ = ErrClass::None;
-  collection_due_ = true;
-  status_.err = ErrClass::None;
-  status_.code.clear();
+  loaded_ = seen_ = true;
+  if (!same) {
+    // A new commit, a forget or the stored target checked again. A stop or
+    // backoff of the old target no longer holds. After park() alone it does.
+    generation_ = generation;
+    reloads_ = reloads;
+    policy_ = PolicyState{};
+    stop_err_ = ErrClass::None;
+    collection_due_ = true;
+    status_.err = ErrClass::None;
+    status_.code.clear();
+  }
   const auto loaded = source_.load(stored_);
   load_error_ = loaded ? std::nullopt : std::optional(loaded.error());
   if (!loaded)
@@ -206,22 +229,20 @@ void Engine::reload() {
   target_ = stored_.target();
 }
 
+void Engine::park() {
+  wipe_secrets();
+  target_ = Target{};
+  resolved_ = ResolvedTarget{};
+  loaded_ = false;
+  status_.state = State::Off;
+}
+
 CollectionState Engine::collection_state(const Environment &env) const {
   if (load_error_)
     return CollectionState::NoTarget;
-  if (env.owner_provider.empty())
-    return CollectionState::NoProvider;
-  if (stored_.host_name.size == 0)
-    return env.owner_url.empty() ? CollectionState::NoHostUrl
-                                 : CollectionState::Ok;
-  if (stored_.host_url.size == 0)
-    return CollectionState::NoHostUrl;
-  // The Collection builder's mirror rule, JavaScript trim() and an ASCII
-  // case fold (#287).
-  if (!js::same_provider_name(stored_.host_name.view(), env.owner_provider) &&
-      stored_.source_url.size == 0)
-    return CollectionState::NoSourceUrl;
-  return CollectionState::Ok;
+  return upload::collection_state(
+      stored_.host_name.view(), stored_.host_url.view(),
+      stored_.source_url.view(), env.owner_provider, env.owner_url);
 }
 
 State Engine::gate(const Environment &env) {

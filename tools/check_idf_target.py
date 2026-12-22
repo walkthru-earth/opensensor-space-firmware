@@ -355,6 +355,8 @@ def check_target(build: Path, board: boards.Board, variant: str) -> tuple[str, d
                      "CONFIG_OS_UPLOAD_ENABLE=y",
                      "CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y",
                      "CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024",
+                     # DIAG heap dma_low reads through it (#297).
+                     "CONFIG_HEAP_USE_HOOKS=y",
                      "CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y",
                      "CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE=y"]
     # Every image saves a panic core dump to the coredump partition below.

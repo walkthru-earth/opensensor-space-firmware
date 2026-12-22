@@ -36,9 +36,14 @@ struct StartConfig {
   bool (*card_ready)() = nullptr;
 };
 
-// From start_links(), after the worker runs. Starts the upload task when the
-// image has CONFIG_OS_UPLOAD_ENABLE. Logs one UPLOAD line either way.
+// From start_links(), after the worker runs. Sets the uploader up when the
+// image has CONFIG_OS_UPLOAD_ENABLE and starts no task. Logs one UPLOAD line
+// either way.
 void start(const StartConfig &config);
+
+// Storage worker only, on every pass. Starts the upload task when up.on or
+// up.test asks for it and deletes one that ended (#297). Touches no file.
+void service_task();
 
 // Storage worker only, on an idle pass that may touch files: no LIST walk
 // and no copy back in progress. Runs the pending job, if any. True when one
@@ -59,5 +64,9 @@ void mounted();
 
 // True while the uploader is in state stopped, for notices(). Any task.
 [[nodiscard]] bool stopped();
+
+// The stack bytes a running upload task never used, -1 while none runs, for
+// DIAG tasks. Any task.
+[[nodiscard]] long stack_free();
 
 } // namespace oslogger::upload_port

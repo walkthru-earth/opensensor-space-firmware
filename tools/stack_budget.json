@@ -129,6 +129,19 @@
           ]
         },
         {
+          "about": "The worker starts and deletes the upload task (#297) and calls the clock and log probes of its TaskConfig.",
+          "from": [
+            "*opensensor::upload::*service_task(*",
+            "*opensensor::upload::{anonymous}::start(*",
+            "*opensensor::upload::{anonymous}::reap(*",
+            "*opensensor::upload::{anonymous}::log_line(*"
+          ],
+          "to": [
+            "*oslogger::upload_port::{anonymous}::clock(*",
+            "*oslogger::upload_port::{anonymous}::log_line(*"
+          ]
+        },
+        {
           "about": "Board hooks the logger calls, such as the SD remount and the clock.",
           "from": [
             "firmware/common/logger/*::*"
@@ -287,9 +300,19 @@
           ]
         },
         {
-          "about": "The job call wakes the storage worker through the lambda os_logger.cpp passes.",
+          "about": "The end of the task calls its probe, which wakes the storage worker (#297).",
           "from": [
-            "*oslogger::upload_port::{anonymous}::call(*"
+            "*opensensor::upload::{anonymous}::upload_task(*"
+          ],
+          "to": [
+            "*oslogger::upload_port::{anonymous}::task_ended(*"
+          ]
+        },
+        {
+          "about": "The job call and the end of the task wake the storage worker through the lambda os_logger.cpp passes.",
+          "from": [
+            "*oslogger::upload_port::{anonymous}::call(*",
+            "*oslogger::upload_port::{anonymous}::task_ended(*"
           ],
           "to": [
             "firmware/common/logger/src/os_logger.cpp::*oslogger::*::_FUN(*"
@@ -422,8 +445,8 @@
         },
         "os-upload": {
           "stack_bytes": 12288,
-          "measured": 10064,
-          "budget": 11072
+          "measured": 10080,
+          "budget": 11136
         },
         "board": {
           "task_name": "cores3-board",
@@ -533,19 +556,19 @@
         }
       },
       "sections": {
-        ".iram0.text": 131072,
-        ".dram0.data": 35584,
-        ".dram0.bss": 69120,
-        ".flash.text": 1615872,
-        ".flash.rodata": 535040,
+        ".iram0.text": 131328,
+        ".dram0.data": 36352,
+        ".dram0.bss": 63232,
+        ".flash.text": 1622528,
+        ".flash.rodata": 535296,
         ".noinit": 256
       },
       "sections_measured": {
-        ".iram0.text": 128347,
-        ".dram0.data": 34709,
-        ".dram0.bss": 67736,
-        ".flash.text": 1584042,
-        ".flash.rodata": 524408,
+        ".iram0.text": 128511,
+        ".dram0.data": 35429,
+        ".dram0.bss": 61752,
+        ".flash.text": 1590706,
+        ".flash.rodata": 524696,
         ".noinit": 3
       }
     },
@@ -573,8 +596,8 @@
         },
         "os-upload": {
           "stack_bytes": 12288,
-          "measured": 10064,
-          "budget": 11072
+          "measured": 10080,
+          "budget": 11136
         },
         "os-gnss": {
           "stack_bytes": 4096,
@@ -680,18 +703,18 @@
       },
       "sections": {
         ".iram0.text": 123904,
-        ".dram0.data": 36352,
-        ".dram0.bss": 66560,
-        ".flash.text": 1491456,
-        ".flash.rodata": 514304,
+        ".dram0.data": 36864,
+        ".dram0.bss": 60416,
+        ".flash.text": 1494784,
+        ".flash.rodata": 514560,
         ".noinit": 0
       },
       "sections_measured": {
-        ".iram0.text": 121275,
-        ".dram0.data": 35460,
-        ".dram0.bss": 65144,
-        ".flash.text": 1462138,
-        ".flash.rodata": 504072,
+        ".iram0.text": 121439,
+        ".dram0.data": 36004,
+        ".dram0.bss": 59064,
+        ".flash.text": 1465298,
+        ".flash.rodata": 504344,
         ".noinit": 0
       }
     },
@@ -711,18 +734,18 @@
       },
       "sections": {
         ".iram0.text": 57600,
-        ".dram0.data": 14848,
-        ".dram0.bss": 7424,
-        ".flash.text": 168704,
-        ".flash.rodata": 65536,
+        ".dram0.data": 15616,
+        ".dram0.bss": 7680,
+        ".flash.text": 171776,
+        ".flash.rodata": 65792,
         ".noinit": 0
       },
       "sections_measured": {
         ".iram0.text": 56255,
-        ".dram0.data": 14436,
-        ".dram0.bss": 7272,
-        ".flash.text": 165210,
-        ".flash.rodata": 64116,
+        ".dram0.data": 15108,
+        ".dram0.bss": 7400,
+        ".flash.text": 168258,
+        ".flash.rodata": 64336,
         ".noinit": 0
       }
     },
@@ -750,8 +773,8 @@
         },
         "os-upload": {
           "stack_bytes": 12288,
-          "measured": 10064,
-          "budget": 11072
+          "measured": 10080,
+          "budget": 11136
         },
         "board": {
           "task_name": "os-board",
@@ -806,19 +829,19 @@
         }
       },
       "sections": {
-        ".iram0.text": 129024,
-        ".dram0.data": 36096,
-        ".dram0.bss": 66560,
-        ".flash.text": 1521920,
-        ".flash.rodata": 501248,
+        ".iram0.text": 129280,
+        ".dram0.data": 36608,
+        ".dram0.bss": 60416,
+        ".flash.text": 1526528,
+        ".flash.rodata": 502272,
         ".noinit": 256
       },
       "sections_measured": {
-        ".iram0.text": 126459,
-        ".dram0.data": 35153,
-        ".dram0.bss": 65048,
-        ".flash.text": 1492046,
-        ".flash.rodata": 491232,
+        ".iram0.text": 126623,
+        ".dram0.data": 35713,
+        ".dram0.bss": 58984,
+        ".flash.text": 1496594,
+        ".flash.rodata": 492400,
         ".noinit": 3
       }
     },
@@ -846,8 +869,8 @@
         },
         "os-upload": {
           "stack_bytes": 12288,
-          "measured": 10064,
-          "budget": 11072
+          "measured": 10080,
+          "budget": 11136
         },
         "board": {
           "task_name": "os-board",
@@ -902,19 +925,19 @@
         }
       },
       "sections": {
-        ".iram0.text": 129024,
-        ".dram0.data": 35584,
-        ".dram0.bss": 66560,
-        ".flash.text": 1499136,
-        ".flash.rodata": 523520,
+        ".iram0.text": 129280,
+        ".dram0.data": 36096,
+        ".dram0.bss": 60416,
+        ".flash.text": 1503744,
+        ".flash.rodata": 524800,
         ".noinit": 0
       },
       "sections_measured": {
-        ".iram0.text": 126359,
-        ".dram0.data": 34768,
-        ".dram0.bss": 65088,
-        ".flash.text": 1469594,
-        ".flash.rodata": 513132,
+        ".iram0.text": 126523,
+        ".dram0.data": 35312,
+        ".dram0.bss": 59040,
+        ".flash.text": 1474034,
+        ".flash.rodata": 514300,
         ".noinit": 0
       }
     }

@@ -814,6 +814,25 @@ void Config::boot() {
   (void)read_stored();
 }
 
+TargetState Config::target_state() const {
+  if (damaged_)
+    return TargetState::Damaged;
+  if (committed_.plain.kind == Kind::None)
+    return TargetState::None;
+  // check() in verify() covers the CA file too.
+  return complete_ ? TargetState::Ready : TargetState::Damaged;
+}
+
+CollectionState Config::collection_state(std::string_view owner_provider,
+                                         std::string_view owner_url) const {
+  if (target_state() != TargetState::Ready)
+    return CollectionState::NoTarget;
+  const Plain &p = committed_.plain;
+  return upload::collection_state(p.host_name.view(), p.host_url.view(),
+                                  p.source_url.view(), owner_provider,
+                                  owner_url);
+}
+
 std::expected<void, LoadError> Config::load(StoredTarget &out) {
   out.wipe();
   if (damaged_)

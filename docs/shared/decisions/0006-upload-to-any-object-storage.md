@@ -97,7 +97,11 @@ source. Its findings that shape this record follow.
    `pixi run stack-budget` in the implementation PR) owns the TLS socket and
    esp_http_client. Only the LAN task writes LAN sync sockets, and only the
    upload task writes the upload socket. The storage worker stays the only
-   task that touches files, see [handoff](#storage-worker-handoff).
+   task that touches files, see [handoff](#storage-worker-handoff). Since #297
+   the storage worker creates the task when upload is on with a complete
+   target or for one `up.test`, and deletes it afterwards, so upload that is
+   off holds no task stack. It starts only above a memory floor, 18,432 bytes
+   of free DMA memory and a 4,096 byte block left beside the stack.
 9. **Plain NVS for now.** The target lives in a new NVS namespace `osup`,
    each secret in two slot keys so a commit writes the new secret beside the
    old one and switches with one `cfg` write. The CA is public data and goes

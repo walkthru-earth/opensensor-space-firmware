@@ -45,6 +45,9 @@ CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
 # depend on it, ff_memalloc uses heap_caps with
 # CONFIG_FATFS_ALLOC_PREFER_EXTRAM, which is on by default.
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024
+# Calls esp_heap_trace_alloc_hook after each allocation, so heap_low.cpp can
+# keep the real low of free DMA memory for DIAG heap dma_low (#297).
+CONFIG_HEAP_USE_HOOKS=y
 CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
 CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y
 CONFIG_BT_NIMBLE_ROLE_BROADCASTER=y

@@ -291,6 +291,13 @@ public:
   // up.test. False while a test is pending or running. Page 11 reads
   // test.state running from the call on.
   [[nodiscard]] bool request_test();
+  // The upload task ended, the engine stays for the next one (#297). Wipes
+  // the stored target, the STS session and every request buffer, so no
+  // buffer of ours holds a secret while upload is off. Copies that
+  // esp_http_client freed are not wiped, see decision 0006. The counters since
+  // boot, the probe number and a stop or backoff stay, the next step loads the
+  // target again and drops them only for a new commit.
+  void park();
 
   [[nodiscard]] const Status &status() const { return status_; }
   [[nodiscard]] bool has_credentials() const { return creds_.present(); }
@@ -305,6 +312,7 @@ private:
   };
 
   void reload();
+  void wipe_secrets();
   [[nodiscard]] CollectionState collection_state(const Environment &env) const;
   [[nodiscard]] State gate(const Environment &env);
   StepResult run(const Environment &env);
@@ -327,7 +335,10 @@ private:
   Transport &transport_;
   StoragePort &storage_;
 
+  // The stored target is in memory, and generation_ and reloads_ name it.
   bool loaded_ = false;
+  // generation_ and reloads_ name the target policy_ belongs to.
+  bool seen_ = false;
   std::uint32_t generation_ = 0;
   std::uint32_t reloads_ = 0;
   std::optional<LoadError> load_error_{};
@@ -356,6 +367,14 @@ private:
   std::array<char, kResponseMax> response_{};
   std::array<std::uint8_t, kChunkBytes> chunk_{};
 };
+
+// The page 11 `collection` value of a complete target. The config side
+// answers it while no upload task runs, the engine while one does.
+[[nodiscard]] CollectionState collection_state(std::string_view host_name,
+                                               std::string_view host_url,
+                                               std::string_view source_url,
+                                               std::string_view owner_provider,
+                                               std::string_view owner_url);
 
 // "<root>/_probe/thing=<thing>/create/<boot>-<n>.json", or overwrite, without
 // "<root>/" when the root is empty. `boot` is 32 lowercase hex and `thing` a

@@ -4,6 +4,13 @@
 // prove the wipe. The STS form body carries the API key, and the headers
 // carry the session token and the signature, so every buffer is zeroed when
 // a lease ends on any exit path.
+//
+// The scratch may live in PSRAM. At ESP-IDF 6.1.1 nothing below send() needs
+// it in internal or DMA memory. esp_http_client copies the host, path, query
+// and header strings to its own heap. A body chunk is copied by
+// mbedtls_ssl_write into the TLS record buffer (ssl_msg.c) and, on plain
+// http, by lwip_send, which always passes NETCONN_COPY (sockets.c). No hash
+// reads the scratch, the engine hashes from its own chunk.
 
 #include "os_upload_engine.h"
 #include "os_upload_text.h"
@@ -14,8 +21,7 @@
 
 namespace opensensor::upload {
 
-// The body chunk the transport copies into the socket. Smaller than the
-// engine's storage read, so the static scratch stays small in internal RAM.
+// The body chunk the transport copies into the socket.
 inline constexpr std::size_t kTransportChunkBytes = 1024;
 // esp_http_client buffer_size_tx. The request line and each single header
 // line must fit it, else the client cuts the header without an error

@@ -3,7 +3,7 @@
 The ELECROW CrowPanel ESP32-S3 4.2" E-paper HMI v1.2 logs a Sensirion SEN63C
 to Parquet on the microSD card every 10 seconds and shows the readings on its
 400 x 300 black and white panel. The source is pure **ESP-IDF 6.1.1**, firmware
-identity **`idf-crowpanel-parquet-v0.8`**, with the **39-column** schema and
+identity **`idf-crowpanel-parquet-v0.9`**, with the **39-column** schema and
 dictionary `crowpanel-epaper-telemetry-v2`. There are no Arduino APIs or
 Arduino component. BLE and LAN sync, the storage worker, the clock and
 location rules are the shared ones the other boards use.
@@ -12,6 +12,10 @@ location rules are the shared ones the other boards use.
 [bench record](../../docs/boards/elecrow-crowpanel-epaper-42/bench-verified.md)
 gets a dated entry for each physical check. Wiring and first flash steps are in
 the [board guide](../../docs/boards/elecrow-crowpanel-epaper-42/README.md).
+
+**Upload does not start on this board yet.** The two display frames leave too
+little internal memory for the upload task, by estimate. See the
+[board guide](../../docs/boards/elecrow-crowpanel-epaper-42/README.md#upload-does-not-start-on-this-board-yet).
 
 ## Columns
 

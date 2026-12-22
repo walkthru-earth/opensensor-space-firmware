@@ -424,6 +424,8 @@ void owner(std::span<char> provider, std::size_t &provider_size,
 
 void log_line(const char *line, void *) { oslog.println(line); }
 
+void task_ended(void *) { start_config.wake_worker(); }
+
 void start_enabled(const StartConfig &config) {
   start_config = config;
   // The card mount is the folder above the card archive, "/sd" for
@@ -460,22 +462,22 @@ void start_enabled(const StartConfig &config) {
             .boot_id = config.boot,
             .firmware = config.firmware};
   const auto started =
-      up::start_task({.engine = engine,
-                      .storage = &port,
-                      .target = target,
-                      .probes = {.network_up = network_up,
-                                 .clock = clock,
-                                 .storage_ready = card_ready_probe,
-                                 .owner = owner,
-                                 .log = log_line},
-                      .priority = kTaskPriority,
-                      .core = kTaskCore});
+      up::configure_task({.engine = engine,
+                          .storage = &port,
+                          .target = target,
+                          .probes = {.network_up = network_up,
+                                     .clock = clock,
+                                     .storage_ready = card_ready_probe,
+                                     .owner = owner,
+                                     .log = log_line,
+                                     .ended = task_ended},
+                          .priority = kTaskPriority,
+                          .core = kTaskCore});
   if (!started)
     oslog.printf("UPLOAD ERROR operation=start reason=%s\n",
                  up::task_error_name(started.error()));
   else
-    oslog.printf("UPLOAD task=started stack=%lu\n",
-                 static_cast<unsigned long>(up::kTaskStackBytes));
+    oslog.printf("UPLOAD task=ready\n");
 }
 
 bool service_enabled(bool storage_ready) {
@@ -523,6 +525,18 @@ void start(const StartConfig &config) {
     start_enabled(config);
   else
     oslog.printf("UPLOAD task=off reason=disabled\n");
+}
+
+void service_task() {
+  if constexpr (kEnabled)
+    up::service_task();
+}
+
+long stack_free() {
+  if constexpr (kEnabled)
+    return up::task_stack_free();
+  else
+    return -1;
 }
 
 bool service(bool storage_ready) {

@@ -3,6 +3,7 @@
 #include "debug_log.h"
 #include "device_config.h"
 #include "flash_volume.h"
+#include "heap_low.h"
 #include "lz4_codec.h"
 #include "os_crc32.h"
 #include "os_logger_archive_reset.h"
@@ -3518,6 +3519,8 @@ void storage_worker(void *) {
   power::PauseSweep pause_sweep;
   for (;;) {
     stamp_heartbeat();
+    // Starts or deletes the upload task (#297). Never waits on it.
+    upload_port::service_task();
     // A copy back never holds card files through a LIST job, an emergency
     // close or a card that left Ready.
     if (copy_back::copying() && !copy_back::allowed(storage_ready))
@@ -4173,19 +4176,24 @@ void report_runtime(std::int64_t now, bool force = false) {
   };
   oslog.printf(
       "DIAG tasks %s=%u parquet-sd=%ld os-lan=%ld os_ble_error=%ld "
-      "nimble_host=%ld tcpip=%ld uptime_s=%lld esp_timer=%ld sys_evt=%ld\n",
+      "nimble_host=%ld tcpip=%ld uptime_s=%lld esp_timer=%ld sys_evt=%ld "
+      "os-upload=%ld\n",
       pcTaskGetName(nullptr), unsigned(uxTaskGetStackHighWaterMark(nullptr)),
       worker_task ? long(uxTaskGetStackHighWaterMark(worker_task)) : -1L,
       stack_free("os-lan"), stack_free("os_ble_error"),
       stack_free("nimble_host"), stack_free("tcpip"),
       static_cast<long long>(now / 1000000), stack_free("esp_timer"),
-      stack_free("sys_evt"));
+      stack_free("sys_evt"), upload_port::stack_free());
   constexpr auto kInternal = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
   constexpr auto kDma = MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL;
+  // dma_min adds the minimum of each heap region and reads too low. dma_low
+  // is the lowest total seen after an allocation (#297). It reads
+  // close to the true low, see README.md.
+  const auto low = opensensor::heap::dma_low();
   oslog.printf(
       "DIAG heap internal_free=%lu internal_min=%lu internal_largest=%lu "
       "dma_free=%lu dma_min=%lu dma_largest=%lu psram_free=%lu "
-      "psram_min=%lu psram_largest=%lu\n",
+      "psram_min=%lu psram_largest=%lu dma_low=%lu dma_low_largest=%lu\n",
       static_cast<unsigned long>(heap_caps_get_free_size(kInternal)),
       static_cast<unsigned long>(heap_caps_get_minimum_free_size(kInternal)),
       static_cast<unsigned long>(heap_caps_get_largest_free_block(kInternal)),
@@ -4196,7 +4204,9 @@ void report_runtime(std::int64_t now, bool force = false) {
       static_cast<unsigned long>(
           heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM)),
       static_cast<unsigned long>(
-          heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)));
+          heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)),
+      static_cast<unsigned long>(low.free),
+      static_cast<unsigned long>(low.largest));
 }
 
 // Once per boot. Marks the running app valid only on a healthy verdict.
@@ -4521,6 +4531,9 @@ bool begin(const Config &configuration, const Hooks &board_hooks,
        (!board_hooks.storage_total_bytes || !board_hooks.storage_used_bytes ||
         !board_hooks.storage_free_bytes)))
     return false;
+  // Before the radios, the tasks and the first archive walk take internal
+  // memory, for dma_low in DIAG heap (#297).
+  opensensor::heap::arm_dma_low();
   config = configuration;
   hooks = board_hooks;
   field_count = config.column_count;
