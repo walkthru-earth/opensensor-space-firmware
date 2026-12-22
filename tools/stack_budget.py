@@ -35,6 +35,14 @@ spills that FreeRTOS keeps on a task stack, see `reserve_bytes` in the budget
 file. It is a static estimate, a bench high water mark (`parquet mem`) is the
 measured counterpart.
 
+The ESP-IDF tasks `ipc0` and `ipc1` are not covered, so a green check says
+nothing about them (#297). Their stack is 1,280 bytes. By this tool's estimate
+the Bluetooth interrupt allocation there takes 704 bytes, 1,216 with the
+reserve. An assert takes 1,024 and an error log of `esp_intr_alloc` 1,840, both
+past the stack with the reserve. ESP-IDF runs those two only after a failure.
+A weak function of the SDK that repo code defines, such as an allocation hook,
+is not counted in any task either. `tools/check_allocation_hooks.py` refuses it.
+
 `--check` also fails on a tracked task with no budget, and it scans repo
 firmware (comments and string contents skipped) for every `xTaskCreate*` call in a file the image
 links (any of its functions in the call graph). Each one must name a tracked

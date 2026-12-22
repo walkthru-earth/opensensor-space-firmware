@@ -12,6 +12,7 @@ import struct
 import subprocess
 
 import boards
+import check_allocation_hooks
 
 ROOT = Path(__file__).resolve().parents[1]
 MIB = 1024 * 1024
@@ -376,14 +377,14 @@ def check_target(build: Path, board: boards.Board, variant: str) -> tuple[str, d
                      "CONFIG_OS_UPLOAD_ENABLE=y",
                      "CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y",
                      "CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024",
-                     # DIAG heap dma_low reads through it (#297).
-                     "CONFIG_HEAP_USE_HOOKS=y",
                      "CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y",
                      "CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE=y"]
     # Every image saves a panic core dump to the coredump partition below.
     required += COREDUMP_SETTINGS
     for setting in required:
         require(setting in lines, f"native target missing {setting}")
+    require(check_allocation_hooks.HOOK_SETTING not in lines,
+            "the image calls a hook inside the allocations of every task (#297)")
     # The PSRAM mode, the console and any other per board line.
     check_board_settings(board, telemetry, lines)
     require("CONFIG_ESP_CONSOLE_USB_CDC=y" not in lines, "unexpected USB CDC console")
@@ -416,6 +417,8 @@ def check_target(build: Path, board: boards.Board, variant: str) -> tuple[str, d
     symbols = elf_symbols(build_file(build, description["app_elf"]))
     missing = COREDUMP_SYMBOLS - symbols
     require(not missing, "application ELF lacks core dump symbols: " + ", ".join(sorted(missing)))
+    hooks = check_allocation_hooks.HOOK_SYMBOLS & symbols
+    require(not hooks, "application ELF defines an allocation hook: " + ", ".join(sorted(hooks)))
     if not telemetry:
         require("connectivity" not in components and "logger" not in components,
                 f"{variant} unexpectedly includes application/radio runtime")

@@ -553,7 +553,7 @@ def check_runtime_report() -> None:
     # New fields go at the end so a reader of the older lines keeps working.
     assert '"nimble_host=%ld tcpip=%ld uptime_s=%lld esp_timer=%ld sys_evt=%ld "' in code
     assert '"os-upload=%ld\\n"' in code
-    assert '"psram_min=%lu psram_largest=%lu dma_low=%lu dma_low_largest=%lu\\n"' in code
+    assert '"psram_min=%lu psram_largest=%lu\\n"' in code
 
     import parquet_device
     tasks = "DIAG tasks os-board=5000 parquet-sd=12000 os-lan=-1 os_ble_error=900"
@@ -565,6 +565,46 @@ def check_runtime_report() -> None:
         assert parquet_device.command(None, SimpleNamespace(text="parquet  mem", timeout=1)) == 0
     send.assert_called_once_with(None, "parquet mem")
     assert printed == [tasks, heap]
+
+
+def check_no_allocation_hook() -> None:
+    """No firmware code runs inside the allocations of other tasks (#297)."""
+    import check_allocation_hooks as hooks
+    findings, files = hooks.scan(sb.ROOT)
+    assert findings == [] and files > 100, (findings, files)
+    cases = {
+        "firmware/common/x/src/a.cpp": 'extern "C" void esp_heap_trace_alloc_hook(void *, size_t, uint32_t) {}\n',
+        "firmware/board/logger/b.c": "void esp_heap_trace_free_hook(void *p) {}\n",
+        "firmware/board/logger/c.cpp": "heap_caps_register_failed_alloc_callback(report);\n",
+        "firmware/board/sdkconfig.defaults": "CONFIG_HEAP_USE_HOOKS=y\n",
+        "firmware/common/x/Kconfig": "    select HEAP_USE_HOOKS\n",
+        "firmware/board/board.json": '{"sdkconfig": ["CONFIG_HEAP_USE_HOOKS=y"]}\n',
+        "tools/idf-shared-sdkconfig.defaults": "CONFIG_HEAP_USE_HOOKS=y\n",
+    }
+    for name, text in cases.items():
+        with tempfile.TemporaryDirectory(prefix="os-hook-check-") as directory:
+            root = Path(directory).resolve()
+            for path in (root / "firmware", root / "tools", (root / name).parent):
+                path.mkdir(parents=True, exist_ok=True)
+            with patch("builtins.print"):
+                assert hooks.main([directory]) == 2, "an empty tree reads as clean"
+                (root / name).write_text("// clean\n" + text)
+                assert hooks.scan(root) == ([f"{name}:2"], 1), name
+                assert hooks.main([directory]) == 1, name
+                (root / name).write_text("// clean\n")
+                assert hooks.main([directory]) == 0, name
+    # Mutants of the real files, the hook of #311 and its setting put back.
+    for name, text in (("firmware/common/runtime/src/debug_log.cpp",
+                        'extern "C" void IRAM_ATTR esp_heap_trace_alloc_hook(void *, size_t, uint32_t) {}\n'),
+                       ("tools/idf-connectivity-sdkconfig.defaults", "CONFIG_HEAP_USE_HOOKS=y\n")):
+        original = (sb.ROOT / name).read_text()
+        with tempfile.TemporaryDirectory(prefix="os-hook-check-") as directory, patch("builtins.print"):
+            copy = Path(directory).resolve() / name
+            copy.parent.mkdir(parents=True)
+            copy.write_text(original)
+            assert hooks.main([directory]) == 0, name
+            copy.write_text(original + text)
+            assert hooks.main([directory]) == 1, name
 
 
 def check_logger_hooks_traced(root: Path) -> None:
@@ -872,6 +912,7 @@ def main() -> None:
         check_scrub(root / "scrub")
         check_internal_stacks(root / "src")
     check_runtime_report()
+    check_no_allocation_hook()
     check_committed_budgets()
     with tempfile.TemporaryDirectory() as raw:
         check_logger_hooks_traced(Path(raw))

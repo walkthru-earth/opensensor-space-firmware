@@ -102,7 +102,8 @@ the build, and the measured high water mark comes from the board.
   recursion is cut and flagged, see `pixi run stack-budget --help`. The check
   also fails when a source file the image links calls `xTaskCreate` for a task
   it does not track, with a stack size that differs from the budget file, or
-  in a form it cannot parse (a lambda entry or a task name in a variable).
+  in a form it cannot parse (a lambda entry or a task name in a variable). The
+  ESP-IDF tasks `ipc0` and `ipc1` are not covered, the help has figures (#297).
 - **Measured.** The logger prints two lines to serial and the LOG ring 60 s
   after boot, then hourly. `parquet mem` on the USB console prints them at
   once from the board task, so it answers even while the storage worker is busy.
@@ -110,8 +111,7 @@ the build, and the measured high water mark comes from the board.
   `parquet-sd`, `os-lan`, `os_ble_error`, `nimble_host`, `tcpip`, `esp_timer`,
   `sys_evt` and `os-upload`, with `-1` for a task that is not running). `DIAG heap` gives
   free, minimum free and largest free block for internal, DMA capable and PSRAM
-  heap, then `dma_low` and `dma_low_largest`, about the real low of DMA memory and the
-  largest block just after it, see
+  heap. `dma_min` reads at or below the real low, see
   [the logger README](../../../firmware/common/logger/README.md). Nothing new crosses BLE or LAN except these lines in `LOG_TAIL`.
 
 Bench recipe, about 75 min.

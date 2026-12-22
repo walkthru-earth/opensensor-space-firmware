@@ -68,7 +68,7 @@ pinned ESP-IDF toolchain, component manifests and partition files. Never borrow 
   VBUS only, so the PMS5003T and SPS30 have no supply on battery. Wiring, power
   and bench steps are in
   `docs/boards/waveshare-esp32-s3-sim7670g/i2c-sensors.md`.
-- Current firmware is `idf-waveshare-parquet-v2.37`, schema v7/dictionary v10
+- Current firmware is `idf-waveshare-parquet-v2.38`, schema v7/dictionary v10
   with 88 fields. Fields 57 to 62 hold MAX17048 diagnostics and the shared
   `power/` battery health state. Fields 63 to 76 are the SEN63C and 77 to 88 the
   SPS30. `board.json` renames the SEN63C climate, and `kSen63cRenames` in

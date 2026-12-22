@@ -6,7 +6,7 @@
       "note": "Dictionary crowpanel-epaper-telemetry-v2 (#172). The field table comments document the salted device_id. The LIVE keys and decimals are those of crowpanel-epaper-telemetry-v1, SEN63C PM, ambient temperature, humidity and CO2. Older digests are retired and no longer listed.",
       "builds": [
         {
-          "firmware": "idf-crowpanel-parquet-v0.12",
+          "firmware": "idf-crowpanel-parquet-v0.13",
           "emitter": "board field table through oslogger::format_live",
           "fields": {
             "seq": "sequence",

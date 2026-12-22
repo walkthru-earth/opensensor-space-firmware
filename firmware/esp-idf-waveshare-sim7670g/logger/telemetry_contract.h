@@ -46,7 +46,7 @@ namespace contract {
 constexpr std::int32_t kSchemaVersion = 7;
 constexpr const char *kSchemaName = "waveshare-sim7670g-telemetry-v7";
 constexpr const char *kDictionaryVersion = "waveshare-sim7670g-telemetry-v10";
-constexpr const char *kFirmware = "idf-waveshare-parquet-v2.37";
+constexpr const char *kFirmware = "idf-waveshare-parquet-v2.38";
 constexpr const char *kCreatedBy = "opensensor-space-firmware version 0.3";
 // Footer thing.board, the board slug of the template path. The free text name
 // is the template title (stac-opensensor 83787768).
