@@ -225,7 +225,7 @@ class Chip:
     """One board with a MAC and a real flash image."""
 
     def __init__(self, flash: bytes, mac: int = 1):
-        self.flash, self.mac, self.boots = bytearray(flash), (2, 0, 0, 0, 0, mac), 0
+        self.flash, self.mac, self.boots = bytearray(flash), (2, 0, 0, 0, 0xAB, mac), 0
         self.name, self.size, self.secure, self.encrypted = "ESP32-S3", f"{len(flash) // target.MIB}MB", 0, 0
 
 
@@ -296,8 +296,8 @@ class Bench:
     def write_flash(self, esp: Loader, addr_data: list[tuple[int, bytes]], erase_all: bool = False) -> None:
         """As esptool 5.7.0 does it, a lost connection reopens the port by name while attempts are left."""
         self.event("write", esp)
-        assert erase_all
-        esp.chip.flash[:] = b"\xff" * len(esp.chip.flash)
+        if erase_all:
+            esp.chip.flash[:] = b"\xff" * len(esp.chip.flash)
         for offset, data in addr_data:
             for attempt in range(1, esp.WRITE_FLASH_ATTEMPTS + 1):
                 try:
@@ -464,11 +464,13 @@ def check_write(board: boards.Board, image: Path, scratch: Path) -> None:
 
     # The printed command really brings the factory flash back.
     assert bytes(chip.flash) != factory
-    command = shlex.split(said.rpartition("firmware back with\n")[2].splitlines()[0])
-    assert command[:7] == ["pixi", "run", "restore", "--board", board.alias, "--port", "/dev/a"], command
-    assert Path(command[7]).is_absolute() and len(command) == 8, command
-    chip.flash[:] = restore(command[3:], scratch)
-    assert bytes(chip.flash) == factory
+    mac = "02:00:00:00:ab:01"
+    assert f"The MAC of this board is {mac}" in said and "pixi run mac --port /dev/a" in said, said
+    assert "pixi run ports" in said and "Another board may have this port name now" in said, said
+    command = shlex.split(said.rpartition("factory firmware back\n")[2].splitlines()[0])
+    assert command[:9] == ["pixi", "run", "restore", "--board", board.alias, "--port", "/dev/a", "--mac", mac], command
+    assert Path(command[9]).is_absolute() and len(command) == 10, command
+    check_restore(board, command[3:], chip, runs_ours, factory, scratch)
     assert attempt(Bench(a=chip))[0] == 0
 
     # Every failed or unclear step before the erase is a refusal.
@@ -492,6 +494,10 @@ def check_write(board: boards.Board, image: Path, scratch: Path) -> None:
     stays("does not fit the flash", Chip(flash_with(board, table=[(b"nvs", 1, 2, 0x9000, board.flash_bytes)])))
     stays("the backup must be exactly", Chip(factory), factory[:-1])
     stays("partition table", Chip(factory), flash_with(board, (ff.TABLE, b"\0")))
+    link = scratch / f"{stem}link.bin"
+    (scratch / f"{stem}real.bin").write_bytes(factory)
+    link.symlink_to(scratch / f"{stem}real.bin")
+    stays("symbolic link", Chip(factory), link)
     misnamed = scratch / "other-flash-1.bin"
     misnamed.write_bytes(factory)
     stays("must be named", Chip(factory), misnamed)
@@ -500,26 +506,89 @@ def check_write(board: boards.Board, image: Path, scratch: Path) -> None:
     stays("not Intel HEX", Chip(factory), file=scratch / "padded.bin")
 
     # A board that wrote and verified but did not restart is still a success.
-    bench = Bench(a=Chip(factory))
-    bench.hook = fail_on("reset", 1, SerialException("gone"))
-    with contextlib.redirect_stderr(io.StringIO()) as errors:
-        assert attempt(bench)[0] == 0
-    assert "press reset" in errors.getvalue()
+    for error in (SerialException("gone"), KeyboardInterrupt()):
+        bench = Bench(a=Chip(factory))
+        bench.hook = fail_on("reset", 1, error)
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            code, said = attempt(bench)
+        assert code == 0 and "press reset" in errors.getvalue() and bench.events[-1] == "close"
+    assert "cannot tell two board types" in said and f"is a {board.slug}, press Ctrl C" in said, said
 
 
-def restore(arguments: list[str], scratch: Path) -> bytes:
-    """Run tools/restore-flash.sh with a fake python that copies the image it is told to write."""
-    fake, out = scratch / "bin", scratch / "restored"
+def restore_script(arguments: list[str], scratch: Path) -> list[str]:
+    """The python command tools/restore-flash.sh ends in, recorded by a fake python."""
+    fake, out = scratch / "bin", scratch / "argv"
     fake.mkdir(exist_ok=True)
     (fake / "python").write_text(
         '#!/bin/sh\ncase "$1" in */tools/boards.py) exec "$OS_REAL_PYTHON" "$@" ;; esac\n'
-        '[ "$1 $2 $3 $4 $5 $6 $7 $8" = "-m esptool --chip esp32s3 --port /dev/a write-flash 0" ] || exit 9\n'
-        'cp "$9" "$OS_FAKE_OUT"\n')
+        'printf "%s\\n" "$@" >"$OS_FAKE_OUT"\n')
     (fake / "python").chmod(0o755)
     env = dict(os.environ, PATH=f"{fake}{os.pathsep}{os.environ['PATH']}", OS_REAL_PYTHON=sys.executable,
                OS_FAKE_OUT=str(out))
-    subprocess.run([str(ROOT / "tools/restore-flash.sh"), *arguments], env=env, check=True, capture_output=True)
-    return out.read_bytes()
+    subprocess.run([str(ROOT / "tools/restore-flash.sh"), *arguments], env=env, cwd=scratch, check=True,
+                   capture_output=True)
+    return out.read_text().splitlines()
+
+
+def check_restore(board: boards.Board, printed: list[str], chip: Chip, other: Chip, factory: bytes,
+                  scratch: Path) -> None:
+    """The restore writes only to the board with the MAC. Without --mac the script is as before."""
+    port, path = printed[3], printed[-1]
+    assert restore_script([*printed[:4], path], scratch) == [
+        "-m", "esptool", "--chip", "esp32s3", "--port", port, "write-flash", "0", path]
+    name = Path(path).name
+    (scratch / name).write_bytes(factory)
+    assert restore_script([*printed[:-1], name], scratch)[-1] == str(scratch.resolve() / name)
+
+    def run(bench: Bench, arguments: list[str]) -> tuple[int, str]:
+        argv = restore_script(arguments, scratch)
+        assert argv[0] == str(ROOT / "tools/first_flash.py"), argv
+        ff.flasher = bench
+        try:
+            with contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(said):
+                return ff.main(argv[1:]), said.getvalue()
+        finally:
+            ff.flasher = REAL_FLASHER
+
+    def fail(event: str, error: BaseException | None) -> Callable[[str, int, Loader], None]:
+        def hook(name: str, seen: int, loader: Loader) -> None:
+            if name == event:
+                if error is None:
+                    loader.chip.mac = ()
+                else:
+                    loader.bench.ports[port] = other
+                    raise error
+        return hook
+
+    broken, kept, right = bytes(chip.flash), bytes(other.flash), chip.mac
+    # Another board has the old port name, and a MAC of another board or no MAC.
+    for bench, arguments, hook, fragment in (
+            (Bench(a=other), printed, None, "has MAC 02:00:00:00:ab:02, not 02:00:00:00:ab:01"),
+            (Bench(a=chip), [*printed[:5], "02:00:00:00:ab:03", path], None, "not 02:00:00:00:ab:03"),
+            (Bench(a=chip), [*printed[:5], "", path], None, "--mac must look like"),
+            (Bench(a=chip), printed, fail("mac", FatalError("no answer")), "no answer. Nothing was written"),
+            (Bench(a=chip), printed, fail("mac", None), "has MAC , not"),
+            (Bench(a=chip), printed, fail("connect", FatalError("no port")), "no port. Nothing was written")):
+        if hook:
+            bench.hook = hook
+        code, said = run(bench, arguments)
+        assert code == 1 and fragment in said, (fragment, code, said)
+        assert "write" not in bench.events and bytes(chip.flash) == broken and bytes(other.flash) == kept, fragment
+        chip.mac = right
+    # Another board takes the port name during the restore.
+    bench = Bench(a=chip)
+    bench.hook = fail("part", SerialException("unplugged"))
+    code, said = run(bench, printed)
+    assert code == 1 and "did not finish, run it again" in said and bytes(other.flash) == kept, said
+    assert "reset" not in bench.events and bench.events[-1] == "close"
+    # The right board, in one session, with the MAC in capitals as well.
+    for arguments in (printed, [*printed[:5], printed[5].upper(), path]):
+        chip.flash[:] = broken
+        bench = Bench(a=chip, b=other)
+        code, said = run(bench, arguments)
+        assert code == 0 and "is written to the board with MAC" in said, said
+        assert bytes(chip.flash) == factory and bytes(other.flash) == kept
+        assert bench.events == ["connect", "stub", "attach", "mac", "write", "part", "reset", "close"], bench.events
 
 
 class SerialPort(type(Path())):

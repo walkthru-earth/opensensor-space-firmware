@@ -94,8 +94,8 @@ release-identity-test = "python tools/test_release_identity.py"
 # One Intel HEX first flash image per board, for factory boards only (#45).
 # first-flash-image make|check needs no board. See docs/shared/first-flash.md.
 first-flash-image = "python tools/first_flash.py"
-# Destructive, erases the whole flash. Needs the checked port and a full backup
-# of a board that never ran OpenSensor, and refuses any other board.
+# Destructive, erases the whole flash. Needs the checked port, takes the full
+# backup itself and refuses a board that ran OpenSensor.
 first-flash = "python tools/first_flash.py write"
 first-flash-test = "python tools/test_first_flash.py"
 # Nothing under secrets/ and no PEM private key tracked by git. lint runs it.

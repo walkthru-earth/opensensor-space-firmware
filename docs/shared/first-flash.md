@@ -74,6 +74,11 @@ pixi run first-flash --board epaper397 --port <port> \
   --image opensensor_epaper397-logger-<tag>.first-flash.hex
 ```
 
+The command cannot tell two board types with the same chip and flash size
+apart. A CoreS3 and a Waveshare both have an ESP32-S3 and 16 MB. Check that the
+name after `--board` is the board on the port. With the wrong name the board
+gets firmware that does not fit it, and you need the restore below.
+
 The backup is your only way back to the factory firmware. The command prints
 its path and the exact restore command before it erases. Keep a copy off this
 computer, and keep it private when the board ever joined your Wi-Fi.
@@ -112,13 +117,21 @@ Leave the option out and the command takes a new one.
 ## Go back to the factory firmware
 
 ```sh
-pixi run restore --board <board> --port <port> backup/<file>.bin
+pixi run restore --board <board> --port <port> --mac <mac> backup/<file>.bin
 ```
 
 This writes the full backup over the whole flash. When a write stops halfway
-the flash may be empty. The command then prints this line with your port and
-backup path filled in. Run it, and then start again from step 3. The ESP32-S3 keeps its USB and
-UART loader in ROM, so an empty flash can still be written. If esptool cannot
+the flash may be empty. The command then prints this line with your port, MAC
+and backup path filled in. Port names can move to another board after a lost
+connection, so first run `pixi run ports` and `pixi run mac --port <port>`.
+Change the port in the line when your board has a new one. Then run it and
+start again from step 3.
+
+With `--mac` the restore reads the MAC of the board first and writes in the
+same session. It refuses another board or a MAC that it cannot read. Without
+`--mac` it does not check which board is on the port.
+
+The ESP32-S3 keeps its USB and UART loader in ROM, so an empty flash can still be written. If esptool cannot
 connect, put the board into download mode the way its vendor describes and try
 again. A restore does not bring back an OpenSensor setup made after the backup.
 A restore after a write that stopped halfway has no bench record either.

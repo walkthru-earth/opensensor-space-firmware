@@ -22,6 +22,8 @@ then erases. Anything it cannot read or judge is a refusal.
   check  parse an image and compare it with the board's partition layout
   write  take a full backup of a factory board, or check the one given, then
          erase the flash and write the image, all in one session
+  restore  write a full backup to the board with the given MAC and to no other,
+         run by tools/restore-flash.sh --mac
 
 Usage:
   pixi run first-flash-image make --board cores3 \\
@@ -276,6 +278,8 @@ def check_backup(path: Path, board: boards.Board) -> bytes:
     """The bytes of a full backup of a board that never ran OpenSensor."""
     require(path.name.startswith(f"{board.backup_prefix}-flash-") and path.suffix == ".bin",
             f"the backup must be named {board.backup_prefix}-flash-*.bin")
+    # The restore command names the real file, and a link may point to another name.
+    require(not path.is_symlink(), "the backup is a symbolic link, give the file itself")
     try:
         flash = path.read_bytes()
     except OSError as error:
@@ -295,6 +299,9 @@ def connect(port: Path, board: boards.Board):
                 and not esp.get_flash_encryption_enabled(), "secure boot, flash encryption or secure download is on")
         esp = flasher.run_stub(esp)
         require(esp.IS_STUB, "the esptool stub did not start")
+        # No _set_flash_parameters as the esptool commands do before a read. Stub
+        # 2.0.0 of the pinned 5.7.0 sets the size from the flash ID at its start
+        # and a read past it fails. Check this again when esptool moves.
         flasher.attach_flash(esp)
         size = flasher.detect_flash_size(esp)
         require(size == target.flash_size_name(board),
@@ -350,23 +357,37 @@ def check_same(esp, flash: bytes) -> None:
                 "then takes a new backup in the same session")
 
 
+def restart(esp, reset: bool) -> None:
+    """End the session. The result before it stands, so a failed restart is only a note."""
+    try:
+        if reset:
+            flasher.reset_chip(esp, "hard-reset")
+    except (Exception, KeyboardInterrupt) as error:
+        print(f"The board did not restart, press reset. {error or type(error).__name__}", file=sys.stderr)
+    finally:
+        esp._port.close()
+
+
 def write(board: boards.Board, port: Path, backup: Path | None, image: Path, folder: Path) -> None:
     require(port.exists() and stat.S_ISCHR(port.stat().st_mode), f"{port} is not a serial device, see pixi run ports")
     parts = check_image(image, board)
     if backup is not None:
         check_backup(backup, board)
-    print(f"First flash of {board.slug} on {port} with {image.name}\n  SHA-256 {sha256(image)}", flush=True)
+    print(f"First flash of {board.slug} on {port} with {image.name}\n  SHA-256 {sha256(image)}\n"
+          "This command cannot tell two board types with the same chip and flash size apart, such as a CoreS3 and a "
+          f"Waveshare. Check that the board on this port is a {board.slug}, press Ctrl C if it is not", flush=True)
     esp, erasing, restore = None, False, ""
     try:
         esp = connect(port, board)
         mac = esp.read_mac("BASE_MAC")
-        print(f"Board MAC {bytes(mac).hex(':')}", flush=True)
+        mac_text = bytes(mac).hex(":")
+        print(f"Board MAC {mac_text}", flush=True)
         check_live(esp, board)
         saved = take_backup(esp, board, folder) if backup is None else backup
         check_same(esp, check_backup(saved, board))
         require(esp.read_mac("BASE_MAC") == mac, "the board on the port changed")
         restore = shlex.join(["pixi", "run", "restore", "--board", board.alias, "--port", str(port),
-                              str(saved.resolve())])
+                              "--mac", mac_text, str(saved.resolve())])
         print(f"Erasing the whole flash. This replaces the factory firmware. To go back, run\n  {restore}", flush=True)
         erasing = True
         flasher.write_flash(esp, sorted(parts.items()), erase_all=True)
@@ -375,18 +396,40 @@ def write(board: boards.Board, port: Path, backup: Path | None, image: Path, fol
     except (Exception, KeyboardInterrupt) as error:
         reason = str(error) or type(error).__name__
         if erasing:
-            raise FirstFlashError(f"{reason}\nThe write did not finish and the flash may be empty. Put the factory "
-                                  f"firmware back with\n  {restore}\nthen start again") from error
+            raise FirstFlashError(f"{reason}\nThe write did not finish and the flash may be empty. Another "
+                                  "board may have this port name now. Check it with pixi run ports and "
+                                  f"pixi run mac --port {port}. The MAC of this board is {mac_text}. If the port name "
+                                  f"changed, change it in this command, which puts the factory firmware back\n"
+                                  f"  {restore}\nThen start again") from error
         raise FirstFlashError(f"{reason}. Nothing was written") from error
     finally:
         if esp is not None:
-            try:
-                if not erasing:
-                    flasher.reset_chip(esp, "hard-reset")
-            except Exception as error:  # the result above stands, only the restart failed
-                print(f"The board did not restart, press reset, {error}", file=sys.stderr)
-            finally:
-                esp._port.close()
+            restart(esp, not erasing)
+
+
+def restore_board(board: boards.Board, port: Path, mac: str, image: Path) -> None:
+    """Write a full backup to the board with this MAC. The MAC check and the write share one session."""
+    require(re.fullmatch(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}", mac) is not None, "--mac must look like aa:bb:cc:dd:ee:ff")
+    try:
+        flash = image.read_bytes()
+    except OSError as error:
+        raise FirstFlashError(f"cannot read the backup, {error}") from error
+    require(len(flash) == board.flash_bytes, f"the backup must be exactly {board.flash_bytes} bytes")
+    esp, writing = None, False
+    try:
+        esp = connect(port, board)
+        found = bytes(esp.read_mac("BASE_MAC")).hex(":")
+        require(found == mac, f"the board on {port} has MAC {found}, not {mac}. Find its port with pixi run ports")
+        writing = True
+        flasher.write_flash(esp, [(0, flash)])
+        writing = False
+        print(f"The backup is written to the board with MAC {mac} and verified", flush=True)
+    except (Exception, KeyboardInterrupt) as error:
+        state = "The restore did not finish, run it again" if writing else "Nothing was written"
+        raise FirstFlashError(f"{error or type(error).__name__}. {state}") from error
+    finally:
+        if esp is not None:
+            restart(esp, not writing)
 
 
 def cli_path(text: str) -> Path:
@@ -407,7 +450,11 @@ def main(argv: list[str] | None = None) -> int:
     write_parser.add_argument("--backup", type=cli_path,
                               help="a full backup of this board as it is now, else the command takes one")
     write_parser.add_argument("--image", type=cli_path, required=True)
-    for command in (make_parser, check_parser, write_parser):
+    restore_parser = commands.add_parser("restore", help="write a full backup to the board with this MAC")
+    restore_parser.add_argument("--port", type=Path, required=True)
+    restore_parser.add_argument("--mac", type=str.lower, required=True)
+    restore_parser.add_argument("image", type=cli_path)
+    for command in (make_parser, check_parser, write_parser, restore_parser):
         command.add_argument("--board", required=True, help="board name tools/boards.py resolves")
     args = parser.parse_args(argv)
     try:
@@ -417,6 +464,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "check":
             check_image(args.image, board)
             print(f"{args.image.name} fits {board.slug}, SHA-256 {sha256(args.image)}")
+        elif args.command == "restore":
+            restore_board(board, args.port, args.mac, args.image)
         else:
             write(board, args.port, args.backup, args.image, boards.ROOT / "backup")
     except (boards.BoardError, FirstFlashError) as error:
