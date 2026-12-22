@@ -116,10 +116,22 @@ constexpr double decimal_value(std::string_view text) {
   return negative ? -value : value;
 }
 
+// `text`, a C string or null, equals `name`. It stops at the first difference,
+// where a string_view would first measure all of `text`. The whole table
+// check is one constant expression, and clang on Linux limits its steps.
+constexpr bool same_name(const char *text, std::string_view name) {
+  if (text == nullptr)
+    return false;
+  for (const char c : name)
+    if (*text == '\0' || *text++ != c)
+      return false;
+  return *text == '\0';
+}
+
 template <typename Fields>
 constexpr bool has_column(const Fields &fields, std::string_view name) {
   for (const auto &field : fields)
-    if (field.name != nullptr && std::string_view{field.name} == name)
+    if (same_name(field.name, name))
       return true;
   return false;
 }
@@ -173,20 +185,29 @@ constexpr bool board_neutral_property(std::string_view property) {
   constexpr std::string_view kStandardName =
       "http://vocab.nerc.ac.uk/standard_name/";
   constexpr std::string_view kUrn = "urn:walkthru-earth:property:";
-  for (const auto word : kProcedureWords)
-    if (property.find(word) != std::string_view::npos)
-      return false;
-  if (property.starts_with(kUrn))
-    return is_snake_case(property.substr(kUrn.size()));
+  // Only the part after the known prefix is searched for the denied words. No
+  // prefix holds one and no word has a ':' or '/', so none can cross over.
+  const auto neutral = [](std::string_view quantity) {
+    for (const auto word : kProcedureWords)
+      if (quantity.find(word) != std::string_view::npos)
+        return false;
+    return true;
+  };
+  if (property.starts_with(kUrn)) {
+    const auto quantity = property.substr(kUrn.size());
+    return is_snake_case(quantity) && neutral(quantity);
+  }
   if (!property.ends_with('/'))
     return false;
-  if (property.starts_with(kStandardName))
-    return is_snake_case(property.substr(
-        kStandardName.size(), property.size() - kStandardName.size() - 1));
-  if (!property.starts_with(kP07) || property.size() <= kP07.size() + 1)
+  property.remove_suffix(1);
+  if (property.starts_with(kStandardName)) {
+    const auto quantity = property.substr(kStandardName.size());
+    return is_snake_case(quantity) && neutral(quantity);
+  }
+  if (!property.starts_with(kP07) || property.size() <= kP07.size())
     return false;
-  for (const char c :
-       property.substr(kP07.size(), property.size() - kP07.size() - 1))
+  // P07 terms are upper case and digits, the denied words are lower case.
+  for (const char c : property.substr(kP07.size()))
     if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')))
       return false;
   return true;
@@ -219,12 +240,17 @@ constexpr bool unitless_geometry(const Column &row) {
   return row.name == "geometry" && row.role == Role::coordinate;
 }
 
-// The procedure of the FIELD row called `name`, empty when no row has it.
+// The procedure of the FIELD row called `name`, empty when no row has it. The
+// FIELD and SEM tables share one order, so `at`, the SEM row index, hits at
+// once. The scan is only for a table out of order. Without it an 88 column
+// board passed the default constexpr step limit of clang on Linux (#292).
 template <typename Fields>
 constexpr std::string_view procedure_of(const Fields &fields,
-                                        std::string_view name) {
+                                        std::string_view name, std::size_t at) {
+  if (at < std::size(fields) && same_name(fields[at].name, name))
+    return fields[at].procedure;
   for (const auto &field : fields)
-    if (name == field.name)
+    if (same_name(field.name, name))
       return field.procedure;
   return {};
 }
@@ -259,8 +285,8 @@ constexpr bool well_formed(const Fields &fields, std::span<const Column> rows) {
   for (std::size_t i = 0; i < rows.size(); ++i)
     for (std::size_t j = i + 1; j < rows.size(); ++j)
       if (rows[i].property == rows[j].property &&
-          procedure_of(fields, rows[i].name) ==
-              procedure_of(fields, rows[j].name))
+          procedure_of(fields, rows[i].name, i) ==
+              procedure_of(fields, rows[j].name, j))
         return false;
   return true;
 }
