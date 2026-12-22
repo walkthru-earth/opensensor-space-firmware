@@ -136,7 +136,7 @@ Implementation scope for this revision:
 - Deployment and calibration identifiers remain explicitly unknown. Owner-declared sensor identity and H3 location can now be provisioned; centers are derived from the retained cell. External deployment history and calibration certification remain future work. Hardware presence and physical coordinates are not invented.
 - Append timing columns with a new schema version: snapshot collection completion, most recent valid PMS frame receipt on the device monotonic clock, and the UTC/monotonic anchor used for each row. Unknown anchors and absent PMS frames remain null.
 - Snapshot start is not simultaneous physical acquisition across all instruments. PMS receipt is host-side frame availability, not the sensor's internal phenomenon time. Upload/ingestion time must be assigned separately by ingestion, never substituted for measurement time.
-- Preserve 10-second monotonic deadlines, validity/nulls, 600/900/1800/3600-second rotation (one 90-row row group per completed batch), runtime codec selection, one filesystem owner and immutable finalized files. No new radios, catalog client or OGC HTTP server.
+- Preserve 10-second monotonic deadlines, validity/nulls, 900-second rotation (one 90-row row group per completed batch), runtime codec selection, one filesystem owner and immutable finalized files. No new radios, catalog client or OGC HTTP server.
 
 Validate the exact dictionary/schema with host fixtures in both codecs and both readers, check bounded metadata and null/clock behavior, and build the pinned firmware. New file sizes/timings need new board measurements; the previous 73-column compression ratios and offline-capacity arithmetic remain historical baselines, not predictions for an expanded schema. Hardware flashing and readback must be recorded separately from compilation.
 
@@ -179,7 +179,7 @@ sequenceDiagram
     W-->>C: Upload of finalized bytes, unchanged
 ```
 
-The clock anchor pair in each row supports auditing the UTC mapping without relying on a later mutable global anchor. It does not fix host truncation, transport delay, oscillator drift or unknown sensor integration time. The receipt timestamp identifies even a stale/error-bearing checksum-valid PMS frame, while its measurement values remain governed by `pms_status`. Collection completion is not a physical phenomenon time or sensor result time. Clock corrections larger than two seconds, initial UTC and RTC-to-external upgrades split files using the clock-epoch mechanism; small host/network refreshes retain their epoch with exact new anchors captured per future row. Unsynced rows remain unsynced.
+The clock anchor pair in each row supports auditing the UTC mapping without relying on a later mutable global anchor. It does not fix host truncation, transport delay, oscillator drift or unknown sensor integration time. The receipt timestamp identifies even a stale/error-bearing checksum-valid PMS frame, while its measurement values remain governed by `pms_status`. Collection completion is not a physical phenomenon time or sensor result time. Clock corrections larger than two seconds, initial UTC and RTC-to-external upgrades split files using the clock-epoch mechanism; small host/network refreshes retain their epoch with exact new anchors captured per future row.
 
 | Validity token | Meaning in this implementation |
 | --- | --- |

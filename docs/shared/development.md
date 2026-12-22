@@ -785,7 +785,7 @@ Notifications exceeding negotiated MTU − 3 are omitted after the complete valu
 is cached; use characteristic long reads for complete snapshots.
 LIVE `t`/`rh` are ambient only and CoreS3 sends IMU temperature as `imu_t`. A board
 without an RTC hook has no retained clock anchor; UTC stays null after boot until
-automatic host SET_TIME or successful Wi-Fi SNTP. Raw unsynchronized rows remain in the `unsynced` tree; the mobile archive reconciles derived partitions from same-boot anchors.
+automatic host SET_TIME or successful Wi-Fi SNTP. Until then no row is stored (decision record 0005).
 
 Physical UART owner commands (`owner-pin`, `wifi-profile`, `config-hex`) bypass
 DebugLog for secret-bearing replies. Use `pixi run owner-pin` and

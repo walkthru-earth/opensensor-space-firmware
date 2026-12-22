@@ -20,7 +20,7 @@ built from the upload ledger instead of a bucket read. The analysis from
 
 | Piece | Writer | How |
 | --- | --- | --- |
-| File Item | Board | Written at file close as a sidecar `<file>.json` next to `<file>.parquet` on SD. Only for dated `data_HHMM_` files that pass the PROFILE no-Item rules. The data asset href is relative, `./<file>.parquet` |
+| File Item | Board | Written at file close as a sidecar `<file>.json` next to `<file>.parquet` on SD. Only for dated `data_HHMM` files that pass the PROFILE no-Item rules. The data asset href is relative, `./<file>.parquet` |
 | Thing Collection | Board | Written after each upload from the board's own upload ledger and the owner config. The board is the only writer under `thing=<uuid>/` and never reads the bucket. Title, description, providers, contacts, the bucket and prefix of `partition:glob`, and column `title` and `opensensor:scale` come from the owner config set at setup |
 | Root Catalog | Catalog host | Only the catalog host's publish job writes it, when a Thing joins or leaves ([stac-opensensor#14](https://github.com/walkthru-earth/stac-opensensor/issues/14)) |
 | `items.parquet` | Catalog host, optional | Rebuilt from the Item JSON |

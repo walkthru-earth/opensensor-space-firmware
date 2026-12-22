@@ -58,8 +58,9 @@ gap adds error, the same drift forward rows already carry.
    When the queue is full the oldest held row drops, counted in
    `rows_dropped`, and the notice `hold_full` shows.
 4. **No `unsynced` files from this release on.** Files that older firmware
-   already wrote stay on the card and the phone archive. Nothing deletes them,
-   and LIST, LIST_SINCE, OPEN and the reader keep serving them.
+   already wrote stay on the card and the phone archive. Nothing deletes them.
+   Since [0007](0007-predictable-names-and-day-index.md) the board no longer
+   lists or serves them.
 5. **Setup gate.** A Thing records only when setup is done. Setup is done when
    the location rule of #147 holds (a fixed Thing has a cell, or the Thing is
    moving) and the phone wizard has written the setup record of decision 0003

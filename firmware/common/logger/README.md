@@ -162,16 +162,27 @@ the point. `begin()` rejects malformed or duplicate keys and decimals above 6.
 
 The RAM batch holds at most 90 rows. Each completed row group is fsynced and a
 file holds at most eight row groups. Clock epochs and UTC rotation windows never
-mix; Thing location snapshots never mix either. Unknown UTC uses the `unsynced`
-Hive tree and rotates on the same window measured on the boot's monotonic clock.
-An empty `unsynced/ringless=<boot>/` folder marks a boot whose NVS boot ring
-append failed, so a later `LIST_SINCE` still lists that boot's unsynced files.
-The logger removes it, best effort, when a later append in the same boot
-succeeds. Otherwise it stays until the archive is erased. The marker goes on
-the card only, since copy back moves regular files and never an empty folder.
-A flash file of such a boot prints `PARQUET WARN operation=boot-ring-marker
-root=flash action=none` instead, and its copy back moves the mount epoch, so
-every cursor from before the copy lists in full.
+mix; Thing location snapshots never mix either. A window is 900 s on every
+board (`cadence::kRotationSeconds`), and no command changes it.
+
+Files are named `data_HHMM`, then `data_HHMM_02` up to `_99` (decision record
+[0007](../../../docs/shared/decisions/0007-predictable-names-and-day-index.md)).
+The rule and the record of used names are in `os_logger_slot_names.h`, the name
+parser in `firmware/common/src/data_file_name.h`. The record is one 252 byte
+blob, `slots`, in the `parquet` NVS namespace. `finalize_file()` saves it first
+and renames the `.partial` second, so a cut between the two skips a number and
+never repeats one. Log lines of the record.
+
+- `PARQUET NAMES state=loaded|new|damaged` at boot.
+- `PARQUET NAMES operation=name-record state=restored saved=1 runs=<n> counts=<n> floor=<slot>`
+  after a damaged or missing record was built again. `PARQUET ERROR` with
+  `saved=0` when it or a later save failed.
+- `PARQUET NAMES random=<n> slot=<slot>` when a file takes a random number.
+- `PARQUET ERROR operation=name file=<path> reason=slot-full` when a slot has no
+  number left. The file goes to quarantine with its rows and is never uploaded.
+- `PARQUET RECOVERY other-names=<n> action=none` counts files with any other
+  name. They are not listed, served, copied, uploaded, renamed or deleted.
+
 Finalization writes/syncs the
 footer, checks structure and CRC, then renames to immutable `.parquet`. Interrupted
 `.partial` files are retained under `quarantine/<thing>/<partition>/`, at boot
@@ -246,7 +257,7 @@ only a moment, so a sample would miss them and read too high. `os-upload` at
 the end of `DIAG tasks` is `-1` while no upload task runs.
 
 Serial commands remain `parquet status`, `schema`, `list`, `get`, `time`, `flush`,
-`interval` (600/900/1800/3600), `codec none`, `codec lz4`, `codec-test` and `mem`.
+`codec none`, `codec lz4`, `codec-test` and `mem`.
 `parquet mem` prints the `DIAG tasks` stack high water marks and the `DIAG heap`
 line at once, from the board task (see the board README's stack and heap budgets).
 `internal_min`, `dma_min` and `psram_min` add the lowest free size of each heap region.
@@ -259,7 +270,7 @@ prints `PARQUET ERROR operation=codec-store reason=...` and replies
 `persistent=false`. At boot `PARQUET CODEC codec=... source=nvs` reports the saved
 codec. With no key, or a key that cannot be read, the logger uses LZ4_RAW and prints
 `source=default reason=missing|open|read|corrupt`. A bad value is left in place
-until the next `codec` command replaces it. The interval is still not saved. Codec
+until the next `codec` command replaces it. Codec
 comparison files remain separately labeled duplicate-row benchmark artifacts under
 `Config::benchmark_directory` (`/sd/bench`), outside the listed archive. Their 4 KiB
 staging buffer is borrowed from PSRAM only while the command runs.
@@ -360,9 +371,9 @@ form of stac-opensensor commit `dbcc4a41050c13460b0f7c129f6e66f6e74c52be` as
   where `<path>` is below the output root.
 - A file that the profile gives no Item prints
   `PARQUET STAC result=skipped file=<path> reason=<r>` with `not-dated`,
-  `no-thing`, `bad-rotation`, `no-rows`, `null-time`, `not-located`,
-  `not-resolution-8`, `fixed-many-cells` or `wrong-window`. Every `unsynced`
-  file is `not-dated`. `wrong-window` means the HHMM of the file name is not
+  `no-thing`, `no-rows`, `null-time`, `not-located`, `not-resolution-8`,
+  `fixed-many-cells`, `wrong-window`, `no-boot-id` or `no-sequence`.
+  `wrong-window` means the HHMM of the file name is not
   the start of the rotation window that holds its earliest row.
 - Any other failure prints one
   `PARQUET STAC result=failed file=<path> reason=<r> errno=<n>` line and

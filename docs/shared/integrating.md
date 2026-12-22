@@ -24,8 +24,8 @@ network, and can upload them to one bucket its owner picks.
 | Upload from the board to the owner's bucket | Built on all four boards, off until the owner sets a target. Bench evidence exists for CoreS3 and source.coop only ([#297](https://github.com/walkthru-earth/opensensor-space-firmware/issues/297)) |
 | STAC File Item beside a Parquet file | Built. A file with no valid location cell, among other [cases](telemetry-pipeline.md#parquet-file-lifecycle-and-optional-recovery-spool), gets no Item and still uploads |
 | Thing Collection, `README.md` and `AGENTS.md` | Built. They need the owner fields in [step 5](#join-with-a-supported-board) |
-| Year, month and root Catalogs | The job that writes them is built in stac-opensensor ([guide](https://github.com/walkthru-earth/stac-opensensor/blob/732983f0f65a3cb23614c0c589c1886455d420cb/docs/catalog-host.md)). The bucket owner runs it, so a bucket without it has none |
-| File names you can work out from the time | Accepted by the owner, **not built** ([record 0007](decisions/0007-predictable-names-and-day-index.md), [how it will work](#find-a-file-from-the-time)). File names still hold a boot id, so today list the folder `day=DD/` or the prefix `day=DD/data_HHMM_` |
+| Year, month and root Catalogs | The job that writes them is built in stac-opensensor ([guide](https://github.com/walkthru-earth/stac-opensensor/blob/a2d9d4267afa41b8eb1f6498c1799d0b839344d2/docs/catalog-host.md)). The bucket owner runs it, so a bucket without it has none |
+| File names you can work out from the time | Built on all four boards, bench tests still open ([how it works](#find-a-file-from-the-time), [record 0007](decisions/0007-predictable-names-and-day-index.md)). A board on older firmware still writes names with a boot id, and readers ignore those |
 | A public network catalog that lists every Thing | Planned, same issue. Today you need the bucket address from the owner |
 | Published firmware images | Planned ([#45](https://github.com/walkthru-earth/opensensor-space-firmware/issues/45)). No release is published, so today you build from source |
 | First flash of a factory board | Built, not bench proven on any board. The release build makes one file per board, see [First flash](first-flash.md) |
@@ -51,7 +51,7 @@ SET TimeZone = 'UTC';
 SELECT date_trunc('hour', event_time_utc_us) AS hour,
        count(*) AS samples,
        avg(pm25_atmospheric_ug_m3) FILTER (WHERE pms_status = 4) AS pm25_ug_m3
-FROM read_parquet('https://raw.githubusercontent.com/walkthru-earth/stac-opensensor/dbcc4a41050c13460b0f7c129f6e66f6e74c52be/fixtures/golden/m5stack-cores3/data_1300_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_2881-2970-0.parquet')
+FROM read_parquet('https://raw.githubusercontent.com/walkthru-earth/stac-opensensor/a2d9d4267afa41b8eb1f6498c1799d0b839344d2/fixtures/golden/m5stack-cores3/data_1300.parquet')
 GROUP BY hour ORDER BY hour;
 ```
 
@@ -80,8 +80,6 @@ GROUP BY ALL ORDER BY ALL;
 ```
 
 ### Find a file from the time
-
-**Not built yet.** No board writes these names today.
 
 A slot is 15 minutes on every board, so `HHMM` ends in 00, 15, 30 or 45.
 

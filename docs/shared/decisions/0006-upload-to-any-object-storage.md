@@ -169,9 +169,9 @@ The object key is the prefix, a slash, then the SD relative archive name
 verbatim, built only by `object_key()` and checked by `key_within_target()`.
 An empty prefix puts `thing=<uuid>/` at the bucket root with no leading
 slash. For `sourcecoop` the SigV4 bucket is the account and the key starts
-with the product. Only dated `year=/month=/day=` files and their File Items
-upload. Files under `unsynced/`, `flash-conflict/` or `legacy-parquet/` never
-do, which `os_upload_policy` already enforces, and the least privilege
+with the product. Only `data_HHMM` files and their File Items upload
+([0007](0007-predictable-names-and-day-index.md)). Files with another name or
+under `flash-conflict/` never do, which `os_upload_policy` already enforces, and the least privilege
 policies in the how-to rely on it.
 
 ```
@@ -183,14 +183,11 @@ policies in the how-to rely on it.
     year=YYYY/catalog.json, README.md, AGENTS.md          host
     year=YYYY/month=MM/catalog.json, README.md, AGENTS.md host
     year=YYYY/month=MM/day=DD/
-      data_HHMM_<boot>_<a>-<b>-<n>.parquet    device, create only
-      data_HHMM_<boot>_<a>-<b>-<n>.json       device, create only, the File Item
+      data_HHMM[_NN].parquet                  device, create only
+      data_HHMM[_NN].json                     device, create only, the File Item
   _probe/thing=<uuid>/create/<boot>-<n>.json      device, test only, create only
   _probe/thing=<uuid>/overwrite/<boot>-<n>.json   device, test only, overwrite
 ```
-
-The two `data_` names will change to `data_HHMM`, then `data_HHMM_02`, by
-[0007](0007-predictable-names-and-day-index.md), accepted and not built.
 
 | Object | Content-Type | Write |
 | --- | --- | --- |
@@ -254,9 +251,9 @@ and the worker never waits on the network.
    task owns until its next job and answers with the byte count. Pass one
    hashes, pass two streams the body to the socket. A file whose size or
    CRC-32 changed between passes is refused and retried later.
-3. **Record.** After a 2xx, or a 412 that means the object is already there,
-   the upload task posts `upload-ledger` with the entry. The worker appends
-   and syncs the line.
+3. **Record.** After a 2xx or a 412 the upload task posts `upload-ledger` with the entry. The worker appends
+   and syncs the line. A 412 that is not our own retry is recorded as `taken`
+   and not as uploaded, see [0007](0007-predictable-names-and-day-index.md).
 4. **Render.** For the Collection, README.md and AGENTS.md the worker renders
    the bytes into a bounded PSRAM buffer and hands its ownership to the
    upload task, which hashes and puts it and then frees it.
@@ -266,8 +263,8 @@ sampling. The upload task waits on each reply with a timeout and backs off on
 a timeout. The ledger lives on the card, one folder per destination
 (`upload/ledger/<8 hex id>/`, see
 [Ledger and destination](../ble-sync-protocol.md#ledger-and-destination)), so
-a new destination uploads every dated file of this Thing again. Files in
-`unsynced/` and files of another Thing stay local, and going back to an
+a new destination uploads every dated file of this Thing again. Files of
+another Thing stay local, and going back to an
 earlier destination reuses its ledger. While no card is usable the
 uploader waits (`wait_storage`), and files spooled to flash
 ([0004](0004-flash-fallback-archive.md)) upload after their copy back. A

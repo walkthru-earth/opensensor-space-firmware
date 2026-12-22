@@ -195,8 +195,7 @@ Before the first anchor of a boot, rows wait in one PSRAM block, up to 24
 hours of rows. The anchor dates each held row from its own monotonic time and
 the rows reach the card in capture order. A full queue drops its oldest row
 and counts it in `rows_dropped`. A reset drops every held row, so no undated
-row is ever stored. Old `unsynced/` files on a card stay and are still
-listed and served. The details are in the
+row is ever stored. Files with an older name on a card stay and are ignored. The details are in the
 [telemetry pipeline](telemetry-pipeline.md).
 
 ### Notices

@@ -77,7 +77,7 @@ in `firmware/common/`. Device protocol and telemetry contracts live in
 | Moving Thing, GNSS receiver and the `gnss_fix` hook | `firmware/common/gnss/AGENTS.md`, `docs/shared/time-and-location.md` |
 | Board STAC File Item sidecar (built, #142) and Thing Collection written for the uploader (built, #145), decided in DR 0001 | `firmware/common/stac/AGENTS.md`, `docs/shared/stac-contract/README.md`, `docs/shared/decisions/0001-standalone-thing-stac.md` |
 | Upload to object storage, `up.` keys, providers and the upload task (#81, #144) | `firmware/common/upload/AGENTS.md`, `docs/shared/decisions/0006-upload-to-any-object-storage.md`, `docs/shared/ble-sync-protocol.md#upload-target`, `docs/shared/upload-providers.md` |
-| File names, `data_HHMM` then `data_HHMM_02`, the only form (accepted 2026-12-22, not built, boards still write the boot id) | `docs/shared/decisions/0007-predictable-names-and-day-index.md` |
+| File names, `data_HHMM` then `data_HHMM_02`, the only form, and the NVS record of used names | `docs/shared/decisions/0007-predictable-names-and-day-index.md` |
 | LAN OTA, boot self test and core dumps (#40) | `firmware/common/connectivity/AGENTS.md`, `firmware/common/runtime/AGENTS.md`, `docs/shared/security-hardening.md` |
 | Host scripts and gates | `tools/AGENTS.md`, `docs/shared/development.md` |
 | 3D printed enclosures, bases, stands and mounts for any set of boards and sensors | `.claude/skills/hardware-design/SKILL.md` (generic rules and steps, new designs in CadQuery, older build123d projects kept on text-to-cad), `.claude/agents/cad-designer.md` (subagent that runs them), `hardware/parts/`, the design folder's `AGENTS.md` when it has one, `pixi run -e cad cad-doctor` (snapshots and slicer presets) |
@@ -96,7 +96,8 @@ in `firmware/common/`. Device protocol and telemetry contracts live in
   row before setup is done or without a real UTC anchor (decision record
   [0005](docs/shared/decisions/0005-record-only-with-time-and-setup.md)). Rows
   taken before the first anchor of a boot wait in PSRAM and are dated from it,
-  and a reset drops them. Old `unsynced/` files stay and are still served.
+  and a reset drops them. A file with any other name
+  than `data_HHMM[_NN]` stays on the card and is ignored.
   The storage worker alone accesses files after
   startup. Finalized Parquet is immutable. Retain failed `.partial` files in
   provenance quarantine and leave crosslink suspects in place. A failed STAC

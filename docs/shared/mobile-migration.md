@@ -9,6 +9,57 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## File names from the time (yharby/slot-names-build, #145)
+
+**All four boards. The app must change with it.** Firmware moves to
+`idf-cores3-parquet-v6.46`, `idf-waveshare-parquet-v2.40`,
+`idf-crowpanel-parquet-v0.16` and `idf-epaper397-parquet-v0.16`. No column,
+field id, LIVE key, config key, decimals, dictionary, digest, schema string or
+template changes. `proto` stays 3. The rule is
+[record 0007](decisions/0007-predictable-names-and-day-index.md).
+
+**What changed.**
+
+- **Names.** `data_HHMM.parquet`, then `data_HHMM_02.parquet` up to `_99`, with
+  `.json` for the Item. `HHMM` is the UTC start of a 15 minute slot. A number can
+  be missing. **This is the only form.** `LIST`, `LIST_SINCE` and `OPEN` do not
+  serve a file with any other name, `unsynced/`, `legacy-parquet/` and
+  `benchmarks/` too. The board leaves such files as they are.
+- **Item.** `id` is `YYYY-MM-DD_data_HHMM[_NN]`. New are `opensensor:boot_id`,
+  `opensensor:sequence_range` and `opensensor:file_counter`. The spec commit is
+  stac-opensensor `a2d9d4267afa41b8eb1f6498c1799d0b839344d2`.
+- **Footer.** New `file.counter`, the number of the file in its boot.
+  `rotation_interval_s` is always 900.
+- **STATUS** has no `int_s`. The widest one is 459 bytes.
+- **Upload page 11** has a new key `taken` after `done`. It counts files whose
+  name holds other bytes in the store. `done` counts a 412 only for our own
+  lost retry. Files of the slot in use wait in `queued`, with `state` `idle`.
+- **LIST_SINCE.** The cursor has the same 32 bytes. An answer holds a zero `boot`
+  and the highest `seq`, and flag bit 1 is always 0.
+- **Collection texts.** `AGENTS.md` in the store tells how to find a file.
+- **Serial.** `parquet interval` and `PARQUET CONFIG interval_s=` are gone, and
+  `PARQUET BEGIN` and `PARQUET STATUS` have no `interval_s=`. The `BOOT_RING` lines are
+  gone. New are `PARQUET NAMES`, `PARQUET RECOVERY other-names=`,
+  `PARQUET ERROR operation=name` and `operation=upload reason=taken`. The `UPLOAD` line has
+  `taken=`. `OS HISTORY` on the CrowPanel loses `ring_boots`, `dated_boots`,
+  `placed` and `fallback`, `cut=order` is now `cut=boots`, `reason=no-boots` is
+  `reason=no-files`, and `reason=order-unknown` is gone.
+
+**Why.** A reader with a clock and the Thing id can now work out the address of a
+file without a listing.
+
+**What the app must do.**
+
+- Parse only the one name form, and take the day from the folder.
+- Key every file by its full name. `data_1300` exists once per day.
+- Read the new Item id and the three fields, and drop `int_s` and its row.
+- Read `taken`, and above 0 warn that the store already holds these names and the
+  files are still on the card.
+- Keep files with other names on the phone, and never delete them in a repair.
+
+**Before the update** the owner moves old files off the card and empties the
+internal flash. After it the board does not serve them.
+
 ## More stack for three SDK tasks (yharby/stack-check, #297)
 
 **All four boards. No app change.** Firmware moves to

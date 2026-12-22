@@ -62,8 +62,9 @@ and the files move to the card once a card is back.
    first card write, a new card file or a copy back write, is the test. A
    copy back write the card refuses before any card write has passed puts
    the card in Retry like a failed commit (#218). Paths below each root
-   are the same Hive layout, `thing=<id>/year=/month=/day=/` or
-   `thing=<id>/unsynced/boot=<boot>/`, with the same file names.
+   are the same Hive layout, `thing=<id>/year=/month=/day=/`, with the same
+   file names. Both share one record of used names (0007), and copy back
+   leaves a flash file with any other name where it is.
 5. **Finalize is unchanged.** Flash files use the same `.partial`, fsync,
    readback, CRC32 and SHA-256, no-replace rename and STAC sidecar as card
    files. A reset during a flash write leaves a `.partial` that the existing

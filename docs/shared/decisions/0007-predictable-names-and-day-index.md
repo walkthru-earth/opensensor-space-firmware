@@ -1,7 +1,8 @@
 # 0007 Predictable file names
 
-**Accepted by the owner on 2026-12-22. Not built.** Boards still write names
-with a boot id.
+**Accepted by the owner on 2026-12-22 and built.** No bench test is done yet, so
+no row of [the bench list](#bench-tests-before-it-ships) is proven. A board on an
+older image still writes names with a boot id.
 
 ## The naming rule
 
@@ -47,15 +48,17 @@ reader rule. The page keeps its file name so links still work.
 The owner can swap the card, so it cannot tell which names are used. The board
 keeps one NVS blob of about 250 bytes in the namespace `parquet`, bound to the
 Thing id. It holds up to 8 **runs** of used slots, up to 32 **counts** of slots
-with more than one file, and a **floor**, the newest slot whose count was dropped.
+with more than one file, and a **floor**, the newest slot whose count was dropped,
+with the **highest number** ever dropped.
 
 | The slot is | Name |
 | --- | --- |
 | In the counts | The next number |
 | In no run | `data_HHMM` |
 | In a run, after the floor | `_02` |
-| In a run, not after the floor | A random free number from 10 to 89, which then counts on |
-| Any, but the record cannot be saved | A random free number from 10 to 89, and a `PARQUET ERROR` line |
+| In a run, not after the floor | One above the highest dropped number, which then counts on |
+| In a run, not after the floor, and the record was lost | A random free number from 10 to 89, which then counts on |
+| Any, but the record cannot be saved | A random free number from 10 to 89 above the one it could not save, and a `PARQUET ERROR` line |
 
 - If the card or the flash already has that slot name **with any extension**,
   take the next free number, or draw again.
@@ -71,22 +74,22 @@ with more than one file, and a **floor**, the newest slot whose count was droppe
 - **No number left up to 99.** The closed file keeps `.partial` and **moves to
   quarantine at once**, as `close_failed` does today, so the next file of the slot
   can open. It prints `PARQUET ERROR operation=name reason=slot-full` and adds one
-  to the error count. Its rows stay on the card and are never uploaded. A slot has 90 samples, so one pass through it cannot need
-  more than 90 files.
+  to the error count. Its rows stay on the card and are never uploaded.
+  While it is open it is `data_HHMM_full.partial`. A slot has 90 samples, so one
+  pass through it cannot need more than 90 files.
 
 **Why 10 to 89.** A slot seldom has ten files, so a random number in practice only
 meets another random one. A start at 89 still leaves ten numbers.
 
-**Accepted limits.** In these three cases a name can be used twice.
+**Accepted limits.** In these two cases a name can be used twice. Without the
+highest dropped number there was a third, an old day passed twice with an intact
+record. On the real header that gave 1 repeated name in 448,223 files, and none
+since.
 
 - **Lost record, random number.** The record is lost or not saved twice for one
   slot, the first file is on another card, and the draw hits, 1 in 80.
 - **Lost record, plain name.** The record is damaged, the clock was ahead before,
   and the file from that time is on another card.
-- **Intact record, old day twice.** The clock goes back over the same used slots
-  twice, they are not after the floor both times, more than 32 slots got a number
-  so the first random one was dropped from the counts, and the card was swapped
-  between. Each such slot then has a 1 in 80 chance.
 
 **A [model](https://github.com/walkthru-earth/opensensor-space-firmware/blob/23f25f64447fe8cf1b28835f3abe747ca5394b82/docs/shared/decisions/0007-slot-name-model.py), not a measurement**, with the random number in place of its boot
 name and made-up fault rates set high. In 4.5 million files no name was used
@@ -156,7 +159,7 @@ No case below loses a finished file.
 | --- | --- |
 | Restart in a slot | The open `.partial` goes to quarantine with its rows, as today. New rows get the plain name when the slot has no finished file, else the next number |
 | FLUSH, or a location, mobility, deployment or codec change | The open file is finished, the next number follows |
-| Clock set back | A used slot gets the next number, or a random one when it is not after the floor |
+| Clock set back | A used slot gets the next number, or one above the highest dropped number when it is not after the floor |
 | Clock far ahead, then fixed | The wrong slots are a run of their own and upload at once. Real slots get plain names. `updated` stays ahead |
 | Card swap, flash fallback and copy back ([0004](0004-flash-fallback-archive.md)) | All share the record in NVS, so the next file goes on with `_02`. An old card uploads late under its own names |
 | Rows held before the first UTC ([0005](0005-record-only-with-time-and-setup.md)) | Named by their own slot |
@@ -200,7 +203,7 @@ Every branch for another name, slot length or Item form goes. Do not add one.
 | --- | --- |
 | `logger/src/os_logger_slot_names.h`, new | The record, the naming rule and the name parser, host testable |
 | `logger/src/os_logger.cpp` | `create_file`, `finalize_file`, `write_sidecar`, NVS load and save, `slot-full`, [one slot length](#one-slot-length) |
-| `logger/src/os_logger_directory.h` | `crosslink_pair` takes a same stem pair, and `data_HHMM.partial` with a random number of that slot, for a cut after a failed save. Boot quarantine still takes every `.partial` |
+| `logger/src/os_logger_directory.h` | `crosslink_pair` takes a same stem pair, and `data_HHMM.partial` with a random number of that slot, for a cut after a failed save. Boot quarantine takes only a `.partial` this firmware can have written, since no code renames a file with another name |
 | `os_logger_list_since.h`, `os_logger_flash_copy.h`, `src/sync_codec.h` | The one form. The `unsynced/` branches go. Flash copy skips other names and keeps them in flash |
 | `os_logger_footer.h`, `os_logger_upload_render.cpp`, `stac/src/` | `file.counter`, the text of AGENTS.md, Item `id` with the date, the three fields, one `parent` |
 | `upload/src/os_upload_policy.*`, `os_upload_planner.*`, `os_upload_ledger.*`, `os_upload_engine.cpp`, `os_upload_status.*` | No upload while the slot is in use, number order, the remembered PUT, `exists`, `taken` and its count, no Item for a `taken` Parquet |
@@ -234,8 +237,7 @@ every board is flashed again.
 ### Host tests the firmware PR must have
 
 - Each row of [Each case](#each-case) that a host test can reach, and a random run
-  like the model on the real header. No name twice while the record is intact, with
-  **"Intact record, old day twice"** left out by name.
+  like the model on the real header. No name twice while the record is intact.
 - A cut before the save, between save and rename, and after the rename.
 - A missing record with an old and a new Thing id, a failed save, and a slot with
   no number left, which keeps every row and prints the error.
