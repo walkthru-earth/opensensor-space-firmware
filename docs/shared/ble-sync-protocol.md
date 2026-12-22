@@ -624,7 +624,7 @@ malformed credential cannot be echoed into the diagnostic ring.
 
 **Built (#144).** [Decision record 0006](decisions/0006-upload-to-any-object-storage.md)
 fixed it on 2026-12-17. The target model follows the stac-opensensor profile
-[Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/7af9be2e69a3a546d3012a272567a488331c6ceb/PROFILE.md#upload-targets)
+[Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/a2d9d4267afa41b8eb1f6498c1799d0b839344d2/PROFILE.md#upload-targets)
 at commit `7af9be2e`. Every board builds with `CONFIG_OS_UPLOAD_ENABLE`, takes
 the `up.` keys below and answers `GET_CONFIG` pages 8 to 12. Nothing uploads
 until the owner commits a target and sets `up.on=1`. A build without the
@@ -786,7 +786,7 @@ a credential belongs to one provider.
 
 The device builds each request URL and the Collection `storage:schemes`
 entry from the same fields, as the profile's
-[Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/7af9be2e69a3a546d3012a272567a488331c6ceb/PROFILE.md#upload-targets)
+[Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/a2d9d4267afa41b8eb1f6498c1799d0b839344d2/PROFILE.md#upload-targets)
 table asks. `<e>` is `up.endpoint`, `<scheme>` and `<host>` its parts.
 
 | Target | Request URL | `partition:glob` starts | `storage:schemes.upload` |
@@ -1043,7 +1043,7 @@ object lands, so a commit that changes only those keeps the ledger.
   earlier build wrote, stay on the card unread.
 - After a firmware update the Thing Collection names the board template of
   the running firmware, which writes the latest file. The profile
-  ([Writers](https://github.com/walkthru-earth/stac-opensensor/blob/7af9be2e69a3a546d3012a272567a488331c6ceb/PROFILE.md#writers))
+  ([Writers](https://github.com/walkthru-earth/stac-opensensor/blob/a2d9d4267afa41b8eb1f6498c1799d0b839344d2/PROFILE.md#writers))
   takes the template link from the file with the latest `end_datetime`.
   Each Parquet keeps its own footer `template.href`, so files from an older
   template still name it. Until the first file of the running firmware is
@@ -1077,13 +1077,13 @@ sdkconfig.
 | Namespace | Keys at their largest | Entries |
 | --- | --- | --- |
 | `oscfg` | `cfg` 829 B, `owner` 433 B, `setup` 20 B | 48 |
-| `parquet` | `thing` 37 B string, `codec` u8, `boots` 260 B | 16 |
+| `parquet` | `thing` 37 B string, `codec` u8, `boots` 260 B, which this firmware leaves unread, `slots` 128 B, the used names (#145) | 22 |
 | `osflash` | `formatted` u8, `copies` u32 | 3 |
 | `osdump` | `reported` 37 B | 5 |
 | `ospanel` | `ui` 13 B, e-paper boards only | 4 |
 | `nimble_bond` | `CONFIG_BT_NIMBLE_MAX_BONDS=3`, so `our_sec` and `peer_sec` 88 B each per bond, 12 `cccd_sec` of 16 B, 3 `csfc_sec`, `local_irk`, 3 `rpa_rec` | 88 |
 | `phy` | `cal_version`, `cal_mac` 6 B, `cal_data` 1904 B | 67 |
-| **Firmware model** | | **231** |
+| **Firmware model** | | **237** |
 
 Each board also holds entries that this firmware does not write and that
 nothing may erase, because NVS is never erased during a migration. The
@@ -1108,23 +1108,29 @@ chunk header, in case NVS splits it across two pages.
 | An `s3` slot set, key id and secret of 128 B each | 12 |
 | A `sourcecoop` slot set, the 40 B key | 4 |
 | `ext`, the uploaded extent summary of 57 B, version 2 with its ledger id (#144) | 4 |
-| A committed target and its extent, 1 + 25 + 19 + 4 | 49 |
-| During a commit, both `cfg` copies, two slot sets and `ext`, 1 + 2 × 25 + 2 × 19 + 4 | 93 |
+| `put`, the remembered PUT of 24 B, only while a PUT has no answer yet (#145) | 3 |
+| A committed target, its extent and `put`, 1 + 25 + 19 + 4 + 3 | 52 |
+| During a commit, both `cfg` copies, two slot sets, `ext` and `put`, 1 + 2 × 25 + 2 × 19 + 4 + 3 | 96 |
 
-The storage worker writes both the commit and `ext`, so an `ext` rewrite
-never lands inside a commit. The worst moment is a commit in flight while an
+The storage worker writes the commit, `ext`, `put` and `parquet/slots`, one at a
+time, so no rewrite of the other three lands inside a commit. The worst moment is a commit in flight while an
 `oscfg` rewrite (28 entries) and a PHY recalibration (63 entries) land at the
 same time. That is 91 more.
 
 | Board | Model plus legacy | With a target | During a commit | Commit, `oscfg` rewrite and PHY recalibration | Free of 504 |
 | --- | --- | --- | --- | --- | --- |
-| CoreS3 | 231 + 57 = 288 | 337 | 381 | 472 | 32 |
-| Waveshare ePaper-3.97 | 231 + 48 = 279 | 328 | 372 | 463 | 41 |
-| Waveshare V2 | 231 + 34 = 265 | 314 | 358 | 449 | 55 |
-| CrowPanel | 231 + 1 = 232 | 281 | 325 | 416 | 88 |
+| CoreS3 | 237 + 57 = 294 | 346 | 390 | 481 | 23 |
+| Waveshare ePaper-3.97 | 237 + 48 = 285 | 337 | 381 | 472 | 32 |
+| Waveshare V2 | 237 + 34 = 271 | 323 | 367 | 458 | 46 |
+| CrowPanel | 237 + 1 = 238 | 290 | 334 | 425 | 79 |
 
-So the fullest board, the CoreS3, keeps at least 32 entries free in the
-worst case, and 167 with a committed target in normal use. That fit is why
+So the fullest board, the CoreS3, keeps 23 entries free in the
+worst case, and 158 with a committed target in normal use. This is arithmetic, no
+board was measured. A blob needs its entries in one page, so NVS can refuse a
+write a little before the last free entry. `slots` and `put` are packed to 4 and
+1 data entries for this reason, one byte more in either costs an entry. A full
+NVS never repeats a file name. The file then takes a random number, see
+[0007](decisions/0007-predictable-names-and-day-index.md). That fit is also why
 `up.endpoint` and `up.prefix` stop at 128 bytes, `up.source_url` at 96
 bytes (the `owner.url` limit) and `up.az.sas` at 512 bytes. A container SAS
 with a stored access policy is about 120 bytes, and one with `sp`, `st` and
@@ -1148,7 +1154,7 @@ erased, before a commit, during it with every field at its widest, and
 after it.
 
 The CA stays out of NVS because a 4096 byte CA in two slots would add about
-262 entries, more than the 171 the CoreS3 has free with a target. A session token for `s3` is
+262 entries, more than the 158 the CoreS3 has free with a target. A session token for `s3` is
 not offered for the same reason and because it cannot last (see
 [0006](decisions/0006-upload-to-any-object-storage.md#options-not-taken)).
 

@@ -168,7 +168,7 @@ board (`cadence::kRotationSeconds`), and no command changes it.
 Files are named `data_HHMM`, then `data_HHMM_02` up to `_99` (decision record
 [0007](../../../docs/shared/decisions/0007-predictable-names-and-day-index.md)).
 The rule and the record of used names are in `os_logger_slot_names.h`, the name
-parser in `firmware/common/src/data_file_name.h`. The record is one 252 byte
+parser in `firmware/common/src/data_file_name.h`. The record is one 128 byte
 blob, `slots`, in the `parquet` NVS namespace. `finalize_file()` saves it first
 and renames the `.partial` second, so a cut between the two skips a number and
 never repeats one. Log lines of the record.
@@ -353,8 +353,9 @@ Every row a dated telemetry file gets is also fed to the builder. At finalize
 the read back that checks structure and CRC-32 also feeds a SHA-256 of the
 whole file through PSA, so the file is read once. After the Parquet rename and
 the `PARQUET READY` line the worker writes the STAC File Item of the canonical
-form of stac-opensensor commit `dbcc4a41050c13460b0f7c129f6e66f6e74c52be` as
-`<stem>-<last>-<attempt>.json` beside the `.parquet` file, in the same folder.
+form of stac-opensensor commit `a2d9d4267afa41b8eb1f6498c1799d0b839344d2` as
+`<stem>.json` beside the `.parquet` file, in the same folder, so `data_1300.json`
+for `data_1300.parquet`.
 
 - It writes `<file>.json.partial` with `O_EXCL`, syncs, closes and renames it
   to `<file>.json`. It never replaces a `.json` that is already there.

@@ -191,10 +191,10 @@ pending owner sign off on #109.
    Collection, and the root Catalog link for a new Thing. The Item mirror is
    written only if it can be kept exactly in sync.
 3. Writes run Parquet first and Item second, so an Item never points at a missing
-   file. The Item id is the file name, so a retry of the same file overwrites the
-   same Item and never adds one. A re-upload with a new `<attempt>` is a new file
-   name and gets its own Item over the same rows, so consumers dedupe by Thing
-   plus time (decision 16).
+   file. The Item id is the UTC date and the file name (record
+   [0007](0007-predictable-names-and-day-index.md)), so a retry of the same file
+   writes the same Item and never adds one. Consumers dedupe by Thing plus time
+   (decision 16).
 4. The Action is the only writer of Collections and the Catalog. That removes the
    multi writer race from option B without needing conditional writes on
    source.coop.

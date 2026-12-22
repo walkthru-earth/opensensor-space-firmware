@@ -106,7 +106,7 @@ and the box are the union of every uploaded File Item.
   unknown provider role, a storage scheme that breaks the checks.mjs
   `portolanErrors` rules (`BadStorage`) and a prefix that is empty, over 384
   bytes, not printable ASCII or has a slash at either end.
-- Prefix change (dbcc4a41). The script reads `owner.target`, builds the glob
+- The prefix (since dbcc4a41, the same at a2d9d426). The script reads `owner.target`, builds the glob
   and the storage scheme with `targetOf`, and ignores the old `owner.prefix`.
   The builder never reads a target. The upload component gives its results,
   `Owner.glob_scheme` (s3, gs or az, empty means s3), `Owner.prefix` (the
@@ -117,7 +117,7 @@ and the box are the union of every uploaded File Item.
   extension is listed exactly when `Owner.storage` has a type, and the
   Portolan extension is always listed. `upload::storage_fields()` fills
   `Owner.storage`, and `tools/test_upload.cpp` checks it and
-  `glob_location` against the `targetOf` values of the dbcc4a41 cases for
+  `glob_location` against the `targetOf` values of the a2d9d426 cases for
   aws, generic with and without region, sourcecoop, azure_sas and gcs.
 - Input JSON (the template, contacts, hint and scale values) is read by a
   bounded scanner, at most 24 levels deep and with no escaped key, and copied

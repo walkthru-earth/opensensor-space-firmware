@@ -35,7 +35,7 @@ network, and can upload them to one bucket its owner picks.
 ## Use the data
 
 The layout and every field are defined by the stac-opensensor
-[PROFILE](https://github.com/walkthru-earth/stac-opensensor/blob/dbcc4a41050c13460b0f7c129f6e66f6e74c52be/PROFILE.md).
+[PROFILE](https://github.com/walkthru-earth/stac-opensensor/blob/a2d9d4267afa41b8eb1f6498c1799d0b839344d2/PROFILE.md).
 Under the owner's prefix a Thing writes the tree below.
 
 ```text
