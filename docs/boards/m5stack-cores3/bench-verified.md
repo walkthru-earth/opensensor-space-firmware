@@ -8,6 +8,9 @@ old API/tool commands and performance figures belong to historical Arduino
 builds; retain those identities when using this evidence.
 
 
+**Read each capture for a crash before it counts.** See the rule in
+[development](../../shared/development.md#lan-ota-and-core-dump-readback).
+
 [Router](../../README.md) · Everything else in `docs/` is source-checked against schematics and vendor code. This file records only what was **measured on real hardware in this project**, with the date and the method. If a claim elsewhere disagrees with this file, this file wins for the board listed here.
 
 ## Board 1, native LAN memory and complete-list recovery
@@ -1090,6 +1093,12 @@ ignored `firmware/esp-idf-cores3/artifacts/2026-12-22-bench-21ca104/`.
 
 ## 2026-12-22, upload memory fix (#311)
 
+**Correction, 2026-12-22.** These images carry the `dma_low` hook, which can
+overflow the stack of the `ipc0` task while Bluetooth starts. It crashed the
+ePaper-3.97, see [its record](../waveshare-esp32-s3-epaper-397/bench-verified.md#start-crashes-from-the-dma_low-hook). No panic is
+in the logs of the starts below. That does not prove them clean, since an
+overflow can damage memory without a crash.
+
 Board 1 ran three heads of #311 before its merge as `98c2b8f`, 02:16 to 04:26
 UTC. #311 moves the upload request buffer to PSRAM, runs the `os-upload` task
 only while it is needed, sets a memory floor before its start and reads the
@@ -1148,3 +1157,31 @@ result, a power cut and the screen. `73cee970` changed what config page 11 keeps
 after a failed start. The low memory step ran on `34c23980`, so that change was
 not seen on a board. Logs are in ignored
 `firmware/esp-idf-cores3/artifacts/2026-12-22-bench-pr311/`.
+
+## 2026-12-22, boot crash fix (#323)
+
+Board 1 on the exact head `e3c24945760b44642fe4603d4e9fc66c5f2c8a17`, merged as
+`8279af0c02f98b5e8ce1c124fba54abced5b433c` with the same files. Firmware
+`idf-cores3-parquet-v6.44`, image SHA-256
+`9108c2d4d124bdc6865f1c2c4151a746dfe3e44b94ef523de79070aca543d93c`. The flash had
+the full pre-flash sequence, a confirmed `parquet flush` and its own 16,777,216
+byte backup.
+
+- **60 of 60 starts clean**, 13:42 to 13:47 UTC, reset over USB. Each start has
+  its own log with one `App version`, `reset=11`, no gap in `boot_seq`, the right
+  ELF, the card and Bluetooth up, and no panic, stack or heap message or error
+  line. The core dump in flash is an old one of 25,376 bytes that was there before.
+  Each start was cut after about 5 s, before row 0.
+- **21 minutes after that**, sequence 0 to 127, none missing, `dropped=0`. One
+  window closed by itself and four files uploaded with `http=200`.
+- **Free stack of the 1,280 bytes**, on a temporary image of the same head with one
+  extra print, five minutes. `ipc0` kept 356 bytes and `ipc1` 520.
+
+| Upload on | 62 s | 1,268 s |
+| :--- | ---: | ---: |
+| `dma_free` | 17,411 | 17,411 |
+| `dma_min` | 12,452 | 12,380 |
+| `dma_largest` | 14,848 | 13,824 |
+
+Not tested. BLE and LAN copies, a power cut and the screen. Logs are in ignored
+`firmware/esp-idf-cores3/artifacts/2026-12-22-bench-hookfix/`.

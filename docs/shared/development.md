@@ -267,6 +267,21 @@ the next `REBOOT` or power cycle. `ota-cancel` drops an upload or a staged
 image. After the reboot look for the `SELFTEST` line on serial. Rollback is
 off, see [OTA](security-hardening.md#ota).
 
+**A capture counts only after a crash search.** A board restarts by itself
+after a panic and logs on, so a healthy end of a log proves nothing about its
+start. On 2026-12-22 three crashes on the ePaper-3.97 stayed unseen in short
+captures taken before a flash. Before any capture counts as a pass, search the
+whole file, the short ones before a flash too.
+
+- No `Guru Meditation`, `Backtrace:`, `abort()`, `assert failed` or `stack
+  overflow`.
+- One `App version` line for each restart you made, no more.
+- The `reset=` value beside each `boot_seq=` is the one you caused. A reset
+  over USB reads 11, `esp_restart` reads 3 and a panic reads 4.
+- `boot_seq` has no gap between two captures. A gap is a start nobody saw, so
+  say so in the record.
+- No new `COREDUMP present=1 valid=1` line.
+
 A crash saves a core dump to the `coredump` partition. Read it over USB only,
 with the same build that crashed.
 

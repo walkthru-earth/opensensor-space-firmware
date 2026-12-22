@@ -7,6 +7,9 @@ host only, the second is the first flash and boot. Board identification, the fir
 readings, SD logging and BLE/LAN sync each need their own dated entry with the
 image identity and its limits before any claim moves into the board README.
 
+**Read each capture for a crash before it counts.** See the rule in
+[development](../../shared/development.md#lan-ota-and-core-dump-readback).
+
 ## Image identity, 2026-11-17
 
 - Firmware `idf-crowpanel-parquet-v0.1`, dictionary
