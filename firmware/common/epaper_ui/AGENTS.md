@@ -18,6 +18,14 @@ change here reaches every e-paper board.
   `std::expected<void, epd::Error>` plus `sleep()`. A concept, not a
   virtual base. The frame convention is in `panel.h`. A driver refuses a
   mode it lacks with `Unsupported`.
+- One small transfer block in internal DMA memory for that driver. It sends
+  frames through `stream_window()` (`frame_stream.h`), which walks a window
+  of the PSRAM frame, fills the block and calls the driver's transfer for
+  each full block and for the rest. The driver gives the copy step, so it can
+  invert there. ESP-IDF allocates an internal copy for every transfer from a
+  plain PSRAM buffer, so a driver never passes one. `epd-bus-test` holds the
+  bytes, the transfer cuts, the pins and the waits of both drivers to a
+  recorded trace. A hash there moves only with a deliberate change.
 - Three PSRAM buffers for `ui::Presenter::create()`, the logical frame
   (`logical_frame_bytes()`) and two panel frames (`frame_bytes()`).
 

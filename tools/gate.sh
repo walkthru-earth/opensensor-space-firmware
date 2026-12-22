@@ -105,6 +105,7 @@ tasks=(
   "sen6x-test"
   # Shared e-paper UI on host, CrowPanel goldens, and its baked fonts
   "epaper-ui-test"
+  "epd-bus-test"
   "epaper-fonts-test"
   # Shared text, Arabic shaping and bidi, strings and baked Arabic fonts
   "text-test"

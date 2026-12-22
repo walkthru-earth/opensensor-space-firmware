@@ -3,7 +3,7 @@
 The ELECROW CrowPanel ESP32-S3 4.2" E-paper HMI v1.2 logs a Sensirion SEN63C
 to Parquet on the microSD card every 10 seconds and shows the readings on its
 400 x 300 black and white panel. The source is pure **ESP-IDF 6.1.1**, firmware
-identity **`idf-crowpanel-parquet-v0.10`**, with the **39-column** schema and
+identity **`idf-crowpanel-parquet-v0.11`**, with the **39-column** schema and
 dictionary `crowpanel-epaper-telemetry-v2`. There are no Arduino APIs or
 Arduino component. BLE and LAN sync, the storage worker, the clock and
 location rules are the shared ones the other boards use.
@@ -13,9 +13,10 @@ location rules are the shared ones the other boards use.
 gets a dated entry for each physical check. Wiring and first flash steps are in
 the [board guide](../../docs/boards/elecrow-crowpanel-epaper-42/README.md).
 
-**Upload does not start on this board yet.** The two display frames leave too
-little internal memory for the upload task, by estimate. See the
-[board guide](../../docs/boards/elecrow-crowpanel-epaper-42/README.md#upload-does-not-start-on-this-board-yet).
+**Upload is not proven on this board yet.** From v0.11 the display frames are
+in PSRAM, so by estimate there is enough internal memory for the upload task.
+It is not measured on the board yet. See the
+[board guide](../../docs/boards/elecrow-crowpanel-epaper-42/README.md#upload-is-not-proven-on-this-board-yet).
 
 ## Columns
 
@@ -69,6 +70,8 @@ pixi run epaper-ui-preview   # PNG pages in artifacts/epaper-ui-preview/400x300/
 
 The pages come from the shared `firmware/common/epaper_ui` component. This
 board adds its UC8276C driver and `display/display_profile.h`.
+`pixi run epd-bus-test` runs that driver against a fake SPI bus and checks
+every byte it sends.
 
 The image is 1,744,112 bytes in a 3.75 MiB (0x3C0000) OTA slot, 44.4% of the
 slot, under the 50% CI budget (2026-11-20).

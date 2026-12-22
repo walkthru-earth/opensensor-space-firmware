@@ -23,9 +23,11 @@ Never borrow a sibling trial's settings.
   and keeps it for the whole boot, also after a failed mount (#168). `OS TF`
   reports `dma_buffer=0|1`. A failed remount logs `reason=spi_bus_unavailable`
   or `reason=dma_buffer_unavailable` once each, by the stage that failed.
-- `display/epd_uc8276c.cpp` keeps two 15,000 byte frames in internal DMA
-  memory, so by estimate the upload task never passes its memory floor here
-  (#297). Do not claim upload on this board until the frames move to PSRAM.
+- The panel driver holds one 4,092 byte transfer block in internal DMA memory,
+  taken before the radios, and its copy of the last frame in PSRAM. Never put
+  a whole frame in internal memory again, and never hand a PSRAM buffer to
+  the SPI driver, which would allocate an internal copy for each transfer.
+  Frames go through `epd::stream_window` of `epaper_ui/frame_stream.h`.
 - The UI task (`os-ui`, core 1) alone owns SPI2 and the panel (`display/`).
   Panel pins are in `opensensor::epd::Pins`, GPIO7 panel power stays high.
   It reads a copy of the latest row and the pairing passkey through the UI
@@ -74,5 +76,5 @@ Never borrow a sibling trial's settings.
 - The BLE passkey shows on the panel while a phone pairs. Never put it, the
   device PIN, a Wi-Fi PSK or the LAN token in logs, artifacts or docs.
 - Contract changes require `crowpanel-contract-test --sanitize` and
-  `epaper-ui-test`. Writer and runtime changes also require the shared
+  `epaper-ui-test`. A driver change requires `epd-bus-test`. Writer and runtime changes also require the shared
   gates, all three board builds and real readback proportional to the change.

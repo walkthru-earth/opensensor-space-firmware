@@ -67,6 +67,7 @@
 2 pms-wake-test 0
 2 ltr553-test 1
 2 epaper-ui-test 39
+2 epd-bus-test 40
 2 battery-health-test 0
 2 config-test 10
 2 location-test 6

@@ -4,11 +4,13 @@
 // white, the opposite of the frame, so every write inverts.
 #include "epd_ssd1677.h"
 
+#include <algorithm>
 #include <array>
 
 #include "board_io.h"
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
+#include "epaper_ui/frame_stream.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -151,25 +153,14 @@ Ssd1677::write_ram(std::uint8_t reg, std::span<const std::uint8_t> frame,
   if (auto r = cmd(reg); !r)
     return r;
   gpio_set_level(kDc, 1);
-  const auto row_bytes = static_cast<std::size_t>(window.w / 8);
-  const auto first = static_cast<std::size_t>(window.x / 8);
-  const auto top = static_cast<std::size_t>(window.y);
-  const auto bottom = static_cast<std::size_t>(window.bottom());
-  std::size_t fill = 0;
-  for (std::size_t y = top; y < bottom; ++y) {
-    const auto row = frame.subspan(y * kStride + first, row_bytes);
-    for (const std::uint8_t byte : row) {
-      chunk_[fill++] = static_cast<std::uint8_t>(~byte);
-      if (fill == kChunk) {
-        if (auto r = transmit({chunk_, fill}); !r)
-          return r;
-        fill = 0;
-      }
-    }
-  }
-  if (fill == 0)
-    return {};
-  return transmit({chunk_, fill});
+  return stream_window(
+      frame, kStride, window, {chunk_, kChunk},
+      [](std::span<const std::uint8_t> from, std::span<std::uint8_t> to) {
+        std::ranges::transform(from, to.begin(), [](std::uint8_t byte) {
+          return static_cast<std::uint8_t>(~byte);
+        });
+      },
+      [this](std::span<const std::uint8_t> bytes) { return transmit(bytes); });
 }
 
 void Ssd1677::hw_reset() {

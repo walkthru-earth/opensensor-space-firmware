@@ -9,6 +9,28 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Display frames of the CrowPanel in PSRAM (yharby/cli-crowpanel-mem, #297)
+
+**CrowPanel and ePaper-3.97 only. No app change.** Firmware moves to
+`idf-crowpanel-parquet-v0.11` and `idf-epaper397-parquet-v0.11`. No column,
+field id, LIVE key, STATUS key, config key, decimals, dictionary, digest,
+schema string, template, footer key, opcode, frame layout or log line changes.
+`proto` stays 3. The other boards keep their identity.
+
+**What changed.** The CrowPanel panel driver keeps its frame in PSRAM and sends
+it through one 4,092 byte block of internal memory. Before, it held two frames
+of 15,000 bytes there. The ePaper-3.97 driver already worked that way and now
+shares the code. Both screens get the same bytes as before.
+
+By estimate the CrowPanel now has about 31,700 bytes of DMA memory free with
+upload off, over the 18,432 the upload task needs. So it should no longer stay
+in `backoff` with `io` for low memory, as the entry on the upload task below
+says. No board has shown this yet.
+
+**Why.** The two frames left too little internal memory for upload (#297).
+
+**What the app must do.** Accept the new firmware strings. Nothing else changes.
+
 ## Larger Collection limit, the Waveshare V2 publishes again (yharby/cli-collection-limit, #145)
 
 **All four boards. No app change.** Firmware moves to

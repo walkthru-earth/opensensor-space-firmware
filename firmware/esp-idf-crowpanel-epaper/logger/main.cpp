@@ -1155,7 +1155,8 @@ void ui_task(void *) {
 }
 
 // Panel, history and frames come before the radios, which take most of the
-// internal DMA memory the panel needs.
+// internal DMA memory the panel's transfer block needs. Every frame is in
+// PSRAM. A failure here leaves the board without a screen, it still logs.
 bool start_display() {
   constexpr std::size_t kLogical = kProfile.logical_frame_bytes();
   constexpr std::size_t kFrame = kProfile.frame_bytes();
