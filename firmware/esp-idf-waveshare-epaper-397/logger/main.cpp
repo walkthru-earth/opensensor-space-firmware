@@ -1146,13 +1146,15 @@ void ui_task(void *) {
     const std::int64_t started = esp_timer_get_time();
     const auto result = presenter->present(panel, plan);
     oslog.printf(
-        "OS DISPLAY refresh=%s ok=%u ms=%lld error=%s\n",
-        epd::to_string(plan.mode), result.has_value(),
+        "OS DISPLAY refresh=%s ok=%u ms=%lld error=%s busy_ms=%lu\n",
+        epd::to_string(panel.drawn()), result.has_value(),
         static_cast<long long>((esp_timer_get_time() - started) / 1000),
-        result ? "none" : epd::to_string(result.error()));
+        result ? "none" : epd::to_string(result.error()),
+        static_cast<unsigned long>(panel.busy_ms()));
     if (!result) {
       oslog.printf("OS ERROR operation=display-show error=%s mode=%s\n",
-                   epd::to_string(result.error()), epd::to_string(plan.mode));
+                   epd::to_string(result.error()),
+                   epd::to_string(panel.drawn()));
       shown = false;
       vTaskDelay(kDisplayRetryTicks);
       continue;

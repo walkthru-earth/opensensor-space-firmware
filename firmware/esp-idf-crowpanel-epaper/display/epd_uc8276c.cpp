@@ -209,8 +209,12 @@ Uc8276c::refresh(Mode mode, std::span<const std::uint8_t> frame) {
     return r;
   if (auto r = cmd(0x12); !r)
     return r;
+  const std::int64_t started = esp_timer_get_time();
   delay_ms(10);
-  return wait_idle(10000);
+  const auto idle = wait_idle(10000);
+  busy_ms_ =
+      static_cast<std::uint32_t>((esp_timer_get_time() - started) / 1000);
+  return idle;
 }
 
 // Deep sleep is only entered from power off, so a booster that is still on
@@ -332,6 +336,8 @@ std::expected<void, Error> Uc8276c::begin(const Pins &p) {
 
 std::expected<void, Error> Uc8276c::show(std::span<const std::uint8_t> frame,
                                          Refresh requested, Rect window) {
+  busy_ms_ = 0;
+  drawn_ = requested;
   if (!ready_)
     return std::unexpected(Error::NotReady);
   if (frame.size() != kBytes)
@@ -349,8 +355,10 @@ std::expected<void, Error> Uc8276c::show(std::span<const std::uint8_t> frame,
     have_prev_ = false;
     return result;
   }
-  if (!have_prev_)
+  if (!have_prev_) {
     mode = Mode::Full;
+    drawn_ = Refresh::Full;
+  }
   const std::int64_t t0 = esp_timer_get_time();
   result = refresh(mode, frame);
   const std::int64_t t1 = esp_timer_get_time();

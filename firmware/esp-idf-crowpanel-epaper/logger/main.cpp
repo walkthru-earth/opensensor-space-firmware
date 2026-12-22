@@ -1125,10 +1125,18 @@ void ui_task(void *) {
     if (!presenter->compose() && shown && !input && !fell_asleep)
       continue;
     const auto plan = presenter->plan(page_changed, forced);
+    const std::int64_t started = esp_timer_get_time();
     const auto result = presenter->present(panel, plan);
+    oslog.printf(
+        "OS DISPLAY refresh=%s ok=%u ms=%lld error=%s busy_ms=%lu\n",
+        epd::to_string(panel.drawn()), result.has_value(),
+        static_cast<long long>((esp_timer_get_time() - started) / 1000),
+        result ? "none" : epd::to_string(result.error()),
+        static_cast<unsigned long>(panel.busy_ms()));
     if (!result) {
       oslog.printf("OS ERROR operation=display-show error=%s mode=%s\n",
-                   epd::to_string(result.error()), epd::to_string(plan.mode));
+                   epd::to_string(result.error()),
+                   epd::to_string(panel.drawn()));
       shown = false;
       vTaskDelay(kDisplayRetryTicks);
       continue;

@@ -594,7 +594,61 @@ void memory() {
 
 } // namespace
 
+// busy_ms() counts from the refresh command to the end of BUSY and nothing
+// else, and drawn() names the real mode. The drivers before them have neither,
+// so --baseline skips this.
+template <typename P> void refresh_report() {
+  if constexpr (epd::RefreshReport<P>) {
+#ifdef EPD_SSD1677
+    constexpr std::uint32_t kExpected = 160; // 100 ms, then 3 polls of 20.
+#else
+    constexpr std::uint32_t kExpected = 40; // 10 ms, then 3 polls of 10.
+#endif
+    reset();
+    {
+      P panel;
+      Frame frame{1};
+      CHECK(panel.busy_ms() == 0);
+      CHECK(panel.begin());
+      CHECK(panel.show(frame.bytes(), epd::Refresh::Full, kAll));
+      CHECK(panel.busy_ms() == kExpected);
+      CHECK(panel.drawn() == epd::Refresh::Full);
+      CHECK(panel.show(frame.bytes(), epd::Refresh::Partial, kWindows[0]));
+      CHECK(panel.busy_ms() == kExpected);
+      CHECK(panel.drawn() == epd::Refresh::Partial);
+#ifdef EPD_SSD1677
+      // Only this driver has a fast refresh.
+      CHECK(panel.show(frame.bytes(), epd::Refresh::Fast, kAll));
+      CHECK(panel.busy_ms() == kExpected);
+      CHECK(panel.drawn() == epd::Refresh::Fast);
+#endif
+      // A refused frame and a transfer that fails before the refresh.
+      CHECK(!panel.show(frame.bytes().first(1), epd::Refresh::Full, kAll));
+      CHECK(panel.busy_ms() == 0);
+      CHECK(panel.show(frame.bytes(), epd::Refresh::Full, kAll));
+      world.fail_at = world.sent;
+      CHECK(!panel.show(frame.bytes(), epd::Refresh::Full, kAll));
+      CHECK(panel.busy_ms() == 0);
+      world.fail_at = -1;
+      // A timeout counts, so the log shows the ten seconds. After the failure
+      // the refresh is the second slow command, after the soft reset or power
+      // on.
+      world.stick_at = world.slow_seen + 1;
+      const auto stuck = panel.show(frame.bytes(), epd::Refresh::Full, kAll);
+      CHECK(!stuck && stuck.error() == epd::Error::BusyTimeout);
+      CHECK(panel.busy_ms() >= 10000 && panel.busy_ms() <= 10200);
+      // The base is gone, so the next partial goes out as a full one.
+      world.stuck = false;
+      world.stick_at = -1;
+      CHECK(panel.show(frame.bytes(), epd::Refresh::Partial, kWindows[0]));
+      CHECK(panel.drawn() == epd::Refresh::Full);
+    }
+    drop_driver_memory();
+  }
+}
+
 int main(int argc, char **argv) {
+  refresh_report<Driver>();
   normal_use();
   rotations();
   faults();

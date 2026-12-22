@@ -53,6 +53,10 @@ public:
 
   [[nodiscard]] bool ready() const { return started_; }
 
+  // About the last show(), see epd::RefreshReport.
+  [[nodiscard]] std::uint32_t busy_ms() const { return busy_ms_; }
+  [[nodiscard]] Refresh drawn() const { return drawn_; }
+
 private:
   // Controller states.
   //   Off      supply off or controller in deep sleep. The way out is a RST
@@ -86,6 +90,8 @@ private:
   void *dev_ = nullptr;           // spi_device_handle_t, kept opaque here.
   std::uint8_t *chunk_ = nullptr; // Internal DMA RAM, the transfer buffer.
   State state_ = State::Off;
+  std::uint32_t busy_ms_ = 0;
+  Refresh drawn_ = Refresh::Full;
   bool started_ = false;
   bool powered_ = false;
   bool bus_owned_ = false;
@@ -93,5 +99,6 @@ private:
 };
 
 static_assert(Panel<Ssd1677>);
+static_assert(RefreshReport<Ssd1677>);
 
 } // namespace opensensor::epd

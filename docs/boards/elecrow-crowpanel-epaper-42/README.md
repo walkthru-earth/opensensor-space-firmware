@@ -307,6 +307,13 @@ A refresh sends the same bytes in the same transfers. The copy out of PSRAM now
 happens between the transfers, so the refresh time in the log may grow by an
 estimated 1 to 3 ms. The last partial refresh on the bench took 484 ms.
 
+From v0.14 each refresh logs `OS DISPLAY refresh=... ok=... ms=... error=... busy_ms=...`.
+`refresh` is the mode the driver used, so a partial one that had to go out as
+a full one reads `full`.
+`busy_ms` is the time the panel itself worked, from the refresh command to the
+end of BUSY. The rest of `ms` is setup, transfer and power off. Polling adds up
+to about 10 ms.
+
 If a display allocation fails, the board logs `OS DISPLAY ready=0` with
 `error=no-memory` for a driver buffer, or `purpose=display` for a UI buffer. It
 then goes on logging, without a screen.

@@ -754,8 +754,8 @@
       "tasks": {
         "parquet-sd": {
           "stack_bytes": 24576,
-          "measured": 11312,
-          "budget": 12480
+          "measured": 10816,
+          "budget": 11904
         },
         "nimble_host": {
           "measured": 5744,
@@ -816,7 +816,7 @@
         },
         "os-ui": {
           "stack_bytes": 8192,
-          "measured": 3440,
+          "measured": 3456,
           "budget": 3840
         },
         "esp_timer": {
@@ -829,19 +829,19 @@
         }
       },
       "sections": {
-        ".iram0.text": 129280,
-        ".dram0.data": 36608,
-        ".dram0.bss": 60416,
-        ".flash.text": 1527808,
-        ".flash.rodata": 502272,
+        ".iram0.text": 129024,
+        ".dram0.data": 36096,
+        ".dram0.bss": 60160,
+        ".flash.text": 1527296,
+        ".flash.rodata": 502016,
         ".noinit": 256
       },
       "sections_measured": {
-        ".iram0.text": 126623,
-        ".dram0.data": 35825,
-        ".dram0.bss": 58984,
-        ".flash.text": 1497750,
-        ".flash.rodata": 492416,
+        ".iram0.text": 126459,
+        ".dram0.data": 35313,
+        ".dram0.bss": 58968,
+        ".flash.text": 1497290,
+        ".flash.rodata": 491952,
         ".noinit": 3
       }
     },
@@ -850,8 +850,8 @@
       "tasks": {
         "parquet-sd": {
           "stack_bytes": 24576,
-          "measured": 11056,
-          "budget": 12224
+          "measured": 10560,
+          "budget": 11648
         },
         "nimble_host": {
           "measured": 5744,
@@ -925,19 +925,19 @@
         }
       },
       "sections": {
-        ".iram0.text": 129280,
-        ".dram0.data": 36352,
+        ".iram0.text": 129024,
+        ".dram0.data": 35840,
         ".dram0.bss": 60416,
-        ".flash.text": 1504512,
-        ".flash.rodata": 524800,
+        ".flash.text": 1503744,
+        ".flash.rodata": 524288,
         ".noinit": 0
       },
       "sections_measured": {
-        ".iram0.text": 126523,
-        ".dram0.data": 35424,
+        ".iram0.text": 126359,
+        ".dram0.data": 34912,
         ".dram0.bss": 59040,
-        ".flash.text": 1474930,
-        ".flash.rodata": 514316,
+        ".flash.text": 1474250,
+        ".flash.rodata": 513804,
         ".noinit": 0
       }
     }

@@ -122,7 +122,8 @@ MUTANTS: tuple[tuple[str, str, str, str], ...] = (
      "  static_cast<void>(send_frame(frame));\n"),
     ("swap the waveforms", "crowpanel", "luts(mode == Mode::Partial ? kLutPart : kLutFull)",
      "luts(mode == Mode::Partial ? kLutFull : kLutPart)"),
-    ("skip the BUSY wait", "crowpanel", "  delay_ms(10);\n  return wait_idle(10000);", "  delay_ms(10);\n  return {};"),
+    ("skip the BUSY wait", "crowpanel", "const auto idle = wait_idle(10000);",
+     "const std::expected<void, Error> idle{};"),
     ("frame in internal memory", "crowpanel", "heap_caps_malloc(kBytes, MALLOC_CAP_SPIRAM)",
      "heap_caps_malloc(kBytes, MALLOC_CAP_INTERNAL)"),
     ("transfer block in PSRAM", "crowpanel", "heap_caps_malloc(kChunk, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL)",
@@ -138,6 +139,14 @@ MUTANTS: tuple[tuple[str, str, str, str], ...] = (
      "static_cast<std::uint8_t>(byte)"),
     ("send the whole ePaper-3.97 frame for a window", "epaper397", "frame, kStride, window, {chunk_, kChunk}",
      "frame, kStride, (static_cast<void>(window), kAll), {chunk_, kChunk}"),
+    ("keep the old UC8276C BUSY time", "crowpanel", "  busy_ms_ = 0;\n", ""),
+    ("keep the old SSD1677 BUSY time", "epaper397", "  busy_ms_ = 0;\n", ""),
+    ("call a UC8276C full one partial", "crowpanel", "    drawn_ = Refresh::Full;\n", ""),
+    ("call an SSD1677 full one partial", "epaper397", "drawn_ = mode = Refresh::Full;", "mode = Refresh::Full;"),
+    ("call an SSD1677 fast one full", "epaper397", "    result = show_whole(frame, State::Fast);\n",
+     "    drawn_ = Refresh::Full;\n    result = show_whole(frame, State::Fast);\n"),
+    ("lose the UC8276C BUSY time", "crowpanel", "(esp_timer_get_time() - started) / 1000", "0 * started"),
+    ("lose the SSD1677 BUSY time", "epaper397", "(esp_timer_get_time() - started) / 1000", "0 * started"),
 )
 
 FLAGS = [CXX_STD, "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers"]

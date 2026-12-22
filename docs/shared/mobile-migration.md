@@ -9,6 +9,24 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Panel BUSY time in the refresh log line (yharby/cli-crowpanel-mem, #297)
+
+**CrowPanel and ePaper-3.97 only. No app change.** Firmware moves to
+`idf-crowpanel-parquet-v0.14` and `idf-epaper397-parquet-v0.14`. No column,
+field id, LIVE key, STATUS key, config key, decimals, dictionary, digest,
+schema string, template, footer key, opcode or frame layout changes. `proto`
+stays 3. The other boards keep their identity.
+
+**What changed.** The serial line `OS DISPLAY refresh=... ok=... ms=...
+error=...` gains `busy_ms=<ms>` at the end, the time the panel itself worked.
+`refresh=` now names the mode the driver used, before it was the mode asked for.
+The CrowPanel now prints this line too.
+
+**Why.** Some full refreshes of the ePaper-3.97 take 2.0 s longer, and the log
+could not tell the panel from the firmware.
+
+**What the app must do.** Accept the new firmware strings. Nothing else changes.
+
 ## Boot crash of the allocation hook fixed (yharby/cli-heap-hook, #297)
 
 **All four boards need a reflash. No app change.** Firmware moves to
