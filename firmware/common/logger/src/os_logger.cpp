@@ -591,7 +591,7 @@ struct ThingIdStore {
 static_assert(thing_id::kOk == ESP_OK);
 static_assert(thing_id::kNotFound == ESP_ERR_NVS_NOT_FOUND);
 
-std::expected<void, thing_id::Error> thing_identity() {
+std::expected<thing_id::Origin, thing_id::Error> thing_identity() {
   ThingIdStore store;
   return thing_id::load_or_create(
       store, std::span<char, thing_id::kTextBytes>{thing_text},

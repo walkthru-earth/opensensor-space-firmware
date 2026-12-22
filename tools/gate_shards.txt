@@ -115,6 +115,7 @@
 3 logger-bench-stall-test 1
 3 logger-directory-test 3
 3 logger-list-since-test 4
+3 logger-slot-names-test 20
 3 logger-archive-reset-test 2
 3 logger-provision-test 10
 3 logger-power-test 1

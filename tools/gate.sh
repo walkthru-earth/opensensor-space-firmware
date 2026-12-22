@@ -145,6 +145,7 @@ tasks=(
   "logger-encoding-test"
   "logger-status-test"
   "logger-rotation-test"
+  "logger-slot-names-test"
   "logger-footer-test"
   "logger-directory-test"
   "logger-list-since-test"
