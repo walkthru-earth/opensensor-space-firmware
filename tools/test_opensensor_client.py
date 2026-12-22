@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import binascii
 import contextlib
+import dataclasses
+import functools
 import hashlib
 import io
 import json
@@ -165,7 +168,8 @@ class FakeBoard:
 
     def answer(self, op: int, body: bytes):
         if op == OP["Status"]:
-            self.status["up_s"] += 1
+            if isinstance(self.status, dict):
+                self.status["up_s"] += 1
             yield self.push("Status")
         elif op == OP["List"]:
             for name, data in self.files.items():
@@ -278,6 +282,7 @@ async def reads_hello_status_live():
     async with FakeBoard() as fake, fake.client(TOKEN.hex().upper() + "\n") as board:
         assert board.info.thing == THING and board.info.proto == 3 and board.info.boot is None
         assert board.info.raw["a_newer_field"] == {"x": 1}
+        assert osc.Status({"up_s": True}).uptime_s is None
         live = await board.live()
         assert live.values["pm25"] == 12 and live.values["a_newer_key"] == 5
         assert live.values["rh"] is None and "rh" in live.values and "co2" not in live.values
@@ -334,6 +339,9 @@ async def applies_every_value_rule():
     for built, live, expected in (
             (template(), {"A": 0}, (0, "ok")), (template(), {}, (None, "absent")), (template(), {"A": None}, (None, "null")),
             (template(), {"A": "7"}, (None, "invalid")), (template(), {"A": True}, (None, "invalid")),
+            (template(), {"A": 10 ** 400}, (None, "invalid")), (template(), {"A": -(10 ** 400)}, (None, "invalid")),
+            (template(), json.loads('{"A": 1e999}'), (None, "invalid")), (template(limits=[0, 10 ** 400]), {"A": 1}, (None, "unknown")),
+            (template({"column": "s", "equals": None}), {"A": 1, "S": None}, (None, "invalid")),
             (template(status), {"A": 1, "S": 4}, (1, "ok")), (template(status), {"A": 1, "S": 3}, (None, "invalid")),
             (template(status), {"A": 1, "S": None}, (None, "invalid")), (template(status), {"A": 1}, (None, "unknown")),
             (template({"column": "f", "equals": 4}), {"A": 1}, (None, "unknown")),
@@ -344,7 +352,8 @@ async def applies_every_value_rule():
         (reading,) = built.readings(live, "p")
         assert (reading.value, reading.state) == expected, (live, reading)
     assert template(live_keys={"s": "S"}).readings({"A": 1}, "p") == ()
-    for bad in (b"[]", b"{}", b"\xff", b'{"a":NaN}', b'{"item_assets":{"data":{"table:columns":[1]}},"firmware":{"live_keys":{}}}'):
+    assert template(live_keys={"a": ["A"]}).readings({"A": 1}, "p") == ()
+    for bad in (b'{"item_assets":{"data":{"table:columns":[{"name":[1]}]}},"firmware":{"live_keys":{}}}', b"[]", b"{}", b"\xff", b'{"a":NaN}', b'{"item_assets":{"data":{"table:columns":[1]}},"firmware":{"live_keys":{}}}'):
         with raises(osc.IntegrityError):
             osc.Template(bad)
 
@@ -429,6 +438,9 @@ async def refuses_damaged_files():
     for faults, needle in (({"crc_xor": 1}, "CRC-32"), ({"files": {f"{STEM}.parquet": PARQUET, f"{STEM}.json": wrong}}, "SHA-256"),
                            ({"files": {f"{STEM}.parquet": b"PAR1" + b"x" * 40}}, "format"),
                            ({"files": {f"{STEM}.parquet": PARQUET, f"{STEM}.json": b"{not json}"}}, "JSON"),
+                           ({"files": {f"{STEM}.parquet": PARQUET,
+                                       f"{STEM}.json": item(PARQUET, **{"file:checksum": "1620" + hashlib.sha256(PARQUET).hexdigest()})}},
+                            "states no SHA-256"),
                            ({"files": {f"{STEM}.parquet": PARQUET, f"{STEM}.json": b"{}"}}, "states no SHA-256"),
                            ({"files": {f"{STEM}.parquet": PARQUET,
                                        f"{STEM}.json": item(PARQUET, **{"file:checksum": "1114" + "0" * 40})}},
@@ -442,7 +454,7 @@ async def refuses_damaged_files():
     async with FakeBoard() as fake, fake.client() as board:
         with raises(osc.IntegrityError, "SHA-256"):
             await board.fetch(LEGACY, sha256="0" * 64)
-    for name, size in ((LEGACY, 1_048_577), (LEGACY, 0xFFFFFFFF), (LEGACY, 11), (f"{STEM}.json", 426_833), (f"{STEM}.json", 1)):
+    for name, size in ((LEGACY, wire.MAX_PARQUET_BYTES + 1), (LEGACY, 0xFFFFFFFF), (LEGACY, 11), (f"{STEM}.json", wire.MAX_SIDECAR_BYTES + 1), (f"{STEM}.json", 1)):
         async with FakeBoard(declare=size) as fake, fake.client() as board:
             with raises(osc.IntegrityError, "declares"):
                 await board.fetch(name)
@@ -509,6 +521,137 @@ async def keeps_the_token_secret():
     async with await asyncio.start_server(mute, "127.0.0.1", 0) as server:
         with raises(osc.CannotConnectError, "within 0.1 s"):
             await osc.Board("127.0.0.1", TOKEN, port=server.sockets[0].getsockname()[1], timeout=0.1).connect()
+
+
+@case
+async def removes_the_token_from_board_text():
+    """A board that repeats the token in every text it can send, in every form."""
+    hexed, encoded = TOKEN.hex(), base64.b64encode(TOKEN).decode()
+
+    def clean(value) -> None:
+        text = str(value) + repr(value)
+        for form in (hexed, hexed.upper(), encoded, repr(TOKEN)[2:-1], hexed[:12], hexed[20:32], encoded[4:16]):
+            assert form not in text, f"{form!r} in {text!r}"
+
+    for echo in (hexed, hexed.upper(), "x" * 40 + hexed, hexed[20:40] + "!", encoded, TOKEN.decode("latin-1")):
+        async with FakeBoard() as fake:
+            text = json.dumps(echo)  # latin-1 text goes out as JSON escapes
+            fake.info.update({"desc": echo, "fw": echo, echo: [echo]})
+            fake.status = fake.live = f'{{"up_s":1,"k":{text},{text}:{{"deep":[{text}]}}}}'.encode()
+            async with fake.client() as board:
+                clean(board.info)
+                clean(board.info.firmware)
+                clean(await board.status())
+                clean(await board.live())
+                try:
+                    await board.template()
+                except osc.IntegrityError as error:
+                    clean(error)
+                else:
+                    raise AssertionError("a wrong prefix must raise")
+                for detail in (echo.encode(), TOKEN):
+                    fake.answers[OP["Open"]] = [fake.error(OP["Open"], "Storage", detail[:900])]
+                    try:
+                        await board.fetch(LEGACY)
+                    except osc.DeviceError as error:
+                        clean(error)
+                        clean(error.detail)
+                    else:
+                        raise AssertionError("an ERROR must raise")
+                assert board.connected
+        # A template with a right hash that carries the token.
+        document = json.loads(TEMPLATES["m5stack-cores3"])
+        document["id"] = echo
+        async with FakeBoard() as fake:
+            fake.template = json.dumps(document).encode()
+            fake.info["desc"] = hashlib.sha256(fake.template).hexdigest()[:16]
+            async with fake.client() as board:
+                try:
+                    await board.template()
+                except osc.IntegrityError as error:
+                    assert "repeats" in str(error)
+                    clean(error)
+                else:
+                    raise AssertionError("a template with the token must raise")
+    async with FakeBoard(files={f"{hexed}.parquet": PARQUET}) as fake, fake.client() as board:
+        with raises(osc.BadFrameError, "unsafe"):
+            await board.list()
+    async with FakeBoard() as fake, fake.client() as board:  # and nothing else is touched
+        assert board.info.raw == fake.info and (await board.live()).values == fake.live
+
+
+@case
+async def limits_a_whole_transfer():
+    # One byte per answer passes every bound of a frame and of a request.
+    with limits(TRANSFER_S=0.2):
+        async with FakeBoard(short=16_384, trickle=0.01) as fake:
+            partial = osc.Partial()
+            async with fake.client(min_speed=1e6) as board, asyncio.timeout(3):
+                fake.chunk = 1
+                with raises(osc.ReplyTimeoutError, "in time"):
+                    await board.fetch(f"{STEM}.parquet", sha256=hashlib.sha256(PARQUET).hexdigest(), partial=partial)
+                assert not board.connected and 0 < len(partial.data) < len(PARQUET)
+        slow = [0]
+
+        async with FakeBoard() as fake:
+            real = fake.answer
+
+            def crawl(op, body):
+                if op == OP["GetDescriptor"]:
+                    slow[0] += 1
+                    body = body[:4] + struct.pack("<H", 1)
+                yield from real(op, body)
+            fake.answer, fake.trickle = crawl, 0.01
+            async with fake.client(min_speed=1e6) as board, asyncio.timeout(3):
+                with raises(osc.ReplyTimeoutError, "in time"):
+                    await board.template()
+            assert slow[0] > 2
+        # The limit follows the size and the speed the caller asks for.
+        async with FakeBoard(trickle=0.01) as fake, fake.client(min_speed=10_000) as board:
+            assert (await board.fetch(f"{STEM}.parquet")).data == PARQUET
+        # Waiting for another request of the same session costs nothing.
+        async with FakeBoard() as fake, fake.client(min_speed=1e6) as board:
+            async with board._lock:
+                task = asyncio.create_task(board.fetch(LEGACY))
+                await asyncio.sleep(0.4)
+            assert (await task).data == fake.files[LEGACY]
+    for speed in (0, -1, float("nan")):
+        with raises(ValueError, "min_speed"):
+            osc.Board("h", TOKEN, min_speed=speed)
+
+
+@case
+async def runs_every_block_of_the_guide():
+    page = (ROOT / "docs/shared/client.md").read_text()
+    blocks = re.findall(r"^```python\n(.*?)^```$", page, re.S | re.M)
+    assert len(blocks) == 3 and page.count("```python") == 3
+    assert "PYTHONPATH=tools pixi run python mine.py" in page
+
+    async def found(_seconds=3.0):
+        return [osc.FoundBoard("OS-6b40", "192.0.2.9", 47390, "3", "7f346482", "test")]
+
+    saved = osc.Board, osc.discover, os.getcwd()
+    async with FakeBoard(drop_after=30_000) as fake:
+        with tempfile.TemporaryDirectory() as folder:
+            os.chdir(folder)
+            try:
+                Path("lan-token.txt").write_text(TOKEN.hex() + "\n")
+                osc.Board = functools.partial(osc.Board, port=fake.port)
+                osc.discover = found
+                # Each block alone, then the page pasted from start to end.
+                for source in (*blocks, "\n".join(blocks)):
+                    source = source.replace('HOST = "192.168.1.42"', 'HOST = "127.0.0.1"')
+                    output = io.StringIO()
+                    with contextlib.redirect_stdout(output):
+                        await asyncio.to_thread(exec, compile(source, "client.md", "exec"), {"__name__": "__main__"})
+                    assert output.getvalue() and TOKEN.hex() not in output.getvalue()
+                assert "pmsa003 12 ug/m3 ok" in output.getvalue() and "192.0.2.9 47390 7f346482" in output.getvalue()
+                assert Path(f"copies/{STEM}.parquet").read_bytes() == PARQUET
+                assert not list(Path().rglob("*.part")) and f"{len(PARQUET)} True" in output.getvalue()
+            finally:
+                osc.Board, osc.discover = saved[:2]
+                os.chdir(saved[2])
+        assert fake.drop_after is None and fake.sessions == 5, "the copy must resume once"
 
 
 @case
@@ -680,7 +823,7 @@ def dns_answer(name="OS-6b40", port=47390, extra=b"") -> bytes:
 async def discovers_boards():
     # Goldens of the contract, checked on the firmware side by privacy-test.
     assert osc.thing_hash("fixture") == "bb8d19f2" and osc.thing_hash(THING) == "7f346482"
-    expected = osc.FoundBoard("OS-6b40", "192.0.2.7", 47390, "3", "7f346482", "test")
+    expected = osc.FoundBoard("OS-6b40", "192.0.2.9", 47390, "3", "7f346482", "test")
     packet = dns_answer()
     assert discovery.parse_answer(packet, "192.0.2.9") == [expected]
     for size in range(len(packet)):  # every cut is harmless
@@ -707,10 +850,12 @@ async def discovers_boards():
     saved = discovery.MDNS_GROUP, discovery.MDNS_PORT
     discovery.MDNS_GROUP, discovery.MDNS_PORT = transport.get_extra_info("sockname")
     try:
-        assert await osc.discover(0.2) == [expected]
+        found = await osc.discover(0.2)
     finally:
         discovery.MDNS_GROUP, discovery.MDNS_PORT = saved
         transport.close()
+    # The packet names 192.0.2.7, but only the real sender counts.
+    assert found == [dataclasses.replace(expected, host="127.0.0.1")]
     assert questions[0] == bytes.fromhex("000000000001000000000000") + b"\x07_ossync\x04_tcp\x05local\0" + bytes([0, 12, 0, 1])
 
 
@@ -741,7 +886,7 @@ MUTANTS = [
     ("closes_cleanly", "client.py", "self._writer.write_eof()", "self._writer.transport.abort()"),
     ("ends_the_session_on_broken_frames", "client.py", "if not self._busy:", "if False:"),
     ("lists_and_fetches", "client.py", "        async with self._lock:\n            if self._ended is not None or", "        if True:\n            if self._ended is not None or"),
-    ("bounds_every_wait", "client.py", "async with asyncio.timeout(limit or REQUEST_S):", "async with asyncio.timeout(None):"),
+    ("bounds_every_wait", "client.py", "async with asyncio.timeout(allowed):", "async with asyncio.timeout(None):"),
     ("bounds_every_wait", "client.py", "        async with asyncio.timeout(timeout):\n            await self._wait(lambda: bool", "        async with asyncio.timeout(None):\n            await self._wait(lambda: bool"),
     ("ends_the_session_on_broken_frames", "client.py", "            if frame[1] != op:", "            if False:"),
     ("watches_and_stays_alive", "client.py", "self._now() - self._live[1] <= LIVE_MAX_AGE_S", "True"),
@@ -775,6 +920,20 @@ MUTANTS = [
     ("ends_the_session_on_broken_frames", "template.py", ", parse_constant=refuse_constant", ""),
     ("finds_pm25_on_every_board_by_property", "template.py", "field.property == property_uri", "\"pm25\" in field.column"),
     ("discovers_boards", "discovery.py", "b\"opensensor-mdns-thing-v1\"", "b\"\""),
+    ("removes_the_token_from_board_text", "client.py", "if found else value", "if False else value"),
+    ("removes_the_token_from_board_text", "client.py", "self._token.clean(frame[3:].decode(\"utf-8\", \"replace\"))[:64]",
+     "frame[3:].decode(\"utf-8\", \"replace\")[:64]"),
+    ("removes_the_token_from_board_text", "client.py", "self._token.clean(parse_object(data, what))", "parse_object(data, what)"),
+    ("removes_the_token_from_board_text", "client.py", "self.clean(key): self", "key: self"),
+    ("removes_the_token_from_board_text", "client.py", "self._token.clean(document) != document", "False"),
+    ("removes_the_token_from_board_text", "client.py", "check_name(self._token.clean(frame[5:].decode(\"ascii\")))",
+     "check_name(frame[5:].decode(\"ascii\"))"),
+    ("limits_a_whole_transfer", "client.py", "budget.left -= self._now() - started", "pass"),
+    ("limits_a_whole_transfer", "client.py", "self._request(request, budget=budget)", "self._request(request)"),
+    ("limits_a_whole_transfer", "client.py", "length), budget=budget)", "length))"),
+    ("limits_a_whole_transfer", "client.py", "TRANSFER_S + size / self.min_speed", "TRANSFER_S"),
+    ("applies_every_value_rule", "template.py", "except OverflowError:\n        return False", "except OverflowError:\n        return True"),
+    ("discovers_boards", "discovery.py", "host=sender", "host=name"),
 ]
 
 

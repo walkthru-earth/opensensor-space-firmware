@@ -35,7 +35,13 @@ def parse_object(data: bytes, what: str) -> Mapping[str, Any]:
 
 
 def is_number(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    """A finite number. A whole number too large for a float is not one."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 @dataclass(frozen=True)
@@ -90,9 +96,11 @@ class Template:
         self._keys = {field.column: field.live_key for field in self.fields}
 
     @staticmethod
-    def _field(column: Mapping[str, Any], live_keys: Mapping[str, str]) -> Field:
+    def _field(column: Mapping[str, Any], live_keys: Mapping[str, Any]) -> Field:
         name = column["name"]
-        return Field(column=name, live_key=live_keys.get(name),
+        if not isinstance(name, str):
+            raise TypeError("a column name is text")
+        return Field(column=name, live_key=_optional_text(live_keys, name),
                      property=_optional_text(column, "opensensor:property"),
                      title=_optional_text(column, "title") or name.replace("_", " "),
                      unit=_optional_text(column, "unit"),
@@ -100,7 +108,7 @@ class Template:
                      raw=MappingProxyType(column))
 
     def __repr__(self) -> str:
-        return f"Template(id={self.raw.get('id')!r}, fields={len(self.fields)}, sha256={self.sha256!r})"
+        return f"Template(fields={len(self.fields)}, sha256={self.sha256!r})"
 
     def find(self, property_uri: str) -> tuple[Field, ...]:
         """Every column of one property. A board with two sensors has two."""

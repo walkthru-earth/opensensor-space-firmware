@@ -1,6 +1,9 @@
 """Print PM2.5 from any OpenSensor board on your network.
 
-  python tools/examples/read_pm25.py <board address> <LAN token file>
+  pixi run python tools/examples/read_pm25.py <board address> <LAN token file>
+
+The token goes to that address in clear text, so take the address from the
+phone app or from Bluetooth, as the guide says.
 
 The board's template says which value is PM2.5, so the same lines work for
 every board and sensor. The guide is docs/shared/client.md.

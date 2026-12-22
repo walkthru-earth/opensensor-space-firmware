@@ -1,4 +1,7 @@
-"""Find boards with one mDNS question, for scripts.
+"""Ask the network which boards say they are there, for scripts.
+
+This module never connects and never sees a token. What it returns are
+candidates, because any device can send the same answer.
 
 A board announces `_ossync._tcp.local.` while it is on Wi-Fi and LAN sync is
 on. A program that already has an mDNS service, such as Home Assistant, uses
@@ -15,13 +18,16 @@ import struct
 
 SERVICE = "_ossync._tcp.local"
 MDNS_GROUP, MDNS_PORT = "224.0.0.251", 5353
-_A, _PTR, _TXT, _SRV, _IN = 1, 12, 16, 33, 1
+_PTR, _TXT, _SRV, _IN = 12, 16, 33, 1
 _MAX_RECORDS, _MAX_BOARDS = 64, 256
 
 
 @dataclass(frozen=True)
 class FoundBoard:
-    """What a board tells the network. Anyone on the network can send the same, so it proves nothing."""
+    """A candidate. Any device can claim every part of it, `thing_hash` included.
+
+    `host` is the address the answer came from. Check it another way before
+    you give it to Board, because Board sends the token there."""
 
     name: str
     host: str
@@ -82,19 +88,14 @@ def _records(packet: bytes) -> Iterator[tuple[list[str], int, int, int]]:
 
 def parse_answer(packet: bytes, sender: str) -> list[FoundBoard]:
     """The boards in one mDNS answer. A broken packet gives none."""
-    services: dict[str, tuple[str, int]] = {}
+    services: dict[str, int] = {}
     texts: dict[str, dict[str, str]] = {}
-    hosts: dict[str, str] = {}
     try:
         for owner, kind, at, length in _records(packet):
-            full = ".".join(owner).lower()
-            if kind == _A and length == 4:
-                hosts[full] = socket.inet_ntoa(packet[at:at + 4])
-            elif len(owner) != 4 or ".".join(owner[1:]).lower() != SERVICE:
+            if len(owner) != 4 or ".".join(owner[1:]).lower() != SERVICE:
                 continue
             elif kind == _SRV:
-                target = ".".join(_name(packet, at + 6)[0]).lower()
-                services[owner[0]] = (target, struct.unpack_from(">H", packet, at + 4)[0])
+                services[owner[0]] = struct.unpack_from(">H", packet, at + 4)[0]
             elif kind == _TXT:
                 texts[owner[0]] = {}
                 end = at + length
@@ -105,10 +106,10 @@ def parse_answer(packet: bytes, sender: str) -> list[FoundBoard]:
                     at += 1 + packet[at]
     except (ValueError, IndexError, struct.error):
         return []
-    return [FoundBoard(name=name, host=hosts.get(target, sender), port=port,
+    return [FoundBoard(name=name, host=sender, port=port,
                        proto=texts.get(name, {}).get("proto"), thing_hash=texts.get(name, {}).get("thash"),
                        firmware=texts.get(name, {}).get("fw"))
-            for name, (target, port) in services.items() if port]
+            for name, port in services.items() if port]
 
 
 class _Answers(asyncio.DatagramProtocol):
@@ -122,7 +123,9 @@ class _Answers(asyncio.DatagramProtocol):
 
 
 async def discover(seconds: float = 3.0) -> list[FoundBoard]:
-    """The boards that answer within `seconds`, on the default network interface."""
+    """The candidates that answer within `seconds`, on the default network interface.
+
+    It never connects to one. See FoundBoard."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         sock.setblocking(False)

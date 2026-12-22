@@ -2,15 +2,17 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import binascii
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 import hashlib
+import json
 import re
 import struct
-from types import TracebackType
+from types import MappingProxyType, TracebackType
 from typing import Any, Self
 
 from . import wire
@@ -37,6 +39,11 @@ NEXT_FRAME_S = 20.0
 # Whole request bounds of this client, so a board that trickles cannot hold a caller.
 REQUEST_S = 120.0
 LIST_S = 600.0
+# A whole file or template gets this long plus its size at `min_speed` of the
+# Board, in bytes per second. The slowest bench record is 700 B/s for small
+# files with a phone on Bluetooth at the same time.
+TRANSFER_S = 60.0
+MIN_SPEED = 2048.0
 CLOSE_S = 1.0
 # A board samples every 10 s. An older LIVE value is not returned as current.
 LIVE_MAX_AGE_S = 30.0
@@ -55,15 +62,43 @@ _HEX64 = re.compile(r"[0-9a-f]{64}")
 
 
 class _Secret:
-    """Holds the token so that no repr, log or traceback shows it."""
+    """Holds the token, and takes it out of everything a board sends.
 
-    __slots__ = ("reveal",)
+    A board has seen the token, so its text may repeat it. Every text from a
+    board goes through clean() before anything can print it."""
+
+    __slots__ = ("reveal", "_pieces")
+    _PIECE = 8  # characters, so a cut or spread token is found too
 
     def __init__(self, value: bytes) -> None:
+        forms = (value.hex(), value.decode("latin-1").lower(), value.decode("utf-8", "replace").lower(),
+                 base64.b64encode(value).decode().lower(), base64.urlsafe_b64encode(value).decode().lower())
+        pieces = frozenset(form[at:at + self._PIECE] for form in forms for at in range(len(form) - self._PIECE + 1))
+        # Closures, so that vars() and a debugger's repr show no value.
         self.reveal: Callable[[], bytes] = lambda: value
+        self._pieces: Callable[[], frozenset[str]] = lambda: pieces
 
     def __repr__(self) -> str:
         return "<LAN token>"
+
+    def clean(self, value: Any) -> Any:
+        """The same text or JSON value, with every text that holds a piece of the token replaced."""
+        if isinstance(value, str):
+            low, pieces = value.lower(), self._pieces()
+            found = any(low[at:at + self._PIECE] in pieces for at in range(len(low) - self._PIECE + 1))
+            return "<removed, held the LAN token>" if found else value
+        if isinstance(value, Mapping):
+            return {self.clean(key): self.clean(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [self.clean(item) for item in value]
+        return value
+
+
+@dataclass
+class _Budget:
+    """Seconds left for one whole transfer. Only time inside a request counts."""
+
+    left: float
 
 
 def _parse_token(token: str | bytes) -> _Secret:
@@ -219,8 +254,14 @@ class Board:
     late request ends the session, because its answer may still be on the way.
     Call connect() again for a new session."""
 
-    def __init__(self, host: str, token: str | bytes, *, port: int = wire.LAN_PORT, timeout: float = 10.0) -> None:
-        self.host, self.port, self.timeout = host, port, timeout
+    def __init__(self, host: str, token: str | bytes, *, port: int = wire.LAN_PORT, timeout: float = 10.0,
+                 min_speed: float = MIN_SPEED) -> None:
+        """`timeout` bounds connect(). `min_speed` is the slowest useful transfer in bytes per second.
+
+        connect() sends the token to `host`, whoever answers there."""
+        if not min_speed > 0:
+            raise ValueError("min_speed is more than 0 bytes per second")
+        self.host, self.port, self.timeout, self.min_speed = host, port, timeout, min_speed
         self._token = _parse_token(token)
         self._info: Info | None = None
         self._writer: asyncio.StreamWriter | None = None
@@ -310,10 +351,9 @@ class Board:
     def _now() -> float:
         return asyncio.get_running_loop().time()
 
-    @staticmethod
-    def _document(data: bytes, what: str) -> Mapping[str, Any]:
+    def _document(self, data: bytes, what: str) -> Mapping[str, Any]:
         try:
-            return parse_object(data, what)
+            return MappingProxyType(self._token.clean(parse_object(data, what)))
         except IntegrityError as error:
             raise BadFrameError(str(error)) from None
 
@@ -383,7 +423,8 @@ class Board:
     # --- requests ------------------------------------------------------------
 
     @asynccontextmanager
-    async def _request(self, body: bytes, limit: float | None = None) -> AsyncIterator[None]:
+    async def _request(self, body: bytes, limit: float | None = None,
+                       budget: _Budget | None = None) -> AsyncIterator[None]:
         """Send one request and read its answer inside the block.
 
         Only a DeviceError leaves the session usable, because it is a whole answer."""
@@ -394,8 +435,12 @@ class Board:
             if self._ended is not None or self._writer is None:
                 raise self._ended or ConnectionLostError("not connected")
             self._busy = True
+            started = self._now()
+            allowed = limit or REQUEST_S
+            if budget is not None:
+                allowed = min(allowed, budget.left)
             try:
-                async with asyncio.timeout(limit or REQUEST_S):
+                async with asyncio.timeout(allowed):
                     self._writer.write(packed)
                     self._sent = self._now()
                     await self._writer.drain()
@@ -415,6 +460,8 @@ class Board:
                 raise
             finally:
                 self._busy = False
+                if budget is not None:
+                    budget.left -= self._now() - started
 
     async def _answer(self, op: int, expected: dict[int, int], timeout: float = NEXT_FRAME_S) -> bytes:
         """The next frame of the answer to `op`. `expected` maps each type to its shortest length."""
@@ -422,7 +469,7 @@ class Board:
         if frame[0] == wire.F_ERROR and len(frame) >= 3:
             if frame[1] != op:
                 raise BadFrameError(f"ERROR for op 0x{frame[1]:02x} while op 0x{op:02x} runs")
-            raise DeviceError(op, frame[2], frame[3:67].decode("utf-8", "replace"))
+            raise DeviceError(op, frame[2], self._token.clean(frame[3:].decode("utf-8", "replace"))[:64])
         if len(frame) < expected.get(frame[0], wire.LAN_PAYLOAD_MAX + 1):
             raise BadFrameError(f"unexpected frame 0x{frame[0]:02x} of {len(frame)} bytes for op 0x{op:02x}")
         return frame
@@ -473,11 +520,12 @@ class Board:
         list. The template stays the same until `info.template_prefix` changes."""
         data = bytearray()
         total: int | None = None
+        budget: _Budget | None = None
         restarted = False
         while total is None or len(data) < total:
             offset = len(data)
             request = wire.encode_get_descriptor(offset, wire.LAN_PAYLOAD_MAX - wire.DESCRIPTOR_HEADER)
-            async with self._request(request):
+            async with self._request(request, budget=budget):
                 expected = {wire.F_DESCRIPTOR_CHUNK: wire.DESCRIPTOR_HEADER + 1}
                 frame = await self._answer(wire.OP_GET_DESCRIPTOR, expected, FIRST_FRAME_S)
                 size, got = struct.unpack_from("<II", frame, 1)
@@ -489,15 +537,23 @@ class Board:
                 restarted, total = True, None
                 data.clear()
                 continue
-            total = size
+            if total is None:
+                total, budget = size, self._budget(size)
             data += frame[wire.DESCRIPTOR_HEADER:]
         digest = hashlib.sha256(data).hexdigest()
         prefix = self.info.template_prefix
         if prefix is None or len(prefix) != 16 or not digest.startswith(prefix):
-            raise IntegrityError(f"template sha256 {digest} does not match the prefix {prefix!r} in HELLO")
+            raise IntegrityError(f"template sha256 {digest} does not match the prefix in HELLO")
         if sha256 is not None and digest != sha256.lower():
             raise IntegrityError(f"template sha256 {digest} is not the expected one")
-        return Template(bytes(data))
+        template = Template(bytes(data))
+        document = json.dumps(dict(template.raw), ensure_ascii=False)
+        if self._token.clean(document) != document:
+            raise IntegrityError("the template repeats the LAN token")
+        return template
+
+    def _budget(self, size: int) -> _Budget:
+        return _Budget(TRANSFER_S + size / self.min_speed)
 
     async def list(self) -> Listing:
         """Every finished file on the board. Do not call it often, see docs/shared/client.md."""
@@ -513,7 +569,7 @@ class Board:
                         raise BadFrameError(f"LIST_END count {end.count} != {len(files)} received files")
                     return Listing(tuple(files.values()), end.partials, end.sd_kib, end.sd_used_kib)
                 try:
-                    name = check_name(frame[5:].decode("ascii"))
+                    name = check_name(self._token.clean(frame[5:].decode("ascii")))
                 except ValueError:
                     raise BadFrameError("LIST sent an unsafe file name") from None
                 if name in files or len(files) >= MAX_LISTED_FILES:
@@ -567,8 +623,9 @@ class Board:
                 raise IntegrityError(f"the board declares {size} bytes for {name}, allowed are {low} to {high}")
             partial.start(name, size, crc32)
             window = _int(self.info.raw, "max_read") or 4096
+            budget = self._budget(size - len(partial.data))
             while len(partial.data) < size:
-                await self._read(handle, partial, min(max(window, 1), wire.MAX_READ, size - len(partial.data)))
+                await self._read(handle, partial, min(max(window, 1), wire.MAX_READ, size - len(partial.data)), budget)
         finally:
             if self.connected:
                 await self._close_file(handle)
@@ -591,11 +648,11 @@ class Board:
             handle, size, crc32 = struct.unpack_from("<HII", frame, 1)
             return handle, size, crc32
 
-    async def _read(self, handle: int, partial: Partial, length: int) -> None:
+    async def _read(self, handle: int, partial: Partial, length: int, budget: _Budget) -> None:
         """One READ window, added to `partial` chunk by chunk."""
         start = len(partial.data)
         expected = {wire.F_CHUNK: wire.CHUNK_HEADER + 1, wire.F_READ_END: 8}
-        async with self._request(wire.encode_read(handle, start, length)):
+        async with self._request(wire.encode_read(handle, start, length), budget=budget):
             timeout = FIRST_FRAME_S
             while True:
                 frame = await self._answer(wire.OP_READ, expected, timeout)

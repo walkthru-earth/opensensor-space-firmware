@@ -11,25 +11,52 @@ does that with Python 3.13 or newer and nothing else to install.
 
 **Treat the LAN token like a password.** This client only reads, but that is a
 promise of the client and not of the token. Anyone who holds the token can
-also change settings, restart the board and replace its firmware. The
-connection is not encrypted, so use it only on a network you trust.
+also change settings, restart the board and replace its firmware.
+
+**The token is the first thing sent, in clear text.** Whatever answers at the
+address you give gets it, and so does anyone who can listen on that network.
+Use it only on a network you trust, and only with an address you
+[checked](#find-the-address).
 
 ## Print PM2.5
 
-```sh
-python tools/examples/read_pm25.py <board address> <token file>
-```
-
-This is the whole program.
+You need [the token](#get-the-token) in a file and
+[the address](#find-the-address) of your board. Clone this repo,
+[set up pixi](development.md) and save this in the repo folder as `mine.py`.
+Change the two lines in capitals.
 
 ```python
+import asyncio
+from pathlib import Path
+
+from opensensor_client import Board
+
+HOST = "192.168.1.42"
+TOKEN_FILE = Path("lan-token.txt")
 PM25 = "http://vocab.nerc.ac.uk/collection/P07/current/YUDG9DXK/"
 
-async with Board(host, Path(token_file).read_text()) as board:
-    template = await board.template()
-    live = await board.live()
-for reading in template.readings(live.values, PM25):
-    print(reading.field.sensor, reading.value, reading.field.unit, reading.state)
+
+async def main():
+    async with Board(HOST, TOKEN_FILE.read_text()) as board:
+        template = await board.template()
+        live = await board.live()
+    for reading in template.readings(live.values, PM25):
+        print(reading.field.sensor, reading.value, reading.field.unit, reading.state)
+
+
+asyncio.run(main())
+```
+
+Run it from the repo folder. `PYTHONPATH` tells Python where the package is.
+
+```sh
+PYTHONPATH=tools pixi run python mine.py
+```
+
+The same program is ready to use in the repo.
+
+```sh
+pixi run python tools/examples/read_pm25.py <board address> <token file>
 ```
 
 Each board has its own column names. The **template** is a JSON document
@@ -71,26 +98,82 @@ ends the use of the old one for everyone, phones included.
 This is not a good way for an ordinary owner. The gaps are listed
 [below](#known-gaps).
 
-## Find the board
+## Find the address
+
+Get the address in a way that another device on the network cannot fake.
+
+- In the phone app, connect to the board over Bluetooth and set the detail
+  level to Detailed. The Wi-Fi card then shows the IP address.
+- Or run `pixi run ble-sync config` near the board. It uses Bluetooth and
+  the six digit code. The address is `ip` under `wifi`.
+
+Then reserve that address for the board in your router. Otherwise the router
+can give it to another device later, and your program would send the token
+there.
+
+You can also ask the network which boards say they are there.
 
 ```python
+import asyncio
+
 from opensensor_client import discover
-for found in await discover():
-    print(found.name, found.host, found.port)
+
+
+async def main():
+    for found in await discover():
+        print(found.name, found.host, found.port, found.thing_hash)
+
+
+asyncio.run(main())
 ```
 
-A board announces `_ossync._tcp` with mDNS while it is on Wi-Fi and LAN sync
-is on. The question goes out on the default network interface only. An
-announcement proves nothing, and connecting sends the token. So connect only
-to a board you expect. `thing_hash(<Thing id>)` equals `found.thing_hash` for
-a board you already know.
+These are candidates and nothing more. **Any device can claim to be a board.**
+`discover()` never connects and never sends the token, that step is yours.
+
+- `thing_hash(<Thing id>)` helps to choose between your own boards. A match
+  proves nothing, because every board sends its hash openly and any device can
+  copy it.
+- `board.info.thing` is known only after the token was sent, so it is too late
+  as a check.
+
+A board answers while it is on Wi-Fi and LAN sync is on. The question goes out
+on the default network interface only.
 
 ## Copy files
 
+This copies the newest file into the folder `copies`. It writes to a temporary
+name first, so a stopped program leaves no half file under the real name.
+
 ```python
-partial = Partial()
-listing = await board.list()
-file = await board.fetch(listing.files[0], partial=partial)
+import asyncio
+from pathlib import Path
+
+from opensensor_client import Board, ConnectionLostError, Partial
+
+HOST = "192.168.1.42"
+TOKEN_FILE = Path("lan-token.txt")
+
+
+async def main():
+    board = Board(HOST, TOKEN_FILE.read_text())
+    async with board:
+        listing = await board.list()
+        name = max(file.name for file in listing.files if file.name.endswith(".parquet"))
+        partial = Partial()
+        try:
+            file = await board.fetch(name, partial=partial)
+        except ConnectionLostError:
+            await board.connect()
+            file = await board.fetch(name, partial=partial)
+    target = Path("copies") / file.name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_suffix(".part")
+    temporary.write_bytes(file.data)
+    temporary.replace(target)
+    print(target, len(file.data), file.sha256_checked)
+
+
+asyncio.run(main())
 ```
 
 `file.data` holds the bytes. Each file is at most 1 MiB, so it is kept in
@@ -133,9 +216,14 @@ All are `OpenSensorError`.
   Bluetooth hint that wakes a phone for new files. The phone still collects
   them at its next regular run, about every 15 minutes on Android. Do not
   list more than you need.
-- **Limits.** Every wait has a limit, from 15 seconds for a value to 10
-  minutes for a long list. A late or cancelled request ends the session.
-  Nothing is retried behind your back.
+- **Limits.** Every call ends. A value waits at most 35 seconds and a list 10
+  minutes. The data of one file or template gets 60 seconds plus its size at 2 KiB per second,
+  so about 10 minutes for the largest file. Set `Board(..., min_speed=...)`
+  in bytes per second for a slower or a stricter limit. A late or cancelled
+  request ends the session. Nothing is retried behind your back.
+- **Text from a board.** A board has seen your token, so the client removes
+  the token from every text a board sends before it can reach an error or a
+  log. File contents stay as they are.
 
 Recording has priority on the board. It keeps taking samples during a
 transfer.
@@ -157,10 +245,12 @@ scripts.
 | Gap | Effect |
 | --- | --- |
 | The token comes only from `ble-sync` in this repo | An owner needs a computer with Bluetooth. The phone app holds a token but never shows it |
+| The token goes out first and in clear text | A false board or a listener gets a token that can change the board. A login that proves both sides is not built |
 | There is no read only token | A home server that only reads still holds a key that can replace the firmware |
 | `list()` turns off the new files hint | A phone may collect new files later than it would |
 | Not a package yet | The name, the repository and the licence are open. Home Assistant core needs an [OSI approved licence](https://contributors.home-assistant.io/core/quality-scale/dependency-transparency/), and this repo is CC BY 4.0 |
 | Only `LIST` | A gateway with a large card would gain from `LIST_SINCE`, which `ble-sync` has |
 
 The wire contract is [LAN transport](ble-sync-protocol.md#lan-transport-v3).
-`pixi run client-test` runs the client against a fake board.
+`pixi run client-test` runs the client and every Python block of this page
+against a fake board.
