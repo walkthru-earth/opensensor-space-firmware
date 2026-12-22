@@ -85,23 +85,23 @@ GROUP BY ALL ORDER BY ALL;
 
 A slot is 15 minutes on every board, so `HHMM` ends in 00, 15, 30 or 45.
 
-1. GET `thing=<uuid>/collection.json`. `updated` is how far the uploads are. A
-   slot that starts after it is normally not uploaded yet.
+1. GET `thing=<uuid>/collection.json`. `updated` is the end of the newest
+   uploaded file **that has an Item**. A slot that starts after it is normally
+   not uploaded yet. A file with no Item, such as one with no location, does not
+   move `updated`. List the folder `day=DD/` to find such files.
 2. GET `thing=<uuid>/year=YYYY/month=MM/day=DD/data_HHMM.parquet`, where `HHMM`
-   is the UTC slot start.
+   is the UTC slot start. Ask for the `.parquet` and not for the `.json`.
 3. GET the further files `data_HHMM_02.parquet`, `data_HHMM_03.parquet` and so
    on. Stop after two misses in a row. When the first two are missing, the slot
-   is empty for now.
-
-Ask for the `.parquet` and not for the `.json`. A file with no location has no
-Item, and it does not move `updated`.
+   is empty for now. **This is a quick look and not a complete one.** A board can
+   skip numbers, after power cuts for example, or use one such as
+   `data_HHMM_47`. A file behind two misses is not found. Only a listing or the
+   glob finds every file.
 
 Files can come weeks late, when a Thing was offline or an old card comes back.
 Look at today and yesterday each hour, at this and last month each day, and at
 the whole Thing each month. Use a listing for the wide looks when the store
-allows it, and never continue it from the last key. Only a listing or the glob
-finds every file, such as those from before this change, which keep a boot id
-in the name.
+allows it, and never continue it from the last key.
 
 ### Compare Things
 

@@ -28,7 +28,8 @@ glue is `firmware/common/logger/src/os_logger_upload.*` and
 - File names will become `data_HHMM`, then `data_HHMM_02`, one 15 minute slot each,
   uploaded when the slot is no longer in use. Record
   [0007](../../../docs/shared/decisions/0007-predictable-names-and-day-index.md)
-  has the rule. It is accepted and not built, and no day index will be built.
+  has the rule. It is accepted and not built. It will be the only name form, and an
+  Item will upload only after its Parquet is `sent` or `exists`.
 
 ## Targets (`os_upload_target.*`)
 

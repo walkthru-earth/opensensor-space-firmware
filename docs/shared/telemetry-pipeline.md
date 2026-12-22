@@ -186,7 +186,8 @@ name from `thing=<UUID>/` on, see [uploader software](#uploader-software-129).
 These names will change to `data_HHMM.parquet`, then `data_HHMM_02.parquet`, by
 [record 0007](decisions/0007-predictable-names-and-day-index.md), accepted and
 not built. The slot will be 15 minutes on every board with no command to change
-it. Files with the old names stay valid.
+it. That will be the only name form. Files with other names will be ignored and
+never deleted.
 
 Only these dated `data_HHMM_` files are meant for publication. Unsynced files,
 quarantine and bench copies stay in the local archive (stac-opensensor
