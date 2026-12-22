@@ -4,7 +4,7 @@ Newest first. Versions follow section 7 of the [README](README.md).
 
 ## 0.1.14, 2026-12-22
 
-- The gate refuses a column name of 64 letters (#292). The firmware reader
+- The gate refuses a board column name of 64 letters (#292). The firmware reader
   keeps 63 and its NUL, so a board could write such a file and then not read
   it again. The limit comes from `kMaxNameLength` in `parquet_reader.h`. The
   longest name today has 33 letters.

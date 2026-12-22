@@ -52,7 +52,7 @@ def scratch_copy(scratch: Path) -> Path:
     for directory in (gate.PLUGINS, gate.STAC, gate.SCALES.parent, gate.TEMPLATES, gate.COMMON_MODULES,
                       gate.RESERVED_MACROS):
         shutil.copytree(ROOT / directory, out / directory)
-    for path in (gate.MIGRATION, gate.WRITER, gate.COLUMN_LIMIT, gate.SYSTEM_MODULE, gate.SENSOR_GLUE):
+    for path in (gate.MIGRATION, gate.WRITER, gate.READER, gate.COLUMN_LIMIT, gate.SYSTEM_MODULE, gate.SENSOR_GLUE):
         (out / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / path, out / path)
     for board in (CORES3, WAVESHARE):
@@ -327,9 +327,8 @@ def overrides_test(scratch: Path) -> None:
             "renames ambient_temperature_c: 'pms5003t__temperature_c' is not a C++ identifier", "a rename with a double underscore")
     # The schema takes 64 letters, the firmware reader 63 (#292).
     refused(lambda d: tail(d)["ambient_temperature_c"].update(name="t" * 64),
-            "renames ambient_temperature_c: '" + "t" * 64 + "' has 64 letters, the firmware reader takes 63",
+            "example-colocation column: '" + "t" * 64 + "' has 64 letters, the firmware reader takes 63",
             "a rename to 64 letters")
-    gate.column_name("t" * 63, "63 letters")  # raises when refused
     refused(lambda d: tail(d)["ambient_temperature_c"].update(live_key="T!"), "schema", "an override with a bad LIVE key")
     refused(lambda d: tail(d).update(pms_error={}), "schema", "an empty override")
     refused(lambda d: segment(d, "sps30", "core").update(overrides={}), "schema", "an empty overrides object")
@@ -565,6 +564,15 @@ def main() -> None:
         mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pm1_cf1_ug_m3").update(
             {"opensensor:valid_when": {"column": "nope", "equals": 2}})), "valid_when names an unknown",
                "a valid_when on an unknown column")
+        # The longest name of a board has 33 letters. The limit comes from the
+        # checked root, 33 passes and 32 does not.
+        root = scratch_copy(scratch)
+        replace_text(gate.READER, "kMaxNameLength = 64;", "kMaxNameLength = 34;")(root)
+        gate.check(root, no_base)
+        shutil.rmtree(root)
+        mutate(scratch, replace_text(gate.READER, "kMaxNameLength = 64;", "kMaxNameLength = 33;"),
+               "'battery_charge_rate_percent_per_h' has 33 letters, the firmware reader takes 32",
+               "a column name longer than the reader of the checked root takes")
         mutate(scratch, replace_text(gate.WRITER, "kColumnCeiling = 128;", "kColumnCeiling = 80;"),
                "OS_COLUMN_CEILING differs", "a column ceiling CMake does not know")
 
