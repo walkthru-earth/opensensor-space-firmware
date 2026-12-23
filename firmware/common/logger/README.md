@@ -205,8 +205,11 @@ Log lines of the record.
   file does not go to cannot be asked. The file then takes a random number.
 - `PARQUET ERROR operation=name file=<path> reason=slot-full` when a slot has no
   number left. The file goes to quarantine with its rows and is never uploaded.
-- `PARQUET RECOVERY other-names=<n> action=none` counts files with any other
-  name. They are not listed, served, copied, uploaded, renamed or deleted.
+- `PARQUET RECOVERY other-names=<n> action=none` counts `.partial` files with any
+  other name, and `ignored_names=<n>` in the `PARQUET SCAN` line counts the
+  finished ones. They are not listed, served, copied, uploaded or renamed. Only
+  the owner's `parquet erase-archive <pin>` deletes them, with all else under the
+  card roots.
 
 Finalization writes/syncs the
 footer, checks structure and CRC, then renames to immutable `.parquet`. Interrupted

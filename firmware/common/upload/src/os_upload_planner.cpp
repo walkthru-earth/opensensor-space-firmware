@@ -157,7 +157,13 @@ void Planner::changed(std::string_view name, std::uint32_t new_objects) {
   if (year < 0 || month < 0 || day < 0)
     return;
   const Day d{.year = year, .month = month, .day = day};
-  cursor_ = std::min(cursor_, d.order());
+  if (d.order() < cursor_) {
+    // The walk goes back and passes days with waiting files again. It starts at
+    // the first of them, so it counts each of them once.
+    cursor_ = std::min(d.order(), held_day_);
+    held_day_ = UINT32_MAX;
+    held_ = 0;
+  }
   // A census still walking may have passed this day already.
   if (census_)
     census_from_ = std::min(census_from_, d.order());
@@ -420,11 +426,6 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing,
 
   const auto next = plan_next(ledger, candidates, in);
   if (!next) {
-    // A walk that went back to this day or before counts them again.
-    if (d.order() <= held_day_) {
-      held_day_ = UINT32_MAX;
-      held_ = 0;
-    }
     if (const auto held = count_pending(ledger, candidates, own_thing, utc_s);
         held > 0) {
       held_day_ = std::min(held_day_, d.order());

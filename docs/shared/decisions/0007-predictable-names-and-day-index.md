@@ -26,7 +26,8 @@ older image still writes names with a boot id.
 
 **This is the only name form**, in the spec, the firmware, the app and the tools
 (owner, 2026-12-22). Any other name, `unsynced/` too, is ignored. It is not
-listed, served, uploaded or charted, and **no code renames or deletes it**. The
+listed, served, uploaded or charted, and **no code renames or deletes it**,
+but for the full wipe the owner asks for with `parquet erase-archive <pin>`. The
 lead moves such files by hand, before a board is updated, since a phone cannot
 fetch them after. An open file is `data_1300.partial`.
 
@@ -123,6 +124,8 @@ random one, can come twice, and only when its file is on another card.
 | Updated board | 898,055 | 0 |
 | Lost its record once, after ten days | 736,063 | 0 |
 | Loses its record at random | 448,242 | 13, all from before a loss |
+| Updated board, and a folder cannot be read at first | 452,562 | 0 |
+| Lost its record once, and a folder cannot be read at first | 740,954 | 0 |
 
 One old day passed twice on two cards also repeats no name, on all three. An
 earlier build drew a random number for each old slot after a loss and took every

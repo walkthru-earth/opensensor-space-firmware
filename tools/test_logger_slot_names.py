@@ -22,7 +22,8 @@ HEADER = "os_logger_slot_names.h"
 MUTATIONS = (
     ("a used slot looks free", "    if (!used(slot))\n      return before;", "    if (true)\n      return before;"),
     ("the number of a slot is not counted",
-     "    if (taken > before_first(slot) + 1)\n      add_count(slot, taken);\n", ""),
+     "    if (taken > before_first(slot) + 1 || counted(slot))\n      add_count(slot, taken);\n", ""),
+    ("a count below the base stands still", " + 1 || counted(slot))", " + 1)"),
     ("99 is not the last number", "first_free(known + 1U, data_name::kMaxNumber, state, proven)",
      "first_free(known + 1U, 100, state, proven)"),
     ("a missing record is a new Thing", "    pending_ = true;\n    first_ =", "    first_ ="),

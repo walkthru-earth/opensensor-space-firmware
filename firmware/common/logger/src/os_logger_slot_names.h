@@ -126,9 +126,11 @@ public:
     return std::max(floor_number_, first);
   }
 
-  // Marks data_HHMM with this number as used, and with it every lower one.
+  // Marks data_HHMM with this number as used, and with it every lower one. The
+  // first name of a slot needs no count. A count that is there always goes on,
+  // it can be below the base number when it is older than the new record.
   constexpr void add(Slot slot, std::uint8_t taken) {
-    if (taken > before_first(slot) + 1)
+    if (taken > before_first(slot) + 1 || counted(slot))
       add_count(slot, taken);
     add_run(slot);
   }
@@ -223,6 +225,10 @@ private:
   // The number before the first name of `slot` since the last loss.
   [[nodiscard]] constexpr std::uint8_t before_first(Slot slot) const {
     return slot <= lost_ ? lost_number_ : 0;
+  }
+
+  [[nodiscard]] constexpr bool counted(Slot slot) const {
+    return std::ranges::contains(counts(), slot, &Count::slot);
   }
 
   static constexpr void put_slot(std::span<std::uint8_t> blob, std::size_t at,

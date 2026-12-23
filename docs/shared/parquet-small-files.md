@@ -12,7 +12,8 @@ Raw results sit next to this page in [`parquet-small-files/`](parquet-small-file
 - Since [#135](https://github.com/walkthru-earth/opensensor-space-firmware/issues/135) step 1 the writer can also write INT32 and INT64 columns as DELTA_BINARY_PACKED when the caller passes `IntegerEncoding::DeltaBinaryPacked`. Since #135 step 2 a board picks it at build time with the Kconfig switch `CONFIG_OS_LOGGER_DELTA_INTEGERS`, which defaults to n. No board turns it on and there is no NVS key or runtime command for it, so every board file is byte for byte as before. `OS_BENCH=delta` builds the bench image for the measurement in [#61](https://github.com/walkthru-earth/opensensor-space-firmware/issues/61).
 - The footer carries `field_id`, `TIMESTAMP(MICROS, UTC)`, `sorting_columns` on the sequence column, `TYPE_ORDER` column orders and the key value metadata.
 - [`os_logger.cpp`](../../firmware/common/logger/src/os_logger.cpp) caps a row group at `kMaxRows = 90`. When this survey ran it booted with `Codec::Uncompressed` and `parquet codec lz4` was lost on reboot. Since #25 the choice is saved in NVS and LZ4_RAW is the default when nothing is saved.
-- Rotation is 600, 900, 1800 or 3600 s with a 10 s sample. Row groups are 60x1, 90x1, 90x2 and 90x4 rows.
+- A file covers one 15 minute UTC slot with a 10 s sample, so a full one is a single row group of 90 rows. No setting changes that since [#145](https://github.com/walkthru-earth/opensensor-space-firmware/issues/145).
+  When this survey ran the rotation could be 600, 900, 1800 or 3600 s, with row groups of 60x1, 90x1, 90x2 and 90x4 rows. The other lengths below are from that time.
 
 ## Survey of device files
 

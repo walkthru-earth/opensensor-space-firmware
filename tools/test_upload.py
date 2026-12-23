@@ -247,12 +247,16 @@ MUTATIONS = (
     ("the census counts a day of taken files twice", "os_upload_planner.cpp",
      "    if (d.order() >= census_taken_from_) {", "    if (true) {"),
     ("a walk that goes back counts waiting files twice", "os_upload_planner.cpp",
-     "    if (d.order() <= held_day_) {", "    if (false) {"),
+     "    held_ = 0;\n  }\n  // A census still", "  }\n  // A census still"),
+    ("a walk that goes back skips the first day that waits", "os_upload_planner.cpp",
+     "    cursor_ = std::min(d.order(), held_day_);", "    cursor_ = d.order();"),
     ("a new target keeps the old taken count", "os_upload_engine.cpp",
      "    status_.taken = kQueuedUnknown;\n", ""),
     # The STS request buffer lives in the Engine (#145).
     ("the API key stays in the STS buffer", "os_upload_engine.cpp",
      "                                  response_);\n  text::secure_zero(sts_body_);", "                                  response_);"),
+    ("park() leaves the STS request in memory", "os_upload_engine.cpp",
+     "  text::secure_zero(response_);\n  text::secure_zero(sts_body_);\n}", "  text::secure_zero(response_);\n}"),
     ("the Collection goes while files wait for a put", "os_upload_engine.cpp",
      "  if (const auto put_file = run(env))\n    return *put_file;", "  if (const auto put_file = run(env); put_file && put_file->attempted)\n    return *put_file;"),
     # #281 review.
@@ -523,6 +527,12 @@ GLUE_APPEND_READ_ERROR = re.compile(
     r"if \(last == EOF\)\s*ok = false;")
 # The device side of the remembered PUT and the slot in use (record 0007).
 GLUE_NAMES = (
+    ("firmware/common/upload/src/os_upload_engine.cpp", re.compile(
+        r"\A(?:(?!run_collection\()[\s\S])*"
+        r"if \(const auto put_file = run\(env\)\)\s*return \*put_file;\s*return run_collection\(env\);\n\}"
+        r"(?:(?!run_collection\()[\s\S])*\nStepResult Engine::run_collection\("
+        r"(?:(?!run_collection\()[\s\S])*\Z"),
+     "only step() calls run_collection(), after the stack frame of run() is gone"),
     ("firmware/common/upload/src/os_upload_device.cpp", re.compile(
         r"bool body_sent = false;(?:(?!body_sent = true)[\s\S])*"
         r"while \(offset < request\.body_bytes\) \{(?:(?!body_sent = true)[\s\S])*"
@@ -902,6 +912,7 @@ GLUE_SOURCES = ("firmware/common/logger/src/os_logger_upload_config.cpp",
                 "firmware/common/logger/src/os_logger_upload.cpp",
                 "firmware/common/logger/src/os_logger.cpp",
                 "firmware/common/upload/src/os_upload_task.cpp",
+                "firmware/common/upload/src/os_upload_engine.cpp",
                 "firmware/common/upload/src/os_upload_device.cpp",
                 "firmware/common/upload/src/os_upload_device.h")
 # Each glue guard is load bearing, check_glue fails without it (#285, #297).
@@ -910,6 +921,9 @@ GLUE_MUTATIONS = (
      "os_logger.cpp", "    upload_port::service_task();\n", ""),
     ("a config change never reaches the lifecycle",
      "os_logger_upload_config.cpp", "  up::task_settings({", "  static_cast<void>(up::Settings{"),
+    ("run() calls run_collection() on its own frame",
+     "os_upload_engine.cpp", "      return StepResult{.state = State::Uploading};\n    }\n    return std::nullopt;\n",
+     "      return StepResult{.state = State::Uploading};\n    }\n    return run_collection(env);\n"),
     ("a failed xTaskCreate counts as started",
      "os_upload_task.cpp", "core) != pdPASS) {", "core) == pdFAIL + 7) {"),
     ("the handle outlives the task",

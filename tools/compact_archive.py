@@ -199,7 +199,9 @@ def discover(root: Path) -> tuple[list[Source], list[dict]]:
     skipped: list[dict] = []
     for path in sorted(root.rglob("*.parquet")):
         rel = path.relative_to(root).as_posix()
-        match = DATED.search(rel)
+        # unsynced/ holds rows without a UTC date, also when a folder below it
+        # looks like a day (decision record 0007).
+        match = None if "unsynced" in Path(rel).parts else DATED.search(rel)
         if not match:
             skipped.append({"path": rel, "reason": "not a data_HHMM file in a Thing day folder"})
             continue

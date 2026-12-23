@@ -33,7 +33,7 @@ code, see the
 | LZ4_RAW is the default when no codec is saved, and the choice persists in NVS key `parquet/codec` | `firmware/common/logger/src/os_logger_codec_store.h` |
 | At most 90 rows per row group, which is also the RAM loss window | `cadence::kMaxBatchRows` in `firmware/common/logger/src/os_logger_cadence.h` |
 | At most 8 row groups per file | `kMaxRowGroups` in `firmware/common/src/parquet_writer.h` |
-| Rotation of 600, 900, 1800 or 3600 s, never longer than one hour | bridge decision 16, `docs/shared/telemetry-pipeline.md` |
+| One file per 15 minute UTC slot on every board, with no setting for it. Updated 2026-12-23, before that 600, 900, 1800 or 3600 s | [0007](0007-predictable-names-and-day-index.md), `docs/shared/telemetry-pipeline.md` |
 | Stable `field_id`, append only from the Thing baseline, `TIMESTAMP(MICROS, UTC)`, `sorting_columns` on the sequence column | `docs/shared/table-and-observation-model.md`, `docs/shared/parquet-small-files.md` |
 | One `opensensor` footer key of compact JSON plus the `geo` key, instead of the 37 to 42 flat keys the survey measured | #88, `docs/shared/table-and-observation-model.md` |
 | Footer decoding into Iceberg v3 `DataFile` metrics, host verified, not called by any board | `firmware/common/src/parquet_reader.h` |
@@ -70,7 +70,8 @@ stands alone with a full footer (bridge decision 16).
   `opensensor` key already point at the long column metadata.
 - No compaction, rewrite or relabel of finalized files on the board.
 - No Iceberg manifests, manifest lists or catalog commits on the board.
-- No rotation window longer than one hour.
+- No rotation window longer than one hour. Since [0007](0007-predictable-names-and-day-index.md)
+  it is always 15 minutes.
 
 ## DELTA integers
 
@@ -299,7 +300,7 @@ issue #61 with the other bench work.
   boards, recording file bytes, writer time, sync time and peak heap. The LZ4_RAW
   default rests on the Arduino era CoreS3 bench, the host survey and the phone
   reader.
-- One real file per rotation setting on the current firmware, since the survey
+- One real full 15 minute file on the current firmware, since the survey
   predates the Thing baseline and the `opensensor` footer.
 - The paired PLAIN and DELTA bench in DELTA integers above.
 
