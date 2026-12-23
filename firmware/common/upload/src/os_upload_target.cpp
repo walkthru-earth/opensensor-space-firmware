@@ -258,6 +258,13 @@ std::expected<std::int64_t, TargetError> sas_time(std::string_view raw) {
 
 } // namespace
 
+bool sends_content_md5(const ResolvedTarget &target) {
+  return target.kind != TargetKind::SourceCoop &&
+         !(target.kind == TargetKind::S3 &&
+           target.flavor == S3Flavor::Generic &&
+           backblaze(target.endpoint.host));
+}
+
 bool ipv4_literal(std::string_view host) { return octets(host).has_value(); }
 
 bool rfc1918_ipv4(std::string_view host) {

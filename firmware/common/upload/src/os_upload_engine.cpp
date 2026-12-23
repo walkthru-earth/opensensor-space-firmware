@@ -84,8 +84,11 @@ bool thing_uuid_char(char c) {
   return text::is_lower(c) || text::is_digit(c) || c == '-' || c == '_';
 }
 
-// 400, 501 or NotImplemented, a store that refuses the create only header.
+// 400, 501 or NotImplemented, a store that refuses the create only header. A
+// digest error is about Content-MD5 or the body, not about that header.
 bool header_refused(int status, std::string_view code) {
+  if (digest_mismatch(code) || code == "InvalidDigest" || code == "InvalidMd5")
+    return false;
   return status == 400 || status == 501 || code == "NotImplemented";
 }
 
@@ -422,10 +425,13 @@ Engine::PutResult Engine::put_once(ObjectKind kind, std::string_view key,
   if (const auto err = signing_keys(utc_s, keys))
     return failed(*err);
 
-  // First pass, the payload hash for the signature, the crc for the ledger
-  // and, for a File Item, its extent. The size must match the plan.
+  // First pass, the payload hash for the signature, the MD5 for Content-MD5,
+  // the crc for the ledger and, for a File Item, its extent. The size must
+  // match the plan.
   PutResult result;
+  const bool with_md5 = sends_content_md5(resolved_);
   hash_.begin();
+  md5_.begin();
   std::uint32_t crc = crc::kCrc32Init;
   ExtentScan extent;
   std::uint64_t offset = 0;
@@ -437,6 +443,8 @@ Engine::PutResult Engine::put_once(ObjectKind kind, std::string_view key,
       return failed(ErrClass::Io);
     const auto data = std::span<const std::uint8_t>(chunk_.data(), *got);
     hash_.update(data);
+    if (with_md5)
+      md5_.update(data);
     crc = crc::crc32_update(crc, data);
     if (kind == ObjectKind::Sidecar)
       extent.feed(data);
@@ -453,6 +461,7 @@ Engine::PutResult Engine::put_once(ObjectKind kind, std::string_view key,
   }
   HexDigest payload_hex{};
   to_hex(payload, payload_hex);
+  const md5::Base64 content_md5 = md5::to_base64(md5_.finish());
 
   const auto date = format_amz_date(utc_s);
   const auto http_date = format_http_date(utc_s);
@@ -463,6 +472,7 @@ Engine::PutResult Engine::put_once(ObjectKind kind, std::string_view key,
       {.kind = kind,
        .key = key,
        .payload_sha256_hex = {payload_hex.data(), payload_hex.size()},
+       .content_md5 = {content_md5.data(), content_md5.size()},
        .amz_date = {date->data(), date->size()},
        .keys = keys,
        .http_date = {http_date->data(), http_date->size()},
@@ -660,9 +670,9 @@ std::optional<StepResult> Engine::run(const Environment &env) {
     }
     return stop_or_back_off(put_result.err);
   }
-  // The store checked the signed body hash (S3) or took the declared length
-  // (Azure), so a 2xx means it holds the bytes the first pass read. A
-  // stream that did not match goes again.
+  // The store checked the signed body hash (S3) or Content-MD5 (Azure), so a
+  // 2xx means it holds the bytes the first pass read. A stream that did not
+  // match goes again.
   const bool created = put_result.verdict == Verdict::Created;
   if (created && !as_hashed)
     return stop_or_back_off(ErrClass::Io);

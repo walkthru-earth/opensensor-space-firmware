@@ -243,6 +243,43 @@ precondition_for(const ResolvedTarget &target, ObjectKind kind) {
   return create_only(kind) ? target.precondition : Precondition::None;
 }
 
+// True when a PUT to this target carries Content-MD5, which AWS wants for a
+// bucket with a default Object Lock retention. Every object of the target
+// carries it, the probes too, so up.test proves it. Not sent to
+//   source.coop   its request stays as the bench proved it. The proxy
+//                 forwards the header, but no board has sent one.
+//   Backblaze B2  its S3 docs list neither the header nor a digest error.
+[[nodiscard]] bool sends_content_md5(const ResolvedTarget &target);
+
+// The Cache-Control of one object, empty for none. The Collection, README.md
+// and AGENTS.md are written again and again, so `no-cache` (0007), else
+// Google Cloud Storage lets a cache keep a public object for an hour. A
+// Parquet and its Item never change, but only while the create only header
+// guards the name, so without it they get nothing. No `public`, a bucket may
+// be private. source.coop keeps its request, and probes send none.
+inline constexpr std::string_view kCacheRewritten = "no-cache";
+inline constexpr std::string_view kCacheFinished =
+    "max-age=31536000, immutable";
+[[nodiscard]] constexpr std::string_view
+cache_control_for(const ResolvedTarget &target, ObjectKind kind) {
+  switch (kind) {
+  case ObjectKind::Collection:
+  case ObjectKind::Readme:
+  case ObjectKind::Agents:
+    return kCacheRewritten;
+  case ObjectKind::Parquet:
+  case ObjectKind::Sidecar:
+    return precondition_for(target, kind) != Precondition::None &&
+                   target.kind != TargetKind::SourceCoop
+               ? kCacheFinished
+               : std::string_view{};
+  case ObjectKind::CreateProbe:
+  case ObjectKind::OverwriteProbe:
+    break;
+  }
+  return {};
+}
+
 // The partition:glob location of the Thing Collection builder, the scheme
 // and the text between "<scheme>://" and "/thing=<id>/", as stac-opensensor
 // canonical.mjs targetOf writes it at 3e0b0568. s3 with the bucket for Aws

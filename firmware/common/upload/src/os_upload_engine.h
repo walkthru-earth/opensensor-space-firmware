@@ -31,6 +31,8 @@
 #include "os_upload_target.h"
 #include "os_upload_text.h"
 
+#include <os_md5.h>
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -390,6 +392,8 @@ private:
 
   // source.coop STS credentials.
   Credentials creds_{};
+  // Content-MD5 of the body, here and not on the stack.
+  md5::Stream md5_{};
   PutRequest request_{};
   std::array<char, kMaxObjectKey> key_{};
   std::array<char, kMaxEtag> etag_{};
