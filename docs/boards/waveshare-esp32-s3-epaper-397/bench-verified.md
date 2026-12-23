@@ -471,8 +471,9 @@ Same owner unit, MAC 44:b1:76:b6:a1:2c, on main
 `4a0334415290c4c16fbf1c1763a0513dd901ea4184fd6a293a7b207bd93f4d04`. The flash had
 the full pre-flash sequence and its own 16,777,216 byte backup, and the hash of all
 four regions was verified. The owner asked on 2026-12-22 for the
-card to be wiped. That was done after all files were checked on the Mac and in the
-store, the last time just before this flash. The last
+card to be wiped. That was done after all dated files were checked on the Mac and in
+the store, the last time just before this flash. 52 `data_unsynced_*` files were never
+uploaded. They were only copied to the Mac, and that copy is the only one known. The last
 flush of the old image then left one Parquet file and its JSON with old names on the card.
 
 The log was read up to 04:33 UTC, while the run went on.
