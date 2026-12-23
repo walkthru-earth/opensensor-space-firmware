@@ -78,19 +78,13 @@ bool serial_allowed(const char *serial) {
   return !*serial ||
          (sensor_policy.valid_serial && sensor_policy.valid_serial(serial));
 }
-bool batch_allowed(const Settings &settings) {
-  return sensor_policy.batch_eligible &&
-         sensor_policy.batch_eligible(settings.sensor_vendor,
-                                      settings.sensor_model,
-                                      settings.sensor_serial);
-}
-
-// Sensor identity and opt-in share one NVS value so a failed multi-key save
-// cannot pair an old opt-in with a replacement unit's new serial on reboot.
+// The sensor identity is one NVS value of four parts. The last one was the
+// batch opt-in, which decision 0008 dropped. It stays in the text as "0",
+// because a parser that wanted three parts would refuse every stored record
+// and lose the serial the owner typed.
 void encode_sensor(char *out, std::size_t size, const Settings &settings) {
-  std::snprintf(out, size, "%s|%s|%s|%u", settings.sensor_vendor,
-                settings.sensor_model, settings.sensor_serial,
-                settings.sensor_batch_candidate ? 1U : 0U);
+  std::snprintf(out, size, "%s|%s|%s|0", settings.sensor_vendor,
+                settings.sensor_model, settings.sensor_serial);
 }
 
 bool decode_sensor(char *value, Settings &settings) {
@@ -109,11 +103,11 @@ bool decode_sensor(char *value, Settings &settings) {
   if (!third)
     return false;
   *third++ = '\0';
+  // The fourth part is not read, an older image left "0" or "1" there.
   if (std::strchr(third, '|') ||
       std::strlen(vendor) >= sizeof(settings.sensor_vendor) ||
       std::strlen(model) >= sizeof(settings.sensor_model) ||
-      !sensor_serial_chars(serial) || !serial_allowed(serial) ||
-      (std::strcmp(third, "0") != 0 && std::strcmp(third, "1") != 0))
+      !sensor_serial_chars(serial) || !serial_allowed(serial))
     return false;
   if (*vendor && (std::strcmp(vendor, hardware_vendor()) != 0 ||
                   std::strcmp(model, hardware_model()) != 0))
@@ -123,9 +117,6 @@ bool decode_sensor(char *value, Settings &settings) {
   std::memcpy(settings.sensor_vendor, vendor, std::strlen(vendor) + 1);
   std::memcpy(settings.sensor_model, model, std::strlen(model) + 1);
   std::memcpy(settings.sensor_serial, serial, std::strlen(serial) + 1);
-  settings.sensor_batch_candidate = std::strcmp(third, "1") == 0;
-  if (settings.sensor_batch_candidate && !batch_allowed(settings))
-    return false;
   return true;
 }
 
@@ -505,7 +496,6 @@ void clear_sensor(Settings &settings) {
   settings.sensor_vendor[0] = '\0';
   settings.sensor_model[0] = '\0';
   settings.sensor_serial[0] = '\0';
-  settings.sensor_batch_candidate = false;
   oslog.println("CONFIG SENSOR invalid-stored-profile=true");
 }
 
@@ -1130,6 +1120,8 @@ SampleLabels sample_labels() {
   expire_phone_cell_locked(now_us);
   copy.location = current.location;
   copy.deployment = owner_current.deployment;
+  std::memcpy(copy.sensor_serial.text.data(), current.sensor_serial,
+              sizeof(current.sensor_serial));
   copy.setup = setup_current;
   portEXIT_CRITICAL(&settings_mutex);
   return copy;
@@ -1138,6 +1130,11 @@ SampleLabels sample_labels() {
 bool same_deployment(const DeploymentId &a, const DeploymentId &b) {
   return text_of(a.text) == text_of(b.text);
 }
+
+bool same_serial(const SensorSerial &a, const SensorSerial &b) {
+  return text_of(a.text) == text_of(b.text);
+}
+static_assert(sizeof(Settings::sensor_serial) == sizeof(SensorSerial));
 
 void set_sensor_policy(const SensorPolicy &policy) { sensor_policy = policy; }
 
@@ -1362,8 +1359,6 @@ bool apply_lines(const char *text, std::size_t length, char *bad_key,
   bad_key[0] = '\0';
   std::size_t position = 0;
   bool any = false;
-  bool sensor_identity_changed = false;
-  bool sensor_candidate_explicit = false;
   while (position < length) {
     // One line: key '=' value, terminated by '\n' or end of text.
     std::size_t end = position;
@@ -1564,30 +1559,18 @@ bool apply_lines(const char *text, std::size_t length, char *bad_key,
       if (std::strlen(value) >= sizeof(next.sensor_vendor) ||
           (value[0] && std::strcmp(value, hardware_vendor()) != 0))
         return reject();
-      sensor_identity_changed = sensor_identity_changed ||
-                                std::strcmp(value, next.sensor_vendor) != 0;
       std::snprintf(next.sensor_vendor, sizeof(next.sensor_vendor), "%s",
                     value);
     } else if (std::strcmp(key, "sensor.model") == 0) {
       if (std::strlen(value) >= sizeof(next.sensor_model) ||
           (value[0] && std::strcmp(value, hardware_model()) != 0))
         return reject();
-      sensor_identity_changed =
-          sensor_identity_changed || std::strcmp(value, next.sensor_model) != 0;
       std::snprintf(next.sensor_model, sizeof(next.sensor_model), "%s", value);
     } else if (std::strcmp(key, "sensor.serial") == 0) {
       if (!sensor_serial_chars(value))
         return reject();
-      sensor_identity_changed = sensor_identity_changed ||
-                                std::strcmp(value, next.sensor_serial) != 0;
       std::snprintf(next.sensor_serial, sizeof(next.sensor_serial), "%s",
                     value);
-    } else if (std::strcmp(key, "sensor.batch_candidate") == 0) {
-      bool flag;
-      if (!parse_bool(value, flag))
-        return reject();
-      sensor_candidate_explicit = true;
-      next.sensor_batch_candidate = flag;
     } else {
       return reject_unknown();
     }
@@ -1605,8 +1588,6 @@ bool apply_lines(const char *text, std::size_t length, char *bad_key,
     std::snprintf(bad_key, bad_key_size, "wifi.ssid");
     return false;
   }
-  if (sensor_identity_changed && !sensor_candidate_explicit)
-    next.sensor_batch_candidate = false;
   if ((next.sensor_vendor[0] == '\0') != (next.sensor_model[0] == '\0') ||
       (next.sensor_serial[0] && !next.sensor_vendor[0])) {
     std::snprintf(bad_key, bad_key_size, "sensor.identity");
@@ -1614,10 +1595,6 @@ bool apply_lines(const char *text, std::size_t length, char *bad_key,
   }
   if (!serial_allowed(next.sensor_serial)) {
     std::snprintf(bad_key, bad_key_size, "sensor.serial");
-    return false;
-  }
-  if (next.sensor_batch_candidate && !batch_allowed(next)) {
-    std::snprintf(bad_key, bad_key_size, "sensor.batch_candidate");
     return false;
   }
   // A finer cell is published as its res 8 parent. A coarser cell is refused,
@@ -1690,15 +1667,13 @@ std::size_t build_json(char *out, std::size_t size, const WifiView &wifi) {
       "\"display\":%u},\"wifi\":{\"on\":%u,\"ssid\":\"%s\",\"psk_set\":%u,"
       "\"state\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,\"mac\":\"%s\"},"
       "\"lan\":{\"on\":%u,\"port\":%u,\"host\":\"%s\",\"clients\":%u},"
-      "\"sensor\":{\"vendor\":\"%s\",\"model\":\"%s\",\"serial\":\"%s\","
-      "\"batch_candidate\":%u}}",
+      "\"sensor\":{\"vendor\":\"%s\",\"model\":\"%s\",\"serial\":\"%s\"}}",
       pair_name(settings.pair), settings.pin <= 999999U ? 1U : 0U,
       settings.pin == kFactoryDefaultPin ? 1U : 0U, wifi.bonds,
       settings.display ? 1U : 0U, settings.wifi_on ? 1U : 0U, ssid,
       settings.psk[0] ? 1U : 0U, wifi.state, wifi.ip, wifi.rssi, wifi.mac,
       settings.lan_on ? 1U : 0U, unsigned(kLanPort), wifi.host, wifi.clients,
-      settings.sensor_vendor, settings.sensor_model, settings.sensor_serial,
-      settings.sensor_batch_candidate ? 1U : 0U);
+      settings.sensor_vendor, settings.sensor_model, settings.sensor_serial);
   return written > 0 && std::size_t(written) < size ? std::size_t(written) : 0;
 }
 bool same_location(const LocationSettings &a, const LocationSettings &b) {

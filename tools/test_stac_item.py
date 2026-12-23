@@ -527,7 +527,7 @@ SIDECAR_NAMES = re.compile(
 # finalize_file() order. The digest begins before the one read, an error path
 # aborts it, and it finishes only after the Parquet rename.
 # The Item carries the boot id and the file counter the footer carries.
-SIDECAR_IDENTITY = ".boot = boot_text,\n      .file_counter = target.attempt,"
+SIDECAR_IDENTITY = ".boot = boot_text.data(),\n      .file_counter = target.attempt,"
 FOOTER_COUNTER = "{.counter = target.attempt,"
 FINALIZE_ORDER = (
     "if (const auto begun = stac_state->sha.begin(); begun)",

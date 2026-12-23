@@ -17,10 +17,10 @@ the board contract fixtures finish through. Those fixtures write a geometry
 column and read the raw Thrift key-value list, so opensensor before geo is
 proven on the bytes, and swapping the keys in the logger call fails here.
 
-A third source check pins the deployment id path (#148). collect()
-snapshots it per sample, the open file keeps the first row's copy, the footer
-writes that copy or "unknown", and fits_batch() closes the file when it
-changes. Each listed mutant must fail the check.
+A third source check pins the deployment id path (#148) and the typed sensor
+serial (decision record 0008). collect() snapshots both per sample, the open
+file keeps the first row's copy, the footer writes that copy, and fits_batch()
+closes the file when one changes. Each listed mutant must fail the check.
 """
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ import sys
 import tempfile
 
 import duckdb
+import pyarrow as pa
 import pyarrow.parquet as pq
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -52,8 +53,7 @@ FOOTER_GATE = re.compile(
 # finalize_file() takes its key-value list from footer::metadata(), the same
 # helper the board contract fixtures finish through, and passes it unchanged.
 FOOTER_METADATA = re.compile(
-    r"const auto metadata = footer::metadata\(writer_state->footer_json,\s*"
-    r"writer_state->geo_json, geometry\);\s*"
+    r"const auto metadata =\s*footer::metadata\(writer_state->footer_json, writer_state->geo_json, true\);\s*"
     r"const auto started = esp_timer_get_time\(\);\s*"
     r"const auto result =\s*target\.writer\.finish\(metadata\.entries\.data\(\), metadata\.count,")
 # Anything in begin() that opens a file or starts the code that does.
@@ -109,7 +109,7 @@ def prove_footer_gate(source: str) -> None:
 def check_footer_metadata(source: str) -> None:
     """The logger writes opensensor then geo through footer::metadata() (#83)."""
     assert len(FOOTER_METADATA.findall(source)) == 1, \
-        "finalize_file() must finish with footer::metadata(footer_json, geo_json, geometry) " \
+        "finalize_file() must finish with footer::metadata(footer_json, geo_json, true) " \
         "and pass metadata.entries.data() and metadata.count unchanged"
     assert source.count("writer.finish(") == 1, "one writer.finish() call in os_logger.cpp"
 
@@ -120,8 +120,8 @@ def prove_footer_metadata(source: str) -> None:
     mutants = {
         "keys swapped": source.replace(text, text.replace(
             "writer_state->footer_json,", "writer_state->geo_json,", 1).replace(
-            "writer_state->geo_json, geometry", "writer_state->footer_json, geometry", 1)),
-        "geo always written": source.replace(text, text.replace(", geometry);", ", true);")),
+            "writer_state->geo_json, true", "writer_state->footer_json, true", 1)),
+        "geo left out": source.replace(text, text.replace(", true);", ", false);")),
         "count fixed": source.replace(text, text.replace("metadata.count,", "2,")),
         "inline array": source.replace(text, text.replace(
             "footer::metadata(", "my_metadata(")),
@@ -153,15 +153,19 @@ DEPLOYMENT_WIRING = (
     (COLLECT, "const auto labels = ::config::sample_labels();", 1),
     (COLLECT, "row.location = labels.location;", 1),
     (COLLECT, "row.deployment = labels.deployment;", 1),
+    (COLLECT, "row.sensor_serial = labels.sensor_serial;", 1),
     ("bool create_file(OutputFile &target", "target.deployment = first_row.deployment;", 1),
+    ("bool create_file(OutputFile &target", "target.sensor_serial = first_row.sensor_serial;", 1),
     ("bool finalize_file(OutputFile &target)", ".deployment = target.deployment.text.data()}", 1),
+    ("bool finalize_file(OutputFile &target)", ".typed_serial = target.sensor_serial.text.data(),", 1),
     ("bool fits_batch(const Sample &row, std::size_t count)", "same_file_labels(row, open);", 1),
     ("bool fits_batch(const Sample &row, std::size_t count)", "same_file_labels(row, previous);", 1),
 )
 FILE_LABELS = re.compile(
     r"\[\[nodiscard\]\] bool same_file_labels\(const A &a, const B &b\) \{\s*"
     r"return config::same_location\(a\.location, b\.location\) &&\s*"
-    r"config::same_deployment\(a\.deployment, b\.deployment\);\s*\}")
+    r"config::same_deployment\(a\.deployment, b\.deployment\) &&\s*"
+    r"config::same_serial\(a\.sensor_serial, b\.sensor_serial\);\s*\}")
 FOOTER_DEPLOYMENT = 'json.text("deployment_id", deployment_id(config, ids.deployment));'
 # `parquet status` prints what the next footer writes (#178): the open file's
 # snapshot, else the first buffered row's, else the live setting.
@@ -183,10 +187,19 @@ def check_deployment(logger: str, labels: str, footer: str) -> None:
     # The hold ring (#260) keeps each held row's labels apart and puts back
     # exactly what HeldLabels::of() copied from that row, never a new value.
     held = function_body(logger, "struct HeldLabels {")
-    assert held.count(".deployment = row.deployment}") == 1, \
+    assert held.count(".deployment = row.deployment,") == 1, \
         "HeldLabels::of() copies the held row's own deployment id"
     assert held.count("row.deployment = deployment;") == 1, \
         "HeldLabels::apply() restores only the copied deployment id"
+    assert held.count(".sensor_serial = row.sensor_serial}") == 1 and \
+        held.count("row.sensor_serial = sensor_serial;") == 1, \
+        "HeldLabels keeps the held row's own typed serial"
+    # Only text the owner typed can be a serial. The report of a sensor has no
+    # place for the number a SEN63C or an SPS30 answers with.
+    assert "serial" not in function_body(logger, "void report_sensor(const SensorReport &report)"), \
+        "report_sensor() takes no serial"
+    assert logger.count("row.sensor_serial =") == 2, \
+        "only collect() and the HeldLabels restore assign row.sensor_serial"
     assert logger.count("row.deployment =") == 2, \
         "only collect() and the HeldLabels restore assign row.deployment"
     collect = function_body(logger, COLLECT)
@@ -197,7 +210,7 @@ def check_deployment(logger: str, labels: str, footer: str) -> None:
     assert logger.count("same_location(") == 0, \
         "the logger compares file labels only through same_file_labels()"
     assert len(FILE_LABELS.findall(labels)) == 1, \
-        "same_file_labels() must compare the location and the deployment id"
+        "same_file_labels() must compare the location, the deployment id and the typed serial"
     assert footer.count(FOOTER_DEPLOYMENT) == 1, \
         "the footer writes the file's deployment id, else Config::deployment_id"
     for text in STATUS_DEPLOYMENT:
@@ -218,6 +231,14 @@ def prove_deployment(logger: str, labels: str, footer: str) -> None:
             "config::same_location(row.location, open.location);"), labels, footer),
         "deployment not compared": (logger, labels.replace(label_text, label_text.replace(
             " &&\n         config::same_deployment(a.deployment, b.deployment)", "")), footer),
+        "serial not compared": (logger, labels.replace(label_text, label_text.replace(
+            " &&\n         config::same_serial(a.sensor_serial, b.sensor_serial)", "")), footer),
+        "serial not snapshotted": (logger.replace(
+            "  row.sensor_serial = labels.sensor_serial;\n", ""), labels, footer),
+        "file keeps no serial": (logger.replace(
+            "  target.sensor_serial = first_row.sensor_serial;\n", ""), labels, footer),
+        "footer has no typed serial": (logger.replace(
+            "       .typed_serial = target.sensor_serial.text.data(),\n", ""), labels, footer),
         "deployment not snapshotted": (logger.replace(
             "  row.deployment = labels.deployment;\n", ""), labels, footer),
         "labels read under two locks": (logger.replace(
@@ -295,14 +316,16 @@ def main() -> None:
         assert names[-2:] == ["soil_moisture_pct", "soil_temperature_c"]
 
         table = parquet.read()
-        mono = table.column("monotonic_us").to_pylist()
-        steps = {b - a for a, b in zip(mono, mono[1:])}
-        assert steps == {acquisition["sample_interval_ms"] * 1000}, steps
+        # There is no time since boot column. The footer clock gives it back.
+        clock = footer["clock"]
+        mono = [utc - clock["anchor_utc_us"] + clock["anchor_mono_us"]
+                for utc in table.column("event_time_utc_us").cast(pa.int64()).to_pylist()]
+        assert mono == [5_000_000 + 5_000_000 * i for i in range(170)], mono[:5]
         assert len(mono) == 170
 
         connection = duckdb.connect()
         rows, step, nulls = connection.execute(
-            "SELECT count(*), max(monotonic_us) - min(monotonic_us), "
+            "SELECT count(*), epoch_us(max(event_time_utc_us)) - epoch_us(min(event_time_utc_us)), "
             "count(*) - count(soil_moisture_pct) FROM read_parquet(?)",
             [str(output)]).fetchone()
         assert rows == 170 and step == 169 * 5_000_000 and nulls == 34

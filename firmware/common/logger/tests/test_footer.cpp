@@ -4,6 +4,7 @@
 // PyArrow and DuckDB. The default `opensensor` footer JSON is pinned (#88).
 #include "os_logger_footer.h"
 #include <ble_advert.h>
+#include <column_ids.h>
 
 #include <array>
 #include <cstdint>
@@ -16,6 +17,7 @@
 #include <string_view>
 
 namespace {
+using opensensor::columns::field_id;
 using oslogger::Field;
 using telemetry::KeyValue;
 using telemetry::PhysicalType;
@@ -36,13 +38,20 @@ void same(const char *actual, const char *expected) {
 }
 
 constexpr Field kRuntimeFields[] = {
-    {"sequence", PhysicalType::Int64, "runtime", "count", "always", "urn:seq"},
-    {"monotonic_us", PhysicalType::Int64, "runtime", "us", "always",
-     "urn:mono"},
-    {"event_time_utc_us", PhysicalType::Int64, "runtime", "us_since_unix_epoch",
-     "null before a clock anchor", "urn:utc"},
-    {"clock_epoch", PhysicalType::Int32, "runtime", "count", "always",
-     "urn:epoch"},
+    {.name = "event_time_utc_us",
+     .type = PhysicalType::Int64,
+     .procedure = "clock",
+     .unit = "us_since_unix_epoch",
+     .validity = "null before a clock anchor",
+     .property_uri = "urn:utc",
+     .field_id = field_id("event_time_utc_us")},
+    {.name = "sequence",
+     .type = PhysicalType::Int32,
+     .procedure = "logger",
+     .unit = "count",
+     .validity = "always",
+     .property_uri = "urn:seq",
+     .field_id = field_id("sequence")},
 };
 
 constexpr const char *kDictSha =
@@ -77,6 +86,19 @@ constexpr oslogger::footer::File kFile{.counter = 0,
                                        .compression = "LZ4_RAW",
                                        .benchmark = false};
 
+constexpr footer::Clock kClock{.anchor_utc_us = 1788890000000000,
+                               .anchor_mono_us = 15000000};
+// A board with no sensor report and no Plantower, so `sensors` is empty and
+// `health` has its six counters.
+constexpr footer::Observed kObserved{.clock = kClock,
+                                     .health = {.heap_min_free_bytes = 1,
+                                                .psram_free_bytes = 2,
+                                                .rows_dropped = 3,
+                                                .sample_deadlines_missed = 4,
+                                                .storage_errors = 5,
+                                                .queue_high_water = 6,
+                                                .sensor = std::nullopt}};
+
 // The `opensensor` JSON for a board that sets no optional field keeps the
 // defaults (10000, 90, unknown) in schema order, byte for byte (#88).
 void footer_bytes() {
@@ -86,7 +108,7 @@ void footer_bytes() {
   // The board template is required too, begin() rejects a missing one.
   check(config.descriptor == nullptr && config.descriptor_bytes == 0);
   static char json[footer::kMaxJsonBytes + 1];
-  const auto length = footer::build(json, config, kIds, kFile);
+  const auto length = footer::build(json, config, kIds, kObserved, kFile);
   check(length.has_value());
   constexpr std::string_view kFrozen =
       R"({"version":"0.1.0",)"
@@ -99,6 +121,10 @@ void footer_bytes() {
       R"("sha256":"0000000000000000000000000000000000000000000000000000000000000002"},)"
       R"("acquisition":{"sample_interval_ms":10000,"time_semantics":"time",)"
       R"("config_id":"config-id","config":"{}","calibration_id":"unknown"},)"
+      R"("clock":{"anchor_utc_us":1788890000000000,"anchor_mono_us":15000000},)"
+      R"("sensors":[],)"
+      R"("health":{"heap_min_free_bytes":1,"psram_free_bytes":2,"rows_dropped":3,)"
+      R"("sample_deadlines_missed":4,"storage_errors":5,"queue_high_water":6},)"
       R"("file":{"rotation_interval_s":900,"counter":0,"row_groups":1,)"
       R"("row_group_rows_max":90,)"
       R"("compression":"LZ4_RAW","purpose":"telemetry"}})";
@@ -106,7 +132,7 @@ void footer_bytes() {
   check(std::string_view(json) == kFrozen);
 
   // A codec comparison file with the largest counter.
-  check(footer::build(json, config, kIds,
+  check(footer::build(json, config, kIds, kObserved,
                       {.counter = 4294967295U,
                        .row_groups = 4,
                        .compression = "UNCOMPRESSED",
@@ -120,7 +146,7 @@ void footer_bytes() {
 
   // Quotes, backslashes and control bytes are escaped, UTF-8 passes through.
   config.deployment_id = "a\"b\\c\n\x01 \xc3\xa9";
-  check(footer::build(json, config, kIds, kFile).has_value());
+  check(footer::build(json, config, kIds, kObserved, kFile).has_value());
   check(std::string_view(json).find(R"("deployment_id":"a\"b\\c\n\u0001 )"
                                     "\xc3\xa9\"") != std::string_view::npos);
   config = base_config();
@@ -130,7 +156,7 @@ void footer_bytes() {
   const auto deployment_of = [&](const char *deployment) {
     auto ids = kIds;
     ids.deployment = deployment;
-    check(footer::build(json, config, ids, kFile).has_value());
+    check(footer::build(json, config, ids, kObserved, kFile).has_value());
     const std::string_view text(json);
     const auto key = text.find(R"("deployment_id":")");
     check(key != std::string_view::npos);
@@ -170,7 +196,7 @@ void footer_bytes() {
   // Fails closed, never a partial footer.
   const auto fails = [&](const oslogger::Config &bad, const footer::File &file,
                          footer::Error error) {
-    const auto result = footer::build(json, bad, kIds, file);
+    const auto result = footer::build(json, bad, kIds, kObserved, file);
     check(!result.has_value() && result.error() == error);
   };
   // A bad board constant also fails check_config(), so begin() refuses to
@@ -200,7 +226,7 @@ void footer_bytes() {
         &oslogger::Config::calibration_id}) {
     auto empty = base_config();
     empty.*member = "";
-    check(footer::build(json, empty, kIds, kFile).has_value());
+    check(footer::build(json, empty, kIds, kObserved, kFile).has_value());
     check(footer::check_config(empty).has_value());
     empty.*member = nullptr;
     config_fails(empty, footer::Error::Missing);
@@ -208,7 +234,7 @@ void footer_bytes() {
   check(!footer::build(
              json, config,
              {.device = "d", .thing = "", .boot = kBoot, .mobility = "fixed"},
-             kFile)
+             kObserved, kFile)
              .has_value());
   // thing.board is the board slug, never free text (stac-opensensor 83787768).
   for (const char *board :
@@ -224,7 +250,7 @@ void footer_bytes() {
     const auto bad = footer::build(
         json, config,
         {.device = "d", .thing = "s", .boot = boot, .mobility = "fixed"},
-        kFile);
+        kObserved, kFile);
     check(!bad.has_value() && bad.error() == footer::Error::Range);
   }
   // thing.mobility is required and one of fixed or moving.
@@ -232,18 +258,19 @@ void footer_bytes() {
     const auto bad = footer::build(
         json, config,
         {.device = "d", .thing = "s", .boot = kBoot, .mobility = mobility},
-        kFile);
+        kObserved, kFile);
     check(!bad.has_value() &&
           bad.error() == (*mobility == '\0' ? footer::Error::Missing
                                             : footer::Error::Range));
   }
   check(!footer::build(json, config,
-                       {.device = "d", .thing = "s", .boot = kBoot}, kFile)
+                       {.device = "d", .thing = "s", .boot = kBoot}, kObserved,
+                       kFile)
              .has_value());
   check(footer::build(
             json, config,
             {.device = "d", .thing = "s", .boot = kBoot, .mobility = "moving"},
-            kFile)
+            kObserved, kFile)
             .has_value());
   check(std::string_view(json).find(R"("mobility":"moving"})") !=
         std::string_view::npos);
@@ -272,12 +299,79 @@ void footer_bytes() {
   config_fails(zero, footer::Error::Range);
   // The JSON needs its length plus a NUL.
   static char exact[kFrozen.size() + 1];
-  check(footer::build(exact, config, kIds, kFile).has_value());
+  check(footer::build(exact, config, kIds, kObserved, kFile).has_value());
   const auto overflow = footer::build(std::span<char>(exact, kFrozen.size()),
-                                      config, kIds, kFile);
+                                      config, kIds, kObserved, kFile);
   check(!overflow.has_value() && overflow.error() == footer::Error::Overflow);
   static_assert(footer::error_name(footer::Error::Overflow) ==
                 std::string_view("footer-overflow"));
+}
+
+// Decision record 0008. `sensors` has every sensor that answered, `serial` is
+// only the text the owner typed for the main sensor, and `health` has the
+// three `sensor_` counters only on a board with a Plantower.
+void observed_bytes() {
+  static char json[footer::kMaxJsonBytes + 1];
+  const auto config = base_config();
+  const auto text = [&](const footer::Observed &observed) {
+    check(footer::build(json, config, kIds, observed, kFile).has_value());
+    return std::string(json);
+  };
+  oslogger::SensorList list;
+  check(
+      list.report({.model = "SEN63C", .prefix = "sen6x_", .firmware = "1.2"}));
+  auto observed = kObserved;
+  observed.sensors = list.entries();
+  observed.typed_serial = "typed-7";
+  // The main sensor did not answer, so nothing has the typed serial. A second
+  // sensor never gets it.
+  check(text(observed).find(R"("sensors":[{"model":"SEN63C","prefix":"sen6x_",)"
+                            R"("firmware":"1.2"}],"health")") !=
+        std::string::npos);
+  check(std::string_view(json).find("serial") == std::string_view::npos);
+  // The main sensor goes first, also when it answered last. A Plantower gives
+  // no version, so there is no firmware.
+  check(list.report({.model = "PMS5003T", .prefix = "", .firmware = ""}));
+  observed.sensors = list.entries();
+  check(
+      text(observed).find(
+          R"("sensors":[{"model":"PMS5003T","prefix":"","serial":"typed-7"},)"
+          R"({"model":"SEN63C","prefix":"sen6x_","firmware":"1.2"}],"health")") !=
+      std::string::npos);
+  // Nothing typed, no serial.
+  for (const char *none : {"", static_cast<const char *>(nullptr)}) {
+    observed.typed_serial = none;
+    check(text(observed).find("serial") == std::string::npos);
+  }
+  // A new report replaces the entry, a fourth sensor and a bad prefix do not
+  // fit and change nothing.
+  check(
+      list.report({.model = "SEN63C", .prefix = "sen6x_", .firmware = "1.3"}));
+  check(list.entries().size() == 2 &&
+        std::string_view(list.entries()[1].firmware.data()) == "1.3");
+  for (const char *bad : {"SEN_", "sen6x", "_", "6x_", "sen6x_long_"})
+    check(!list.report({.model = "X", .prefix = bad, .firmware = ""}));
+  check(!list.report({.model = "", .prefix = "sps30_", .firmware = ""}));
+  check(list.report({.model = "SPS30", .prefix = "sps30_", .firmware = "2.2"}));
+  check(!list.report({.model = "X", .prefix = "other_", .firmware = ""}));
+  check(list.entries().size() == oslogger::SensorList::kMax);
+
+  observed.health.sensor =
+      oslogger::SensorErrors{.checksum = 7, .length = 8, .last_error = 9};
+  check(text(observed).find(
+            R"("queue_high_water":6,"sensor_checksum_errors":7,)"
+            R"("sensor_length_errors":8,"sensor_error":9},"file")") !=
+        std::string::npos);
+
+  // Every stored row has a UTC time, so a file with no anchor is a mistake.
+  for (const footer::Clock bad :
+       {footer::Clock{}, footer::Clock{.anchor_utc_us = 0, .anchor_mono_us = 1},
+        footer::Clock{.anchor_utc_us = 1, .anchor_mono_us = -1}}) {
+    auto wrong = kObserved;
+    wrong.clock = bad;
+    const auto result = footer::build(json, config, kIds, wrong, kFile);
+    check(!result.has_value() && result.error() == footer::Error::Range);
+  }
 }
 
 // The `geo` JSON, byte for byte, with and without a bbox.
@@ -443,17 +537,26 @@ void names() {
 constexpr Field kSoilFields[] = {
     kRuntimeFields[0],
     kRuntimeFields[1],
-    kRuntimeFields[2],
-    kRuntimeFields[3],
-    {"soil_moisture_pct", PhysicalType::Float, "fixture capacitive probe",
-     "percent", "null when the probe is absent", "urn:soil-moisture"},
-    {"soil_temperature_c", PhysicalType::Float, "fixture thermistor",
-     "degree_celsius", "null when the probe is absent", "urn:soil-t"},
+    // Not real columns, so their ids are not in the shared list.
+    {.name = "soil_moisture_pct",
+     .type = PhysicalType::Float,
+     .procedure = "fixture capacitive probe",
+     .unit = "percent",
+     .validity = "null when the probe is absent",
+     .property_uri = "urn:soil-moisture",
+     .field_id = 901},
+    {.name = "soil_temperature_c",
+     .type = PhysicalType::Float,
+     .procedure = "fixture thermistor",
+     .unit = "degree_celsius",
+     .validity = "null when the probe is absent",
+     .property_uri = "urn:soil-t",
+     .field_id = 902},
 };
 
 struct SoilRow {
-  std::int64_t sequence = 0, monotonic_us = 0, utc_us = 0;
-  std::int32_t epoch = 0;
+  std::int64_t utc_us = 0;
+  std::int32_t sequence = 0;
   float moisture = 0, temperature = 0;
   std::uint8_t utc_valid = 0, moisture_valid = 0, temperature_valid = 0;
 };
@@ -484,13 +587,9 @@ void soil_board(const char *path) {
   static std::array<SoilRow, cadence::kMaxBatchRows> batch{};
   std::array<telemetry::Column, std::size(kSoilFields)> columns{};
   const auto stride = sizeof(SoilRow);
-  const void *values[] = {&batch[0].sequence, &batch[0].monotonic_us,
-                          &batch[0].utc_us,   &batch[0].epoch,
+  const void *values[] = {&batch[0].utc_us, &batch[0].sequence,
                           &batch[0].moisture, &batch[0].temperature};
-  const std::uint8_t *valid[] = {nullptr,
-                                 nullptr,
-                                 &batch[0].utc_valid,
-                                 nullptr,
+  const std::uint8_t *valid[] = {&batch[0].utc_valid, nullptr,
                                  &batch[0].moisture_valid,
                                  &batch[0].temperature_valid};
   for (std::size_t i = 0; i < columns.size(); ++i)
@@ -501,9 +600,9 @@ void soil_board(const char *path) {
         .stride = stride,
         .valid = valid[i],
         .valid_stride = stride,
-        .logical = i == 2 ? telemetry::LogicalType::TimestampMicrosUtc
+        .logical = i == 0 ? telemetry::LogicalType::TimestampMicrosUtc
                           : telemetry::LogicalType::None,
-        .field_id = static_cast<std::int32_t>(i + 1),
+        .field_id = kSoilFields[i].field_id,
     };
   static telemetry::Workspace workspace{};
   FILE *file = std::fopen(path, "wb");
@@ -518,10 +617,8 @@ void soil_board(const char *path) {
         kRows - written < group_rows ? kRows - written : group_rows;
     for (std::size_t i = 0; i < count; ++i) {
       const auto n = static_cast<std::int64_t>(written + i);
-      batch[i] = {.sequence = n,
-                  .monotonic_us = 5000000 + n * sample_us,
-                  .utc_us = 1790000000000000 + n * sample_us,
-                  .epoch = 1,
+      batch[i] = {.utc_us = 1790000000000000 + n * sample_us,
+                  .sequence = static_cast<std::int32_t>(n),
                   .moisture = 20.0F + static_cast<float>(n % 7),
                   .temperature = 18.5F,
                   .utc_valid = 1,
@@ -533,11 +630,15 @@ void soil_board(const char *path) {
   }
   // The one footer key, as oslogger::finalize_file writes it.
   static char json[footer::kMaxJsonBytes + 1];
+  auto observed = kObserved;
+  observed.clock = {.anchor_utc_us = 1790000000000000,
+                    .anchor_mono_us = 5000000};
   check(footer::build(json, config,
                       {.device = "0123456789ab",
                        .thing = "00000000-0000-4000-8000-000000000000",
                        .boot = kBoot,
                        .mobility = "fixed"},
+                      observed,
                       {.counter = 7,
                        .row_groups = writer.row_groups(),
                        .compression = "UNCOMPRESSED",
@@ -562,6 +663,7 @@ void soil_board(const char *path) {
 int main(int argc, char **argv) {
   check(argc == 2);
   footer_bytes();
+  observed_bytes();
   geo_bytes();
   cadence_bounds();
   cadence_deadline();

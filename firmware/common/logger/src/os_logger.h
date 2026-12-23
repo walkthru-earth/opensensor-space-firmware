@@ -1,6 +1,7 @@
 #pragma once
 
 #include "os_logger_cadence.h"
+#include "os_logger_sensors.h"
 #include "os_logger_thing_id.h"
 #include <ble_sync.h>
 #include <cstddef>
@@ -35,13 +36,17 @@ struct Field {
   // Each board sets it per field from the sensor resolution. Integer fields
   // keep 0 and ignore it.
   std::uint8_t decimals = 0;
+  // The Parquet and Iceberg field_id, opensensor::columns::field_id of the
+  // name (column_ids.h, decision 0008). Above 0 and unique in the table.
+  std::int32_t field_id = 0;
 };
 // All pointed-to descriptors and strings must outlive the runtime. The schema
-// must include INT64 sequence, monotonic_us, event_time_utc_us and INT32
-// clock_epoch. UTC values remain null until a supported clock anchor exists.
+// must include the columns of runtime_columns() (os_logger_columns.h), which
+// the runtime writes itself. No row is stored without a UTC time.
 // INT64 fields with unit "us_since_unix_epoch" are written as
-// TIMESTAMP(MICROS, UTC). Each leaf's Parquet field_id is its 1-based position
-// in `fields`, so a board appends new fields and never reorders them.
+// TIMESTAMP(MICROS, UTC). Each leaf's Parquet field_id is Field::field_id, from
+// the column list all boards share, so the order of `fields` carries no
+// meaning to a reader.
 struct Config {
   const Field *fields = nullptr;
   std::size_t column_count = 0;
@@ -118,8 +123,8 @@ struct Config {
 constexpr unsigned kBoardTaskPriority = 2;
 struct Hooks {
   void *context = nullptr;
-  // Main loop only. Set hardware fields; runtime supplies identity, clock,
-  // memory/storage counters and collection completion after this callback.
+  // Main loop only. Set hardware fields. The runtime supplies identity, clock
+  // and location after this callback.
   void (*collect)(Row &, std::int64_t now, std::int64_t scheduled,
                   void *context) = nullptr;
   // Storage worker only, after the board has mounted its filesystem, called
@@ -187,7 +192,18 @@ void poll();
 // A board on a PMIC that reports its input passes ExternalPowerLikely while
 // that input is present (opensensor::battery::with_external_power). Never
 // touches the card, resets or sleeps.
-void report_battery(opensensor::battery::State state, std::int32_t millivolts);
+// `gauge` is the mode of a fuel gauge for the POWER STATE line, such as
+// "hibernate", and nullptr on a board without one.
+void report_battery(opensensor::battery::State state, std::int32_t millivolts,
+                    const char *gauge = nullptr);
+// Main loop only, normally from the collect hook. Tells the footer `sensors`
+// that this sensor answered. It stays listed until the next boot, and a new
+// report with the same prefix replaces it. Never pass a serial number that a
+// sensor reported, there is no member for one.
+void report_sensor(const SensorReport &report);
+// Main loop only. The frame counters of a Plantower main sensor for the footer
+// `health`. A board that never calls it writes no sensor_ member.
+void report_sensor_errors(const SensorErrors &errors);
 bool start_links(bool display_detected);
 bool enqueue_request(const ble::ControlRequest &);
 void lock_bus();
@@ -195,10 +211,6 @@ void unlock_bus();
 const char *thing_text_id();
 const char *device_text_id();
 const char *firmware_text_id();
-std::size_t field_index(const char *name); // column_count when absent
-void integer(Row &, const char *name, std::int32_t value);
-void counter(Row &, const char *name, std::int64_t value);
-void number(Row &, const char *name, float value);
 struct ClockView {
   std::int64_t utc_ns = 0;
   std::int32_t epoch = 0;

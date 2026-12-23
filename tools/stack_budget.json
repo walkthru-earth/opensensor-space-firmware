@@ -4705,26 +4705,6 @@
               ]
             },
             {
-              "about": "collect_rtc calls read_rtc.",
-              "exact": true,
-              "from": [
-                "firmware/esp-idf-cores3/bringup/sensor_modules.h::void board_modules::collect_rtc(oslogger::Row&, int64_t, void*)"
-              ],
-              "to": [
-                "firmware/esp-idf-cores3/bringup/m5_sources.h::*telemetry::m5_sources::read_rtc()"
-              ]
-            },
-            {
-              "about": "collect_touch calls read_touch.",
-              "exact": true,
-              "from": [
-                "firmware/esp-idf-cores3/bringup/sensor_modules.h::void board_modules::collect_touch(oslogger::Row&, int64_t, void*)"
-              ],
-              "to": [
-                "firmware/esp-idf-cores3/bringup/m5_sources.h::*telemetry::m5_sources::read_touch()"
-              ]
-            },
-            {
               "about": "The board runs each Module::init of its static constexpr module table through ossensor::init_all, so the pointer call in ossensor::init_module holds one of the table's init_* entries (#17).",
               "exact": true,
               "from": [
@@ -4848,16 +4828,6 @@
               ],
               "to": [
                 "firmware/esp-idf-waveshare-sim7670g/logger/sensor_modules.h::void board_modules::collect_*(oslogger::Row&, int64_t, void*)"
-              ]
-            },
-            {
-              "about": "Each module reads through one member of the constinit Sources in main.cpp. collect_identity calls settings, which is config::get.",
-              "exact": true,
-              "from": [
-                "firmware/esp-idf-waveshare-sim7670g/logger/sensor_modules.h::void board_modules::collect_identity(oslogger::Row&, int64_t, void*)"
-              ],
-              "to": [
-                "firmware/common/runtime/src/device_config.cpp::config::Settings config::get()"
               ]
             },
             {

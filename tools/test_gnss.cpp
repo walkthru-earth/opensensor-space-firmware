@@ -296,21 +296,18 @@ void row_mapping() {
   oslogger::LocationSample<NumericSample<4>> row{};
   // Source 2 lands in location_source with the cell centre as the point.
   const auto fix_at8 = cairo().at8;
-  assert(
-      oslogger::apply_cell(row, fix_at8, LocationSource::Gnss, {0, 1, 2, 3}));
-  assert(row.data[0] == static_cast<std::int64_t>(fix_at8) && row.data[1] == 8);
-  assert(row.data[2] == 2 && row.valid[0] && row.valid[1] && row.valid[2] &&
-         row.valid[3]);
+  assert(oslogger::apply_cell(row, fix_at8, LocationSource::Gnss, {0, 1, 2}));
+  assert(row.data[0] == static_cast<std::int64_t>(fix_at8));
+  assert(row.data[1] == 2 && row.valid[0] && row.valid[1] && row.valid[2]);
   const auto center = location::center_e7(fix_at8);
   assert(center);
-  assert(row.data[3] ==
+  assert(row.data[2] ==
          telemetry::pack_point_e7(center->longitude, center->latitude));
   // None clears every location field.
-  assert(
-      !oslogger::apply_cell(row, fix_at8, LocationSource::None, {0, 1, 2, 3}));
+  assert(!oslogger::apply_cell(row, fix_at8, LocationSource::None, {0, 1, 2}));
   for (const auto present : row.valid)
     assert(!present);
-  assert(!oslogger::apply_cell(row, 0, LocationSource::Gnss, {0, 1, 2, 3}));
+  assert(!oslogger::apply_cell(row, 0, LocationSource::Gnss, {0, 1, 2}));
   for (const auto present : row.valid)
     assert(!present);
 }
@@ -333,8 +330,8 @@ void no_split() {
       .cell = cairo().at9, .resolution = 9, .fix_mono_us = now};
   const auto a = gnss::select_location(first.location, here, now);
   const auto b = gnss::select_location(second.location, there, now);
-  assert(oslogger::apply_cell(first, a.cell, a.source, {0, 1, 2, 3}));
-  assert(oslogger::apply_cell(second, b.cell, b.source, {0, 1, 2, 3}));
+  assert(oslogger::apply_cell(first, a.cell, a.source, {0, 1, 2}));
+  assert(oslogger::apply_cell(second, b.cell, b.source, {0, 1, 2}));
   assert(first.data[0] != second.data[0]);
   assert(config::same_location(first.location, second.location));
   auto parked = second.location;
@@ -444,9 +441,9 @@ void phone_cell_rule() {
   pick = chosen(at_phone);
   assert(pick.cell == kConfigured && pick.source == LocationSource::Configured);
   Sample row = at_phone;
-  assert(oslogger::apply_cell(row, pick.cell, pick.source, {0, 1, 2, 3}));
+  assert(oslogger::apply_cell(row, pick.cell, pick.source, {0, 1, 2}));
   assert(row.data[0] == static_cast<std::int64_t>(kConfigured) &&
-         row.data[1] == 8 && row.data[2] == 1);
+         row.data[1] == 1);
   // Setting, updating and clearing it never splits a fixed Thing.
   assert(oslogger::same_file_labels(at_phone, configured));
   assert(oslogger::same_file_labels(configured, at_phone));

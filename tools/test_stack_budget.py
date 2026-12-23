@@ -1380,13 +1380,10 @@ SOURCE_READS = {
         "read_light": ("static constexpr board_modules::LightRead telemetry::{anonymous}::<lambda()>::_FUN()",
                        CORES3_LOGGER),
         "read_power": ("board_modules::PowerRead telemetry::m5_sources::read_supply()", M5),
-        "read_rtc": ("board_modules::RtcRead telemetry::m5_sources::read_rtc()", M5),
-        "read_touch": ("board_modules::TouchRead telemetry::m5_sources::read_touch()", M5),
         "probe_pms": ("bool telemetry::probe_pms()", "firmware/esp-idf-cores3/bringup/main.cpp"),
         "start_light": ("bool telemetry::{anonymous}::start_light()", CORES3_LOGGER),
     },
     "esp-idf-waveshare-sim7670g": {
-        "settings": ("config::Settings config::get()", "firmware/common/runtime/src/device_config.cpp"),
         "read_gauge": ("telemetry::contract::BatteryHealth {anonymous}::read_gauge(int64_t)", WAVESHARE_MAIN),
         "check_gauge_reset": ("void {anonymous}::check_gauge_reset()", WAVESHARE_MAIN),
         "check_thresholds": ("bool {anonymous}::check_thresholds()", WAVESHARE_MAIN),

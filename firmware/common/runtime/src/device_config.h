@@ -87,7 +87,6 @@ struct Settings {
   char sensor_vendor[16]{};
   char sensor_model[16]{};
   char sensor_serial[kSensorSerialMax + 1]{};
-  bool sensor_batch_candidate = false;
   NtpSettings ntp;
   LocationSettings location;
 };
@@ -110,18 +109,15 @@ struct Actions {
 bool load(bool display_detected);
 
 // Board-owned sensor identity rules. The runtime stores whatever identity the
-// owner provisions, but only the board knows which vendor and model are wired,
-// what a valid sticker serial looks like and which batches the board can
-// compute a candidate for. Strings and callbacks must have static lifetime.
-// A null `valid_serial` refuses any non-empty serial and a null
-// `batch_eligible` refuses the batch opt-in. Vendor and model are compared
-// exactly. An unset policy therefore refuses all sensor identity provisioning.
+// owner provisions, but only the board knows which vendor and model are wired
+// and what a valid sticker serial looks like. Strings and callbacks must have
+// static lifetime. A null `valid_serial` refuses any non-empty serial. Vendor
+// and model are compared exactly. An unset policy therefore refuses all sensor
+// identity provisioning.
 struct SensorPolicy {
   const char *vendor = nullptr;
   const char *model = nullptr;
   bool (*valid_serial)(const char *serial) = nullptr;
-  bool (*batch_eligible)(const char *vendor, const char *model,
-                         const char *serial) = nullptr;
 };
 
 // Board adapter installs its policy before load/start_links.
@@ -253,6 +249,14 @@ struct DeploymentId {
   std::array<char, kDeploymentIdMax + 1> text{};
 };
 
+// The serial of the main sensor as the owner typed it, `sensor.serial`, empty
+// when unset. Footer sensors[].serial (decision 0008). Each sample carries a
+// copy, because a footer has one value per file, so a change splits the file.
+// A serial a sensor reports about itself never comes here.
+struct SensorSerial {
+  std::array<char, kSensorSerialMax + 1> text{};
+};
+
 struct OwnerSettings {
   std::array<char, kOwnerTitleMax + 1> title{};
   std::array<char, kOwnerDescriptionMax + 1> description{};
@@ -271,6 +275,8 @@ OwnerSettings owner_settings();
 DeploymentId deployment_id();
 // True when both name the same deployment, the file split rule.
 bool same_deployment(const DeploymentId &, const DeploymentId &);
+// True when both hold the same typed serial, the file split rule.
+bool same_serial(const SensorSerial &, const SensorSerial &);
 
 // The setup record (decision 0003, #184). Bit i of `ack` marks step i of the
 // template firmware.setup done. `version` names that step list. It is the
@@ -292,13 +298,14 @@ struct SetupRecord {
 // A copy of the published record, safe from any task.
 SetupRecord setup_record();
 
-// The location and deployment id a sample carries, copied under one lock so a
-// row never pairs one request's location with another's deployment id. The
+// The location, deployment id and typed sensor serial a sample carries, copied
+// under one lock so a row never pairs values of two requests. The
 // setup record comes from the same lock, so the recording gate
 // (setup_pending) reads the location the row carries.
 struct SampleLabels {
   LocationSettings location;
   DeploymentId deployment;
+  SensorSerial sensor_serial;
   SetupRecord setup;
 };
 SampleLabels sample_labels();

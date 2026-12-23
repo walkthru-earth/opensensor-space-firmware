@@ -104,35 +104,47 @@ void sweep() {
 
 void lines() {
   char out[64];
-  auto n = oslogger::power::format_line(out, sizeof(out), State::Low, 3480, {});
+  auto n = oslogger::power::format_line(out, sizeof(out), State::Low, 3480,
+                                        nullptr, {});
   assert(n == std::strlen(out));
   assert(std::strcmp(out, "POWER STATE state=low mv=3480") == 0);
   n = oslogger::power::format_line(out, sizeof(out), State::Critical, 3301,
-                                   {.finalize = true});
+                                   nullptr, {.finalize = true});
   assert(std::strcmp(out, "POWER STATE state=critical mv=3301 "
                           "action=finalize") == 0 &&
          n == std::strlen(out));
-  oslogger::power::format_line(out, sizeof(out), State::Unknown, -1, {});
+  oslogger::power::format_line(out, sizeof(out), State::Unknown, -1, nullptr,
+                               {});
   assert(std::strcmp(out, "POWER STATE state=unknown mv=null") == 0);
   oslogger::power::format_line(out, sizeof(out), State::ExternalPowerLikely,
-                               4267, {});
+                               4267, nullptr, {});
   assert(std::strcmp(out, "POWER STATE state=external_power_likely "
                           "mv=4267") == 0);
   // The pause ends with action=resume (#167).
-  oslogger::power::format_line(out, sizeof(out), State::Ok, 3800,
+  oslogger::power::format_line(out, sizeof(out), State::Ok, 3800, nullptr,
                                {.changed = true, .resume = true});
   assert(std::strcmp(out, "POWER STATE state=ok mv=3800 action=resume") == 0);
+  // A board with a fuel gauge prints its mode (decision record 0008).
+  oslogger::power::format_line(out, sizeof(out), State::Ok, 3987, "hibernate",
+                               {});
+  assert(std::strcmp(out, "POWER STATE state=ok mv=3987 gauge=hibernate") == 0);
+  oslogger::power::format_line(out, sizeof(out), State::Critical, 3301,
+                               "active", {.finalize = true});
+  assert(std::strcmp(out, "POWER STATE state=critical mv=3301 gauge=active "
+                          "action=finalize") == 0);
   // Too small never reports a truncated line.
   char tiny[12];
   assert(oslogger::power::format_line(tiny, sizeof(tiny), State::Ok, 3900,
-                                      {}) == 0 &&
+                                      nullptr, {}) == 0 &&
          tiny[0] == '\0');
-  assert(oslogger::power::format_line(nullptr, 10, State::Ok, 1, {}) == 0);
+  assert(oslogger::power::format_line(nullptr, 10, State::Ok, 1, nullptr, {}) ==
+         0);
   constexpr std::size_t exact = sizeof("POWER STATE state=ok mv=3900") - 1;
   char fit[exact + 1];
-  assert(oslogger::power::format_line(fit, sizeof(fit), State::Ok, 3900, {}) ==
-         exact);
-  assert(oslogger::power::format_line(fit, exact, State::Ok, 3900, {}) == 0);
+  assert(oslogger::power::format_line(fit, sizeof(fit), State::Ok, 3900,
+                                      nullptr, {}) == exact);
+  assert(oslogger::power::format_line(fit, exact, State::Ok, 3900, nullptr,
+                                      {}) == 0);
 }
 
 // Fake card for attempt_close. Counts calls so the tests can prove a busy

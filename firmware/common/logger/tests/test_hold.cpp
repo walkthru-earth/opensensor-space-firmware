@@ -15,10 +15,12 @@ struct Labels {
   bool operator==(const Labels &) const = default;
 };
 struct Sample : opensensor::NumericSample<kCols> {
+  oslogger::SampleClock clock{};
   Labels location{};
   int deployment = 0;
 };
-// What a slot keeps, the labels only (#260).
+// What a slot keeps, the labels only (#260). The clock is no label, it differs
+// in every row.
 struct RowLabels {
   Labels location{};
   int deployment = 0;
@@ -48,6 +50,7 @@ Sample sample(std::int64_t seq, int cell = 1) {
   // field 4 stays null
   s.location.cell = cell;
   s.deployment = cell * 10;
+  s.clock.mono_us = seq * 10'000'000 + 7;
   return s;
 }
 
@@ -64,13 +67,19 @@ void layout_widths() {
   constexpr auto l = hold::layout(kTypes);
   static_assert(l.fields == 5);
   static_assert(l.valid_bytes == 1);
-  // label byte + validity byte + 8 + 4 + 4 + 8 + 4
-  static_assert(l.record_bytes == 1 + 1 + 28);
+  static_assert(hold::kClockBytes == 28);
+  // label byte + clock + validity byte + 8 + 4 + 4 + 8 + 4
+  static_assert(l.record_bytes == 1 + 28 + 1 + 28);
 }
 
 void round_trip_all_widths() {
   Fixture f(4);
-  const auto in = sample(-123456789012LL);
+  auto in = sample(-123456789012LL);
+  // Four values that differ, so a swapped pair fails.
+  in.clock = {.mono_us = 987654321012LL,
+              .anchor_mono_us = 11,
+              .anchor_utc_us = 1788890000000000LL,
+              .epoch = 3};
   f.ring.push(in);
   Sample out{};
   assert(f.ring.front(out));
@@ -80,6 +89,7 @@ void round_trip_all_widths() {
   }
   assert(!out.valid[4] && out.data[4] == 0);
   assert(out.location == in.location && out.deployment == in.deployment);
+  assert(out.clock == in.clock);
   f.ring.pop();
   assert(f.ring.size() == 0 && !f.ring.front(out));
 }
@@ -98,9 +108,12 @@ void front_overwrites_a_reused_row() {
   reused.valid.fill(1);
   reused.location.cell = 99;
   reused.deployment = 99;
+  reused.clock = {
+      .mono_us = 1, .anchor_mono_us = 2, .anchor_utc_us = 3, .epoch = 4};
   assert(f.ring.front(reused));
   assert(reused.data == fresh.data && reused.valid == fresh.valid);
   assert(reused.location == in.location && reused.deployment == in.deployment);
+  assert(reused.clock == in.clock);
   // The Int32 and Float fields kept their low bytes and nothing above them.
   assert(reused.data[1] == in.data[1] && reused.data[2] == in.data[2]);
   // Past the layout and the null field read as null zero.
@@ -148,16 +161,16 @@ void labels_follow_each_row() {
 }
 
 void capacity_respects_both_bounds() {
-  // CoreS3 widths: 28 Int64, 43 Int32, 11 Float, 1 ByteArray.
-  std::vector<PhysicalType> cores3;
-  cores3.insert(cores3.end(), 28, PhysicalType::Int64);
-  cores3.insert(cores3.end(), 43, PhysicalType::Int32);
-  cores3.insert(cores3.end(), 11, PhysicalType::Float);
-  cores3.push_back(PhysicalType::ByteArray);
-  const auto l = hold::layout(cores3);
-  assert(l.record_bytes == 1 + 11 + 28 * 8 + 54 * 4 + 8);
-  // 24 h at 10 s is 8640 rows and fits 4 MiB.
-  assert(hold::capacity(l, 24, 10000, 4096U * 1024U) == 8640);
+  // A mix of every width. tools/test_logger_hold.py checks the real tables.
+  std::vector<PhysicalType> wide;
+  wide.insert(wide.end(), 28, PhysicalType::Int64);
+  wide.insert(wide.end(), 43, PhysicalType::Int32);
+  wide.insert(wide.end(), 11, PhysicalType::Float);
+  wide.push_back(PhysicalType::ByteArray);
+  const auto l = hold::layout(wide);
+  assert(l.record_bytes == 1 + 28 + 11 + 28 * 8 + 54 * 4 + 8);
+  // 24 h at 10 s is 8640 rows.
+  assert(hold::capacity(l, 24, 10000, 8192U * 1024U) == 8640);
   // Memory bound wins below it.
   assert(hold::capacity(l, 24, 10000, 1024U * 1024U) ==
          1024U * 1024U / l.record_bytes);
@@ -221,6 +234,57 @@ void first_anchor_stays_pinned() {
   static_assert(hold::pin_first(none, first) == first);
   static_assert(hold::pin_first(first, later) == first);
 }
+
+// Decision record 0008. The anchors are no columns any more, so a held row
+// must keep its time since boot, and the drain must give it the exact UTC a
+// row taken after the anchor gets.
+void held_rows_get_the_same_utc() {
+  constexpr std::int32_t kGeneration = 1;
+  constexpr std::int64_t kAnchorMono = 250'000'123;
+  constexpr std::int64_t kAnchorNs = 1'788'890'000'123'456'000;
+  Fixture f(8);
+  std::vector<std::int64_t> taken;
+  for (int i = 0; i < 5; ++i) {
+    auto row = sample(i);
+    row.clock = oslogger::sample_clock(i * 10'000'000LL + i, 0, 0, 0);
+    // Undated, with the time since boot and nothing else.
+    assert(row.clock.epoch == 0 && row.clock.anchor_utc_us == 0 &&
+           row.clock.anchor_mono_us == 0);
+    taken.push_back(row.clock.mono_us);
+    f.ring.push(row);
+  }
+  // One row dated at capture, held behind the others by a later anchor.
+  auto dated = sample(5);
+  dated.clock =
+      oslogger::sample_clock(300'000'000, 2, 290'000'000, kAnchorNs + 40'000);
+  f.ring.push(dated);
+  Sample out{};
+  std::size_t at = 0;
+  while (f.ring.front(out)) {
+    if (out.clock.epoch == 0) {
+      assert(out.clock.mono_us == taken[at]);
+      out.clock = oslogger::sample_clock(out.clock.mono_us, kGeneration,
+                                         kAnchorMono, kAnchorNs);
+      const auto direct =
+          opensensor::utc::estimate_us(taken[at], kAnchorMono, kAnchorNs);
+      assert(oslogger::event_time_us(out.clock) == direct);
+      assert(direct == 1'788'890'000'123'456 + taken[at] - kAnchorMono);
+      assert(out.clock.epoch == kGeneration);
+    } else {
+      // The drain keeps a stamp made at capture.
+      assert(out.clock == dated.clock && at == 5);
+      assert(oslogger::event_time_us(out.clock) ==
+             1'788'890'000'123'456 + 40 + 10'000'000);
+    }
+    // The footer rule gives the time since boot back.
+    assert(oslogger::event_time_us(out.clock) - out.clock.anchor_utc_us +
+               out.clock.anchor_mono_us ==
+           out.clock.mono_us);
+    f.ring.pop();
+    ++at;
+  }
+  assert(at == 6 && f.ring.dropped() == 0);
+}
 } // namespace
 
 int main() {
@@ -234,5 +298,6 @@ int main() {
   zero_capacity_counts_every_row();
   admit_follows_setup_anchor_and_queue();
   first_anchor_stays_pinned();
+  held_rows_get_the_same_utc();
   std::puts("hold ok");
 }

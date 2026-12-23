@@ -181,7 +181,7 @@ int main(int argc, char **argv) {
   const auto apply = [](auto &row) {
     const auto chosen =
         opensensor::gnss::select_location(row.location, std::nullopt, 0);
-    return oslogger::apply_cell(row, chosen.cell, chosen.source, {0, 1, 2, 3});
+    return oslogger::apply_cell(row, chosen.cell, chosen.source, {0, 1, 2});
   };
   config::LocationSettings current{.cell = kAt8,
                                    .resolution = 8,
@@ -193,11 +193,11 @@ int main(int argc, char **argv) {
   current.cell = 0;
   std::strcpy(current.country, "EG");
   assert(captured.location.cell == kAt8);
-  assert(captured.data[0] == static_cast<std::int64_t>(kAt8) &&
-         captured.data[1] == 8);
+  assert(captured.valid[0] &&
+         captured.data[0] == static_cast<std::int64_t>(kAt8));
   // location_source 1, configured, and the cell centre as a packed point.
-  assert(captured.data[2] == 1 && captured.valid[2] && captured.valid[3]);
-  assert(captured.data[3] == telemetry::pack_point_e7(-1224182710, 377735151));
+  assert(captured.data[1] == 1 && captured.valid[1] && captured.valid[2]);
+  assert(captured.data[2] == telemetry::pack_point_e7(-1224182710, 377735151));
   // A snapshot cell that is not res 8 is never published, finer or coarser.
   for (const Cell other : {fine, coarse}) {
     captured.location.cell = other;

@@ -280,7 +280,7 @@ public:
     std::span<const StatColumn> columns;
     std::size_t time_field = 0;     // event_time_utc_us, INT64
     std::size_t cell_field = 0;     // h3_cell_id, INT64
-    std::size_t sequence_field = 0; // sequence, INT64
+    std::size_t sequence_field = 0; // sequence, INT32
     std::size_t field_count = 0;
   };
   // Checks the layout once. Every index must be under field_count.

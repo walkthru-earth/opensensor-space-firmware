@@ -40,7 +40,6 @@ void safe_error(ProvisionResult &result, const char *key) {
                                   "sensor.model",
                                   "sensor.serial",
                                   "sensor.identity",
-                                  "sensor.batch_candidate",
                                   "malformed",
                                   "line-too-long",
                                   "empty",
