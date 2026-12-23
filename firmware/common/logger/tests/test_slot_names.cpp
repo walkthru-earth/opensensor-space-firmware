@@ -400,6 +400,21 @@ void test_pending_names() {
     CHECK(keeper.begin(nvs.store(), kThing, kKept) == sn::Found::Loaded);
     CHECK(plain(give(keeper, nvs, kSlot + 9), 20));
   }
+  // A name of the pending time below the base number. Its count goes on with
+  // each file, also when the card with the last one is out (#328).
+  {
+    Nvs nvs;
+    nvs.marked = true;
+    sn::Keeper keeper;
+    (void)keeper.begin(nvs.store(), kThing, kKept);
+    CHECK(give(keeper, nvs, kSlot, 0).number == 10);
+    CHECK(keeper.restore(nvs.store(), kSlot, kSlot, 49).saved);
+    CHECK(keeper.record().lost_number() == 58);
+    for (unsigned number = 11; number <= 70; ++number) {
+      CHECK(plain(give(keeper, nvs, kSlot), number));
+      CHECK(keeper.begin(nvs.store(), kThing, kKept) == sn::Found::Loaded);
+    }
+  }
   // After a loss one pass over old slots needs no count, however long it is.
   sn::Record long_pass;
   long_pass.lose(kSlot, 58);
@@ -652,26 +667,29 @@ struct Board {
   sn::Keeper keeper;
   std::map<int, Files> stores; // finished files by store
   std::map<int, Files> suspects;
-  std::set<std::pair<Slot, unsigned>> given, since_loss;
-  // `again` counts the names given twice since the last loss.
+  Files given, since_loss, since_boot;
+  // `again` counts the names given twice since the last loss, with those of
+  // the boot that waited for the new record.
   unsigned twice = 0, again = 0, used_up = 0, random_names = 0, files = 0;
   std::mt19937 draw{1};
   int store = 0;
+  bool root_fails = false; // the root the file does not go to
 
   enum class Cut { None, BeforeSave, BeforeRename };
 
   sn::Found start(oslogger::thing_id::Origin origin = kKept) {
+    since_boot.clear();
     return keeper.begin(nvs.store(), kThing, origin);
   }
   void restore_if_pending(Slot now) {
-    if (!keeper.pending())
+    if (!keeper.pending() || root_fails)
       return;
     std::optional<Slot> newest;
     for (const int root : {store, 3}) // the card in the slot and the flash
       for (const auto &[slot, number] : stores[root])
         newest = std::max(newest, std::optional{slot});
     if (!keeper.restore(nvs.store(), now, newest, draw()).first)
-      since_loss.clear();
+      since_loss = since_boot;
   }
   // The number of the file, 0 when the slot is used up and -1 for a file that
   // never finished.
@@ -682,7 +700,8 @@ struct Board {
       return stores[store].contains(key) || suspects[store].contains(key) ||
                      stores[3].contains(key)
                  ? sn::NameState::Taken
-                 : sn::NameState::Free;
+             : root_fails ? sn::NameState::Unproven
+                          : sn::NameState::Free;
     };
     const auto choice = keeper.choose(slot, draw(), state);
     if (cut == Cut::BeforeSave)
@@ -701,6 +720,7 @@ struct Board {
     random_names += kept->random;
     twice += !given.insert({slot, kept->number}).second;
     again += !since_loss.insert({slot, kept->number}).second;
+    since_boot.insert({slot, kept->number});
     stores[store].insert({slot, kept->number});
     return kept->number;
   }
@@ -797,7 +817,11 @@ void lose_record(Board &board, unsigned how) {
   else
     board.nvs.lose_page();
 }
-Totals random_worlds(unsigned worlds, Start from, bool damage, double rate) {
+// With `waits` a root cannot be read at first, so the new record waits while
+// the board writes files on two cards. The run then passes the same slots
+// again.
+Totals random_worlds(unsigned worlds, Start from, bool damage, double rate,
+                     bool waits = false) {
   Totals totals;
   for (unsigned seed = 0; seed < worlds; ++seed) {
     std::mt19937 random{seed};
@@ -822,6 +846,18 @@ Totals random_worlds(unsigned worlds, Start from, bool damage, double rate) {
       lose_record(board, seed % 3);
       CHECK(board.start() ==
             (seed % 3 == 2 ? sn::Found::None : sn::Found::Damaged));
+      board.random_names = 0;
+    }
+    if (waits) {
+      board.root_fails = true;
+      for (int step = within(1, 60); step > 0; --step) {
+        board.store = within(0, 1);
+        CHECK(board.file(static_cast<Slot>(minute / 15 + within(0, 20))) >= 10);
+      }
+      board.root_fails = false;
+      CHECK(board.keeper.pending());
+      // Restores the record, so a restart from here on finds it.
+      CHECK(board.file(static_cast<Slot>(minute / 15)) > 0);
       board.random_names = 0;
     }
     for (int step = 0; step < 3000; ++step) {
@@ -941,6 +977,15 @@ void test_random_run() {
       report("record lost once", random_worlds(150, Start::Lost, false, 1.0));
   CHECK(once.again == 0 && once.used_up == 0);
   CHECK(once.twice * 1000 < once.files);
+  // The same, while the new record first had to wait for a root.
+  for (const auto from : {Start::Updated, Start::Lost}) {
+    const auto waited =
+        report(from == Start::Lost ? "lost record that waited"
+                                   : "updated board that waited",
+               random_worlds(150, from, false, 1.0, true));
+    CHECK(waited.files > 400000 && waited.again == 0);
+    CHECK(waited.used_up * 1000 < waited.files);
+  }
   const auto damaged = report("record lost at random",
                               random_worlds(150, Start::New, true, 1.0));
   CHECK(damaged.again == 0 && damaged.used_up == 0);
