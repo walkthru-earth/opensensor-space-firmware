@@ -173,8 +173,10 @@ blob, `slots`, in the `parquet` NVS namespace. `finalize_file()` saves it first
 and renames the `.partial` second, so a cut between the two skips a number and
 does not repeat one. When the save fails the file is still finished, under a
 random number, and the board keeps the name in RAM until a later save. A lost or
-unsaved record can repeat a name on another card, record 0007 lists the accepted
-limits. Log lines of the record.
+unsaved record can repeat a name on another card. With create only on, the store
+then keeps the first file and the second counts as `taken`. With it off, the
+second replaces the first in the store. Record 0007 lists the accepted limits.
+Log lines of the record.
 
 - `PARQUET NAMES state=loaded|new|damaged` at boot.
 - `PARQUET NAMES operation=name-record state=restored saved=1 runs=<n> counts=<n> floor=<slot>`
