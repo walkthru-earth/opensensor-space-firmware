@@ -60,15 +60,14 @@ class SensorList {
 public:
   static constexpr std::size_t kMax = 3;
 
-  // Keeps `report`, or replaces the entry with the same prefix. The main
+  // Keeps `seen`, or replaces the entry with the same prefix. The main
   // sensor goes first, the others follow in the order they answered. False
   // when the report is not valid or the list is full.
-  [[nodiscard]] constexpr bool report(const SensorReport &report) {
+  [[nodiscard]] constexpr bool report(const SensorReport &seen) {
     SensorEntry entry;
-    if (report.model.empty() || !sensor_prefix(report.prefix) ||
-        !copy(entry.model, report.model) ||
-        !copy(entry.prefix, report.prefix) ||
-        !copy(entry.firmware, report.firmware))
+    if (seen.model.empty() || !sensor_prefix(seen.prefix) ||
+        !copy(entry.model, seen.model) || !copy(entry.prefix, seen.prefix) ||
+        !copy(entry.firmware, seen.firmware))
       return false;
     const auto end = entries_.begin() + count_;
     const auto same = std::find_if(entries_.begin(), end,
@@ -83,7 +82,7 @@ public:
       return false;
     *end = entry;
     ++count_;
-    if (report.prefix.empty())
+    if (seen.prefix.empty())
       std::rotate(entries_.begin(), end, end + 1);
     return true;
   }

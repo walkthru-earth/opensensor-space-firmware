@@ -7,6 +7,7 @@
 
 #include "os_logger.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -29,10 +30,10 @@ struct RuntimeColumns {
 // The index of `name`, or fields.size() when the table has no such column.
 [[nodiscard]] constexpr std::size_t find_field(std::span<const Field> fields,
                                                std::string_view name) {
-  for (std::size_t i = 0; i < fields.size(); ++i)
-    if (fields[i].name != nullptr && name == fields[i].name)
-      return i;
-  return fields.size();
+  const auto found = std::ranges::find_if(fields, [name](const Field &field) {
+    return field.name != nullptr && name == field.name;
+  });
+  return static_cast<std::size_t>(found - fields.begin());
 }
 
 // The columns, or the name of the first one that is missing or has another
@@ -42,10 +43,10 @@ runtime_columns(std::span<const Field> fields) {
   using telemetry::LogicalType;
   using telemetry::PhysicalType;
   struct Wanted {
-    const char *name;
-    PhysicalType type;
-    LogicalType logical;
-    std::size_t RuntimeColumns::*index;
+    const char *name = nullptr;
+    PhysicalType type = PhysicalType::Int32;
+    LogicalType logical = LogicalType::None;
+    std::size_t RuntimeColumns::*index = nullptr;
   };
   constexpr std::array<Wanted, 7> kWanted{{
       {"event_time_utc_us", PhysicalType::Int64,
@@ -78,11 +79,12 @@ runtime_columns(std::span<const Field> fields) {
 // Every field id is above 0 and used once (column_ids.h).
 [[nodiscard]] constexpr bool field_ids_valid(std::span<const Field> fields) {
   for (std::size_t i = 0; i < fields.size(); ++i) {
-    if (fields[i].field_id <= 0)
+    const auto id = fields[i].field_id;
+    if (id <= 0 ||
+        std::ranges::any_of(fields.first(i), [id](const Field &earlier) {
+          return earlier.field_id == id;
+        }))
       return false;
-    for (std::size_t j = 0; j < i; ++j)
-      if (fields[j].field_id == fields[i].field_id)
-        return false;
   }
   return true;
 }
