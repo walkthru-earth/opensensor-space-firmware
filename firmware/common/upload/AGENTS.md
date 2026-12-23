@@ -361,6 +361,8 @@ from the source and `GLUE_MUTATIONS` breaks each one and requires
 - A ledger on the flash volume, so a Thing with no card can upload. Today
   the state is `wait_storage` until a card is mounted, and flash files
   upload after their copy back.
-- A host `upload-catalog` task that writes the month Catalogs and the root
-  Catalog the profile assigns to the host. The board writes only its Thing
-  Collection, README.md and AGENTS.md.
+- `thumbnail.png` and `items.parquet`, which the profile assigns to the host.
+  The root, year and month Catalogs are written by `pixi run upload-catalog`
+  on a computer, see
+  [development](../../../docs/shared/development.md#catalog-documents-of-a-store).
+  The board writes only its Thing Collection, README.md and AGENTS.md.

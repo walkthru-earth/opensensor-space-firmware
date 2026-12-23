@@ -59,7 +59,8 @@ source.coop account, is 3 to 63 lower case letters, digits, dots and
 hyphens, with no underscore. Each prefix segment starts with a letter or
 digit and holds only letters, digits, `.`, `_` and `-`, so no `=`.
 
-The host tool that writes the root catalog (planned `pixi run upload-catalog`)
+The host tool that writes the root, year and month Catalogs
+([`pixi run upload-catalog`](development.md#catalog-documents-of-a-store))
 needs its own key with read, list and write. Keep that key on your computer or
 in CI, never on a board or the phone.
 

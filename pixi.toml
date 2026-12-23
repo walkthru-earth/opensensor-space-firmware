@@ -69,6 +69,10 @@ size-survey-test = "python tools/test_parquet_size_survey.py"
 # Host compactor prototype, dated Hive tree to LZ4_RAW Parquet V2 under a separate prefix (#136, DR 0002).
 compact = "python tools/compact_archive.py"
 compact-test = "python tools/test_compact_archive.py"
+# Root, year and month Catalogs of a store, written to artifacts/upload-catalog.
+# Only --upload changes the store. See docs/shared/development.md.
+upload-catalog = "python tools/upload_catalog.py"
+upload-catalog-test = "python tools/test_upload_catalog.py"
 # CI image size table, falls back to absolute sizes on a malformed baseline (#45).
 size-report-test = "python tools/test_size_report.py"
 # Fail closed when an app image uses more than its share of the smallest app slot (#45).
@@ -323,6 +327,9 @@ cryptography = "==51.0.1"
 # 2026-11-17 for both platforms. Rechecked 2026-12-17, 13.0.0 is still the
 # latest stable release on PyPI and conda-forge.
 pillow = "==13.0.0"
+# tools/upload_catalog.py runs the catalog host job of stac-opensensor, which is
+# JavaScript. 26 is the LTS line since 2026-10-28.
+nodejs = ">=26.13.1,<27"
 
 [activation.env]
 # Firmware SDKs are large and are not conda packages, so tools/idf-env.sh
