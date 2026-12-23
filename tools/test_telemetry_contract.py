@@ -14,6 +14,7 @@ import io
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 
@@ -24,6 +25,7 @@ from unittest.mock import patch
 
 import duckdb
 import board_template
+import contract_columns
 import footer_contract
 import live_key_fixture
 import pyarrow as pa
@@ -36,10 +38,16 @@ FIRMWARE = Path(__file__).resolve().parents[1] / "firmware/esp-idf-cores3/bringu
 # (#17 step 6). The row equality fixture compares the modules with it, so an
 # edit made the same way in both would pass there. This pin makes any edit to
 # the reference fail here, and the new hash shows up in review. Move it only
-# with a contract change the modules make on purpose. The last move (#17) only
-# renamed the Plantower namespace to embedded_sensor_codecs::plantower when the
-# drivers moved to walkthru-earth/embedded-sensor-codecs.
-CORES3_COLLECT_REFERENCE_SHA256 = "3644520ce75c9d20ba84f3017caeeef65f814b92fbe49a3d5459b7b772586a18"
+# with a contract change the modules make on purpose. The last move is the lean
+# columns of decision 0008, which dropped and renamed columns on both sides.
+CORES3_COLLECT_REFERENCE_SHA256 = "a12f95392e07fed3a44147945dd11b0938e184b43f7d0b9b96a31e2d3af7799c"
+
+# The frame words in frame order, CF=1 mass, atmospheric mass, counts.
+PMS_COLUMNS = ("pm1_cf1_ug_m3", "pm25_cf1_ug_m3", "pm10_cf1_ug_m3", "pm1_ug_m3", "pm25_ug_m3", "pm10_ug_m3",
+               "particles_gt03_per_01l", "particles_gt05_per_01l", "particles_gt10_per_01l",
+               "particles_gt25_per_01l", "particles_gt50_per_01l", "particles_gt100_per_01l")
+SENSORS = [{"model": "PMSA003", "prefix": "", "firmware": "145"}]
+
 
 def require(condition: bool, message: str) -> None:
     if not condition:
@@ -104,7 +112,7 @@ def check_m5_pins(root: Path) -> None:
           f"{len(mutations)} mutations fail", flush=True)
 
 
-def check_file(path: Path, dictionary: dict, anchored: bool, compressed: bool, located: bool) -> None:
+def check_file(path: Path, dictionary: dict, corrected: bool, compressed: bool, located: bool) -> None:
     parquet = pq.ParquetFile(path)
     table = parquet.read()
     fields = dictionary["fields"]
@@ -112,7 +120,7 @@ def check_file(path: Path, dictionary: dict, anchored: bool, compressed: bool, l
     require(table.column_names == [f["name"] for f in fields], "dictionary/schema order")
     types = {1: pa.int32(), 2: pa.int64(), 4: pa.float32(), 6: pa.binary()}
     utc_fields = {f["name"] for f in fields if f["unit"] == "us_since_unix_epoch"}
-    require(utc_fields == {"event_time_utc_us", "clock_anchor_utc_us"}, "UTC instant fields")
+    require(utc_fields == {"event_time_utc_us"}, "UTC instant fields")
     for field, definition in zip(parquet.schema_arrow, fields, strict=True):
         expected = (pa.timestamp("us", tz="UTC") if field.name in utc_fields else
                     pa.uint8() if definition["unit"] == "uint8_code" else types[definition["type"]])
@@ -125,10 +133,11 @@ def check_file(path: Path, dictionary: dict, anchored: bool, compressed: bool, l
     dict_sha, desc = footer_contract.board_digests(FIRMWARE)
     footer = footer_contract.check_file(path, dict_sha=dict_sha, desc=desc, bbox=bbox)
     footer_contract.check_document(footer, dictionary, "m5stack-cores3", compressed=compressed,
-                                   row_groups=1)
-    require(dictionary["schema"] == "cores3-telemetry-v6", "schema version")
-    require(dictionary["dictionary"] == "cores3-telemetry-v9",
-            "dictionary version tracks the field table bytes, now with the light_status LIVE key")
+                                   row_groups=1, sensors=SENSORS, plantower=True)
+    footer_contract.check_logger_columns(table, footer, corrected)
+    require(dictionary["schema"] == "cores3-telemetry-v7" and dictionary["schema_version"] == 7, "schema version")
+    require(dictionary["dictionary"] == "cores3-telemetry-v10",
+            "dictionary version tracks the field table bytes, now with the lean columns")
     require(parquet.metadata.created_by == f"opensensor-space-firmware version 0.3 (build {dictionary['firmware']})",
             "firmware identity in created_by")
     group = parquet.metadata.row_group(0)
@@ -139,14 +148,9 @@ def check_file(path: Path, dictionary: dict, anchored: bool, compressed: bool, l
     sequence = group.column(by_name["sequence"]).statistics
     require((sequence.min, sequence.max, sequence.null_count) == (0, 89, 0), "sequence statistics")
     utc = group.column(by_name["event_time_utc_us"]).statistics
-    require(utc.null_count == (0 if anchored else 90) and utc.has_min_max == anchored, "UTC statistics")
-    if anchored:
-        # PyArrow presents TIMESTAMP statistics as datetimes (microseconds).
-        epoch = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
-        micros = [(bound - epoch) // datetime.timedelta(microseconds=1) for bound in (utc.min, utc.max)]
-        require(micros == [1788890005000000, 1788890895000000], "UTC range in footer")
-    ambient = group.column(by_name["ambient_temperature_c"]).statistics
-    require(ambient.null_count == 90 and not ambient.has_min_max, "all-null column has no bounds")
+    require(utc.null_count == 0 and utc.has_min_max, "UTC statistics")
+    accel = group.column(by_name["accel_y_g"]).statistics
+    require(accel.null_count == 90 and not accel.has_min_max, "all-null column has no bounds")
     # Cast the annotated instants back to their INT64 microseconds for value checks.
     table = pa.table({name: column.cast(pa.int64()) if name in utc_fields else column
                       for name, column in zip(table.column_names, table.columns)})
@@ -164,22 +168,14 @@ def check_file(path: Path, dictionary: dict, anchored: bool, compressed: bool, l
         require(parquet.metadata.row_group(0).column(i).compression ==
                 ("LZ4" if compressed else "UNCOMPRESSED"), "column codec")
     for i, row in enumerate(table.to_pylist()):
-        now = 20000000 + i * 10000000
-        require(row["schema_version"] == dictionary["schema_version"] == 6 and row["sequence"] == i, "identity")
-        require(row["collection_completed_mono_us"] == now + 1234, "completion time")
-        require(row["pms_received_mono_us"] == (now - 250000 if i else None), "PMS receipt")
-        require(row["clock_anchor_mono_us"] == (15000000 if anchored else None), "anchor mono")
-        require(row["clock_anchor_utc_us"] == (1788890000000000 if anchored else None), "anchor UTC")
-        require(row["event_time_utc_us"] ==
-                (1788890000000000 + (now - 15000000) if anchored else None), "UTC estimate")
-        require(row["clock_epoch"] == row["clock_status"] == int(anchored), "clock status")
-        require(row["ambient_temperature_c"] is None and row["battery_current_ma"] is None,
-                "unsupported measurements stay null")
+        require(row["sensor_status"] == (4 if i else 0), "sensor_status")
+        for j, name in enumerate(PMS_COLUMNS):
+            require(row[name] == (i + j if i else None), f"{name} is null unless sensor_status is 4")
+        require(row["accel_x_g"] == 0.125 and row["accel_y_g"] is None, "a value that is not finite stays null")
     with duckdb.connect() as connection:
-        # DuckDB presents the annotated columns as TIMESTAMPTZ (microseconds).
+        # DuckDB presents the annotated column as TIMESTAMPTZ (microseconds).
         other = connection.sql(
-            "SELECT * REPLACE (epoch_us(event_time_utc_us) AS event_time_utc_us, "
-            "epoch_us(clock_anchor_utc_us) AS clock_anchor_utc_us) "
+            "SELECT * REPLACE (epoch_us(event_time_utc_us) AS event_time_utc_us) "
             "FROM read_parquet(?, hive_partitioning=false)",
             params=[str(path)]).to_arrow_table()
     # check_location compares geometry, which DuckDB presents as GEOMETRY.
@@ -192,6 +188,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sanitize", action="store_true")
     parser.add_argument("--dictionary-out", type=Path)
+    parser.add_argument("--file-out", type=Path, help="keep one written file, for test_four_board_files.py")
     parser.add_argument("--write-template", action="store_true",
                         help="regenerate telemetry_template.h and telemetry_descriptor_digest.h")
     args = parser.parse_args()
@@ -257,22 +254,7 @@ def main() -> None:
         if board_template.run(executable, firmware, dictionary, [firmware / "telemetry_logger.cpp"], args.write_template,
                               "pixi run python tools/test_telemetry_contract.py --write-template") is None:
             return
-        baseline = [(f["name"], f["type"]) for f in fields[:73]]
-        # Golden names/types/order from the 47d8f83 hardware-baseline schema, with
-        # the two UTC instants renamed to *_utc_us for TIMESTAMP(MICROS, UTC).
-        require(hashlib.sha256(json.dumps(baseline, separators=(",", ":")).encode()).hexdigest()
-                == "9dc2fffac111ff4e7b79b763fbbcb300cad3e2040e1a4c9b6323c14843f534ec",
-                "original 73-column schema changed")
-        require(hashlib.sha256(json.dumps([(f["name"], f["type"]) for f in fields[:77]],
-                                         separators=(",", ":")).encode()).hexdigest()
-                == "511b231ecdbf8f93fc3acbca42d5fceef7c3808551af1d035866cc0da4366135",
-                "original 77-column prefix changed")
-        # The Thing release (#83) is the field table baseline. Later fields
-        # append only, so this 81-column prefix never changes.
-        thing_baseline = hashlib.sha256(json.dumps([(f["name"], f["type"]) for f in fields[:81]],
-                                                   separators=(",", ":")).encode()).hexdigest()
-        require(thing_baseline == "c3ebd39ab723436c435c0fbec93cba449fae7544a7c3a04a1fbceb43ea0de4c3",
-                "Thing baseline 81-column prefix changed")
+        contract_columns.check("m5stack-cores3", fields)
         inc = (firmware / "telemetry_fields.inc").read_text()
         rows = re.findall(r'^FIELD\((\w+), .*, "([a-z0-9_]*)", ([0-9])\)$', inc, re.M)
         require(rows == [(f["name"], f["live"], str(f["decimals"])) for f in fields],
@@ -280,8 +262,9 @@ def main() -> None:
         require(all(f["decimals"] == 0 if f["type"] != 4 else 0 <= f["decimals"] <= live_key_fixture.MAX_LIVE_DECIMALS
                     for f in fields),
                 f"decimals is 0 for integer fields and at most {live_key_fixture.MAX_LIVE_DECIMALS} for Float")
-        require(dictionary["firmware"] == "idf-cores3-parquet-v6.46", "firmware identity")
-        footer_contract.check_board(executable, firmware, dictionary, "m5stack-cores3")
+        require(dictionary["firmware"] == "idf-cores3-parquet-v6.47", "firmware identity")
+        footer_contract.check_board(executable, firmware, dictionary, "m5stack-cores3", sensors=SENSORS,
+                                    plantower=True)
         live = subprocess.check_output([str(executable), "live"], text=True).strip()
         live_key_fixture.assert_rejects_drift("cores3", dictionary["sha256"], dictionary["firmware"], live)
         require(live_key_fixture.check("cores3", dictionary["sha256"], dictionary["firmware"], live) ==
@@ -289,9 +272,7 @@ def main() -> None:
         print("PASS CoreS3 LIVE keys match the frozen fixture for digest " + dictionary["sha256"][:8], flush=True)
         live_key_fixture.check_key_meaning("cores3", dictionary["sha256"], fields)
         print("PASS each LIVE key maps to one field across all digests and is in the protocol LIVE table", flush=True)
-        require(len(fields) == len({f["name"] for f in fields}) == 81, "unique dictionary fields")
-        require([f["field_id"] for f in fields] == list(range(1, 82)), "append-only 1-based field ids")
-        require(len({f["property"] for f in fields}) == 81, "unique property identifiers")
+        require(len({f["property"] for f in fields}) == 38, "unique property identifiers")
         for field in fields:
             require(re.fullmatch(r"[a-z][a-z0-9_]*", field["name"]) is not None, "safe field token")
             require(all(field[key] for key in ("procedure", "unit", "validity")), "complete metadata")
@@ -299,15 +280,17 @@ def main() -> None:
                                  r"|urn:walkthru-earth:property:[a-z][a-z0-9_]*", field["property"]) is not None
                     and re.search(r"cores3|waveshare|sim76|simcom|m5|esp32|espressif|pms|plantower|bmi|bmm|bosch|ltr|lite_on|liteon|axp|x_powers|xpowers|bm8563|belling|ft6336|focaltech|max1704|maxim|sht|sensirion", field["property"]) is None,
                     "board neutral property")
-        for anchored in (False, True):
+        for corrected in (False, True):
             for compressed in (False, True):
                 for located in (False, True):
-                    path = directory / f"{anchored}-{compressed}-{located}.parquet"
+                    path = directory / f"{corrected}-{compressed}-{located}.parquet"
                     subprocess.run([str(executable), str(path), "lz4" if compressed else "none",
-                                    "anchored" if anchored else "unsynced",
+                                    "corrected" if corrected else "anchored",
                                     "located" if located else "unset"], check=True)
-                    check_file(path, dictionary, anchored, compressed, located)
-                    print(f"PASS 90 x 81 contract: anchored={anchored} lz4={compressed} location={located}; both readers", flush=True)
+                    check_file(path, dictionary, corrected, compressed, located)
+                    print(f"PASS 90 x 38 contract: corrected={corrected} lz4={compressed} location={located}; both readers", flush=True)
+        if args.file_out:
+            shutil.copyfile(directory / "True-True-True.parquet", args.file_out)
         if args.dictionary_out:
             with args.dictionary_out.open("x") as output:
                 json.dump(dictionary, output, indent=2)

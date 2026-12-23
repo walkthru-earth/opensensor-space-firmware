@@ -68,15 +68,16 @@ pinned ESP-IDF toolchain, component manifests and partition files. Never borrow 
   VBUS only, so the PMS5003T and SPS30 have no supply on battery. Wiring, power
   and bench steps are in
   `docs/boards/waveshare-esp32-s3-sim7670g/i2c-sensors.md`.
-- Current firmware is `idf-waveshare-parquet-v2.40`, schema v7/dictionary v10
-  with 88 fields. Fields 57 to 62 hold MAX17048 diagnostics and the shared
-  `power/` battery health state. Fields 63 to 76 are the SEN63C and 77 to 88 the
-  SPS30. `board.json` renames the SEN63C climate, and `kSen63cRenames` in
+- Current firmware is `idf-waveshare-parquet-v2.41`, schema v8/dictionary v11
+  with 50 fields ([decision 0008](../../docs/shared/decisions/0008-lean-columns.md)).
+  The PMS5003T is the main sensor and has the plain names. The SEN63C has the
+  prefix `sen6x_` and the SPS30 `sps30_`. Never fill a plain name from a second
+  sensor. `board.json` renames the SEN63C columns, and `kSen63cRenames` in
   `sensor_modules.h` must list the same renames. Battery thresholds live in
   `telemetry_contract.h` (`kBatteryThresholds`) and are uncalibrated until a
   dated discharge run. VCELL senses the VBAT rail, so external power is only
-  inferred. The gauge ALRT pin is tied to ground, so never rely on alerts. Preserve the original 52-field order. Field ids are the
-  1-based `telemetry_fields.inc` position, so only append fields. Each `FIELD`
+  inferred. The gauge ALRT pin is tied to ground, so never rely on alerts. Field ids come from
+  the shared column list by name, so only append fields. Each `FIELD`
   row ends with its LIVE key ("" stays off LIVE) and its LIVE float decimals, so
   the dictionary digest covers both and any change needs a matching mobile app release. Shared H3 helpers
   publish only a res 8 cell (#139) and its centre point, the configured cell for a

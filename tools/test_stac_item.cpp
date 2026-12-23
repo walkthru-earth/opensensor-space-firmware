@@ -198,7 +198,7 @@ double from_bits(const std::string &hex) {
       static_cast<std::uint64_t>(std::strtoull(hex.c_str(), nullptr, 16)));
 }
 
-// Lines from test_stac_item.py, each from canonical.mjs at a2d9d426.
+// Lines from test_stac_item.py, each from canonical.mjs at 3e0b0568.
 //   round2 <input bits> <result bits>
 //   rfc3339 <microseconds> <text>
 //   id <microseconds> x<hex name> <x<hex id> or ->
@@ -619,17 +619,40 @@ std::size_t largest_item() {
 int room() {
   static char json[oslogger::footer::kMaxJsonBytes + 1];
   const std::string deployment(::config::kDeploymentIdMax, 'd');
-  const auto footer =
-      oslogger::footer::build(json, footerfixture::board_config(),
-                              {.device = footerfixture::kDevice,
-                               .thing = footerfixture::kThing,
-                               .boot = footerfixture::kBoot,
-                               .mobility = "moving",
-                               .deployment = deployment.c_str()},
-                              {.counter = 4294967295U,
-                               .row_groups = telemetry::kMaxRowGroups,
-                               .compression = "UNCOMPRESSED",
-                               .benchmark = false});
+  // Three sensors with the longest texts and the largest numbers.
+  oslogger::SensorList sensors;
+  const std::string model(sizeof(oslogger::SensorEntry{}.model) - 1, 'M');
+  const std::string version(sizeof(oslogger::SensorEntry{}.firmware) - 1, '9');
+  for (const char *prefix : {"", "sen6x12_", "sps3012_"})
+    footerfixture::report(
+        sensors, {.model = model, .prefix = prefix, .firmware = version});
+  const std::string serial(::config::kSensorSerialMax, 's');
+  constexpr auto kLargest = std::numeric_limits<std::uint64_t>::max();
+  constexpr auto kLargest32 = std::numeric_limits<std::uint32_t>::max();
+  constexpr auto kLatest = std::numeric_limits<std::int64_t>::max();
+  const auto footer = oslogger::footer::build(
+      json, footerfixture::board_config(),
+      {.device = footerfixture::kDevice,
+       .thing = footerfixture::kThing,
+       .boot = footerfixture::kBoot,
+       .mobility = "moving",
+       .deployment = deployment.c_str()},
+      {.clock = {.anchor_utc_us = kLatest, .anchor_mono_us = kLatest},
+       .sensors = sensors.entries(),
+       .typed_serial = serial.c_str(),
+       .health = {.heap_min_free_bytes = kLargest,
+                  .psram_free_bytes = kLargest,
+                  .rows_dropped = kLargest,
+                  .sample_deadlines_missed = kLargest,
+                  .storage_errors = kLargest,
+                  .queue_high_water = kLargest,
+                  .sensor = oslogger::SensorErrors{.checksum = kLargest32,
+                                                   .length = kLargest32,
+                                                   .last_error = kLargest32}}},
+      {.counter = 4294967295U,
+       .row_groups = telemetry::kMaxRowGroups,
+       .compression = "UNCOMPRESSED",
+       .benchmark = false});
   check(footer.has_value(), "the longest footer builds");
   std::printf(
       "{\"columns\":%zu,\"max_columns\":%zu,\"item\":%zu,"

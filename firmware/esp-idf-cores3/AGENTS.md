@@ -20,15 +20,16 @@ in `../../docs/boards/m5stack-cores3/` (start at its `README.md`).
   `OSCommon` own their services; never add a second owner for a bus/radio.
 - M134/PMSA003 is optional. Preserve missing sensor values as null, and keep
   RTC writes on the main task rather than the storage worker.
-- Current firmware is `idf-cores3-parquet-v6.46`, schema v6/dictionary v9 with
-  81 fields. Each `FIELD` row ends with its LIVE key and decimals, so changing
+- Current firmware is `idf-cores3-parquet-v6.47`, schema v7/dictionary v10 with
+  38 fields ([decision 0008](../../docs/shared/decisions/0008-lean-columns.md)).
+  Each `FIELD` row ends with its LIVE key and decimals, so changing
   either changes the digest and needs a new entry in `tools/fixtures/live_keys/cores3.json`.
-  Preserve the original 77-field order. Field ids are the 1-based
-  `telemetry_fields.inc` position, so only append fields. H3 and NTP policy are
+  Field ids come from the shared column list by name, so only append fields.
+  H3 and NTP policy are
   shared services: capture the coarsened Thing location with each sample, keep
   country owner-declared, and never initialize GPS or infer country here.
 - CoreS3 has no GNSS receiver and passes no `Hooks::gnss_fix`, so a moving
-  Thing writes location nulls, `location_source` included. Only a fixed Thing
+  Thing writes nulls in the three location columns. Only a fixed Thing
   gets the configured cell.
 - Sensor collection runs the module table in `bringup/sensor_modules.h` (#17
   step 6), and the M5Unified reads behind it live in `bringup/m5_sources.h`.

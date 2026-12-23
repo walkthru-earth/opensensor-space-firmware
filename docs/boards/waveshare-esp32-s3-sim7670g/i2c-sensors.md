@@ -81,7 +81,7 @@ board has no boost converter from the battery to 5 V.
 | Solar only | Powered through VBAT | **Not powered** |
 
 A field Thing with an SPS30 or a PMS5003T needs its own boost converter from
-VBAT to 5 V. Firmware cannot fix this. On battery the rows say so. `pms_status`
+VBAT to 5 V. Firmware cannot fix this. On battery the rows say so. `sensor_status`
 turns stale (or missing after a boot on battery), `sps30_status` reads
 missing, and their values are null.
 
@@ -120,21 +120,21 @@ a run on battery.
 - Error bits are latched into the next row and then cleared in the sensor.
 - A device status read that fails is tried again every 500 ms. When the last
   good read is more than 8 s old (the 5 s interval plus the 3 s stale limit),
-  `sen6x_device_status` or `sps30_device_status` goes null. The log says
+  `sen6x_flags` or `sps30_flags` goes null. The log says
   `status_read=stale` once, and `status_read=ok` once it works again. The
   readings carry on. An error seen before that still nulls them in the next row.
 - A probe, stop or start can hold the board task for about 1.5 s, so none
   begins in the 2 s before a sample. A plain read is short, but it can still
   delay a sample that falls due while it runs.
-- `sps30_device_status` is null on SPS30 firmware before 2.2, which has no
+- `sps30_flags` is null on SPS30 firmware before 2.2, which has no
   status register.
 - The firmware changes no sensor setting. Altitude, CO2 self calibration, the
   temperature offset and the fan cleaning interval stay as the sensor has them.
 
 Columns and LIVE keys are in the
-[migration notes](../../shared/mobile-migration.md). The SEN63C climate is
-`sen6x_temperature_c` and `sen6x_humidity_percent` here, because the PMS5003T
-already owns `ambient_temperature_c` and `relative_humidity_percent`.
+[migration notes](../../shared/mobile-migration.md). The PMS5003T is
+the main sensor and has the plain names, such as `pm25_ug_m3`. The SEN63C has the
+prefix `sen6x_` and the SPS30 `sps30_`. `co2_ppm` has no prefix.
 
 ## Bench steps
 
@@ -170,25 +170,29 @@ pixi run parquet-device fetch --port <port> "<file>" --out $A/$NAME
 F=$(find $A/$NAME -name '*.parquet' | head -1)
 ```
 
-**The row table.** This prints one line per row with the columns to judge.
+**The row table.** This prints one line per row with the columns to judge, then
+the `health` part of the file footer and the largest delay of a sample.
 
 ```sh
-pixi run python - "$F" <<'PY'
-import duckdb, sys
+pixi run python - "$F" "$A/$NAME.log" <<'PY'
+import json, re, sys, duckdb
 duckdb.read_parquet(sys.argv[1]).project("""
-  sequence AS seq, sample_jitter_us // 1000 AS late_ms,
-  sample_deadlines_missed AS missed, rows_dropped AS dropped,
-  gauge_status AS gauge, battery_mv, pms_status AS pms, sen6x_status AS sen,
-  sps30_status AS sps, sen6x_device_status AS sen_dev,
-  sps30_device_status AS sps_dev, pm25_atmospheric_ug_m3 AS pms_pm25,
-  pm25_mass_ug_m3 AS sen_pm25, sps30_pm25_mass_ug_m3 AS sps_pm25, co2_ppm,
+  sequence AS seq, battery_mv, battery_health_state AS health,
+  sensor_status AS pms, sen6x_status AS sen, sps30_status AS sps,
+  sen6x_flags AS sen_dev, sps30_flags AS sps_dev, pm25_ug_m3 AS pms_pm25,
+  sen6x_pm25_ug_m3 AS sen_pm25, sps30_pm25_ug_m3 AS sps_pm25, co2_ppm,
   sen6x_temperature_c AS t, sen6x_humidity_percent AS rh
 """).order("seq").show(max_rows=200, max_width=250)
+footer = duckdb.sql("SELECT decode(value) FROM parquet_kv_metadata(?) "
+                    "WHERE decode(key) = 'opensensor'", params=[sys.argv[1]]).fetchall()
+print(json.loads(footer[0][0])["health"])
+rows = re.findall(r"PARQUET ROW .*jitter_us=(-?\d+)", open(sys.argv[2], errors="replace").read())
+print("late_ms", max(map(int, rows)) // 1000 if rows else "no PARQUET ROW line")
 PY
 ```
 
-In every table `missed` and `dropped` must be 0 and `late_ms` below 200. A
-status of 4 means valid and 0 means missing.
+In every step `rows_dropped` and `sample_deadlines_missed` must be 0, `seq` has no
+gap and `late_ms` is below 200. A status of 4 means valid and 0 means missing.
 
 1. **New image, no new sensor.** Leave the PMS5003T and the 18650 connected as
    they are. Do not connect the SEN63C or the SPS30. Build the image, run the
@@ -208,10 +212,10 @@ status of 4 means valid and 0 means missing.
    grep -E 'firmware=|OS GAUGE bus_ready|OS SEN6X|OS SPS30|PARQUET HOLD|DIAG heap' $A/step1.log
    ```
 
-   - Expected lines. `firmware=idf-waveshare-parquet-v2.40`,
+   - Expected lines. `firmware=idf-waveshare-parquet-v2.41`,
      `OS GAUGE bus_ready=1`, one `OS SEN6X absent`, one `OS SPS30 absent` and
-     `PARQUET HOLD state=ready rows=8640 row_bytes=492`.
-   - Pass when all lines are there, `gauge` and `battery_mv` look as before,
+     `PARQUET HOLD state=ready rows=8640 row_bytes=252`.
+   - Pass when all lines are there, `health` and `battery_mv` look as before,
      `pms` is 4 in the last 10 rows, `sen` and `sps` are 0, the other SEN63C and
      SPS30 columns are empty, and `psram_min` in the last `DIAG heap` line is
      above 1000000. That limit is our margin, not a datasheet value. Write the
@@ -228,13 +232,13 @@ status of 4 means valid and 0 means missing.
    fan starts, about 24 s into the capture.
    - Expected lines. `OS SEN6X present product=SEN63C` and `OS SEN6X started`.
    - Pass when `sen` is 4 in the last 10 rows, `co2_ppm`, `t` and `rh` fit the
-     room, `sen_dev` is 0, `gauge` is as in step 1 and 3V3 stays above 3.15 V.
+     room, `sen_dev` is 0, `health` is as in step 1 and 3V3 stays above 3.15 V.
    - Fail when `OS SEN6X lost` appears or `sen` stays below 4.
 4. **SPS30.** Power off as in step 3 and wire the SPS30 from the table above,
    with SEL to GND. Power on and run the shared capture with `NAME=step4`, then
    the row table.
    - Expected line. `OS SPS30 present product=00080000`. Note its `version`.
-   - Pass when `sps` and `sen` are both 4 in the last 10 rows and `gauge` is as
+   - Pass when `sps` and `sen` are both 4 in the last 10 rows and `health` is as
      in step 1. `sps_dev` is 0, or empty when `version` is below 2.2.
    - Leave the board running in one room for an hour and compare the three
      PM2.5 columns. This has no pass limit, write the numbers down.
@@ -289,12 +293,12 @@ status of 4 means valid and 0 means missing.
     find $A/step4 $A/step10-ble $A/step10-lan -name '*.parquet' -exec shasum -a 256 {} +
     F=$(find $A/step4 -name '*.parquet' | head -1)
     pixi run python tools/inspect_parquet.py "$F"
-    for digest in b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8 1e60a35ec77fd9e63cb5e14420ed4a51df71b099b39b6e898e95bdfd891f5028; do
+    for digest in af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c 00fa3381673873e446264449fed5e9cf1b2006f6ab0726c0f230e648b886af08; do
       grep -a -q $digest "$F" && echo "$digest found" || echo "$digest MISSING"
     done
     rm $A/lan-token.txt
     ```
 
     - Pass when `shasum` prints three equal hashes, the inspect output says
-      `88 columns` and ends with `PASS`, and both digests are found.
+      `50 columns` and ends with `PASS`, and both digests are found.
     - Fail otherwise. Never post the token file.

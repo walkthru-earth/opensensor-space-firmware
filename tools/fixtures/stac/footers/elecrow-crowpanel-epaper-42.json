@@ -8,25 +8,43 @@
     "mobility": "fixed"
   },
   "firmware": {
-    "version": "idf-crowpanel-parquet-v0.8",
-    "schema": "crowpanel-epaper-telemetry-v1",
+    "version": "idf-crowpanel-parquet-v0.17",
+    "schema": "crowpanel-epaper-telemetry-v2",
     "boot_id": "c81d4e2f9a3b47d6b0e5f1a2c7d93e48"
   },
   "dictionary": {
-    "sha256": "c0d0e077186369e6bb68ec598748a538f3d781012cb101ff1d73423ebdd19243",
-    "version": "crowpanel-epaper-telemetry-v2",
-    "uri": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/b2a0f91d110de89c232c42f19e19905762a74b07/firmware/esp-idf-crowpanel-epaper/logger/telemetry_fields.inc"
+    "sha256": "4d346d345f8035bdf6e51f88e28e182223ef916e125bb33f7febc8e03907ed12",
+    "version": "crowpanel-epaper-telemetry-v3",
+    "uri": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/b7ca67c2cd2f7f5dbec6a555b2b57a4c736af4df/firmware/esp-idf-crowpanel-epaper/logger/telemetry_fields.inc"
   },
   "template": {
-    "href": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/9f6c16ed7f11bd8dd5f4c52bf229dacfa18f17f8/docs/shared/templates/elecrow-crowpanel-epaper-42/c0d0e077186369e6bb68ec598748a538f3d781012cb101ff1d73423ebdd19243.json",
-    "sha256": "838a4e0627abc976a774a7d06a390b42e3d08ab008a2804f09a7959c2c71ecca"
+    "href": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/2c290185a4db613935b36ff46ba6869b48ce45d7/docs/shared/templates/elecrow-crowpanel-epaper-42/4d346d345f8035bdf6e51f88e28e182223ef916e125bb33f7febc8e03907ed12.json",
+    "sha256": "652a65adab044132ab473c06d4bfa67307c6c2eef73e14064ce8ef11a01a54ae"
   },
   "acquisition": {
     "sample_interval_ms": 10000,
-    "time_semantics": "event_time_utc_us estimates snapshot start; collection_completed_mono_us bounds sequential reads; the SEN63C result is the latest data-ready reading, not sensor phenomenon time; result/ingestion time and clock uncertainty unknown; no RTC anchor and no retroactive UTC assignment",
+    "time_semantics": "event_time_utc_us estimates the start of the sample; the time since boot is event_time_utc_us - clock.anchor_utc_us + clock.anchor_mono_us, exact after the last clock correction of the file; the SEN63C values are its newest result, at most 3 s old; the clock uncertainty is unknown; a row from before the first time source is dated later from that anchor",
     "config_id": "crowpanel-epaper-acquisition-v1",
     "config": "{\"sample_interval_ms\":10000,\"sen6x_model\":\"SEN63C\",\"sen6x_i2c_sda\":8,\"sen6x_i2c_scl\":9,\"sen6x_address\":107,\"sen6x_i2c_hz\":100000,\"pm_warmup_us\":30000000,\"co2_warmup_us\":24000000,\"stale_after_us\":3000000,\"temperature_range_c\":[-40,80],\"humidity_range_percent\":[0,100],\"snapshot\":\"latest-available-not-average\"}",
     "calibration_id": "unknown"
+  },
+  "clock": {
+    "anchor_utc_us": 1794646809341863,
+    "anchor_mono_us": 8123456
+  },
+  "sensors": [
+    {
+      "model": "SEN63C",
+      "prefix": ""
+    }
+  ],
+  "health": {
+    "heap_min_free_bytes": 163840,
+    "psram_free_bytes": 7602176,
+    "rows_dropped": 0,
+    "sample_deadlines_missed": 0,
+    "storage_errors": 0,
+    "queue_high_water": 1
   },
   "file": {
     "rotation_interval_s": 900,

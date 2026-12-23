@@ -30,7 +30,7 @@ a 30-second budget, a resolved endpoint has a 15-second response budget, and
 failed cycles retry with a 30-to-300-second backoff. A successful cycle waits
 the configured interval, normally 3,600 seconds.
 
-Only a supported, valid SNTP response produces `clock_status=3`. The storage
+Only a supported, valid SNTP response produces `time_source` 3. The storage
 worker consumes the anchor through its existing clock-epoch queue. No callback
 accesses the card, and finalized files are never redated. Losing Wi-Fi keeps
 the existing monotonic estimate; the status reports the age of the latest
@@ -56,7 +56,7 @@ read at boot.
   phone floor and only moves forward, in a release. Decoding of stored rows
   still accepts 2020 to 2100.
 - A new anchor that moves the clock more than one day from the current
-  estimate is a jump. The logger still takes it, starts a new `clock_epoch`
+  estimate is a jump. The logger still takes it, starts a new clock epoch
   and logs `PARQUET CLOCK jump=true previous=… source=… skew_s=… rtc=kept`. It
   does not copy that anchor to the RTC and drops an RTC write still pending, so
   a wrong time does not survive a reboot. The next host or network anchor
@@ -84,9 +84,9 @@ per authenticated connection, before archive listing.
 - Otherwise the anchor is kept.
 
 So a phone does not correct a clock that is three seconds off while its anchor
-is under six hours old, and does not move `clock_status` from 3 to 1 when the
+is under six hours old, and does not move `time_source` from 3 to 1 when the
 network anchor is fresh or differs by more than a minute. An accepted phone
-anchor can still change `clock_status` from 3 to 1 when the network anchor is
+anchor can still change `time_source` from 3 to 1 when the network anchor is
 six hours old or more, until a later SNTP cycle succeeds.
 
 The implementation uses ordinary SNTP, which is unauthenticated. Encrypted BLE
@@ -253,22 +253,21 @@ on its own. The owner confirms the cell on the map first.
 
 ## Parquet provenance
 
-From the Thing release (#83) every board holds four nullable location columns
+From the Thing release (#83) every board holds nullable location columns
 next to each other:
 
 | Column | Physical type | Meaning |
 | --- | --- | --- |
-| `h3_cell_id` | INT64 | Valid retained H3 cell, stored as a numeric index |
-| `h3_resolution` | INT32 | Resolution of the row's cell, 8 in every located row (#139) |
+| `h3_cell_id` | INT64 | Valid retained H3 cell, stored as a numeric index. It holds its own resolution, always 8 (#139) |
 | `location_source` | UINT8 | 0 none, 1 configured, 2 gnss, 3 phone. A fixed Thing writes 1. A moving Thing writes 3 while `location.phone_cell` is set (#140), else 2 with a GNSS hook and a fresh fix |
 | `geometry` | GEOMETRY | 2D WKB Point at the cell centre, no crs (OGC:CRS84), with GeoParquet 2.0 `geo` footer metadata |
 
-Unset or invalid location produces four nulls, and `geometry` is null exactly
+Unset or invalid location produces three nulls, and `geometry` is null exactly
 when `h3_cell_id` is null. Each sample captures its
 location settings before entering the worker queue. A cell or
 country change splits the batch/open file, so a later setting never relabels
 buffered readings. The footer carries no location since #88. The rows hold
-the cell, resolution, source and centre point, and the country is not written to the file.
+the cell, source and centre point, and the country is not written to the file.
 The owner also sets `thing.mobility` (`fixed` by default, or `moving`), which
 the footer `thing.mobility` records per file.
 Existing archives are immutable.
@@ -283,7 +282,7 @@ cell labels moving rows only (see the next section).
 | `fixed` | any | any | The configured cell, source 1. Neither a phone cell nor a receiver changes it |
 | `moving` | set | any | The phone cell at resolution 8, source 3 |
 | `moving` | unset | yes | The GNSS cell at resolution 8, source 2 |
-| `moving` | unset | no | Four nulls, `location_source` null too. Never the configured cell and never an older fix |
+| `moving` | unset | no | Three nulls, `location_source` null too. Never the configured cell and never an older fix |
 
 A fix is fresh for 15 seconds after the reply was read. Polls are about 12
 seconds apart (a 10 second delay plus up to 2 seconds for the reply), so one

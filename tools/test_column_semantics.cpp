@@ -70,8 +70,8 @@ constexpr opensensor::semantics::Column kWaveshareSemantics[] = {
 #undef SEM
 };
 
-static_assert(std::size(kCores3Semantics) == 81);
-static_assert(std::size(kWaveshareSemantics) == 88);
+static_assert(std::size(kCores3Semantics) == 38);
+static_assert(std::size(kWaveshareSemantics) == 50);
 static_assert(opensensor::semantics::aligned(kCores3Fields, kCores3Semantics));
 static_assert(opensensor::semantics::aligned(kWaveshareFields,
                                              kWaveshareSemantics));
@@ -107,10 +107,11 @@ constexpr bool shared_columns_agree() {
 }
 static_assert(shared_columns_agree());
 
-// stac-opensensor templates/cores3-telemetry-v5.json at a017edf. Every value
-// the template assigns is copied here verbatim, so a drift on either side
-// fails this test. One value differs on purpose. imu_temperature_c uses the
-// BMI270 datasheet -40 where the template example says -20.
+// The CoreS3 rows the first template of the spec assigned (stac-opensensor
+// templates/cores3-telemetry-v5.json at a017edf), under the names of decision
+// record 0008. Every other value is copied here verbatim, so a drift on either
+// side fails this test. One value differs on purpose. imu_temperature_c uses
+// the BMI270 datasheet -40 where the template example says -20.
 struct TemplateColumn {
   std::string_view name, unit, property, valid_when, min, max;
   opensensor::semantics::Role role;
@@ -122,23 +123,23 @@ using enum opensensor::semantics::Role;
 using enum opensensor::semantics::Aggregate;
 constexpr TemplateColumn kTemplate[] = {
     {"event_time_utc_us", "us", "", "", "", "", coordinate, point, 0, false},
-    {"pm1_atmospheric_ug_m3", "ug/m3",
+    {"pm1_ug_m3", "ug/m3",
      "http://vocab.nerc.ac.uk/standard_name/"
      "mass_concentration_of_pm1_ambient_aerosol_particles_in_air/",
-     "pms_status == 4", "0", "1000", physicalMeasurement, mean, 180},
-    {"pm25_atmospheric_ug_m3", "ug/m3",
+     "sensor_status == 4", "0", "1000", physicalMeasurement, mean, 180},
+    {"pm25_ug_m3", "ug/m3",
      "http://vocab.nerc.ac.uk/collection/P07/current/YUDG9DXK/",
-     "pms_status == 4", "0", "1000", physicalMeasurement, mean, 180},
-    {"pm10_atmospheric_ug_m3", "ug/m3",
+     "sensor_status == 4", "0", "1000", physicalMeasurement, mean, 180},
+    {"pm10_ug_m3", "ug/m3",
      "http://vocab.nerc.ac.uk/standard_name/"
      "mass_concentration_of_pm10_ambient_aerosol_particles_in_air/",
-     "pms_status == 4", "0", "1000", physicalMeasurement, mean, 180},
+     "sensor_status == 4", "0", "1000", physicalMeasurement, mean, 180},
     {"pm25_cf1_ug_m3", "ug/m3",
      "urn:walkthru-earth:property:pm25_cf1_mass_concentration",
-     "pms_status == 4", "0", "1000", physicalMeasurement, mean, 180},
+     "sensor_status == 4", "0", "1000", physicalMeasurement, mean, 180},
     {"particles_gt03_per_01l", "{particles}/dL",
-     "urn:walkthru-earth:property:particle_count_gt_0p3um", "pms_status == 4",
-     "0", "65535", physicalMeasurement, mean, 180},
+     "urn:walkthru-earth:property:particle_count_gt_0p3um",
+     "sensor_status == 4", "0", "65535", physicalMeasurement, mean, 180},
     {"imu_temperature_c", "Cel", "", "finite", "-40", "85",
      auxiliaryInformation, mean, 0},
     {"accel_z_g", "[g]", "", "finite", "", "", auxiliaryInformation, mean, 0},
@@ -169,30 +170,34 @@ static_assert(matches_template());
 // the UCUM code of the same unit is checked (µg/m³ is ug/m3, per 0.1 L is
 // {particles}/dL, °C is Cel). A Kotlin null gate means every non-null value
 // counts, and valueOf drops a non-finite value (Metrics.kt:69). That is
-// "finite" here, except battery and vbus which stay "" as in the template.
-// Kotlin has no ranges and no aggregates, so those are new values.
+// "finite" here, except vbus and the CoreS3 battery, which stay "" as in the
+// template. Kotlin has no ranges and no aggregates, so those are new values.
 struct KotlinValue {
   std::string_view column, ucum, valid_when;
   std::uint32_t settle_s;
   int line;
 };
 constexpr KotlinValue kKotlin[] = {
-    {"pm25_cf1_ug_m3", "ug/m3", "pms_status == 4", 180, 97},
-    {"pm25_atmospheric_ug_m3", "ug/m3", "pms_status == 4", 180, 103},
-    {"pm10_atmospheric_ug_m3", "ug/m3", "pms_status == 4", 180, 107},
-    {"pm1_atmospheric_ug_m3", "ug/m3", "pms_status == 4", 180, 108},
-    {"particles_gt03_per_01l", "{particles}/dL", "pms_status == 4", 180, 109},
-    {"particles_gt25_per_01l", "{particles}/dL", "pms_status == 4", 180, 110},
+    {"pm25_cf1_ug_m3", "ug/m3", "sensor_status == 4", 180, 97},
+    {"pm25_ug_m3", "ug/m3", "sensor_status == 4", 180, 103},
+    {"pm10_ug_m3", "ug/m3", "sensor_status == 4", 180, 107},
+    {"pm1_ug_m3", "ug/m3", "sensor_status == 4", 180, 108},
+    {"particles_gt03_per_01l", "{particles}/dL", "sensor_status == 4", 180,
+     109},
+    {"particles_gt25_per_01l", "{particles}/dL", "sensor_status == 4", 180,
+     110},
     {"imu_temperature_c", "Cel", "finite", 0, 111},
     {"ambient_temperature_c", "Cel", "finite", 0, 114},
     {"relative_humidity_percent", "%", "finite", 0, 115},
-    {"battery_percent", "%", "", 0, 116},
     {"vbus_mv", "mV", "", 0, 117},
 };
-// Waveshare only, Metrics.kt:106, gate Gate("pm25_batch_candidate_status", 3).
+constexpr KotlinValue kKotlinCores3[] = {
+    {"battery_percent", "%", "", 0, 116},
+};
+// The MAX17048 percent is the raw float of the gauge, so its gate is finite.
+// valueOf drops the same values (Metrics.kt:69).
 constexpr KotlinValue kKotlinWaveshare[] = {
-    {"pm25_batch_candidate_ug_m3", "ug/m3", "pm25_batch_candidate_status == 3",
-     180, 106},
+    {"battery_percent", "%", "finite", 0, 116},
 };
 template <std::size_t N>
 constexpr int
@@ -210,6 +215,7 @@ kotlin_mismatch(std::span<const opensensor::semantics::Column> rows,
 }
 static_assert(kotlin_mismatch(kCores3Semantics, kKotlin) == 0);
 static_assert(kotlin_mismatch(kWaveshareSemantics, kKotlin) == 0);
+static_assert(kotlin_mismatch(kCores3Semantics, kKotlinCores3) == 0);
 static_assert(kotlin_mismatch(kWaveshareSemantics, kKotlinWaveshare) == 0);
 // PMS_VALID is "shared by every particle metric" (Metrics.kt:86), and
 // PMS_SETTLE_S is 180 (Metrics.kt:90), so the other bins and CF=1 columns
@@ -220,7 +226,7 @@ particle_rows_follow_pms(std::span<const opensensor::semantics::Column> rows) {
   for (const auto &r : rows)
     if (r.ucum == "ug/m3" || r.ucum == "{particles}/dL")
       if (r.role == physicalMeasurement && r.sensor_vendor == "Plantower" &&
-          (r.valid_when != "pms_status == 4" || r.settle_s != 180))
+          (r.valid_when != "sensor_status == 4" || r.settle_s != 180))
         return false;
   return true;
 }
@@ -240,8 +246,6 @@ constexpr bool sensirion_rows_follow_status(
 static_assert(particle_rows_follow_pms(kCores3Semantics));
 static_assert(particle_rows_follow_pms(kWaveshareSemantics));
 static_assert(sensirion_rows_follow_status(kWaveshareSemantics));
-static_assert(row(kWaveshareSemantics, "pm25_batch_candidate_ug_m3").role ==
-              modelResult);
 
 int failures = 0;
 

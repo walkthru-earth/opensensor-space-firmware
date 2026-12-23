@@ -5,7 +5,7 @@ semantics tables, and proves six things.
 
 1. The vendored stac-opensensor fixtures are the bytes of their pinned commit
    (tools/fixtures/stac/SHA256SUMS and its README), and cases.json came from
-   canonical.mjs at a2d9d426.
+   canonical.mjs at 3e0b0568.
 2. The board statistics table equals the measurement columns of the board's
    published template, with the same opensensor:valid_when gates.
 3. round2, rfc3339 and the Item id match canonical.mjs, and every board error
@@ -13,9 +13,9 @@ semantics tables, and proves six things.
 4. The Item for each fixture file equals the example under the canonical.mjs
    `differences` rules, with the same key order, and each case in cases.json
    gives the Item or the no Item reason canonical.mjs gave.
-5. Every Item the board builds validates against profile.json at a2d9d426
+5. Every Item the board builds validates against profile.json at 3e0b0568
    (tools/fixtures/stac/json-schema) and the OpenSensor extension schema.json
-   (tools/stac_opensensor/v0.1.0, the same bytes at a2d9d426). The core
+   (tools/stac_opensensor/v0.1.0, the same bytes at 3e0b0568). The core
    STAC and the table, file, grid and anonymized-location schemas are remote
    and not vendored. stac-opensensor CI validates the two examples against
    them, and point 4 proves the board Items equal those examples.
@@ -527,7 +527,7 @@ SIDECAR_NAMES = re.compile(
 # finalize_file() order. The digest begins before the one read, an error path
 # aborts it, and it finishes only after the Parquet rename.
 # The Item carries the boot id and the file counter the footer carries.
-SIDECAR_IDENTITY = ".boot = boot_text,\n      .file_counter = target.attempt,"
+SIDECAR_IDENTITY = ".boot = boot_text.data(),\n      .file_counter = target.attempt,"
 FOOTER_COUNTER = "{.counter = target.attempt,"
 FINALIZE_ORDER = (
     "if (const auto begun = stac_state->sha.begin(); begun)",
@@ -644,7 +644,7 @@ def main() -> None:
     registry_proofs()
     logger_sidecar_proofs()
     cases = json.loads((FIXTURES / "cases.json").read_text())
-    require(cases["canonical_sha256"] == CANONICAL_SHA256, "cases.json is not from canonical.mjs at a2d9d426")
+    require(cases["canonical_sha256"] == CANONICAL_SHA256, "cases.json is not from canonical.mjs at 3e0b0568")
     require(cases["h3_js"] == "4.5.0", "cases.json is not from h3-js 4.5.0")
     comparator_proofs(json.loads((FIXTURES / BOARDS["cores3"]["example"]).read_text()))
     validators = schema_validators()

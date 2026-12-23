@@ -18,7 +18,7 @@ and clean under its `markdownErrors`.
 
 Every file in `examples/`, `fixtures/`, `footers/`, `json-schema/`, `registry/` and `templates/` is a byte
 copy from [walkthru-earth/stac-opensensor](https://github.com/walkthru-earth/stac-opensensor)
-at commit `a2d9d4267afa41b8eb1f6498c1799d0b839344d2`, at the same path.
+at commit `3e0b05687dfab94c673f75c763667bed745d9a9f`, at the same path.
 `json-schema/profile.json` is the profile schema of that commit, used only by the
 STAC tests. The board template and footer gates read `tools/stac_opensensor/v0.1.0`,
 and `contract-copies-test` keeps both folders at one commit.
@@ -32,8 +32,8 @@ built from the fixture files with a few edits, each with the result that
 and Item id results from the same script. Node is not part of the pixi
 environment, so the results are generated once and checked in.
 
-The Waveshare V2 rows file holds 87 of the 88 board columns (#292), all but
-`geometry`. Its values are synthetic, not measurements.
+Each rows file holds every column of its board but `geometry`. The values are
+synthetic, not measurements.
 
 `generate_collection_cases.mjs` and the `collection_cases.json` it writes
 also belong to this repository under the same license. Each Collection case
@@ -76,7 +76,7 @@ node tools/fixtures/stac/generate_markdown_cases.mjs \
   > tools/fixtures/stac/markdown_cases.json
 ```
 
-The first two scripts refuse any `canonical.mjs` other than the a2d9d426
+The first two scripts refuse any `canonical.mjs` other than the 3e0b0568
 bytes, and the third any `portolan.mjs` other than them. `generate_cases.mjs`
 also refuses any h3-js other than 4.5.0. The output is the same bytes on every run.
 

@@ -2,7 +2,7 @@
   "type": "OpenSensorBoard",
   "board_version": "0.1.0",
   "board": "waveshare-esp32-s3-sim7670g",
-  "schema": "waveshare-sim7670g-telemetry-v7",
+  "schema": "waveshare-sim7670g-telemetry-v8",
   "sample_interval_s": 10,
   "title": "Waveshare ESP32-S3-SIM7670G-4G V2.0 with Plantower PMS5003T, Sensirion SEN63C, Sensirion SPS30 and Analog Devices MAX17048",
   "keywords": [
@@ -14,7 +14,7 @@
     "relative humidity",
     "low-cost sensor"
   ],
-  "primary": "pm25_atmospheric_ug_m3",
+  "primary": "pm25_ug_m3",
   "setup": [
     {
       "id": "name",
@@ -60,53 +60,22 @@
       "id": "bonds"
     }
   ],
-  "local_modules": [
-    "modules/waveshare/module.json"
-  ],
   "segments": [
     {
       "module": "system",
       "segment": "head"
     },
     {
-      "module": "pms5003t",
-      "segment": "core"
-    },
-    {
-      "module": "waveshare",
-      "segment": "pms_identity"
-    },
-    {
-      "module": "pms5003t",
-      "segment": "tail"
-    },
-    {
-      "module": "max17048",
-      "segment": "core"
-    },
-    {
-      "module": "system",
-      "segment": "runtime"
-    },
-    {
-      "module": "system",
-      "segment": "clock_close"
-    },
-    {
-      "module": "pms5003t",
-      "segment": "received"
-    },
-    {
-      "module": "system",
-      "segment": "clock_anchor"
-    },
-    {
       "module": "system",
       "segment": "location"
     },
     {
+      "module": "pms5003t",
+      "segment": "core"
+    },
+    {
       "module": "max17048",
-      "segment": "v5"
+      "segment": "core"
     },
     {
       "module": "battery_health",
@@ -116,28 +85,53 @@
       "module": "sen63c",
       "segment": "core",
       "overrides": {
-        "pm1_mass_ug_m3": {
+        "sensor_status": {
+          "name": "sen6x_status",
+          "live_key": "sen",
+          "title": "Environmental sensor status",
+          "opensensor:title_i18n": {
+            "ar": "حالة المستشعر البيئي"
+          },
+          "opensensor:property": "urn:walkthru-earth:property:environmental_sensor_status"
+        },
+        "pm1_ug_m3": {
+          "name": "sen6x_pm1_ug_m3",
+          "live_key": "m1",
           "title": "SEN63C PM1 mass concentration",
           "opensensor:title_i18n": {
             "ar": "تركيز كتلة الجسيمات PM1 من SEN63C"
           }
         },
-        "pm25_mass_ug_m3": {
+        "pm25_ug_m3": {
+          "name": "sen6x_pm25_ug_m3",
+          "live_key": "m25",
           "title": "SEN63C PM2.5 mass concentration",
           "opensensor:title_i18n": {
             "ar": "تركيز كتلة الجسيمات PM2.5 من SEN63C"
           }
         },
-        "pm4_mass_ug_m3": {
-          "title": "SEN63C PM4 mass concentration",
-          "opensensor:title_i18n": {
-            "ar": "تركيز كتلة الجسيمات PM4 من SEN63C"
-          }
-        },
-        "pm10_mass_ug_m3": {
+        "pm10_ug_m3": {
+          "name": "sen6x_pm10_ug_m3",
+          "live_key": "m10",
           "title": "SEN63C PM10 mass concentration",
           "opensensor:title_i18n": {
             "ar": "تركيز كتلة الجسيمات PM10 من SEN63C"
+          }
+        },
+        "sensor_flags": {
+          "name": "sen6x_flags",
+          "title": "Environmental sensor status flags",
+          "opensensor:title_i18n": {
+            "ar": "أعلام حالة المستشعر البيئي"
+          },
+          "opensensor:property": "urn:walkthru-earth:property:environmental_sensor_device_status_flags"
+        },
+        "pm4_ug_m3": {
+          "name": "sen6x_pm4_ug_m3",
+          "live_key": "m4",
+          "title": "SEN63C PM4 mass concentration",
+          "opensensor:title_i18n": {
+            "ar": "تركيز كتلة الجسيمات PM4 من SEN63C"
           }
         },
         "ambient_temperature_c": {
@@ -198,7 +192,7 @@
     }
   ],
   "class_subsets": {
-    "clock_status": [
+    "time_source": [
       "none",
       "host",
       "network"

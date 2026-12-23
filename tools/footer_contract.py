@@ -6,11 +6,13 @@ entries, `opensensor` then `geo`. A file without one, such as the soil fixture,
 carries only `opensensor`.
 
 `opensensor` is compact UTF-8 JSON valid against the pinned stac-opensensor
-json-schema/footer.json v0.1.0 (commit a2d9d4267afa41b8eb1f6498c1799d0b839344d2)
+json-schema/footer.json v0.1.0 (commit 3e0b05687dfab94c673f75c763667bed745d9a9f)
 in tools/stac_opensensor/v0.1.0. The
 schema sets no additionalProperties, so problems() also holds every object to
 the schema's members in the schema's order, with at least the members of the
-pinned example footers/m5stack-cores3.json. dict and desc come from the
+pinned example footers/m5stack-cores3.json. Only the three `sensor_` counters
+of `health` may be missing, all together, since a board without a Plantower
+has none (decision 0008). dict and desc come from the
 caller, read from the board digest headers, never hardcoded here. PROFILE
 also makes thing.board the board slug and firmware.boot_id 32 hex.
 
@@ -39,7 +41,7 @@ import parquet_footer
 PINNED = Path(__file__).resolve().parent / "stac_opensensor"
 SCHEMA = PINNED / "v0.1.0/footer.json"
 EXAMPLE = PINNED / "footers/m5stack-cores3.json"
-SPEC = "https://github.com/walkthru-earth/stac-opensensor (a2d9d4267afa41b8eb1f6498c1799d0b839344d2)"
+SPEC = "https://github.com/walkthru-earth/stac-opensensor (3e0b05687dfab94c673f75c763667bed745d9a9f)"
 KEY = "opensensor"
 GEO_KEY = "geo"
 GEO_SCHEMA = PINNED.parent / "geoparquet/v2.0.0/schema.json"
@@ -111,6 +113,9 @@ def digest_of(header: Path, name: str) -> str:
     return match[1]
 
 
+SENSOR_COUNTERS = {"sensor_checksum_errors", "sensor_length_errors", "sensor_error"}
+
+
 def order_problems(document: dict, spec: dict, sample: dict, where: str = "") -> list[str]:
     """Members are a subset of the schema's, a superset of the example's and
     in schema order, at every level."""
@@ -121,6 +126,8 @@ def order_problems(document: dict, spec: dict, sample: dict, where: str = "") ->
     if extra:
         problems.append(f"{where or '/'}: members not in the schema {extra}")
     missing = [k for k in sample if k not in keys]
+    if set(missing) == SENSOR_COUNTERS:
+        missing = []
     if missing:
         problems.append(f"{where or '/'}: members of the example missing {missing}")
     known = [k for k in keys if k in allowed]
@@ -130,6 +137,10 @@ def order_problems(document: dict, spec: dict, sample: dict, where: str = "") ->
         child = spec["properties"][key]
         if isinstance(document[key], dict) and "properties" in child:
             problems += order_problems(document[key], child, sample.get(key, {}), f"{where}/{key}")
+        elif isinstance(document[key], list) and isinstance(child.get("items"), dict):
+            for i, item in enumerate(document[key]):
+                if isinstance(item, dict):
+                    problems += order_problems(item, child["items"], {}, f"{where}/{key}/{i}")
     return problems
 
 
@@ -153,6 +164,15 @@ def problems(text: str, *, dict_sha: str, desc: str) -> list[str]:
     if document.get("template", {}).get("sha256") != desc:
         found.append("template.sha256 is not desc")
     # PROFILE rules the JSON schema leaves to prose.
+    sensors = document.get("sensors")
+    if isinstance(sensors, list) and all(isinstance(s, dict) for s in sensors):
+        prefixes = [s.get("prefix") for s in sensors]
+        if len(prefixes) != len(set(prefixes)):
+            found.append(f"sensors repeats a prefix {prefixes}")
+        if "" in prefixes[1:]:
+            found.append("the main sensor is not the first entry of sensors")
+        if any("serial" in s and s.get("prefix") != "" for s in sensors):
+            found.append("sensors has a serial on a second sensor")
     board = document.get("thing", {}).get("board")
     if not isinstance(board, str) or re.fullmatch(r"[a-z0-9-]+", board) is None:
         found.append("thing.board is not a board slug")
@@ -218,10 +238,10 @@ def check_location(path: Path, located: bool) -> list[float] | None:
             "location_source is UINT8")
     require(str(parquet.schema.column(geometry).logical_type) == "Geometry(crs=)",
             "geometry is GEOMETRY in OGC:CRS84")
-    table = parquet.read(columns=["h3_cell_id", "h3_resolution", "location_source", GEOMETRY])
+    table = parquet.read(columns=["h3_cell_id", "location_source", GEOMETRY])
     point = point_wkb(FIXTURE_LON_E7, FIXTURE_LAT_E7)
-    want = ((FIXTURE_CELL, FIXTURE_RESOLUTION, CONFIGURED, point) if located
-            else (None, None, None, None))
+    want = ((FIXTURE_CELL, CONFIGURED, point) if located else (None, None, None))
+    require(FIXTURE_CELL >> 52 & 0xF == FIXTURE_RESOLUTION, "the cell id holds its resolution")
     for row in table.to_pylist():
         require(tuple(row.values()) == want, f"location row {row}")
     chunk = parquet.metadata.row_group(0).column(geometry)
@@ -295,6 +315,30 @@ def mutation_proof(text: str, *, dict_sha: str, desc: str, geo: str = GEO_NO_BBO
     def no_mobility(d: dict) -> None:
         del d["thing"]["mobility"]
 
+    def no_clock(d: dict) -> None:
+        del d["clock"]
+
+    def negative_anchor(d: dict) -> None:
+        d["clock"]["anchor_mono_us"] = -1
+
+    def repeated_prefix(d: dict) -> None:
+        d["sensors"].append(dict(d["sensors"][0]))
+
+    def main_sensor_last(d: dict) -> None:
+        d["sensors"] = [{"model": "SEN63C", "prefix": "sen6x_"}, dict(d["sensors"][0], prefix="")]
+
+    def second_serial(d: dict) -> None:
+        d["sensors"] = [{"model": "SEN63C", "prefix": "sen6x_", "serial": "1234"}]
+
+    def bad_prefix(d: dict) -> None:
+        d["sensors"][0]["prefix"] = "SEN6x"
+
+    def text_health(d: dict) -> None:
+        d["health"]["rows_dropped"] = "0"
+
+    def missing_health(d: dict) -> None:
+        del d["health"]["storage_errors"]
+
     def geo_mutated(change) -> str:
         document = copy.deepcopy(good_geo)
         change(document)
@@ -332,6 +376,14 @@ def mutation_proof(text: str, *, dict_sha: str, desc: str, geo: str = GEO_NO_BBO
         "unspecified extra JSON member": {KEY: mutated(extra_member), GEO_KEY: geo},
         "thing.mobility outside the enum": {KEY: mutated(bad_mobility), GEO_KEY: geo},
         "thing.mobility missing": {KEY: mutated(no_mobility), GEO_KEY: geo},
+        "clock missing": {KEY: mutated(no_clock), GEO_KEY: geo},
+        "clock.anchor_mono_us negative": {KEY: mutated(negative_anchor), GEO_KEY: geo},
+        "sensors prefix repeated": {KEY: mutated(repeated_prefix), GEO_KEY: geo},
+        "main sensor not first": {KEY: mutated(main_sensor_last), GEO_KEY: geo},
+        "serial on a second sensor": {KEY: mutated(second_serial), GEO_KEY: geo},
+        "sensors prefix pattern": {KEY: mutated(bad_prefix), GEO_KEY: geo},
+        "health number as a string": {KEY: mutated(text_health), GEO_KEY: geo},
+        "health.storage_errors missing": {KEY: mutated(missing_health), GEO_KEY: geo},
         "geo version 1.1.0": {KEY: text, GEO_KEY: geo_mutated(old_version)},
         "geo with a crs member": {KEY: text, GEO_KEY: geo_mutated(with_crs)},
         "geo geometry_types Polygon": {KEY: text, GEO_KEY: geo_mutated(polygon)},
@@ -359,10 +411,48 @@ def board_digests(firmware: Path) -> tuple[str, str]:
             digest_of(firmware / "telemetry_descriptor_digest.h", "kDescriptorSha256"))
 
 
+# footer_fixture.h kTypedSerial, kBootId and kClock.
+TYPED_SERIAL = "fixture-serial-1"
+BOOT_ID = "f123456789abcdef0123456789abcdef"
+CLOCK = {"anchor_utc_us": 1788890000000000, "anchor_mono_us": 15000000}
+HEALTH = {"heap_min_free_bytes": 151552, "psram_free_bytes": 7340032, "rows_dropped": 1,
+          "sample_deadlines_missed": 2, "storage_errors": 3, "queue_high_water": 4}
+PLANTOWER = {"sensor_checksum_errors": 5, "sensor_length_errors": 6, "sensor_error": 7}
+# contract_rows.h, corrected mode. Each later anchor moved the clock by this
+# many microseconds and dates the rows from its row on.
+CORRECTIONS = ((30, 7000), (60, -2500))
+CORRECTED_CLOCK = {"anchor_utc_us": 1788890600004500, "anchor_mono_us": 615000000}
+FIRST_MONO_US, STEP_US = 20000000, 10000000
+
+
+def check_logger_columns(table, footer: dict, corrected: bool) -> None:
+    """The columns the shared logger writes, and the time since boot that a
+    reader gets back from the footer `clock` (decision 0008). It is exact for
+    the rows after the last correction. An earlier row is off by exactly the
+    sum of the corrections after it."""
+    import datetime
+
+    require(footer["clock"] == (CORRECTED_CLOCK if corrected else CLOCK), "clock is the anchor of the last row")
+    require(footer["firmware"]["boot_id"] == BOOT_ID, "firmware.boot_id")
+    boot = int.from_bytes(bytes.fromhex(BOOT_ID[:16]), "big", signed=True)
+    require(boot < 0, "the fixture boot id has its top bit set")
+    epoch = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+    rows = table.select(["event_time_utc_us", "boot_id", "sequence", "time_source"]).to_pylist()
+    for i, row in enumerate(rows):
+        require(row["boot_id"] == boot, "boot_id is the first 16 hex digits of the footer value")
+        require(row["sequence"] == i, "sequence grows by one")
+        require(row["time_source"] == 1, "time_source")
+        time = (row["event_time_utc_us"] - epoch) // datetime.timedelta(microseconds=1)
+        mono = time - footer["clock"]["anchor_utc_us"] + footer["clock"]["anchor_mono_us"]
+        later = sum(moved for first, moved in CORRECTIONS if first > i) if corrected else 0
+        require(mono == FIRST_MONO_US + i * STEP_US - later, f"time since boot of row {i}, {mono}")
+
+
 def check_document(document: dict, dictionary: dict, templates: str, *, compressed: bool,
-                   row_groups: int) -> None:
+                   row_groups: int, sensors: list[dict], plantower: bool) -> None:
     """The values a board writes, against its compiled dictionary. `templates`
-    is the board folder under docs/shared/templates."""
+    is the board folder under docs/shared/templates. `sensors` are the entries
+    without the typed serial, which the main sensor alone gets."""
     require(document["firmware"]["version"] == dictionary["firmware"], "firmware.version")
     require(document["firmware"]["schema"] == dictionary["schema"], "firmware.schema")
     require(document["dictionary"] == {"sha256": dictionary["sha256"], "version": dictionary["dictionary"],
@@ -384,13 +474,17 @@ def check_document(document: dict, dictionary: dict, templates: str, *, compress
     require(document["acquisition"]["time_semantics"] != "", "time semantics")
     require(json.loads(document["acquisition"]["config"])["sample_interval_ms"] == 10000,
             "acquisition.config is the configuration JSON as a string")
+    want = [dict(s, serial=TYPED_SERIAL) if s["prefix"] == "" else s for s in sensors]
+    require(document["sensors"] == want, f"sensors {document['sensors']}")
+    require(document["health"] == HEALTH | (PLANTOWER if plantower else {}), f"health {document['health']}")
     require(document["file"] == {"rotation_interval_s": 900, "counter": 0, "row_groups": row_groups,
                                  "row_group_rows_max": 90,
                                  "compression": "LZ4_RAW" if compressed else "UNCOMPRESSED",
                                  "purpose": "telemetry"}, "file group")
 
 
-def check_board(executable: Path, firmware: Path, dictionary: dict, templates: str) -> str:
+def check_board(executable: Path, firmware: Path, dictionary: dict, templates: str, *,
+                sensors: list[dict], plantower: bool) -> str:
     """The fixture's `footer` mode prints what the firmware builds for a full
     LZ4 file. Validate it, prove each mutation fails and return it."""
     import subprocess
@@ -401,7 +495,8 @@ def check_board(executable: Path, firmware: Path, dictionary: dict, templates: s
     text = subprocess.check_output([str(executable), "footer"], text=True)
     found = kv_problems({KEY: text, GEO_KEY: GEO_NO_BBOX}, dict_sha=dict_sha, desc=desc)
     require(not found, "board footer: " + "; ".join(found))
-    check_document(json.loads(text), dictionary, templates, compressed=True, row_groups=1)
+    check_document(json.loads(text), dictionary, templates, compressed=True, row_groups=1,
+                   sensors=sensors, plantower=plantower)
     # template.href names the file #86 publishes, whose SHA-256 is desc.
     import hashlib
 

@@ -2,6 +2,7 @@
 
 #include "os_logger.h"
 #include "os_logger_cadence.h"
+#include "os_logger_sensors.h"
 
 #include "json_writer.h"
 
@@ -52,6 +53,34 @@ struct Ids {
   // thing.deployment_id from the file's snapshot of the oscfg owner record.
   // Null or empty writes Config::deployment_id, "unknown" by default.
   const char *deployment = nullptr;
+};
+// The clock anchor of the last row of the file. The time since boot of a row
+// is event_time_utc_us - anchor_utc_us + anchor_mono_us.
+struct Clock {
+  std::int64_t anchor_utc_us = 0;
+  std::int64_t anchor_mono_us = 0;
+};
+// Values at file close. Counters run since boot.
+struct Health {
+  std::uint64_t heap_min_free_bytes = 0;
+  std::uint64_t psram_free_bytes = 0;
+  std::uint64_t rows_dropped = 0;
+  std::uint64_t sample_deadlines_missed = 0;
+  std::uint64_t storage_errors = 0;
+  std::uint64_t queue_high_water = 0;
+  // Only a board whose main sensor is a Plantower reports these.
+  std::optional<SensorErrors> sensor;
+};
+// What the file says about the board while it ran (decision record 0008).
+struct Observed {
+  Clock clock{};
+  // SensorList::entries(), the main sensor first when it answered.
+  std::span<const SensorEntry> sensors{};
+  // The serial of the main sensor from the file's snapshot of
+  // config::SensorSerial, only ever text the owner typed. Null or empty leaves
+  // it out, and so does a file with no main sensor.
+  const char *typed_serial = nullptr;
+  Health health{};
 };
 struct File {
   // The number of the file within its boot, from 0. A number that is missing
@@ -224,7 +253,7 @@ check_config(const Config &config) {
 // ids and file.compression must be non empty.
 [[nodiscard]] inline std::expected<std::size_t, Error>
 build(std::span<char> out, const Config &config, const Ids &ids,
-      const File &file) {
+      const Observed &observed, const File &file) {
   using detail::present;
   if (const auto checked = check_config(config); !checked)
     return std::unexpected(checked.error());
@@ -234,6 +263,8 @@ build(std::span<char> out, const Config &config, const Ids &ids,
   if (!detail::mobility(ids.mobility) || !detail::boot_hex(ids.boot))
     return std::unexpected(Error::Range);
   if (file.row_groups == 0)
+    return std::unexpected(Error::Range);
+  if (observed.clock.anchor_utc_us <= 0 || observed.clock.anchor_mono_us < 0)
     return std::unexpected(Error::Range);
   detail::Json json(out);
   json.begin();
@@ -265,6 +296,36 @@ build(std::span<char> out, const Config &config, const Ids &ids,
   json.text("config_id", config.configuration_id);
   json.text("config", config.configuration);
   json.text("calibration_id", config.calibration_id);
+  json.close();
+  json.open("clock");
+  json.integer("anchor_utc_us", observed.clock.anchor_utc_us);
+  json.integer("anchor_mono_us", observed.clock.anchor_mono_us);
+  json.close();
+  json.open_array("sensors");
+  for (const auto &sensor : observed.sensors) {
+    json.begin_object();
+    json.text("model", sensor.model.data());
+    json.text("prefix", sensor.prefix.data());
+    if (present(sensor.firmware.data()))
+      json.text("firmware", sensor.firmware.data());
+    if (sensor.prefix[0] == '\0' && present(observed.typed_serial))
+      json.text("serial", observed.typed_serial);
+    json.end_object();
+  }
+  json.close_array();
+  const auto &health = observed.health;
+  json.open("health");
+  json.number("heap_min_free_bytes", health.heap_min_free_bytes);
+  json.number("psram_free_bytes", health.psram_free_bytes);
+  json.number("rows_dropped", health.rows_dropped);
+  json.number("sample_deadlines_missed", health.sample_deadlines_missed);
+  json.number("storage_errors", health.storage_errors);
+  json.number("queue_high_water", health.queue_high_water);
+  if (health.sensor) {
+    json.number("sensor_checksum_errors", health.sensor->checksum);
+    json.number("sensor_length_errors", health.sensor->length);
+    json.number("sensor_error", health.sensor->last_error);
+  }
   json.close();
   json.open("file");
   json.number("rotation_interval_s", cadence::kRotationSeconds);

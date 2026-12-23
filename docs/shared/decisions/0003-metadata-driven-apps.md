@@ -140,8 +140,8 @@ and a mirrored file must keep the bytes whose SHA-256 is the board `desc`.
    and no stac-opensensor registry defines one, so CO2 stays a plain ppm
    value on the screen and in the app until the owner picks a scale and its
    source. The registry has a PM4 label. Bitfields are resolved, the
-   generator emits them for `sen6x_device_status`, `imu_fresh_mask` and
-   `gauge_status_flags`.
+   generator emits them for the flags columns, today `sensor_flags`,
+   `sen6x_flags` and `sps30_flags`.
 5. CoreS3 `als` is gated on `light_status`. Resolved, `light_status` is LIVE
    as `lst` from dictionary `cores3-telemetry-v8`, so a phone can check the
    gate and show `als`.

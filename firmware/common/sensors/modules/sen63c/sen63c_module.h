@@ -11,12 +11,12 @@ namespace ossensor::sen63c {
 inline constexpr std::string_view kProcedure = "sen63c";
 enum class [[nodiscard]] InitError : std::uint8_t { bus_unavailable, absent };
 enum class Column : std::uint8_t {
-  sen6x_status,
-  sen6x_device_status,
-  pm1_mass_ug_m3,
-  pm25_mass_ug_m3,
-  pm4_mass_ug_m3,
-  pm10_mass_ug_m3,
+  sensor_status,
+  pm1_ug_m3,
+  pm25_ug_m3,
+  pm10_ug_m3,
+  sensor_flags,
+  pm4_ug_m3,
   ambient_temperature_c,
   relative_humidity_percent,
   co2_ppm,
@@ -27,12 +27,12 @@ enum class Column : std::uint8_t {
   sen6x_nc10_per_cm3,
 };
 inline constexpr std::array<std::string_view, 14> kColumns{
-    "sen6x_status",
-    "sen6x_device_status",
-    "pm1_mass_ug_m3",
-    "pm25_mass_ug_m3",
-    "pm4_mass_ug_m3",
-    "pm10_mass_ug_m3",
+    "sensor_status",
+    "pm1_ug_m3",
+    "pm25_ug_m3",
+    "pm10_ug_m3",
+    "sensor_flags",
+    "pm4_ug_m3",
     "ambient_temperature_c",
     "relative_humidity_percent",
     "co2_ppm",
@@ -62,7 +62,7 @@ inline constexpr std::array<Segment, 14> kColumnSegments{
     Segment::numbers,
     Segment::numbers,
 };
-inline constexpr Column kStatusColumn = Column::sen6x_status;
+inline constexpr Column kStatusColumn = Column::sensor_status;
 inline constexpr std::int32_t kStatusMissing = 0;
 inline constexpr std::int32_t kStatusWarming = 1;
 inline constexpr std::int32_t kStatusStale = 2;

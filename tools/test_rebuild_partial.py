@@ -42,6 +42,12 @@ ROOT = Path(__file__).resolve().parent.parent
 GROUPS, ROWS = 4, 90
 
 
+# kBootId of tools/partial_rebuild_fixture.cpp.
+BOOT_ID = 0xF123456789ABCDEF
+# Columns of the shorter table an older boot wrote.
+OLDER = 30
+
+
 def require(condition: bool, description: str) -> None:
     if not condition:
         raise AssertionError(description)
@@ -133,6 +139,8 @@ def check_cut(src_dir: Path, out_dir: Path, data: bytes, cut: int, info: dict,
     require(body[:good_end] == data[:good_end], f"{where}: data pages copied byte for byte")
     rows = pq.read_table(output).to_pylist()
     require(same_rows(rows, original[: complete * ROWS]), f"{where}: rows equal the written prefix")
+    # The rows name the boot that wrote them, with the top bit of the id set.
+    require({row["boot_id"] & 0xFFFFFFFFFFFFFFFF for row in rows} == {BOOT_ID}, f"{where}: boot_id")
     rebuilt = footer.read_footer(output)
     width = columns or len(fields)
     require(rebuilt[footer.FILE_VERSION] == 1, f"{where}: version")
@@ -410,7 +418,7 @@ def check_older_prefix(inc: Path, exe: Path, work: Path, sanitize: bool) -> None
     for line in lines:
         if line.startswith("FIELD("):
             count += 1
-            if count > 40:
+            if count > OLDER:
                 continue
         kept.append(line)
     older = work / "older_fields.inc"
@@ -419,11 +427,33 @@ def check_older_prefix(inc: Path, exe: Path, work: Path, sanitize: bool) -> None
     path = work / "older.parquet"
     info = write_fixture(exe, path, "lz4")
     data = path.read_bytes()
-    fields = rp.load_fields(inc)[:40]
+    fields = rp.load_fields(inc)[:OLDER]
     original = pq.read_table(path).to_pylist()
     meta = footer.read_footer(path)
     cut = info["group_ends"][2] + 11
-    check_cut(work / "src", work / "out", data, cut, info, fields, inc, original, meta, "older", columns=40)
+    check_cut(work / "src", work / "out", data, cut, info, fields, inc, original, meta, "older", columns=OLDER)
+
+
+def check_field_ids(inc: Path, work: Path) -> None:
+    """Ids come from the shared column list, and from the place in a table
+    from before decision record 0008."""
+    listed = json.loads(rp.REGISTRY.read_text())["columns"]
+    require(all(f.field_id == listed[f.name]["field_id"] for f in rp.load_fields(inc)), "ids of the column list")
+    require([f.field_id for f in rp.load_fields(inc)] != list(range(1, len(rp.load_fields(inc)) + 1)),
+            "the Waveshare ids are not their places")
+    old = work / "old_fields.inc"
+    old.write_text('FIELD(schema_version, Int32, logger, "1", always, "", 0)\n'
+                   'FIELD(sequence, Int64, logger, "count", always, "seq", 0)\n')
+    require([(f.name, f.field_id) for f in rp.load_fields(old)] == [("schema_version", 1), ("sequence", 2)],
+            "ids of an old table")
+    unknown = work / "unknown_fields.inc"
+    unknown.write_text(inc.read_text() + 'FIELD(not_listed, Int32, logger, "1", always, "", 0)\n')
+    try:
+        rp.load_fields(unknown)
+    except rp.RebuildError as error:
+        require("not_listed" in str(error), f"unknown column: {error}")
+    else:
+        raise AssertionError("a column outside the shared list was accepted")
 
 
 def check_cli(inc: Path, work: Path) -> None:
@@ -481,6 +511,7 @@ def main() -> None:
             checked += check_board(name, inc, work / f"fixture-{name}", work, args.sanitize)
         waveshare = rp.board_fields()["waveshare"]
         check_older_prefix(waveshare, work / "fixture-older", work, args.sanitize)
+        check_field_ids(waveshare, work)
         check_cli(waveshare, work)
         check_levels()
         check_delta_streams()

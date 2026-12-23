@@ -33,6 +33,13 @@ constants and InitError (README section 10). The gate requires every header
 to equal what module_header() renders, byte for byte, and no header without
 a manifest. --write-headers rewrites them from the manifests, and removes an
 orphan only when it starts with the generated preamble.
+
+The Parquet field ids come from one list for all boards, the pinned copy of
+registry/columns.json of stac-opensensor (decision 0008). The gate requires
+each board column to have the type, unit and property of the list, and a
+board the list names to have exactly its columns. The list is append only
+against the base branch. --write-headers also writes column_ids.h from it,
+which gives each FIELD row its id at compile time.
 """
 
 from __future__ import annotations
@@ -60,6 +67,11 @@ SCHEMAS = PLUGINS / "v0.1.0"
 EXAMPLES = PLUGINS / "examples"
 STAC = Path("tools/stac_opensensor/v0.1.0")
 SCALES = Path("tools/stac_opensensor/registry/scales.json")
+COLUMNS = Path("tools/stac_opensensor/registry/columns.json")
+COLUMN_IDS = Path("firmware/common/src/column_ids.h")
+# Ids from 1000 belong to tools. The compactor writes thing_id as 1001.
+MAX_COLUMN_ID = 999
+DECISIONS = Path("docs/shared/decisions")
 TEMPLATES = Path("docs/shared/templates")
 MIGRATION = Path("docs/shared/mobile-migration.md")
 WRITER = Path("firmware/common/src/parquet_writer.h")
@@ -313,11 +325,18 @@ def without_hints(column: dict) -> dict:
     return out
 
 
-def template_column(column: Column, field_id: int, subsets: dict) -> dict:
-    spec = column.spec
+def column_kind(column: Column) -> str:
+    """The table type of a column, as tools/board_template.h type_name()."""
     fw = column.firmware
     kind = LOGICAL_TYPES.get(fw["unit"]) or PHYSICAL_TYPES.get(fw["type"])
     require(kind is not None, f"{column.name}: {fw['type']} needs a logical unit")
+    return kind
+
+
+def template_column(column: Column, number_in_list: int, subsets: dict) -> dict:
+    spec = column.spec
+    fw = column.firmware
+    kind = column_kind(column)
     out = {"name": column.name}
     out.update({key: spec[key] for key in HINT_HEAD if key in spec})
     out["type"] = kind
@@ -329,7 +348,7 @@ def template_column(column: Column, field_id: int, subsets: dict) -> dict:
         out["classification:classes"] = kept
     out["opensensor:property"] = spec["opensensor:property"]
     out["opensensor:procedure"] = column.procedure
-    out["opensensor:field_id"] = field_id
+    out["opensensor:field_id"] = number_in_list
     for key in ("opensensor:valid_when", "opensensor:settle_s", "opensensor:derived", "opensensor:aggregate",
                 "opensensor:plausible_range"):
         if key in spec and not (key == "opensensor:settle_s" and spec[key] == 0):
@@ -358,6 +377,60 @@ def template_firmware_extras(board: Board) -> dict:
     return {key: board.manifest[key] for key in ("setup", "settings", "config_keys") if key in board.manifest}
 
 
+def column_list(root: Path) -> dict:
+    """The pinned registry/columns.json, with the rules an id needs. Each id is
+    used once and lies below the ids of tools."""
+    document = load_json(root / COLUMNS)
+    listed = document.get("columns")
+    require(isinstance(listed, dict) and bool(listed), f"{COLUMNS}: no columns")
+    owner: dict[int, str] = {}
+    for name, entry in listed.items():
+        column_name(name, f"{COLUMNS} column")
+        value = entry.get("field_id")
+        require(isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= MAX_COLUMN_ID,
+                f"{COLUMNS}: {name} has field_id {value!r}, not 1 to {MAX_COLUMN_ID}")
+        first = owner.setdefault(value, name)
+        require(first == name, f"{COLUMNS}: field_id {value} repeats, {first} and {name}")
+    return document
+
+
+def column_history(listed: dict, base: dict | None) -> None:
+    """The list is append only. Files on cards and in the archive already have
+    the ids, so an old column keeps its name, id, type and unit for ever."""
+    if base is None:
+        return
+    now = listed["columns"]
+    for name, old in base["columns"].items():
+        require(name in now, f"{COLUMNS}: {name} is on the base branch and gone here, a column is never removed")
+        for key in ("field_id", "type", "unit"):
+            require(now[name].get(key) == old.get(key),
+                    f"{COLUMNS}: {key} of {name} is {old.get(key)!r} on the base branch and {now[name].get(key)!r} "
+                    f"here, an old column never changes")
+
+
+def field_id(listed: dict, name: str) -> int:
+    require(name in listed["columns"], f"{name}: no field_id in {COLUMNS}. Add the column to registry/columns.json "
+                                       "of stac-opensensor first, then pin that commit")
+    return listed["columns"][name]["field_id"]
+
+
+def list_rules(label: str, columns: list[Column], listed: dict) -> None:
+    """Each board column is the one the shared list describes, and a board the
+    list names has exactly the columns it gives."""
+    for column in columns:
+        field_id(listed, column.name)
+        entry = listed["columns"][column.name]
+        want = {"type": entry["type"], "unit": entry.get("unit"), "property": entry["property"]}
+        have = {"type": column_kind(column), "unit": column.spec.get("unit"),
+                "property": column.spec["opensensor:property"]}
+        require(have == want, f"{label}: {column.name} differs from {COLUMNS}, {diff(have, want, 'list')}")
+    rows = listed.get("boards", {}).get(label)
+    if rows is not None:
+        names = {c.name for c in columns}
+        require(names == set(rows), f"{label}: columns differ from its rows in {COLUMNS}, not in the list "
+                                    f"{sorted(names - set(rows))}, missing here {sorted(set(rows) - names)}")
+
+
 def hinted(root: Path, board: Board, columns: list[Column], built: bytes) -> bytes:
     """The template tools/board_template.h built, with the display hints and the setup manifest added.
 
@@ -370,8 +443,9 @@ def hinted(root: Path, board: Board, columns: list[Column], built: bytes) -> byt
     built_columns = template["item_assets"]["data"]["table:columns"]
     require(len(built_columns) == len(columns), f"{board.manifest['board']}: built template column count differs")
     full = []
+    listed = column_list(root)
     for index, (column, got) in enumerate(zip(columns, built_columns, strict=True)):
-        expected = template_column(column, index + 1, subsets)
+        expected = template_column(column, field_id(listed, column.name), subsets)
         require(without_hints(expected) == got,
                 f"{board.manifest['board']} built column {index + 1} {column.name} differs, "
                 f"{diff(without_hints(expected), got)}")
@@ -489,7 +563,10 @@ def load_board(root: Path, path: Path, checks: dict, common: dict[str, Module]) 
     return board
 
 
-OVERRIDE_HINTS = ("title", "opensensor:title_i18n")
+# A renamed column can also be another property. The status of a SEN63C is the
+# particle sensor status on a board where it is the main sensor, and the
+# environmental sensor status beside a Plantower.
+OVERRIDE_HINTS = ("title", "opensensor:title_i18n", "opensensor:property")
 
 
 def segment_overrides(board: Board, common: dict[str, Module]) -> dict[str, dict[str, str]]:
@@ -805,13 +882,24 @@ def git_base_lock(root: Path) -> BaseLock:
             listed = subprocess.run(["git", "ls-tree", "--name-only", ref, "--", relative], cwd=root,
                                     capture_output=True, text=True)
             require(listed.returncode == 0 and not listed.stdout.strip(), f"cannot read {relative} at {ref}")
-            # The lock is new on this branch, or its board directory moved. Say so,
+            # The file is new on this branch, or its directory moved. Say so,
             # so a move never passes unseen.
-            print(f"NOTICE {relative} is not on {ref}, treating it as a new lock", file=sys.stderr, flush=True)
+            print(f"NOTICE {relative} is not on {ref}, treating it as new", file=sys.stderr, flush=True)
             return None
         return json.loads(shown.stdout)
 
     return load
+
+
+def migration_entry(label: str, kind: str, release: dict, title: str, notes: str) -> None:
+    """The mobile-migration.md entry of an owner approved break. It starts a
+    line with the exact heading and names the dict."""
+    short = release["dict"][:12]
+    heading = f"## {title}"
+    found = re.search(rf"^{re.escape(heading)}$", notes, re.MULTILINE)
+    require(found is not None, f"{label} {LOCK}: {kind} {short} names no {MIGRATION} entry {heading!r}")
+    entry = notes[found.end():].split("\n## ", 1)[0]
+    require(release["dict"] in entry, f"{label} {LOCK}: the {MIGRATION} entry of {kind} {short} never names its dict")
 
 
 def check_baseline(label: str, older: dict, newer: dict, notes: str) -> None:
@@ -825,11 +913,7 @@ def check_baseline(label: str, older: dict, newer: dict, notes: str) -> None:
     """
     short = newer["dict"][:12]
     baseline = newer["baseline"]
-    heading = f"## {baseline['migration']}"
-    found = re.search(rf"^{re.escape(heading)}$", notes, re.MULTILINE)
-    require(found is not None, f"{label} {LOCK}: baseline {short} names no {MIGRATION} entry {heading!r}")
-    entry = notes[found.end():].split("\n## ", 1)[0]
-    require(newer["dict"] in entry, f"{label} {LOCK}: the {MIGRATION} entry of baseline {short} never names its dict")
+    migration_entry(label, "baseline", newer, baseline["migration"], notes)
 
     def key(segment: dict) -> tuple[str, str]:
         return segment["module"], segment["segment"]
@@ -846,6 +930,30 @@ def check_baseline(label: str, older: dict, newer: dict, notes: str) -> None:
     for name in sorted(allowed - changed):
         raise AssertionError(f"{label} {LOCK}: baseline {short} lists {'/'.join(name)}, "
                              f"which is not a shipped segment it edits")
+
+
+def check_restart(root: Path, label: str, earlier: list[dict], newer: dict, notes: str) -> None:
+    """A release that starts a new table (decision 0008). It may drop, rename,
+    move and retype any column, so no older file belongs in the same table.
+    Only the owner decides one, so it names an accepted decision record, and
+    its migration entry names its dict. A record allows one restart per board
+    and only of the dicts it names, so an old decision never covers a new break.
+    Later releases build on it and follow the usual rules.
+    """
+    short = newer["dict"][:12]
+    restart = newer["restart"]
+    record = root / DECISIONS / restart["decision"]
+    require(record.is_file(), f"{label} {LOCK}: restart {short} names no record {DECISIONS / restart['decision']}")
+    text = record.read_text()
+    require(re.search(r"^(\*\*Accepted |\| Status \| Accepted )", text, re.MULTILINE) is not None,
+            f"{label} {LOCK}: the record {restart['decision']} of restart {short} is not accepted")
+    for release in earlier:
+        require(release.get("restart", {}).get("decision") != restart["decision"],
+                f"{label} {LOCK}: restart {short} uses the record {restart['decision']} again, "
+                f"restart {release['dict'][:12]} did before")
+    require(newer["dict"] in text, f"{label} {LOCK}: the record {restart['decision']} never names the dict of "
+                                   f"restart {short}")
+    migration_entry(label, "restart", newer, restart["migration"], notes)
 
 
 def check_lock(root: Path, board: Board, raw: bytes, columns: list[Column], rows: list[str], checks: dict,
@@ -867,8 +975,12 @@ def check_lock(root: Path, board: Board, raw: bytes, columns: list[Column], rows
             first += entry["rows"]
         require(first - 1 == release["rows"], f"{label} {LOCK}: rows of {release['dict'][:12]} do not add up")
     notes = (root / MIGRATION).read_text()
-    require("baseline" not in releases[0], f"{label} {LOCK}: the first release cannot be a baseline")
-    for older, newer in zip(releases, releases[1:]):
+    for kind in ("baseline", "restart"):
+        require(kind not in releases[0], f"{label} {LOCK}: the first release cannot be a {kind}")
+    for index, (older, newer) in enumerate(zip(releases, releases[1:]), 1):
+        if "restart" in newer:
+            check_restart(root, label, releases[:index], newer, notes)
+            continue
         if "baseline" in newer:
             check_baseline(label, older, newer, notes)
         else:
@@ -964,16 +1076,17 @@ def check_board(root: Path, board: Board, columns: list[Column], checks: dict, b
         require(firmware.get(key) == extras.get(key), f"{label}: firmware {key} differs from the template")
     published_columns = template["item_assets"]["data"]["table:columns"]
     require(len(published_columns) == len(columns), f"{label}: template column count differs")
+    listed = column_list(root)
     for index, (column, got) in enumerate(zip(columns, published_columns, strict=True)):
-        expected = template_column(column, index + 1, subsets)
+        expected = template_column(column, field_id(listed, column.name), subsets)
         if expected != got:
             require(False, f"{label} template column {index + 1} {column.name} differs, {diff(expected, got)}")
     return newest
 
 
-def diff(expected: dict, got: dict) -> list[str]:
+def diff(expected: dict, got: dict, other: str = "template") -> list[str]:
     keys = sorted(set(expected) | set(got))
-    return [f"{k}: manifest {expected.get(k)!r} template {got.get(k)!r}" for k in keys if expected.get(k) != got.get(k)]
+    return [f"{k}: manifest {expected.get(k)!r} {other} {got.get(k)!r}" for k in keys if expected.get(k) != got.get(k)]
 
 
 def check_examples(root: Path, checks: dict, common: dict[str, Module], cap: int) -> list[str]:
@@ -1316,6 +1429,46 @@ def module_header(root: Path, module: Module) -> str:
     return "\n".join(lines)
 
 
+def column_ids_header(listed: dict) -> str:
+    """firmware/common/src/column_ids.h, name to id for every board."""
+    rows = sorted(((e["field_id"], n) for n, e in listed["columns"].items()))
+    return "\n".join([
+        "// clang-format off",
+        f"// GENERATED from {COLUMNS.as_posix()} by tools/plugin_contract.py.",
+        f"// Do not edit. Pin a newer stac-opensensor commit and run `{HEADER_WRITE}`.",
+        "#pragma once",
+        "",
+        "#include <array>",
+        "#include <cstdint>",
+        "#include <string_view>",
+        "",
+        "// The Parquet field ids of all boards (decision 0008). Every board takes the",
+        "// id of a column from here, so one id is one column in every file.",
+        "namespace opensensor::columns {",
+        "struct ColumnId {",
+        "  std::string_view name;",
+        "  std::int32_t id;",
+        "};",
+        f"inline constexpr std::array<ColumnId, {len(rows)}> kColumnIds{{{{",
+        *(f'    {{"{name}", {value}}},' for value, name in rows),
+        "}};",
+        "",
+        "// Not constexpr, so a call in field_id() stops the build with this name.",
+        "std::int32_t column_is_not_in_registry_columns_json();",
+        "",
+        "// The id of a column. A name that is not in the list does not compile.",
+        "consteval std::int32_t field_id(std::string_view name) {",
+        "  for (const auto &column : kColumnIds)",
+        "    if (column.name == name)",
+        "      return column.id;",
+        "  return column_is_not_in_registry_columns_json();",
+        "}",
+        "} // namespace opensensor::columns",
+        "// clang-format on",
+        "",
+    ])
+
+
 def header_modules(common: dict[str, Module], boards: list[Board]) -> list[Module]:
     """Shared sensor modules and board local modules. The logger fills the
     system segments by name, so system gets no header."""
@@ -1359,6 +1512,7 @@ def write_header(root: Path, path: Path, data: bytes, relative: str) -> None:
 
 def check_headers(root: Path, modules: list[Module], boards: list[Board], write: bool = False) -> list[str]:
     expected = {header_path(m): module_header(root, m) for m in modules}
+    expected[root / COLUMN_IDS] = column_ids_header(column_list(root))
     found = {p for directory in header_roots(root, modules, boards) if directory.is_dir()
              for p in directory.rglob(f"*{HEADER_SUFFIX}")}
     orphans = sorted(found - set(expected))
@@ -1437,6 +1591,10 @@ def check(root: Path = ROOT, base_lock: BaseLock | None = None,
     modules = header_modules(common, boards)
     if write_headers:
         check_headers(root, modules, boards, write=True)
+    listed = column_list(root)
+    column_history(listed, base_lock(root / COLUMNS))
+    for label, columns in expanded.items():
+        list_rules(label, columns, listed)
     results = []
     for board in boards:
         columns = expanded[board.manifest["board"]]
@@ -1478,8 +1636,9 @@ def board_texts(root: Path, board: Board, columns: list[Column], checks: dict) -
         "// live_key is the short LIVE JSON key, or \"\" for fields that stay out of",
         "// LIVE. decimals is the number of digits after the point when a Float",
         "// prints, and 0 for integer fields. Both are part of the dict digest.",
-        "// Parquet/Iceberg field_id = 1-based order of the FIELD entries below.",
-        "// Append new fields only, never reorder, remove or reuse a position.",
+        "// The Parquet and Iceberg field_id of a column comes from its name, through",
+        "// column_ids.h and registry/columns.json of stac-opensensor. Append new",
+        "// fields only, never reorder, remove or rename one.",
         *(field_row(c) for c in columns),
     ]
     semantics = [
@@ -1503,8 +1662,9 @@ def board_texts(root: Path, board: Board, columns: list[Column], checks: dict) -
     ]
     texts = {name: ("\n".join(lines) + "\n").encode() for name, lines in
              zip(NEW_BOARD_FILES, (fields, semantics, classes_text))}
-    for index, column in enumerate(columns):
-        template_column(column, index + 1, subsets)
+    listed = column_list(root)
+    for column in columns:
+        template_column(column, field_id(listed, column.name), subsets)
     rows = inc_rows(texts["telemetry_fields.inc"].decode(), "FIELD")
     require(rows == [field_row(c) for c in columns], f"{board.manifest['board']}: a rendered FIELD row did not parse")
     require(inc_rows(texts["telemetry_semantics.inc"].decode(), "SEM") == [sem_row(c) for c in columns],
@@ -1551,6 +1711,7 @@ def write_board(root: Path, path: Path) -> list[str]:
     columns = expand(board, common)
     cross_rules(label, columns, board, cap, root)
     live_keys_across({**{b.manifest["board"]: expand(b, common) for b in others}, label: columns})
+    list_rules(label, columns, column_list(root))
     texts = board_texts(root, board, columns, checks)
     # One descriptor for the board folder, walked from root without
     # following a link, so every file lands in the folder checked above and

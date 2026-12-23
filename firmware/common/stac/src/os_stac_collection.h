@@ -12,7 +12,7 @@
 #include <string_view>
 
 // The STAC Thing Collection of one Thing (#145). It follows the canonical form
-// of the stac-opensensor profile at commit a2d9d426 (PROFILE.md "Canonical
+// of the stac-opensensor profile at commit 3e0b0568 (PROFILE.md "Canonical
 // Thing Collection" and "Portolan", scripts/canonical.mjs buildCollection,
 // latestFile and compareFiles). The host gate stac-collection-test proves the
 // output equal to that script under its `differences` rules.

@@ -119,7 +119,7 @@ consteval Slot typed_slot(telemetry::PhysicalType type) {
 //   static constexpr auto kSlots = ossensor::resolve(pms5003t::kColumns,
 //                                                    std::span{kFields});
 //   const ossensor::Writer<pms5003t::Column, kFields, kSlots> out{row};
-//   out.integer<pms5003t::Column::pms_status>(status);
+//   out.integer<pms5003t::Column::sensor_status>(status);
 template <class ModuleColumn, const auto &Fields, const auto &Slots>
   requires std::is_enum_v<ModuleColumn>
 class Writer {

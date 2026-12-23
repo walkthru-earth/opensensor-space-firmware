@@ -276,8 +276,8 @@ void upload_configuration() {
 }
 
 void configuration() {
-  config::set_sensor_policy({pms5003t::kVendor, pms5003t::kModel,
-                             pms5003t::valid_serial, pms5003t::batch_eligible});
+  config::set_sensor_policy(
+      {pms5003t::kVendor, pms5003t::kModel, pms5003t::valid_serial});
   assert(config::load(false));
   Peer peer;
   handle(request(ble::kOpGetConfig, ble::Link::Lan), peer);
@@ -317,9 +317,8 @@ void configuration() {
 void config_chunks() {
   config::Actions actions;
   char bad_key[48];
-  const std::string profile =
-      "sensor.vendor=Plantower\nsensor.model=PMS5003T\n"
-      "sensor.serial=PMS5003T-202604081332\nsensor.batch_candidate=1";
+  const std::string profile = "sensor.vendor=Plantower\nsensor.model=PMS5003T\n"
+                              "sensor.serial=PMS5003T-202604081332";
   assert(config::apply_lines(profile.data(), profile.size(), bad_key,
                              sizeof(bad_key), actions));
   Peer large;

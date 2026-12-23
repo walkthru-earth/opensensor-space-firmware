@@ -7,7 +7,9 @@
 #include "os_crc32.h"
 #include "os_logger_archive_reset.h"
 #include "os_logger_archive_target.h"
+#include "os_logger_boot_id.h"
 #include "os_logger_codec_store.h"
+#include "os_logger_columns.h"
 #include "os_logger_copy_back.h"
 #include "os_logger_device_id.h"
 #include "os_logger_directory.h"
@@ -31,7 +33,9 @@
 #include "os_logger_provision.h"
 #include "os_logger_roots.h"
 #include "os_logger_rotation.h"
+#include "os_logger_sample_clock.h"
 #include "os_logger_secret_slot.h"
+#include "os_logger_sensors.h"
 #include "os_logger_slot_names.h"
 #include "os_logger_status.h"
 #include "os_logger_transfer_gate.h"
@@ -76,6 +80,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -103,10 +108,8 @@ using Sample = LocationSample<Row>;
 Config config;
 Hooks hooks;
 std::size_t field_count = 0;
-std::size_t sequence = 0, event_time_utc_us = 0, clock_epoch = 0;
-std::size_t monotonic_field = 0;
-// The native GEOMETRY column (#83), field_count when the table has none.
-std::size_t geometry_field = 0;
+// The columns the runtime writes itself, resolved once by begin().
+RuntimeColumns columns;
 constexpr std::int32_t kClockNone = opensensor::utc::None;
 constexpr std::int32_t kClockHost = opensensor::utc::Host;
 constexpr std::int32_t kClockRtc = opensensor::utc::Rtc;
@@ -153,7 +156,10 @@ struct OutputFile {
   Codec codec = Codec::Uncompressed;
   config::LocationSettings location{};
   config::DeploymentId deployment{};
-  std::int32_t epoch = 0;
+  config::SensorSerial sensor_serial{};
+  // The clock of the last row, whose anchor is the footer `clock`. Every row
+  // of a file shares the epoch.
+  SampleClock clock{};
   std::int64_t window = 0; // UTC seconds / rotation
   std::int64_t first = 0, last = 0;
   std::uint32_t rows = 0;
@@ -289,7 +295,7 @@ std::atomic<bool> storage_decided{false};
 // Mirrored with rows_writable: the next commit goes to the flash fallback,
 // the open flash file or a new one. notices() raises flash_fallback (#216).
 std::atomic<bool> rows_to_flash{false};
-std::atomic<std::uint32_t> write_us{0}, sync_us{0}, queue_peak{0};
+std::atomic<std::uint32_t> queue_peak{0};
 std::atomic<std::uint32_t> total_kib{0}, used_kib{0};
 // Worker state mirrored for the BLE `status` document, which any task may
 // build.
@@ -373,7 +379,10 @@ bool card_listable() {
 // LIST and OPEN have something to read. ERROR 8 only when neither root is
 // usable (decision record 0004, item 7).
 bool archive_ready(bool storage_ready) { return storage_ready || flash_ready; }
-std::int64_t boot_hi = 0, boot_lo = 0, device = 0, next_sample_us = 0;
+// The random id of this boot. The column boot_id has its first 64 bits,
+// boot_text has all 128.
+BootId boot_id;
+std::int64_t device = 0, next_sample_us = 0;
 std::int64_t sample_sequence = 0;
 std::atomic<std::int64_t> missed_deadlines{0};
 // Worker liveness: the loop and every long walk stamp this; poll warns when
@@ -402,7 +411,7 @@ static_assert(kWorkerStartWaitMs <
                   CONFIG_OS_LOGGER_WORKER_WDT_TIMEOUT_S * 1000U,
               "the start wait must end before the worker watchdog trips");
 #endif
-char boot_text[33]{};
+std::array<char, 33> boot_text{};
 char device_text[device_id::kTextBytes]{};
 char thing_text[thing_id::kTextBytes]{};
 portMUX_TYPE clock_mutex = portMUX_INITIALIZER_UNLOCKED;
@@ -574,12 +583,14 @@ void prepare_columns() {
   for (std::size_t i = 0; i < field_count; ++i) {
     const auto &field = config.fields[i];
     const auto logical = logical_for(field.type, field.unit);
-    writer_state->columns[i] = Column{
-        field.name, field.type, &writer_state->rows[0].data[i], sizeof(Sample),
-        &writer_state->rows[0].valid[i], sizeof(Sample), logical,
-        // 1-based dictionary position, see
-        // oslogger::Config::fields.
-        static_cast<std::int32_t>(i + 1)};
+    writer_state->columns[i] = Column{field.name,
+                                      field.type,
+                                      &writer_state->rows[0].data[i],
+                                      sizeof(Sample),
+                                      &writer_state->rows[0].valid[i],
+                                      sizeof(Sample),
+                                      logical,
+                                      field.field_id};
   }
 }
 
@@ -680,19 +691,21 @@ std::size_t rows_per_group() {
 
 // The worker takes only rows with a UTC time (see row_dated).
 std::int64_t window_index(const Sample &row) {
-  return rotation_window(row.data[event_time_utc_us] / 1000000);
+  return rotation_window(row.data[columns.event_time_utc_us] / 1000000);
 }
 
 // No row is stored without a real UTC time (decision record 0005). The hold
 // dates the rows from before the first anchor, so none should get here.
-bool row_dated(const Sample &row) { return row.valid[event_time_utc_us] != 0; }
+bool row_dated(const Sample &row) {
+  return row.valid[columns.event_time_utc_us] != 0;
+}
 
 // Whether `row` may join the file/batch that `reference` started: same clock
 // epoch, and the same UTC window (never across midnight or a clock
 // correction).
 bool same_window(const Sample &row, std::int32_t epoch, std::int64_t window) {
-  return same_rotation_window(static_cast<std::int32_t>(row.data[clock_epoch]),
-                              window_index(row), epoch, window);
+  return same_rotation_window(row.clock.epoch, window_index(row), epoch,
+                              window);
 }
 
 struct ArchiveDirectoryIO {
@@ -772,7 +785,7 @@ bool quarantine_one(const char *root, const char *relative,
     info.st_size = 0;
   char destination[paths::kPathBytes];
   const bool ok = opensensor::logger::detail::quarantine_partial(
-      io, root, relative, boot_text, quarantine_counter++, destination,
+      io, root, relative, boot_text.data(), quarantine_counter++, destination,
       sizeof(destination));
   if (!ok) {
     ++errors;
@@ -907,11 +920,11 @@ bool create_file(OutputFile &target, Codec codec, bool benchmark) {
   target.window = window_index(first_row);
   target.name.reset();
   if (benchmark) {
-    partition_length =
-        std::snprintf(partition, sizeof(partition), "boot=%s", boot_text);
+    partition_length = std::snprintf(partition, sizeof(partition), "boot=%s",
+                                     boot_text.data());
   } else {
-    target.slot =
-        slot_names::slot_of(first_row.data[event_time_utc_us] / 1000000);
+    target.slot = slot_names::slot_of(
+        first_row.data[columns.event_time_utc_us] / 1000000);
     const std::time_t window =
         std::time_t{target.slot} * cadence::kRotationSeconds;
     std::tm utc{};
@@ -946,8 +959,9 @@ bool create_file(OutputFile &target, Codec codec, bool benchmark) {
   target.codec = codec;
   target.location = first_row.location;
   target.deployment = first_row.deployment;
-  target.epoch = static_cast<std::int32_t>(first_row.data[clock_epoch]);
-  target.first = target.last = first_row.data[sequence];
+  target.sensor_serial = first_row.sensor_serial;
+  target.clock = first_row.clock;
+  target.first = target.last = first_row.data[columns.sequence];
   target.rows = 0;
   target.writer_us = target.codec_us = target.sync_us = 0;
   target.attempt = attempt++;
@@ -956,7 +970,7 @@ bool create_file(OutputFile &target, Codec codec, bool benchmark) {
   if (benchmark) {
     const int length = std::snprintf(
         target.stem, sizeof(target.stem), "%s/%s_%s_%lld-%lu", partition,
-        codec == Codec::Lz4Raw ? "lz4_raw" : "uncompressed", boot_text,
+        codec == Codec::Lz4Raw ? "lz4_raw" : "uncompressed", boot_text.data(),
         static_cast<long long>(target.first),
         static_cast<unsigned long>(target.attempt));
     named =
@@ -1028,7 +1042,6 @@ bool sync_file(OutputFile &target) {
     ok = std::fflush(target.file) == 0 && ::fsync(::fileno(target.file)) == 0;
   }
   target.sync_us += esp_timer_get_time() - started;
-  sync_us = static_cast<std::uint32_t>(esp_timer_get_time() - started);
   if (ok)
     stamp_heartbeat(); // a completed fsync is progress
   return ok;
@@ -1038,7 +1051,7 @@ bool sync_file(OutputFile &target) {
 bool append_group(OutputFile &target, std::size_t count) {
   writer_state->lz4.codec_us = 0;
   const auto started = esp_timer_get_time();
-  const auto result = target.writer.row_group(count, sequence);
+  const auto result = target.writer.row_group(count, columns.sequence);
   const auto elapsed = esp_timer_get_time() - started;
   target.writer_us += elapsed;
   target.codec_us += writer_state->lz4.codec_us;
@@ -1052,7 +1065,8 @@ bool append_group(OutputFile &target, std::size_t count) {
     close_failed(target, "row-group-sync", nullptr);
     return false;
   }
-  target.last = writer_state->rows[count - 1].data[sequence];
+  target.last = writer_state->rows[count - 1].data[columns.sequence];
+  target.clock = writer_state->rows[count - 1].clock;
   target.rows += count;
   if (!target.benchmark) {
     open_rows = target.rows;
@@ -1163,7 +1177,7 @@ bool write_sidecar(const OutputFile &target, const char *ready,
                       : stac::Mobility::Fixed,
       .sample_interval_ms = config.sample_interval_ms,
       // The values finalize_file() wrote to the footer.
-      .boot = boot_text,
+      .boot = boot_text.data(),
       .file_counter = target.attempt,
   };
   const stac::GeometryBuffers buffers{
@@ -1258,22 +1272,62 @@ bool write_sidecar(const OutputFile &target, const char *ready,
   return true;
 }
 
+// The sensors that answered since boot and the Plantower frame counters
+// (decision record 0008). The main loop writes them, the worker reads them for
+// the footer.
+struct SensorState {
+  SensorList list;
+  std::optional<SensorErrors> errors;
+};
+portMUX_TYPE sensor_mutex = portMUX_INITIALIZER_UNLOCKED;
+SensorState reported_sensors;
+SensorState sensor_state() {
+  SensorState copy;
+  portENTER_CRITICAL(&sensor_mutex);
+  copy = reported_sensors;
+  portEXIT_CRITICAL(&sensor_mutex);
+  return copy;
+}
+
+// The footer `health`, the board values at file close.
+footer::Health health_now(const SensorState &sensors) {
+  return {
+      .heap_min_free_bytes =
+          heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+      .psram_free_bytes = heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+      .rows_dropped = dropped.load(),
+      .sample_deadlines_missed =
+          static_cast<std::uint64_t>(missed_deadlines.load()),
+      .storage_errors = errors.load(),
+      .queue_high_water = queue_peak.load(),
+      .sensor = sensors.errors,
+  };
+}
+
 // Writes the footer, syncs, closes, checks the structure, saves the name in
 // the record and renames to `<stem>.parquet`. A slot with no number left keeps
 // its file as a .partial in quarantine, which no reader sees (decision record
 // 0007). Its rows are on the card and the card is fine, so that is no write
 // failure and returns true.
 bool finalize_file(OutputFile &target) {
-  // Mobility and the deployment id come from the file's snapshot, which
-  // splits the file whenever either changes, so every row of the file shares
-  // them. An unset deployment id falls back to config.deployment_id.
+  // Mobility, the deployment id and the typed sensor serial come from the
+  // file's snapshot, which splits the file whenever one changes, so every row
+  // of the file shares them. An unset deployment id falls back to
+  // config.deployment_id. The sensors and health are the values now, at file
+  // close.
+  const auto sensors = sensor_state();
   const auto json = footer::build(
       writer_state->footer_json, config,
       {.device = device_text,
        .thing = thing_text,
-       .boot = boot_text,
+       .boot = boot_text.data(),
        .mobility = ::config::mobility_name(target.location.mobility),
        .deployment = target.deployment.text.data()},
+      {.clock = {.anchor_utc_us = target.clock.anchor_utc_us,
+                 .anchor_mono_us = target.clock.anchor_mono_us},
+       .sensors = sensors.list.entries(),
+       .typed_serial = target.sensor_serial.text.data(),
+       .health = health_now(sensors)},
       {.counter = target.attempt,
        .row_groups = target.writer.row_groups(),
        .compression = codec_name(target.codec),
@@ -1282,19 +1336,16 @@ bool finalize_file(OutputFile &target) {
     close_failed(target, "footer", footer::error_name(json.error()));
     return false;
   }
-  // A table with a GEOMETRY column also carries the GeoParquet `geo` key,
-  // its bbox taken from the points the writer encoded.
-  const bool geometry = geometry_field < field_count;
-  if (geometry) {
-    const auto geo = footer::build_geo(
-        writer_state->geo_json, target.writer.point_bounds(geometry_field));
-    if (!geo) {
-      close_failed(target, "geo-footer", footer::error_name(geo.error()));
-      return false;
-    }
+  // The GeoParquet `geo` key, its bbox taken from the points the writer
+  // encoded.
+  if (const auto geo = footer::build_geo(
+          writer_state->geo_json, target.writer.point_bounds(columns.geometry));
+      !geo) {
+    close_failed(target, "geo-footer", footer::error_name(geo.error()));
+    return false;
   }
-  const auto metadata = footer::metadata(writer_state->footer_json,
-                                         writer_state->geo_json, geometry);
+  const auto metadata =
+      footer::metadata(writer_state->footer_json, writer_state->geo_json, true);
   const auto started = esp_timer_get_time();
   const auto result =
       target.writer.finish(metadata.entries.data(), metadata.count,
@@ -1358,7 +1409,7 @@ bool finalize_file(OutputFile &target) {
           1024;
     }
   }
-  write_us =
+  const auto write_us =
       static_cast<std::uint32_t>(esp_timer_get_time() - target.opened_us);
   if (!ok) {
     if (sha)
@@ -1379,7 +1430,7 @@ bool finalize_file(OutputFile &target) {
       target.stem, unsigned(target.rows), unsigned(target.writer.row_groups()),
       static_cast<long long>(target.first), static_cast<long long>(target.last),
       static_cast<unsigned long>(size), static_cast<unsigned long>(crc),
-      static_cast<unsigned long>(write_us.load()),
+      static_cast<unsigned long>(write_us),
       static_cast<unsigned long long>(target.sync_us),
       static_cast<unsigned long>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
       static_cast<unsigned long>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)),
@@ -2952,13 +3003,12 @@ WorkerState *active_state = nullptr;
 bool fits_batch(const Sample &row, std::size_t count) {
   const OutputFile &open = writer_state->telemetry;
   if (open.open())
-    return same_window(row, open.epoch, open.window) &&
+    return same_window(row, open.clock.epoch, open.window) &&
            same_file_labels(row, open);
   if (!count)
     return true;
   const auto &previous = writer_state->rows[0];
-  return same_window(row, static_cast<std::int32_t>(previous.data[clock_epoch]),
-                     window_index(previous)) &&
+  return same_window(row, previous.clock.epoch, window_index(previous)) &&
          same_file_labels(row, previous);
 }
 
@@ -3837,8 +3887,11 @@ power::Tracker power_tracker;
 struct HeldLabels {
   ::config::LocationSettings location{};
   ::config::DeploymentId deployment{};
+  ::config::SensorSerial sensor_serial{};
   static HeldLabels of(const Sample &row) {
-    return {.location = row.location, .deployment = row.deployment};
+    return {.location = row.location,
+            .deployment = row.deployment,
+            .sensor_serial = row.sensor_serial};
   }
   [[nodiscard]] bool same(const Sample &row) const {
     return same_file_labels(*this, row);
@@ -3846,11 +3899,13 @@ struct HeldLabels {
   void apply(Sample &row) const {
     row.location = location;
     row.deployment = deployment;
+    row.sensor_serial = sensor_serial;
   }
 };
-// A Sample is a Row plus its labels and nothing else. A new label member of
-// LocationSample must join HeldLabels, or a held row would lose it.
-static_assert(sizeof(Sample) == sizeof(Row) + sizeof(HeldLabels));
+// A Sample is a Row, its labels and its clock and nothing else. A new label
+// member of LocationSample must join HeldLabels, or a held row would lose it.
+static_assert(sizeof(Sample) ==
+              sizeof(Row) + sizeof(HeldLabels) + sizeof(SampleClock));
 struct HoldBlock {
   hold::Ring<Sample, HeldLabels> ring;
   Sample scratch{}; // the drain's row, here so it costs no main task stack
@@ -3858,20 +3913,16 @@ struct HoldBlock {
 };
 HoldBlock *held = nullptr;
 
-// The five clock fields of a row from one anchor, or the unanchored values
-// when generation is 0. Shared by collect() and the drain, so a held row is
-// dated exactly as a row taken after the anchor.
-void stamp_clock(Row &row, std::int32_t generation, std::int32_t source,
+// Dates a row from one anchor, or leaves it undated when generation is 0.
+// Shared by collect() and the drain, so a held row is dated exactly as a row
+// taken after the anchor.
+void stamp_clock(Sample &row, std::int32_t generation, std::int32_t source,
                  std::int64_t mono_anchor, std::int64_t utc_anchor) {
-  integer(row, "clock_status", generation ? source : kClockNone);
-  integer(row, "clock_epoch", generation);
-  if (!generation)
-    return;
-  counter(row, "event_time_utc_us",
-          opensensor::utc::estimate_us(row.data[monotonic_field], mono_anchor,
-                                       utc_anchor));
-  counter(row, "clock_anchor_mono_us", mono_anchor);
-  counter(row, "clock_anchor_utc_us", opensensor::utc::ns_to_us(utc_anchor));
+  row.clock =
+      sample_clock(row.clock.mono_us, generation, mono_anchor, utc_anchor);
+  row.integer(columns.time_source, generation ? source : kClockNone);
+  if (generation)
+    row.counter(columns.event_time_utc_us, event_time_us(row.clock));
 }
 
 // Called by begin() when the RTC did not date the boot. The block is the
@@ -3934,7 +3985,7 @@ void drain_hold() {
   while (ring.front(row)) {
     // A row from before the first anchor has epoch 0 and takes that anchor.
     // A row held behind it after the anchor keeps its stamp from capture.
-    if (row.data[clock_epoch] == 0)
+    if (row.clock.epoch == 0)
       stamp_clock(row, first.generation, first.source, first.mono_us,
                   first.utc_ns);
     if (!rows_writable.load() || battery_paused.load() ||
@@ -3961,35 +4012,27 @@ void collect(std::int64_t now, std::int64_t scheduled) {
   const auto labels = ::config::sample_labels();
   row.location = labels.location;
   row.deployment = labels.deployment;
+  row.sensor_serial = labels.sensor_serial;
+  row.clock.mono_us = now;
   if (hooks.collect)
     hooks.collect(row, now, scheduled, hooks.context);
   if (sensor_check == selftest::Check::Pending && sensor_field < field_count &&
       row.valid[sensor_field])
     sensor_check = selftest::Check::Pass;
-  const std::array<std::size_t, 4> location_fields = {
-      field_index("h3_cell_id"), field_index("h3_resolution"),
-      field_index("location_source"), geometry_field};
-  if (std::all_of(location_fields.begin(), location_fields.end(),
-                  [](std::size_t index) { return index < field_count; })) {
-    // The GNSS cell labels this row only. It never enters row.location, so a
-    // moving Thing does not split files when its cell changes. The phone cell
-    // (#140) is in row.location, labels moving rows only and never splits.
-    std::optional<opensensor::gnss::Fix> fix;
-    if (opensensor::gnss::Fix latest{};
-        hooks.gnss_fix && hooks.gnss_fix(latest, hooks.context))
-      fix = latest;
-    const auto chosen =
-        opensensor::gnss::select_location(row.location, fix, now);
-    apply_cell(row, chosen.cell, chosen.source, location_fields);
-  }
-  integer(row, "schema_version", config.schema_version);
-  counter(row, "device_id", device);
-  counter(row, "boot_id_hi", boot_hi);
-  counter(row, "boot_id_lo", boot_lo);
-  counter(row, "sequence", sample_sequence++);
-  counter(row, "monotonic_us", now);
-  counter(row, "scheduled_us", scheduled);
-  counter(row, "sample_jitter_us", now - scheduled);
+  // The GNSS cell labels this row only. It never enters row.location, so a
+  // moving Thing does not split files when its cell changes. The phone cell
+  // (#140) is in row.location, labels moving rows only and never splits.
+  std::optional<opensensor::gnss::Fix> fix;
+  if (opensensor::gnss::Fix latest{};
+      hooks.gnss_fix && hooks.gnss_fix(latest, hooks.context))
+    fix = latest;
+  const auto chosen = opensensor::gnss::select_location(row.location, fix, now);
+  apply_cell(row, chosen.cell, chosen.source,
+             std::array{columns.h3_cell_id, columns.location_source,
+                        columns.geometry});
+  row.counter(columns.boot_id, boot_id.column());
+  // INT32 in the file, which is 680 years of rows at 10 s.
+  row.integer(columns.sequence, static_cast<std::int32_t>(sample_sequence++));
   std::int64_t utc_anchor, mono_anchor;
   std::int32_t generation, source;
   portENTER_CRITICAL(&clock_mutex);
@@ -4010,22 +4053,6 @@ void collect(std::int64_t now, std::int64_t scheduled) {
   // Stamped even when held behind earlier rows, so LIVE keeps its UTC. The
   // drain keeps that stamp, only rows from before the first anchor take it.
   stamp_clock(row, generation, source, mono_anchor, utc_anchor);
-  counter(row, "heap_free_bytes", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
-  counter(row, "heap_min_free_bytes",
-          heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
-  counter(row, "psram_free_bytes", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
-  if (total_kib.load()) { // also set by a later remount
-    counter(row, "sd_total_bytes", std::int64_t(total_kib.load()) * 1024);
-    counter(row, "sd_used_bytes", std::int64_t(used_kib.load()) * 1024);
-  }
-  counter(row, "rows_dropped", dropped.load());
-  counter(row, "sample_deadlines_missed", missed_deadlines.load());
-  counter(row, "storage_errors", errors.load());
-  counter(row, "files_finalized", finalized.load());
-  counter(row, "last_write_us", write_us.load());
-  counter(row, "last_sync_us", sync_us.load());
-  integer(row, "queue_high_water", queue_peak.load());
-  counter(row, "collection_completed_mono_us", esp_timer_get_time());
   const char *fate = "stored";
   // A battery pause stores nothing and holds nothing (#167). The collect
   // hook reported the battery just above, so the pausing row is skipped too.
@@ -4054,7 +4081,7 @@ void collect(std::int64_t now, std::int64_t scheduled) {
   publish_status();
   oslog.printf("PARQUET ROW sequence=%lld monotonic_us=%lld jitter_us=%lld "
                "buffered=%lu dropped=%lu state=%s held=%lu\n",
-               static_cast<long long>(row.data[sequence]),
+               static_cast<long long>(row.data[columns.sequence]),
                static_cast<long long>(now),
                static_cast<long long>(now - scheduled),
                static_cast<unsigned long>(buffered.load()),
@@ -4190,33 +4217,6 @@ bool make_directories(const char *path) {
   return oslogger::make_directories(path);
 }
 } // namespace copy_back::worker
-
-std::size_t field_index(const char *name) {
-  if (!name)
-    return field_count;
-  for (std::size_t i = 0; i < field_count; ++i)
-    if (std::strcmp(config.fields[i].name, name) == 0)
-      return i;
-  return field_count;
-}
-void integer(Row &row, const char *name, std::int32_t value) {
-  const auto index = field_index(name);
-  if (index < field_count &&
-      config.fields[index].type == telemetry::PhysicalType::Int32)
-    row.integer(index, value);
-}
-void counter(Row &row, const char *name, std::int64_t value) {
-  const auto index = field_index(name);
-  if (index < field_count &&
-      config.fields[index].type == telemetry::PhysicalType::Int64)
-    row.counter(index, value);
-}
-void number(Row &row, const char *name, float value) {
-  const auto index = field_index(name);
-  if (index < field_count &&
-      config.fields[index].type == telemetry::PhysicalType::Float)
-    row.number(index, value);
-}
 
 void lock_bus() {
   if (hooks.lock_bus)
@@ -4389,13 +4389,12 @@ void begin_stac() {
     return;
   const stac::Accumulator::Layout layout{
       .columns = {config.stac_columns, config.stac_column_count},
-      .time_field = event_time_utc_us,
-      .cell_field = field_index("h3_cell_id"),
-      .sequence_field = sequence,
+      .time_field = columns.event_time_utc_us,
+      .cell_field = columns.h3_cell_id,
+      .sequence_field = columns.sequence,
       .field_count = field_count,
   };
-  if (config.stac_column_count > stac::kMaxColumns ||
-      layout.cell_field >= field_count) {
+  if (config.stac_column_count > stac::kMaxColumns) {
     oslog.println("PARQUET ERROR operation=stac-config reason=bad-layout "
                   "sidecar=false");
     return;
@@ -4477,20 +4476,23 @@ bool begin(const Config &configuration, const Hooks &board_hooks,
   }
   if (!valid_live_keys(config.fields, field_count))
     return false;
-  sequence = field_index("sequence");
-  event_time_utc_us = field_index("event_time_utc_us");
-  clock_epoch = field_index("clock_epoch");
-  const auto monotonic = field_index("monotonic_us");
-  if (sequence == field_count || event_time_utc_us == field_count ||
-      clock_epoch == field_count || monotonic == field_count ||
-      config.fields[sequence].type != telemetry::PhysicalType::Int64 ||
-      config.fields[event_time_utc_us].type != telemetry::PhysicalType::Int64 ||
-      config.fields[monotonic].type != telemetry::PhysicalType::Int64 ||
-      config.fields[clock_epoch].type != telemetry::PhysicalType::Int32)
+  const std::span<const Field> table{config.fields, field_count};
+  if (!field_ids_valid(table)) {
+    oslog.println("PARQUET ERROR operation=columns reason=field-id "
+                  "logging=false");
     return false;
-  monotonic_field = monotonic;
+  }
+  // Without these the runtime could store no time, place, boot or order.
+  const auto resolved = runtime_columns(table);
+  if (!resolved) {
+    oslog.printf("PARQUET ERROR operation=columns reason=missing-or-wrong-type "
+                 "column=%s logging=false\n",
+                 resolved.error());
+    return false;
+  }
+  columns = *resolved;
   if (config.self_test_field) {
-    sensor_field = field_index(config.self_test_field);
+    sensor_field = find_field(table, config.self_test_field);
     sensor_check = sensor_field < field_count ? selftest::Check::Pending
                                               : selftest::Check::Fail;
   } else {
@@ -4501,29 +4503,6 @@ bool begin(const Config &configuration, const Hooks &board_hooks,
   // A chip reset keeps the PIN failure count, so a lockout starts again in
   // full (#171).
   pin_gate_state.emplace(pin_retained, self_test_start_us);
-  // Location columns are optional, but present ones must have the shape
-  // apply_cell writes, and a GEOMETRY column needs the location fields.
-  geometry_field = field_index("geometry");
-  {
-    const auto cell = field_index("h3_cell_id");
-    const auto resolution = field_index("h3_resolution");
-    const auto source = field_index("location_source");
-    const bool any = cell < field_count || resolution < field_count ||
-                     source < field_count || geometry_field < field_count;
-    const auto is = [](std::size_t index, PhysicalType type,
-                       LogicalType logical) {
-      return index < field_count && config.fields[index].type == type &&
-             logical_for(type, config.fields[index].unit) == logical;
-    };
-    if (any &&
-        !(is(cell, PhysicalType::Int64, LogicalType::None) &&
-          is(resolution, PhysicalType::Int32, LogicalType::None) &&
-          is(source, PhysicalType::Int32, LogicalType::Uint8) &&
-          is(geometry_field, PhysicalType::ByteArray, LogicalType::Geometry))) {
-      oslog.println("PARQUET ERROR operation=location-fields logging=false");
-      return false;
-    }
-  }
   kDirectory = config.output_directory;
   kBenchDirectory = config.benchmark_directory;
   flash_root = config.fallback_directory;
@@ -4560,11 +4539,8 @@ bool begin(const Config &configuration, const Hooks &board_hooks,
                     std::span<char, device_id::kTextBytes>{device_text});
   std::uint32_t random[4];
   esp_fill_random(random, sizeof(random));
-  std::memcpy(&boot_hi, random, 8);
-  std::memcpy(&boot_lo, random + 2, 8);
-  std::snprintf(boot_text, sizeof(boot_text), "%016llx%016llx",
-                static_cast<unsigned long long>(boot_hi),
-                static_cast<unsigned long long>(boot_lo));
+  boot_id = std::bit_cast<BootId>(random);
+  boot_text = boot_id.text();
   spi_mutex = xSemaphoreCreateMutex();
   sync_config = config.sync ? *config.sync : ossync::ServiceConfig{};
   samples = xQueueCreate(sync_config.sample_queue_depth, sizeof(Sample));
@@ -4627,7 +4603,7 @@ bool begin(const Config &configuration, const Hooks &board_hooks,
                config.schema_name, unsigned(field_count),
                unsigned(config.sample_interval_ms / 1000), unsigned(kMaxRows),
                unsigned(kMaxRowGroups), unsigned(sizeof(WriterState)),
-               unsigned(sizeof(Sample)), boot_text, thing_text,
+               unsigned(sizeof(Sample)), boot_text.data(), thing_text,
                codec_name(selected_codec), crc_check,
                encoding::name(encoding::kIntegers));
   // Releases the worker held in storage_worker() until BEGIN is out.
@@ -4765,7 +4741,7 @@ bool start_links(bool display_detected) {
   static const ble::Identity identity{
       .thing = thing_text,
       .device = device_text,
-      .boot = boot_text,
+      .boot = boot_text.data(),
       .schema = config.schema_name,
       .columns = unsigned(field_count),
       .dictionary_sha256 = config.dictionary_sha256,
@@ -4786,7 +4762,7 @@ bool start_links(bool display_detected) {
   // radio of its own, Wi-Fi station comes up with the sync service.
   upload_port::start({.thing = thing_text,
                       .board = config.board,
-                      .boot = boot_text,
+                      .boot = boot_text.data(),
                       .firmware = config.firmware,
                       .template_json = config.descriptor,
                       .template_bytes = config.descriptor_bytes,
@@ -4824,7 +4800,30 @@ bool enqueue_request(const ble::ControlRequest &request) {
   return queued;
 }
 
-void report_battery(opensensor::battery::State state, std::int32_t millivolts) {
+void report_sensor(const SensorReport &report) {
+  // Copied outside the lock, then swapped in. The main loop is the only
+  // writer, so nothing changes between the two.
+  SensorList list = sensor_state().list;
+  if (!list.report(report)) {
+    static bool logged = false;
+    if (!logged)
+      oslog.println("PARQUET ERROR operation=sensor-report reason=invalid");
+    logged = true;
+    return;
+  }
+  portENTER_CRITICAL(&sensor_mutex);
+  reported_sensors.list = list;
+  portEXIT_CRITICAL(&sensor_mutex);
+}
+
+void report_sensor_errors(const SensorErrors &errors) {
+  portENTER_CRITICAL(&sensor_mutex);
+  reported_sensors.errors = errors;
+  portEXIT_CRITICAL(&sensor_mutex);
+}
+
+void report_battery(opensensor::battery::State state, std::int32_t millivolts,
+                    const char *gauge) {
   // The worker owns the close. Raising the intent never touches the card.
   // The pause and its generation are set before the wake, so the worker
   // sees them on the pass that runs the close.
@@ -4837,8 +4836,8 @@ void report_battery(opensensor::battery::State state, std::int32_t millivolts) {
   battery_paused = power_tracker.paused();
   if (!change.changed)
     return;
-  char line[96];
-  if (power::format_line(line, sizeof(line), state, millivolts, change))
+  char line[128];
+  if (power::format_line(line, sizeof(line), state, millivolts, gauge, change))
     oslog.println(line);
   if (change.finalize || change.resume)
     publish_notices();

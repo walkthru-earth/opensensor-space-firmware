@@ -2,7 +2,7 @@
   "type": "OpenSensorBoard",
   "board_version": "0.1.0",
   "board": "elecrow-crowpanel-epaper-42",
-  "schema": "crowpanel-epaper-telemetry-v1",
+  "schema": "crowpanel-epaper-telemetry-v2",
   "sample_interval_s": 10,
   "title": "ELECROW CrowPanel ESP32-S3 4.2 inch E-paper HMI v1.2 with Sensirion SEN63C",
   "keywords": [
@@ -14,7 +14,7 @@
     "relative humidity",
     "low-cost sensor"
   ],
-  "primary": "pm25_mass_ug_m3",
+  "primary": "pm25_ug_m3",
   "setup": [
     {
       "id": "name",
@@ -202,28 +202,16 @@
       "segment": "head"
     },
     {
-      "module": "sen63c",
-      "segment": "core"
-    },
-    {
-      "module": "system",
-      "segment": "runtime"
-    },
-    {
-      "module": "system",
-      "segment": "clock_close"
-    },
-    {
-      "module": "system",
-      "segment": "clock_anchor"
-    },
-    {
       "module": "system",
       "segment": "location"
+    },
+    {
+      "module": "sen63c",
+      "segment": "core"
     }
   ],
   "class_subsets": {
-    "clock_status": [
+    "time_source": [
       "none",
       "host",
       "network"

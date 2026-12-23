@@ -153,6 +153,7 @@ provision-usb = "python tools/provision_usb.py"
 logger-status-test = "python tools/test_logger_status.py --sanitize"
 logger-rotation-test = "python tools/test_logger_rotation.py"
 logger-slot-names-test = "python tools/test_logger_slot_names.py --sanitize"
+logger-run-test = "python tools/test_logger_run.py --sanitize"
 logger-footer-test = "python tools/test_logger_footer.py --sanitize"
 json-test = "python tools/test_json_writer.py --sanitize"
 sha256-test = "python tools/test_sha256.py --sanitize"
@@ -183,6 +184,8 @@ crowpanel-flash = "firmware/esp-idf-crowpanel-epaper/flash.sh"
 # --- Waveshare ESP32-S3-ePaper-3.97 with the SEN63C ---
 epaper397-build = "firmware/esp-idf-waveshare-epaper-397/build.sh"
 epaper397-contract-test = "python tools/test_epaper397_contract.py"
+# One file of every board read as one table, one type per column name (decision 0008)
+four-board-files-test = "python tools/test_four_board_files.py"
 # Destructive: requires the checked port and exact full-backup file.
 epaper397-flash = "firmware/esp-idf-waveshare-epaper-397/flash.sh"
 

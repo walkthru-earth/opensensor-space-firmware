@@ -26,8 +26,8 @@ Run with ``pixi run reader-test`` (ASan + UBSan) or
 6. DELTA_BINARY_PACKED INT32 and INT64 pages (#229) decode to the PyArrow and
    DuckDB rows and to the same rows as the PLAIN twin. That covers the writer
    files, every edge and real shape of tools/delta_fixture.cpp, PyArrow's own
-   DELTA pages and a CrowPanel shaped file whose monotonic_us, co2_ppm and
-   sd_used_bytes the chart history restore reads. Hand-built streams cover
+   DELTA pages and a CrowPanel shaped file whose event_time_utc_us and
+   co2_ppm the chart history restore reads. Hand-built streams cover
    the spec examples and every malformed header, width and count, and the
    mutation loop runs over DELTA files too.
 """
@@ -427,23 +427,22 @@ def delta_files(tools: Tools, directory: Path, sanitize: bool) -> None:
                            timeout=TIMEOUT)
             files[encoding] = path
         path = files["delta"]
-        require({"monotonic_us", "co2_ppm", "sd_used_bytes"} <= delta_columns(path),
+        require({"event_time_utc_us", "sequence", "co2_ppm"} <= delta_columns(path),
                 f"{path.name}: restore columns are DELTA")
         check_columns(tools, path)
         rows_delta = {c["name"]: c for c in tools.columns(path)["columns"]}
         rows_plain = {c["name"]: c for c in tools.columns(files["plain"])["columns"]}
         require(rows_delta == rows_plain, f"{path.name}: rows equal the PLAIN twin")
-        require(len(rows_delta["monotonic_us"]["rows"]) == 720 and None not in rows_delta["monotonic_us"]["rows"],
-                "monotonic_us decodes every row")
-        # used_range() reads sd_used_bytes from the chunk statistics, which
-        # stay PLAIN whatever the page encoding.
+        require(len(rows_delta["event_time_utc_us"]["rows"]) == 720 and None not in rows_delta["event_time_utc_us"]["rows"],
+                "event_time_utc_us decodes every row")
+        # The chunk statistics stay PLAIN whatever the page encoding.
         stats = [tools.dump(files[e])["row_groups"] for e in ("plain", "delta")]
-        index = [c["name"] for c in tools.dump(path)["columns"]].index("sd_used_bytes")
+        index = [c["name"] for c in tools.dump(path)["columns"]].index("co2_ppm")
         require([(g["columns"][index]["min"], g["columns"][index]["max"]) for g in stats[0]] ==
                 [(g["columns"][index]["min"], g["columns"][index]["max"]) for g in stats[1]],
-                "sd_used_bytes statistics equal the PLAIN twin")
-    print("PASS CrowPanel shaped DELTA files (8 x 90 rows, both codecs): monotonic_us, co2_ppm and every other "
-          "column decode to the PLAIN rows, sd_used_bytes statistics are unchanged", flush=True)
+                "co2_ppm statistics equal the PLAIN twin")
+    print("PASS CrowPanel shaped DELTA files (8 x 90 rows, both codecs): event_time_utc_us, co2_ppm and every other "
+          "column decode to the PLAIN rows, the statistics are unchanged", flush=True)
 
 
 def geo_files(tools: Tools, directory: Path) -> None:

@@ -10,7 +10,7 @@
 
 // README.md and AGENTS.md of a Thing Collection (#144), the text of
 // scripts/portolan.mjs renderCollectionReadme and renderCollectionAgents at
-// stac-opensensor commit a2d9d4267afa41b8eb1f6498c1799d0b839344d2, byte for
+// stac-opensensor commit 3e0b05687dfab94c673f75c763667bed745d9a9f, byte for
 // byte. The host gate stac-markdown-test proves the output equal to that
 // script and clean under its markdownErrors rules.
 //

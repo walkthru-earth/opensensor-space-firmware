@@ -99,7 +99,7 @@
       "table:row_count": 90,
       "table:columns": [
         {
-          "name": "pm1_mass_ug_m3",
+          "name": "pm1_ug_m3",
           "type": "float",
           "statistics": {
             "minimum": 10.699999809265137,
@@ -109,7 +109,7 @@
           }
         },
         {
-          "name": "pm25_mass_ug_m3",
+          "name": "pm25_ug_m3",
           "type": "float",
           "statistics": {
             "minimum": 15.300000190734863,
@@ -119,22 +119,22 @@
           }
         },
         {
-          "name": "pm4_mass_ug_m3",
-          "type": "float",
-          "statistics": {
-            "minimum": 17.299999237060547,
-            "maximum": 34.099998474121094,
-            "mean": 25.56,
-            "valid_percent": 96.67
-          }
-        },
-        {
-          "name": "pm10_mass_ug_m3",
+          "name": "pm10_ug_m3",
           "type": "float",
           "statistics": {
             "minimum": 20.799999237060547,
             "maximum": 40.599998474121094,
             "mean": 31.13,
+            "valid_percent": 96.67
+          }
+        },
+        {
+          "name": "pm4_ug_m3",
+          "type": "float",
+          "statistics": {
+            "minimum": 17.299999237060547,
+            "maximum": 34.099998474121094,
+            "mean": 25.56,
             "valid_percent": 96.67
           }
         },

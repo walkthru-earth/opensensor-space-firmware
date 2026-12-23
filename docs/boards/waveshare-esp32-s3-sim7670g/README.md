@@ -3,7 +3,7 @@
 The current [V2.0 application](../../../firmware/esp-idf-waveshare-sim7670g/README.md)
 is native **ESP-IDF 6.1.1**, with logger and UART/read-only TF diagnostic variants.
 The logger retains UART1 PMS5003T, one-bit SDMMC, OPI PSRAM, UART0 console,
-MAX17048 and the 88-column v7 schema with dictionary v10, including battery
+MAX17048 and the 50-column v8 schema with dictionary v11, including battery
 health state, gauge diagnostics, the location columns and an optional SEN63C
 and SPS30 on the gauge bus (#292, no bench evidence yet).
 The newest dated native readback is the

@@ -12,11 +12,11 @@ inline constexpr std::string_view kProcedure = "sps30";
 enum class [[nodiscard]] InitError : std::uint8_t { bus_unavailable, absent };
 enum class Column : std::uint8_t {
   sps30_status,
-  sps30_device_status,
-  sps30_pm1_mass_ug_m3,
-  sps30_pm25_mass_ug_m3,
-  sps30_pm4_mass_ug_m3,
-  sps30_pm10_mass_ug_m3,
+  sps30_flags,
+  sps30_pm1_ug_m3,
+  sps30_pm25_ug_m3,
+  sps30_pm4_ug_m3,
+  sps30_pm10_ug_m3,
   sps30_nc05_per_cm3,
   sps30_nc1_per_cm3,
   sps30_nc25_per_cm3,
@@ -26,11 +26,11 @@ enum class Column : std::uint8_t {
 };
 inline constexpr std::array<std::string_view, 12> kColumns{
     "sps30_status",
-    "sps30_device_status",
-    "sps30_pm1_mass_ug_m3",
-    "sps30_pm25_mass_ug_m3",
-    "sps30_pm4_mass_ug_m3",
-    "sps30_pm10_mass_ug_m3",
+    "sps30_flags",
+    "sps30_pm1_ug_m3",
+    "sps30_pm25_ug_m3",
+    "sps30_pm4_ug_m3",
+    "sps30_pm10_ug_m3",
     "sps30_nc05_per_cm3",
     "sps30_nc1_per_cm3",
     "sps30_nc25_per_cm3",

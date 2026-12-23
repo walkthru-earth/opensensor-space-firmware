@@ -5,7 +5,7 @@
 //
 // Build with -DOS_FIELDS_INC="\"<board>/telemetry_fields.inc\"".
 // Usage:
-//   compactor_fixture root none|lz4 thing_uuid boot_hex32 device_id
+//   compactor_fixture root none|lz4 thing_uuid boot_hex32
 //                     start_utc_us files rotation_s cell_hex|none
 //                     lon_e7 lat_e7 seed footer.json
 // Rows are 10 s apart from start_utc_us (whole seconds). Each file holds the
@@ -17,11 +17,12 @@
 //
 // Columns follow prepare_columns() in the shared logger, as in
 // partial_rebuild_fixture.cpp. Values are deterministic for a seed and shaped
-// like the 2026-10-26 CoreS3 Thing file (random walks for sensors, slow
-// counters, constant codes, `unavailable` fields always null), so size
+// like the 2026-10-26 CoreS3 Thing file (random walks for sensors, constant
+// codes), so size
 // measurements are near real ones. The `opensensor` footer value comes from
 // footer.json verbatim and the `geo` value is built here like
 // os_logger_footer.h build_geo(). This is not the full board footer.
+#include "../firmware/common/src/column_ids.h"
 #include "../firmware/common/src/lz4_codec.h"
 #include "../firmware/common/src/parquet_writer.h"
 #include "../firmware/common/src/telemetry_logical.h"
@@ -44,6 +45,13 @@
 #ifndef OS_FIELDS_INC
 #error "define OS_FIELDS_INC as the quoted path of a board telemetry_fields.inc"
 #endif
+#ifdef OS_FIELD_IDS
+// A synthetic board with ids of its own, tools/wide_board.py.
+#include OS_FIELD_IDS
+#define FIELD_ID(name) wide_id(#name)
+#else
+#define FIELD_ID(name) opensensor::columns::field_id(#name)
+#endif
 
 namespace {
 using telemetry::Column;
@@ -54,13 +62,13 @@ struct FieldDef {
   const char *name;
   PhysicalType type;
   const char *unit;
-  const char *validity;
   int decimals;
+  std::int32_t field_id;
 };
 
 constexpr FieldDef kFields[] = {
 #define FIELD(name, type, procedure, unit, validity, live, decimals)           \
-  {#name, PhysicalType::type, unit, #validity, decimals},
+  {#name, PhysicalType::type, unit, decimals, FIELD_ID(name)},
 #include OS_FIELDS_INC
 #undef FIELD
 };
@@ -160,9 +168,6 @@ Walk walk_for(const FieldDef &field, Rng &rng) {
     w = {.level = 4200 + 400 * rng.unit(), .step = 8, .low = 0, .high = 5500};
   } else if (is(u, "raw_count")) {
     w = {.level = 1000 * rng.unit(), .step = 6, .low = -32768, .high = 32767};
-  } else if (is(u, "byte")) {
-    w = {
-        .level = 45000 + 4000 * rng.unit(), .step = 64, .low = 0, .high = 1e12};
   } else {
     w = {.level = 50 + 40 * rng.unit(),
          .step = 1,
@@ -187,7 +192,6 @@ struct Plan {
   const char *root;
   const char *thing;
   const char *boot;
-  std::int64_t device_id;
   std::int64_t start_utc_us;
   std::size_t files;
   std::int64_t rotation_s;
@@ -203,12 +207,8 @@ struct State {
   Rng rng;
   std::array<Walk, kFieldCount> walks{};
   std::array<std::int64_t, kFieldCount> constant{};
-  std::int64_t boot_hi = 0;
-  std::int64_t boot_lo = 0;
-  std::int64_t sd_used = 147456;
-  std::int64_t frames = 0;
-  std::int64_t files_finalized = 0;
-  std::int64_t last_write_us = 0;
+  // The first 16 digits of the boot id, as the column boot_id has them.
+  std::int64_t boot_id = 0;
 };
 
 std::int64_t parse_hex64(const char *text) {
@@ -219,83 +219,32 @@ std::int64_t parse_hex64(const char *text) {
 void fill(Row &row, std::size_t r, const Plan &plan, State &state) {
   const auto offset = static_cast<std::int64_t>(r) * kPeriodUs;
   const auto jitter = 1000 + state.rng.below(15000);
-  const auto mono = 1'873'739 + offset + jitter;
   const auto utc = plan.start_utc_us + offset + jitter;
-  const std::time_t seconds = static_cast<std::time_t>(utc / 1'000'000);
-  std::tm tm{};
-  gmtime_r(&seconds, &tm);
-  state.frames += 10 + state.rng.below(3);
   for (std::size_t i = 0; i < kFieldCount; ++i) {
     const auto &field = kFields[i];
     const auto u = field.unit;
     row.valid[i] = 1;
-    if (is(field.validity, "unavailable")) {
-      row.valid[i] = 0;
-      row.data[i] = 0;
-      continue;
-    }
     const auto logical = telemetry::logical_for(field.type, u);
-    if (is(field.name, "schema_version")) {
-      put32(row, i, 6);
-    } else if (is(field.name, "device_id")) {
-      row.data[i] = static_cast<std::uint64_t>(plan.device_id);
-    } else if (is(field.name, "boot_id_hi")) {
-      row.data[i] = static_cast<std::uint64_t>(state.boot_hi);
-    } else if (is(field.name, "boot_id_lo")) {
-      row.data[i] = static_cast<std::uint64_t>(state.boot_lo);
+    if (is(field.name, "boot_id")) {
+      row.data[i] = static_cast<std::uint64_t>(state.boot_id);
     } else if (is(field.name, "sequence")) {
-      row.data[i] = r;
-    } else if (is(field.name, "scheduled_us")) {
-      row.data[i] = static_cast<std::uint64_t>(1'873'739 + offset);
-    } else if (is(field.name, "sample_jitter_us")) {
-      row.data[i] = static_cast<std::uint64_t>(jitter);
-    } else if (is(field.name, "clock_anchor_mono_us")) {
-      row.data[i] = 1'873'527;
-    } else if (is(field.name, "clock_anchor_utc_us")) {
-      row.data[i] = static_cast<std::uint64_t>(plan.start_utc_us - 9'000'000);
-    } else if (is(field.name, "last_write_us") ||
-               is(field.name, "last_sync_us")) {
-      row.data[i] = static_cast<std::uint64_t>(state.last_write_us);
-    } else if (is(field.name, "files_finalized")) {
-      row.data[i] = static_cast<std::uint64_t>(state.files_finalized);
-    } else if (is(field.name, "sd_used_bytes")) {
-      row.data[i] = static_cast<std::uint64_t>(state.sd_used);
-    } else if (is(field.name, "sd_total_bytes")) {
-      row.data[i] = 31'441'764'352ULL;
-    } else if (has(field.name, "frames")) {
-      row.data[i] = static_cast<std::uint64_t>(state.frames);
+      put32(row, i, static_cast<std::int64_t>(r));
     } else if (is(u, "us_since_unix_epoch")) {
       row.data[i] = static_cast<std::uint64_t>(utc);
-    } else if (is(u, "us")) {
-      row.data[i] = static_cast<std::uint64_t>(mono + state.rng.below(8000));
-    } else if (is(u, "ms")) {
-      row.data[i] = static_cast<std::uint64_t>(state.rng.below(1000));
-    } else if (is(u, "YYYYMMDD")) {
-      put32(row, i,
-            (tm.tm_year + 1900) * 10000 + (tm.tm_mon + 1) * 100 + tm.tm_mday);
-    } else if (is(u, "hhmmss")) {
-      put32(row, i, tm.tm_hour * 10000 + tm.tm_min * 100 + tm.tm_sec);
     } else if (is(u, "h3_index")) {
       row.valid[i] = plan.located;
       row.data[i] = static_cast<std::uint64_t>(plan.cell);
-    } else if (is(u, "resolution_0_15")) {
-      row.valid[i] = plan.located;
-      put32(row, i, 8);
-    } else if (logical == LogicalType::Uint8) {
+    } else if (is(field.name, "location_source")) {
       row.valid[i] = plan.located;
       put32(row, i, 1);
+    } else if (logical == LogicalType::Uint8) {
+      put32(row, i, state.constant[i]);
     } else if (field.type == PhysicalType::ByteArray) {
       row.valid[i] = plan.located;
       row.data[i] = static_cast<std::uint64_t>(
           telemetry::pack_point_e7(plan.lon_e7, plan.lat_e7));
-    } else if (is(u, "code") || is(u, "boolean") || is(u, "bitmask") ||
-               is(u, "count") || is(u, "1")) {
-      // Codes and flags hold still, rare counters stay at their start.
-      row.data[i] = 0;
-      if (field.type == PhysicalType::Int32)
-        put32(row, i, state.constant[i]);
-      else
-        row.data[i] = static_cast<std::uint64_t>(state.constant[i]);
+    } else if (is(u, "bitmask")) {
+      put32(row, i, state.constant[i]);
     } else if (field.type == PhysicalType::Float) {
       put_float(row, i, advance(state.walks[i], state.rng));
     } else {
@@ -425,35 +374,30 @@ write_window(std::size_t first, const Plan &plan, State &state,
                  result.error ? result.error : "close");
     return std::unexpected(WriteError::Writer);
   }
-  state.files_finalized += 1;
-  state.last_write_us =
-      1'873'739 + static_cast<std::int64_t>(last + 1) * kPeriodUs;
-  state.sd_used += static_cast<std::int64_t>(result.bytes_written);
   return FileResult{.next_row = last + 1, .bytes = result.bytes_written};
 }
 } // namespace
 
 int main(int argc, char **argv) {
-  if (argc != 14)
+  if (argc != 13)
     return 2;
   Plan plan{
       .compressed = is(argv[2], "lz4"),
       .root = argv[1],
       .thing = argv[3],
       .boot = argv[4],
-      .device_id = std::strtoll(argv[5], nullptr, 10),
-      .start_utc_us = std::strtoll(argv[6], nullptr, 10),
-      .files = std::strtoul(argv[7], nullptr, 10),
-      .rotation_s = std::strtoll(argv[8], nullptr, 10),
-      .located = !is(argv[9], "none"),
-      .cell = is(argv[9], "none") ? 0 : parse_hex64(argv[9]),
-      .lon_e7 = static_cast<std::int32_t>(std::strtol(argv[10], nullptr, 10)),
-      .lat_e7 = static_cast<std::int32_t>(std::strtol(argv[11], nullptr, 10)),
-      .seed = std::strtoull(argv[12], nullptr, 10),
+      .start_utc_us = std::strtoll(argv[5], nullptr, 10),
+      .files = std::strtoul(argv[6], nullptr, 10),
+      .rotation_s = std::strtoll(argv[7], nullptr, 10),
+      .located = !is(argv[8], "none"),
+      .cell = is(argv[8], "none") ? 0 : parse_hex64(argv[8]),
+      .lon_e7 = static_cast<std::int32_t>(std::strtol(argv[9], nullptr, 10)),
+      .lat_e7 = static_cast<std::int32_t>(std::strtol(argv[10], nullptr, 10)),
+      .seed = std::strtoull(argv[11], nullptr, 10),
       .footer = {},
   };
   const int sequence = index_of("sequence");
-  auto footer = read_text(argv[13]);
+  auto footer = read_text(argv[12]);
   const bool rotation_ok = plan.rotation_s == 600 || plan.rotation_s == 900 ||
                            plan.rotation_s == 1800 || plan.rotation_s == 3600;
   if (!plan.files || !rotation_ok || std::strlen(plan.boot) != 32 ||
@@ -462,15 +406,11 @@ int main(int argc, char **argv) {
   plan.footer = std::move(*footer);
 
   State state{.rng = {.state = plan.seed}};
-  state.boot_hi = parse_hex64(std::string(plan.boot, 16).c_str());
-  state.boot_lo = parse_hex64(plan.boot + 16);
+  state.boot_id = parse_hex64(std::string(plan.boot, 16).c_str());
   for (std::size_t i = 0; i < kFieldCount; ++i) {
     state.walks[i] = walk_for(kFields[i], state.rng);
     const auto u = kFields[i].unit;
-    state.constant[i] = is(u, "code")      ? 1 + state.rng.below(3)
-                        : is(u, "boolean") ? 1
-                        : is(u, "bitmask") ? 7
-                                           : 0;
+    state.constant[i] = is(u, "bitmask") ? 7 : 1 + state.rng.below(3);
   }
 
   std::vector<Row> rows(kMaxGroupRows);
@@ -484,7 +424,7 @@ int main(int argc, char **argv) {
                         &rows[0].valid[i],
                         sizeof(Row),
                         telemetry::logical_for(field.type, field.unit),
-                        static_cast<std::int32_t>(i + 1)};
+                        field.field_id};
   }
   telemetry::Workspace workspace{};
   telemetry::Lz4Workspace lz4{};

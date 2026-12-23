@@ -64,7 +64,7 @@ Driver lookup: ESP-IDF `driver/uart.h`, `uart_param_config`, `uart_set_pin`, `ua
 
 ## SHT20, only when populated and electrically isolated
 
-The current firmware does **not** acquire SHT20. Electrical isolation/population has not been verified on the attached assembly, so `ambient_temperature_c` and `relative_humidity_percent` remain null. Do not substitute BMI270 die temperature or treat an ACK at the shared `0x40` address as proof that SHT20 is independently readable.
+The current firmware does **not** acquire SHT20. Electrical isolation/population has not been verified on the attached assembly, so the CoreS3 has no air temperature or humidity column. Do not substitute BMI270 die temperature or treat an ACK at the shared `0x40` address as proof that SHT20 is independently readable.
 
 - Address `0x40`; sensor supply 2.1–3.6 V. M134 schematic supplies 3.3 V and adds 4.7 kΩ pull-ups; account for parallel pull-ups when rerouting.
 - Historical Arduino register/timing reference, not a native dependency: [`Sensirion/arduino-sht` v1.2.6](https://github.com/Sensirion/arduino-sht/releases/tag/v1.2.6), released 2024-11-08; recheck [latest release](https://github.com/Sensirion/arduino-sht/releases/latest) when selecting dependencies. Its explicit `SHTSensor::SHT2X` selection illustrates model-specific probing; a native implementation must borrow board I²C callbacks and preserve isolation. [Tagged source](https://github.com/Sensirion/arduino-sht/blob/v1.2.6/SHTSensor.cpp)

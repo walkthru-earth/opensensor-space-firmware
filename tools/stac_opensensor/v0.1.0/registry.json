@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/registry.json#",
   "title": "OpenSensor registries",
-  "description": "The property registry, the scale registry and the board registry. Not STAC documents. A client reads them to label, round, group and judge any column by its opensensor:property, including a column of a board it has never seen. Published at registry/properties.json and registry/scales.json next to the schemas. The board registry lists every board slug, at registry/boards.json.",
+  "description": "The property registry, the scale registry, the board registry and the column registry. Not STAC documents. A client reads them to label, round, group and judge any column by its opensensor:property, including a column of a board it has never seen. Published at registry/properties.json and registry/scales.json next to the schemas. The board registry lists every board slug, at registry/boards.json. The column registry gives every column name its one type, unit, property and Parquet field_id, at registry/columns.json.",
   "type": "object",
   "required": [
     "type"
@@ -16,6 +16,9 @@
     },
     {
       "$ref": "#/definitions/boardRegistry"
+    },
+    {
+      "$ref": "#/definitions/columnRegistry"
     }
   ],
   "definitions": {
@@ -149,6 +152,79 @@
         },
         "scales": {
           "$ref": "schema.json#/definitions/fields/properties/opensensor:scales"
+        }
+      },
+      "additionalProperties": false
+    },
+    "columnRegistry": {
+      "type": "object",
+      "required": [
+        "type",
+        "columns",
+        "boards"
+      ],
+      "properties": {
+        "$schema": {
+          "type": "string",
+          "format": "uri"
+        },
+        "type": {
+          "const": "OpenSensorColumnRegistry"
+        },
+        "columns": {
+          "description": "Every column name a board may write, in field_id order. A name has one meaning on every board. New names go at the end, and a name or an id is never changed or used again.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "field_id",
+              "type",
+              "property"
+            ],
+            "properties": {
+              "field_id": {
+                "description": "Parquet field_id, the same on every board. 1000 and up are for tools, such as thing_id in a merged file.",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 999
+              },
+              "type": {
+                "enum": [
+                  "int32",
+                  "int64",
+                  "uint8",
+                  "float",
+                  "geometry"
+                ]
+              },
+              "unit": {
+                "type": "string",
+                "minLength": 1
+              },
+              "property": {
+                "description": "The opensensor:property URI, an entry of registry/properties.json.",
+                "type": "string",
+                "pattern": "^(https?://|urn:)"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "boards": {
+          "description": "The columns of each board, by slug. A set, the order in a file carries no meaning.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            }
+          }
         }
       },
       "additionalProperties": false

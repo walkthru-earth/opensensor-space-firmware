@@ -12,47 +12,8 @@
   "init_errors": [
     "bus_unavailable"
   ],
-  "status": {
-    "column": "gauge_status"
-  },
   "segments": {
     "core": [
-      {
-        "name": "gauge_status",
-        "title": "Battery gauge status",
-        "opensensor:title_i18n": {
-          "ar": "حالة مقياس البطارية"
-        },
-        "unit": "{code}",
-        "roles": [
-          "qualityInformation"
-        ],
-        "classification:classes": [
-          {
-            "value": 0,
-            "name": "battery-not-installed-or-disabled",
-            "nodata": true
-          },
-          {
-            "value": 1,
-            "name": "read-error-or-implausible"
-          },
-          {
-            "value": 2,
-            "name": "valid"
-          }
-        ],
-        "opensensor:property": "urn:walkthru-earth:property:battery_gauge_status",
-        "opensensor:aggregate": "mode",
-        "opensensor:group": "power",
-        "firmware": {
-          "type": "Int32",
-          "unit": "code",
-          "validity": "always",
-          "live_key": "",
-          "decimals": 0
-        }
-      },
       {
         "name": "battery_mv",
         "title": "Battery voltage",
@@ -88,40 +49,17 @@
         "opensensor:title_i18n": {
           "ar": "نسبة شحن البطارية"
         },
-        "unit": "%",
-        "roles": [
-          "auxiliaryInformation"
-        ],
-        "opensensor:property": "urn:walkthru-earth:property:battery_state_of_charge",
-        "opensensor:aggregate": "point",
-        "opensensor:plausible_range": [
-          0,
-          100
-        ],
-        "opensensor:group": "power",
-        "firmware": {
-          "type": "Int32",
-          "unit": "%",
-          "validity": "battery_installed_soc_read_ok_range_0_100",
-          "live_key": "pct",
-          "decimals": 0
-        }
-      }
-    ],
-    "v5": [
-      {
-        "name": "battery_soc_raw_percent",
-        "title": "Battery charge, raw",
-        "opensensor:title_i18n": {
-          "ar": "شحن البطارية، خام"
+        "description": "The state of charge the gauge reports, not capped. A full cell can read up to about 120.",
+        "opensensor:description_i18n": {
+          "ar": "نسبة الشحن كما يقرأها المقياس، بلا حد أعلى. قد تصل البطارية الممتلئة إلى نحو 120."
         },
         "unit": "%",
         "roles": [
           "auxiliaryInformation"
         ],
-        "opensensor:property": "urn:walkthru-earth:property:battery_state_of_charge_raw",
+        "opensensor:property": "urn:walkthru-earth:property:battery_state_of_charge",
         "opensensor:valid_when": {
-          "column": "battery_soc_raw_percent",
+          "column": "battery_percent",
           "finite": true
         },
         "opensensor:aggregate": "point",
@@ -134,8 +72,8 @@
           "type": "Float",
           "unit": "%",
           "validity": "battery_installed_soc_read_ok_uncapped",
-          "live_key": "",
-          "decimals": 2
+          "live_key": "pct",
+          "decimals": 0
         }
       },
       {
@@ -161,180 +99,6 @@
           "validity": "battery_installed_crate_read_ok",
           "live_key": "",
           "decimals": 1
-        }
-      },
-      {
-        "name": "gauge_status_flags",
-        "title": "Battery gauge alert flags",
-        "opensensor:title_i18n": {
-          "ar": "أعلام تنبيه مقياس البطارية"
-        },
-        "unit": "{bitmask}",
-        "roles": [
-          "qualityInformation"
-        ],
-        "opensensor:property": "urn:walkthru-earth:property:battery_gauge_alert_flags",
-        "opensensor:valid_when": {
-          "column": "gauge_status_flags",
-          "finite": true
-        },
-        "opensensor:aggregate": "mode",
-        "opensensor:group": "power",
-        "classification:bitfields": [
-          {
-            "offset": 0,
-            "length": 1,
-            "name": "ri",
-            "description": "Reset indicator",
-            "classes": [
-              {
-                "value": 0,
-                "name": "ok"
-              },
-              {
-                "value": 1,
-                "name": "set"
-              }
-            ]
-          },
-          {
-            "offset": 1,
-            "length": 1,
-            "name": "vh",
-            "description": "Voltage high alert",
-            "classes": [
-              {
-                "value": 0,
-                "name": "ok"
-              },
-              {
-                "value": 1,
-                "name": "set"
-              }
-            ]
-          },
-          {
-            "offset": 2,
-            "length": 1,
-            "name": "vl",
-            "description": "Voltage low alert",
-            "classes": [
-              {
-                "value": 0,
-                "name": "ok"
-              },
-              {
-                "value": 1,
-                "name": "set"
-              }
-            ]
-          },
-          {
-            "offset": 3,
-            "length": 1,
-            "name": "vr",
-            "description": "Voltage reset alert",
-            "classes": [
-              {
-                "value": 0,
-                "name": "ok"
-              },
-              {
-                "value": 1,
-                "name": "set"
-              }
-            ]
-          },
-          {
-            "offset": 4,
-            "length": 1,
-            "name": "hd",
-            "description": "State of charge low alert",
-            "classes": [
-              {
-                "value": 0,
-                "name": "ok"
-              },
-              {
-                "value": 1,
-                "name": "set"
-              }
-            ]
-          },
-          {
-            "offset": 5,
-            "length": 1,
-            "name": "sc",
-            "description": "State of charge changed 1 percent",
-            "classes": [
-              {
-                "value": 0,
-                "name": "ok"
-              },
-              {
-                "value": 1,
-                "name": "set"
-              }
-            ]
-          },
-          {
-            "offset": 6,
-            "length": 1,
-            "name": "envr",
-            "description": "Voltage reset alert enabled",
-            "classes": [
-              {
-                "value": 0,
-                "name": "ok"
-              },
-              {
-                "value": 1,
-                "name": "set"
-              }
-            ]
-          }
-        ],
-        "firmware": {
-          "type": "Int32",
-          "unit": "bitmask",
-          "validity": "battery_installed_status_read_ok",
-          "live_key": "",
-          "decimals": 0
-        }
-      },
-      {
-        "name": "gauge_hibernating",
-        "title": "Battery gauge hibernating",
-        "opensensor:title_i18n": {
-          "ar": "مقياس البطارية في السبات"
-        },
-        "unit": "{boolean}",
-        "roles": [
-          "auxiliaryInformation"
-        ],
-        "classification:classes": [
-          {
-            "value": 0,
-            "name": "active"
-          },
-          {
-            "value": 1,
-            "name": "hibernating"
-          }
-        ],
-        "opensensor:property": "urn:walkthru-earth:property:battery_gauge_hibernating",
-        "opensensor:valid_when": {
-          "column": "gauge_hibernating",
-          "finite": true
-        },
-        "opensensor:aggregate": "mode",
-        "opensensor:group": "power",
-        "firmware": {
-          "type": "Int32",
-          "unit": "boolean",
-          "validity": "battery_installed_mode_read_ok",
-          "live_key": "",
-          "decimals": 0
         }
       }
     ]

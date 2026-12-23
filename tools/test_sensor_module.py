@@ -13,19 +13,19 @@ modules of a board may share a slot.
 A second unit compiles the example BME280 header, which has an InitError,
 into a Module table with a fake init and collect.
 
-A third unit resolves the real max17048 header against a table with only its
-core columns, selecting only the core segment. Core resolves and v5 maps to
-kNoSlot.
+A third unit resolves the real sen63c header against a table with only its
+core columns, selecting only the core segment. Core resolves and numbers maps
+to kNoSlot.
 
 A fourth unit runs the write helpers of section 10 on the same core only
 table. The runtime integer, counter and number skip kNoSlot and any slot past
-the row, ossensor::Writer writes the selected columns and compiles the v5
-ones to nothing, including an unselected Int64 counter, and init_module
+the row, ossensor::Writer writes the selected columns and compiles the
+others to nothing, including an unselected Int64 counter, and init_module
 passes a Module::init result through.
 
 Negative compiles prove that resolve() stops the build. A CoreS3 only module
 resolved against the Waveshare table, an unknown column against the CoreS3
-table and a selected v5 segment the table lacks must all fail, naming the
+table and a selected numbers segment the table lacks must all fail, naming the
 missing column guard. A Writer call of another type than the board field
 must fail naming the type guard, a Writer call with a Column of another
 module must fail naming the module guard, and a dropped init_module result
@@ -214,7 +214,7 @@ int main() {
 """
 
 
-# A table with only the max17048 core columns. {selected} picks segments.
+# A table with only the sen63c core columns. {selected} picks segments.
 CORE_ONLY = """#include <os_sensor_module.h>
 #include "{header}"
 #include <span>
@@ -223,17 +223,19 @@ namespace {{
 struct Name {{
   const char *name;
 }};
-constexpr Name kTable[] = {{{{"sequence"}}, {{"gauge_status"}}, {{"battery_mv"}}, {{"battery_percent"}}}};
-namespace g = ossensor::max17048;
+constexpr Name kTable[] = {{{{"sequence"}}, {{"sensor_status"}}, {{"pm1_ug_m3"}}, {{"pm25_ug_m3"}},
+                           {{"pm10_ug_m3"}}, {{"sensor_flags"}}, {{"pm4_ug_m3"}}, {{"ambient_temperature_c"}},
+                           {{"relative_humidity_percent"}}, {{"co2_ppm"}}}};
+namespace s = ossensor::sen63c;
+constexpr auto kNone = ossensor::kNoSlot;
 [[maybe_unused]] constexpr auto kSlots =
-    ossensor::resolve(g::kColumns, g::kColumnSegments, std::array{{{selected}}}, std::span{{kTable}});
-static_assert(kSlots == ossensor::Slots<7>{{1, 2, 3, ossensor::kNoSlot, ossensor::kNoSlot, ossensor::kNoSlot,
-                                            ossensor::kNoSlot}});
+    ossensor::resolve(s::kColumns, s::kColumnSegments, std::array{{{selected}}}, std::span{{kTable}});
+static_assert(kSlots == ossensor::Slots<14>{{1, 2, 3, 4, 5, 6, 7, 8, 9, kNone, kNone, kNone, kNone, kNone}});
 }} // namespace
 """
 
 
-# The section 10 write helpers on a max17048 core only table with types.
+# The section 10 write helpers on a sen63c core only table with types.
 # {write} is one extra statement for the negative compiles.
 WRITER = """#include <os_sensor_module.h>
 #include "{header}"
@@ -248,13 +250,19 @@ struct Field {{
   PhysicalType type;
 }};
 constexpr Field kTable[] = {{{{"sequence", PhysicalType::Int64}},
-                            {{"gauge_status", PhysicalType::Int32}},
-                            {{"battery_mv", {mv_type}}},
-                            {{"battery_percent", PhysicalType::Int32}}}};
-namespace g = ossensor::max17048;
+                            {{"sensor_status", PhysicalType::Int32}},
+                            {{"pm1_ug_m3", PhysicalType::Float}},
+                            {{"pm25_ug_m3", PhysicalType::Float}},
+                            {{"pm10_ug_m3", PhysicalType::Float}},
+                            {{"sensor_flags", PhysicalType::Int32}},
+                            {{"pm4_ug_m3", PhysicalType::Float}},
+                            {{"ambient_temperature_c", PhysicalType::Float}},
+                            {{"relative_humidity_percent", PhysicalType::Float}},
+                            {{"co2_ppm", {co2_type}}}}};
+namespace s = ossensor::sen63c;
 constexpr auto kSlots =
-    ossensor::resolve(g::kColumns, g::kColumnSegments, std::array{{g::Segment::core}}, std::span{{kTable}});
-// No max17048 column is Int64, so a local module Column carries one the
+    ossensor::resolve(s::kColumns, s::kColumnSegments, std::array{{s::Segment::core}}, std::span{{kTable}});
+// No sen63c column is Int64, so a local module Column carries one the
 // board does not select.
 enum class Local : std::uint8_t {{ sequence, skipped }};
 constexpr ossensor::Slots<2> kLocalSlots{{{{0, ossensor::kNoSlot}}}};
@@ -278,20 +286,19 @@ int main() {{
     ossensor::number(row, static_cast<ossensor::Slot>(slot), 7.0F);
   }}
   bool ok = empty(row);
-  ossensor::counter(row, kSlots[std::to_underlying(g::Column::gauge_status)] - 1, 9);
+  ossensor::counter(row, kSlots[std::to_underlying(s::Column::sensor_status)] - 1, 9);
   ok = ok && row.valid[0] == 1 && row.data[0] == 9;
   row = {{}};
-  const ossensor::Writer<g::Column, kTable, kSlots> out{{row}};
-  out.integer<g::Column::gauge_status>(g::kStatusValid);
-  out.integer<g::Column::battery_mv>(4100);
-  // v5 is not selected, so these compile to no write.
-  out.number<g::Column::battery_soc_raw_percent>(50.0F);
-  out.integer<g::Column::gauge_status_flags>(1);
-  out.integer<g::Column::gauge_hibernating>(1);
+  const ossensor::Writer<s::Column, kTable, kSlots> out{{row}};
+  out.integer<s::Column::sensor_status>(s::kStatusValid);
+  out.integer<s::Column::co2_ppm>(612);
+  // The numbers segment is not selected, so these compile to no write.
+  out.number<s::Column::sen6x_nc05_per_cm3>(50.0F);
+  out.number<s::Column::sen6x_nc10_per_cm3>(1.0F);
   {write}
-  ok = ok && row.valid[1] == 1 && row.data[1] == g::kStatusValid && row.valid[2] == 1 && row.data[2] == 4100;
-  row.valid[1] = row.valid[2] = 0;
-  row.data[1] = row.data[2] = 0;
+  ok = ok && row.valid[1] == 1 && row.data[1] == s::kStatusValid && row.valid[9] == 1 && row.data[9] == 612;
+  row.valid[1] = row.valid[9] = 0;
+  row.data[1] = row.data[9] = 0;
   ok = ok && empty(row);
   // A counter of a column the board does not select compiles to no write.
   const ossensor::Writer<Local, kTable, kLocalSlots> local{{row}};
@@ -300,8 +307,8 @@ int main() {{
   local.counter<Local::sequence>(11);
   ok = ok && row.valid[0] == 1 && row.data[0] == 11;
   row = {{}};
-  const ossensor::Module none{{.procedure = g::kProcedure}};
-  const ossensor::Module refused{{.procedure = g::kProcedure, .init = refuse}};
+  const ossensor::Module none{{.procedure = s::kProcedure}};
+  const ossensor::Module refused{{.procedure = s::kProcedure, .init = refuse}};
   ok = ok && ossensor::init_module(none).has_value();
   const auto failed = ossensor::init_module(refused);
   ok = ok && !failed.has_value() && std::to_underlying(failed.error()) == 3;
@@ -394,42 +401,42 @@ def main() -> None:
                 "an unknown column against the CoreS3 kFields")
         # The same unit with a column the board carries compiles, so the
         # rejection above comes from the missing name.
-        unknown.write_text(unknown.read_text().replace("no_such_column", "monotonic_us"))
+        unknown.write_text(unknown.read_text().replace("no_such_column", "boot_id"))
         run([*compiler(False, cores3.directory), "-fsyntax-only", str(unknown)], "a known column unit")
         print("PASS the same unit with a known column compiles", flush=True)
 
-        # A board that selects only the max17048 core segment, as the weather
-        # example does, resolves core and leaves v5 at kNoSlot.
-        gauge = gate.header_path(common["max17048"]).as_posix()
+        # A board that selects only the sen63c core segment resolves core and
+        # leaves the number counts at kNoSlot.
+        sensor = gate.header_path(common["sen63c"]).as_posix()
         partial = directory / "core-only.cpp"
-        partial.write_text(CORE_ONLY.format(header=gauge, selected="g::Segment::core"))
-        run([*compiler(False, directory), "-fsyntax-only", str(partial)], "a core only max17048 unit")
-        print("PASS a board selecting only max17048 core resolves core and leaves v5 at kNoSlot", flush=True)
-        partial.write_text(CORE_ONLY.format(header=gauge, selected="g::Segment::core, g::Segment::v5"))
+        partial.write_text(CORE_ONLY.format(header=sensor, selected="s::Segment::core"))
+        run([*compiler(False, directory), "-fsyntax-only", str(partial)], "a core only sen63c unit")
+        print("PASS a board selecting only sen63c core resolves core and leaves numbers at kNoSlot", flush=True)
+        partial.write_text(CORE_ONLY.format(header=sensor, selected="s::Segment::core, s::Segment::numbers"))
         rejects([*compiler(False, directory), "-fsyntax-only", str(partial)],
-                "a selected max17048 v5 segment the board table lacks")
+                "a selected sen63c numbers segment the board table lacks")
 
         # The write helpers of section 10 on the same core only table.
         writer = directory / "writer.cpp"
         int32 = "PhysicalType::Int32"
-        writer.write_text(WRITER.format(header=gauge, mv_type=int32, write=""))
+        writer.write_text(WRITER.format(header=sensor, co2_type=int32, write=""))
         run([*compiler(args.sanitize, directory), str(writer), "-o", str(directory / "writer")], "writer unit")
         run([str(directory / "writer")], "writer run")
         print("PASS the write helpers skip kNoSlot and past-the-row slots, Writer writes core only, "
               "init_module passes results", flush=True)
-        writer.write_text(WRITER.format(header=gauge, mv_type="PhysicalType::Float", write=""))
+        writer.write_text(WRITER.format(header=sensor, co2_type="PhysicalType::Float", write=""))
         rejects([*compiler(False, directory), "-fsyntax-only", str(writer)],
                 "an integer write to a Float board field", TYPE_DIFFERS)
-        writer.write_text(WRITER.format(header=gauge, mv_type=int32,
-                                        write="out.counter<g::Column::battery_percent>(1);"))
+        writer.write_text(WRITER.format(header=sensor, co2_type=int32,
+                                        write="out.counter<s::Column::co2_ppm>(1);"))
         rejects([*compiler(False, directory), "-fsyntax-only", str(writer)],
                 "a counter write to an Int32 board field", TYPE_DIFFERS)
-        writer.write_text(WRITER.format(header=gauge, mv_type=int32,
+        writer.write_text(WRITER.format(header=sensor, co2_type=int32,
                                         write="out.integer<Local::sequence>(1);"))
         rejects([*compiler(False, directory), "-fsyntax-only", str(writer)],
                 "a write of another module's Column", FOREIGN)
-        dropped = "ossensor::init_module({.procedure = g::kProcedure, .init = refuse});"
-        writer.write_text(WRITER.format(header=gauge, mv_type=int32, write=dropped))
+        dropped = "ossensor::init_module({.procedure = s::kProcedure, .init = refuse});"
+        writer.write_text(WRITER.format(header=sensor, co2_type=int32, write=dropped))
         rejects([*compiler(False, directory), "-fsyntax-only", str(writer)],
                 "a dropped init_module result", "nodiscard")
 

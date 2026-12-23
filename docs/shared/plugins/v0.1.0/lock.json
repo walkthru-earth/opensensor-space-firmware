@@ -56,8 +56,20 @@
               }
             },
             "additionalProperties": false
+          },
+          "restart": {
+            "description": "Present only on a release that starts a new table, by a decision of the owner. Such a release may drop, rename, move and retype any column, and files before it never share a table with files after it. It names the reason, the file name of the accepted record in docs/shared/decisions and the exact heading of its docs/shared/mobile-migration.md entry, and that entry must name its dict. Later releases append to it as usual.",
+            "type": "object",
+            "required": ["reason", "decision", "migration"],
+            "properties": {
+              "reason": {"type": "string", "minLength": 1},
+              "decision": {"type": "string", "pattern": "^[0-9]{4}-[a-z0-9-]+\\.md$"},
+              "migration": {"type": "string", "minLength": 1}
+            },
+            "additionalProperties": false
           }
         },
+        "not": {"required": ["baseline", "restart"]},
         "additionalProperties": false
       }
     }

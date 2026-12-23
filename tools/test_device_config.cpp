@@ -21,8 +21,7 @@
 namespace {
 
 constexpr config::SensorPolicy kPms5003t{pms5003t::kVendor, pms5003t::kModel,
-                                         pms5003t::valid_serial,
-                                         pms5003t::batch_eligible};
+                                         pms5003t::valid_serial};
 
 // Pinned `cfg` blob contract. A layout change must bump the version.
 constexpr std::size_t kHeaderBytes = 12;
@@ -126,7 +125,7 @@ void check_defaults(const config::Settings &settings, bool display) {
   for (const auto byte : settings.token)
     old_token = old_token && byte == 0x5a;
   assert(!old_token);
-  assert(!settings.sensor_serial[0] && !settings.sensor_batch_candidate);
+  assert(!settings.sensor_serial[0]);
   assert(settings.location.cell == 0 && !settings.location.country[0]);
   assert(settings.ntp.enabled && settings.ntp.dhcp &&
          settings.ntp.public_fallback && settings.ntp.interval_s != 7200);
@@ -148,7 +147,6 @@ bool same(const config::Settings &a, const config::Settings &b) {
          std::strcmp(a.sensor_vendor, b.sensor_vendor) == 0 &&
          std::strcmp(a.sensor_model, b.sensor_model) == 0 &&
          std::strcmp(a.sensor_serial, b.sensor_serial) == 0 &&
-         a.sensor_batch_candidate == b.sensor_batch_candidate &&
          config::same_location(a.location, b.location) &&
          a.location.phone_cell == b.location.phone_cell &&
          a.ntp.enabled == b.ntp.enabled && a.ntp.dhcp == b.ntp.dhcp &&
@@ -332,22 +330,53 @@ void credentials() {
 }
 
 bool any_serial(const char *) { return true; }
-bool no_batch(const char *, const char *, const char *) { return false; }
 
 // The runtime holds no sensor rule of its own. It defers to the board hook.
 void board_policy_hooks() {
   accept("sensor.vendor=\nsensor.model=\nsensor.serial=");
-  config::set_sensor_policy({"Vendor", "Model", nullptr, nullptr});
+  config::set_sensor_policy({"Vendor", "Model", nullptr});
   accept("sensor.vendor=Vendor\nsensor.model=Model");
   reject("sensor.serial=ANY-1", "sensor.serial");
-  reject("sensor.batch_candidate=1", "sensor.batch_candidate");
-  config::set_sensor_policy({"Vendor", "Model", any_serial, no_batch});
+  config::set_sensor_policy({"Vendor", "Model", any_serial});
   accept("sensor.serial=ANY-1");
-  reject("sensor.batch_candidate=1", "sensor.batch_candidate");
   accept("sensor.vendor=\nsensor.model=\nsensor.serial=");
   config::set_sensor_policy({});
   reject("sensor.vendor=Plantower\nsensor.model=PMS5003T", "sensor.vendor");
   config::set_sensor_policy(kPms5003t);
+}
+
+// The stored sensor text has four parts. The last was the batch candidate of
+// older images, `0` or `1`. It is written as `0` and read as anything, so the
+// serial the owner typed survives the update (decision 0008).
+void stored_sensor_text() {
+  constexpr const char *kSerial = "PMS5003T-202604081332";
+  // This serial was no batch candidate, so an older image refused its `1`.
+  constexpr const char *kOther = "PMS5003T-202605011332";
+  for (const char *serial : {kSerial, kOther})
+    for (const char *last : {"0", "1"}) {
+      const std::string old =
+          std::string("Plantower|PMS5003T|") + serial + "|" + last;
+      set_field(kSensorAt, 80, old.c_str());
+      reseal();
+      assert(config::load(false));
+      const auto loaded = config::get();
+      assert(std::strcmp(loaded.sensor_vendor, "Plantower") == 0 &&
+             std::strcmp(loaded.sensor_model, "PMS5003T") == 0 &&
+             std::strcmp(loaded.sensor_serial, serial) == 0);
+      // SET_CONFIG writes a text that reads back the same.
+      accept("wifi.ssid=sensor-text");
+      const std::string now =
+          std::string("Plantower|PMS5003T|") + serial + "|0";
+      assert(now == field(kSensorAt));
+      assert(config::load(false));
+      assert(std::strcmp(config::get().sensor_serial, serial) == 0);
+    }
+  // The snapshot of a sample has the typed serial, and a new one differs.
+  const auto before = config::sample_labels().sensor_serial;
+  assert(config::same_serial(before, config::sample_labels().sensor_serial));
+  assert(std::strcmp(before.text.data(), kOther) == 0);
+  accept(std::string("sensor.serial=") + kSerial);
+  assert(!config::same_serial(before, config::sample_labels().sensor_serial));
 }
 
 void sensor_identity() {
@@ -365,14 +394,14 @@ void sensor_identity() {
   reject("sensor.vendor=Plantower\nsensor.model=PMS5003T\n"
          "sensor.serial=PMS5003T-20260408",
          "sensor.serial");
+  // The key went with decision 0008. Nothing of the request is saved.
   reject("sensor.vendor=Plantower\nsensor.model=PMS5003T\n"
-         "sensor.serial=PMS5003T-202605011332\nsensor.batch_candidate=1",
-         "sensor.batch_candidate");
+         "sensor.serial=PMS5003T-202604081332\nsensor.batch_candidate=0",
+         "unknown-key");
   accept("sensor.vendor=Plantower\nsensor.model=PMS5003T\n"
-         "sensor.serial=PMS5003T-202604081332\nsensor.batch_candidate=1");
+         "sensor.serial=PMS5003T-202604081332");
   const auto selected = config::get();
-  assert(selected.sensor_batch_candidate &&
-         std::strcmp(selected.sensor_serial, "PMS5003T-202604081332") == 0);
+  assert(std::strcmp(selected.sensor_serial, "PMS5003T-202604081332") == 0);
   assert(config::load(false) && same(selected, config::get()));
   config::WifiView wifi{"connected", "192.0.2.1",  -40, "00:00:00:00:00:01",
                         1,           "aq-fixture", 2};
@@ -380,19 +409,14 @@ void sensor_identity() {
   const auto length = config::build_json(json, 480, wifi);
   assert(length && length < 480);
   assert(std::strstr(json, "\"serial\":\"PMS5003T-202604081332\""));
-  assert(std::strstr(json, "\"batch_candidate\":1"));
+  assert(!std::strstr(json, "batch_candidate"));
   accept("sensor.serial=PMS5003T-20260408123456789\nwifi.ssid=" +
          std::string(32, '\\'));
   config::WifiView widest{
       "connecting", "255.255.255.255",       -2147483647, "ff:ff:ff:ff:ff:ff",
       4294967295U,  "aq-123456789012345678", 4294967295U};
   assert(config::build_json(json, 480, widest) != 0);
-  accept("sensor.serial=PMS5003T-202605011332");
-  assert(!config::get().sensor_batch_candidate);
-  reject("sensor.batch_candidate=1", "sensor.batch_candidate");
-  accept("sensor.serial=PMS5003T-2026040813327\nsensor.batch_candidate=1");
-  assert(config::get().sensor_batch_candidate);
-  accept("sensor.batch_candidate=0");
+  stored_sensor_text();
   accept("sensor.serial=PMS5003T-202402291");
   accept("sensor.serial=");
   assert(!config::get().sensor_serial[0]);
@@ -495,15 +519,15 @@ void stored_resolution_reset() {
   assert(logged("CONFIG location.resolution=7 reset to 8\n") == 1);
   assert(logged("CONFIG location.resolution=") == 1);
   assert(logged("invalid-stored-profile") == 0);
-  // The next row of a fixed Thing has the res 8 cell and h3_resolution 8.
+  // The next row of a fixed Thing has the res 8 cell.
   oslogger::LocationSample<opensensor::NumericSample<4>> row{};
   row.location = config::sample_labels().location;
   const auto chosen =
       opensensor::gnss::select_location(row.location, std::nullopt, 1);
   assert(chosen.source == telemetry::LocationSource::Configured);
-  assert(oslogger::apply_cell(row, chosen.cell, chosen.source, {0, 1, 2, 3}));
+  assert(oslogger::apply_cell(row, chosen.cell, chosen.source, {0, 1, 2}));
   assert(row.valid[0] && row.data[0] == static_cast<std::int64_t>(kAt8));
-  assert(row.valid[1] && row.data[1] == 8);
+  assert(row.valid[1] && row.data[1] == 1);
   // The next save writes res 8 into the same record, and boot is quiet.
   accept("location.country=EG");
   assert(std::string(field(kLocationAt)) == "8828308281fffff|8|EG|fixed");
@@ -1053,7 +1077,7 @@ void blob_round_trip() {
   accept("wifi.ssid=round-trip\nwifi.psk=round-trip-password\nwifi.on=1\n"
          "ble.pair=none\nble.pin=024680\nlan.on=0\n"
          "sensor.vendor=Plantower\nsensor.model=PMS5003T\n"
-         "sensor.serial=PMS5003T-202604081332\nsensor.batch_candidate=1\n"
+         "sensor.serial=PMS5003T-202604081332\n"
          "location.cell=8928308280fffff\nlocation.resolution=8\n"
          "location.country=EG\nntp.dhcp=0\nntp.server1=ntp.local\n"
          "ntp.server2=192.168.1.1\nntp.interval_s=900");
@@ -1166,8 +1190,7 @@ void torn_blob() {
   set_field(kSensorAt, 80, "Other|PMS5003T|PMS5003T-202604081332|1");
   reseal();
   assert(config::load(false));
-  assert(!config::get().sensor_vendor[0] &&
-         !config::get().sensor_batch_candidate);
+  assert(!config::get().sensor_vendor[0] && !config::get().sensor_serial[0]);
   assert(std::strcmp(config::get().ssid, "blob-net") == 0);
 }
 

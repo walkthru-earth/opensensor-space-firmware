@@ -35,6 +35,11 @@ namespace sen63c = ossensor::sen63c;
 struct Sen63cSnapshot {
   // The sensor answered on the bus. Cleared after repeated failures.
   bool present = false;
+  // The product name and firmware version the sensor reported at the last
+  // probe, for the footer `sensors`. Its serial number is only logged and
+  // shown, it never goes in a file (decision 0008, #172).
+  std::array<char, 33> model{};
+  std::array<char, 8> firmware{};
   // Continuous measurement was started and has not been lost since.
   bool measuring = false;
   // Monotonic time of the last successful start, the warm-up origin.
@@ -95,7 +100,7 @@ inline constexpr float kHumidityMaxPercent = 100.0F;
          now - s.start_mono_us < contract::kSen6xPmWarmupUs;
 }
 
-// The sen6x_status code, in the order of the legend checks.
+// The sensor_status code, in the order of the legend checks.
 [[nodiscard]] constexpr std::int32_t status_of(const Sen63cSnapshot &s,
                                                std::int64_t now) {
   if (!s.present || !s.measuring)
@@ -153,21 +158,23 @@ inline constexpr auto kSlots = ossensor::resolve(
     sen63c::kColumns, sen63c::kColumnSegments,
     std::array{sen63c::Segment::core}, std::span{contract::kFields});
 
-// sen63c core. Apply only to a fresh, zeroed row.
+// sen63c core, the main sensor of this board, so its names have no prefix.
+// The cast of the status register keeps all 32 bits. Apply only to a fresh,
+// zeroed row.
 inline void write_sen63c(oslogger::Row &row, const Sen63cReading &r) {
   using enum sen63c::Column;
   const ossensor::Writer<sen63c::Column, contract::kFields, kSlots> out{row};
-  out.integer<sen6x_status>(r.status);
+  out.integer<sensor_status>(r.status);
   if (r.device_status)
-    out.counter<sen6x_device_status>(*r.device_status);
+    out.integer<sensor_flags>(static_cast<std::int32_t>(*r.device_status));
   if (r.pm1_ug_m3)
-    out.number<pm1_mass_ug_m3>(*r.pm1_ug_m3);
+    out.number<pm1_ug_m3>(*r.pm1_ug_m3);
   if (r.pm25_ug_m3)
-    out.number<pm25_mass_ug_m3>(*r.pm25_ug_m3);
+    out.number<pm25_ug_m3>(*r.pm25_ug_m3);
   if (r.pm4_ug_m3)
-    out.number<pm4_mass_ug_m3>(*r.pm4_ug_m3);
+    out.number<pm4_ug_m3>(*r.pm4_ug_m3);
   if (r.pm10_ug_m3)
-    out.number<pm10_mass_ug_m3>(*r.pm10_ug_m3);
+    out.number<pm10_ug_m3>(*r.pm10_ug_m3);
   if (r.temperature_c)
     out.number<ambient_temperature_c>(*r.temperature_c);
   if (r.relative_humidity_percent)
@@ -223,6 +230,15 @@ table(Sources &sources) {
        .collect = collect_sen63c,
        .context = &sources},
   }};
+}
+
+// Calls `report` with the oslogger::SensorReport of the sensor while it
+// answers. It is the main sensor, so its prefix is empty.
+template <class Report>
+void each_sensor(const Sen63cSnapshot &s, Report &&report) {
+  if (s.present)
+    report(oslogger::SensorReport{
+        .model = s.model.data(), .prefix = "", .firmware = s.firmware.data()});
 }
 
 // The board Hooks::collect body.

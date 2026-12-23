@@ -54,7 +54,7 @@ LOGGER_PINS = {
     "the drain dates undated rows from the pinned first anchor":
         r"first = first_anchor;",
     "the drain keeps a stamp made at capture":
-        r"if \(row\.data\[clock_epoch\] == 0\)",
+        r"if \(row\.clock\.epoch == 0\)",
     # The worker mirrors writability, and where rows go (#216), before it
     # drops an unfitted row too.
     "the worker publishes writability on the early drop":
@@ -71,7 +71,8 @@ def check_logger_wiring(root: Path) -> None:
             raise SystemExit(f"FAIL os_logger.cpp: {what}")
 
 
-# A held row is 1 label byte, the validity bits and the fields at their widths.
+# A held row is 1 label byte, its 28 byte clock, the validity bits and the fields
+# at their widths.
 CAPACITY = r"""
 #include <cstdio>
 #include <os_logger_hold.h>

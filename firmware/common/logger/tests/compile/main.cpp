@@ -1,16 +1,31 @@
+#include <column_ids.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <os_logger.h>
+#include <os_logger_columns.h>
 
+// The columns the logger writes itself (os_logger_columns.h), or begin()
+// refuses the table.
+#define FIELD(column, physical, ucum)                                          \
+  {.name = #column,                                                            \
+   .type = telemetry::PhysicalType::physical,                                  \
+   .procedure = "runtime",                                                     \
+   .unit = ucum,                                                               \
+   .validity = "always",                                                       \
+   .property_uri = "urn:test:" #column,                                        \
+   .live_key = nullptr,                                                        \
+   .decimals = 0,                                                              \
+   .field_id = opensensor::columns::field_id(#column)}
 static constexpr oslogger::Field fields[] = {
-    {"sequence", telemetry::PhysicalType::Int64, "runtime", "count", "always",
-     "urn:test:sequence"},
-    {"monotonic_us", telemetry::PhysicalType::Int64, "runtime", "us", "always",
-     "urn:test:monotonic"},
-    {"event_time_utc_us", telemetry::PhysicalType::Int64, "runtime",
-     "us_since_unix_epoch", "clock", "urn:test:utc"},
-    {"clock_epoch", telemetry::PhysicalType::Int32, "runtime", "count",
-     "always", "urn:test:epoch"}};
+    FIELD(event_time_utc_us, Int64, "us_since_unix_epoch"),
+    FIELD(boot_id, Int64, "1"),
+    FIELD(sequence, Int32, "count"),
+    FIELD(time_source, Int32, "uint8_code"),
+    FIELD(h3_cell_id, Int64, "h3_cell"),
+    FIELD(location_source, Int32, "uint8_code"),
+    FIELD(geometry, ByteArray, "wkb_point_crs84")};
+#undef FIELD
+static_assert(oslogger::runtime_columns(fields).has_value());
 extern "C" void app_main() {
   oslogger::Config config;
   config.fields = fields;

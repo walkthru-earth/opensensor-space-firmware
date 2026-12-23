@@ -2,26 +2,25 @@
   "board": "epaper397",
   "convention": "Every field valid with integers 1 and floats 1.0, rendered by the shared emitter through tools/live_sample.h. utc is the stored microseconds, sent as is.",
   "digests": {
-    "ebe7a1c200fb2e94d94df6dd6bb1bde8a6633fa6efe34b48e2d833de8bb727db": {
-      "note": "Dictionary waveshare-epaper-397-telemetry-v2 (#172). The field table comments document the salted device_id. The LIVE keys and decimals are those of waveshare-epaper-397-telemetry-v1, SEN63C PM, ambient temperature, humidity and CO2. Older digests are retired and no longer listed.",
+    "158c62c61074d1d1cd48622792f693b94f24255b8c3ae8d52e5ac0f9ad923c63": {
+      "note": "Dictionary waveshare-epaper-397-telemetry-v3 (decision 0008). The lean columns, a restart of the table. pm1, pm25 and pm10 are the main sensor on every board. Older digests are retired and no longer listed.",
       "builds": [
         {
-          "firmware": "idf-epaper397-parquet-v0.16",
+          "firmware": "idf-epaper397-parquet-v0.17",
           "emitter": "board field table through oslogger::format_live",
           "fields": {
-            "seq": "sequence",
-            "mono": "monotonic_us",
             "utc": "event_time_utc_us",
-            "sen": "sen6x_status",
-            "m1": "pm1_mass_ug_m3",
-            "m25": "pm25_mass_ug_m3",
-            "m4": "pm4_mass_ug_m3",
-            "m10": "pm10_mass_ug_m3",
+            "seq": "sequence",
+            "st": "sensor_status",
+            "pm1": "pm1_ug_m3",
+            "pm25": "pm25_ug_m3",
+            "pm10": "pm10_ug_m3",
+            "pm4": "pm4_ug_m3",
             "t": "ambient_temperature_c",
             "rh": "relative_humidity_percent",
             "co2": "co2_ppm"
           },
-          "payload": "{\"seq\":1,\"mono\":1,\"utc\":1,\"sen\":1,\"m1\":1.0,\"m25\":1.0,\"m4\":1.0,\"m10\":1.0,\"t\":1.0,\"rh\":1.0,\"co2\":1}"
+          "payload": "{\"utc\":1,\"seq\":1,\"st\":1,\"pm1\":1.0,\"pm25\":1.0,\"pm10\":1.0,\"pm4\":1.0,\"t\":1.0,\"rh\":1.0,\"co2\":1}"
         }
       ]
     }

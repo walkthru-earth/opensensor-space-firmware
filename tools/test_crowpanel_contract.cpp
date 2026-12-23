@@ -1,23 +1,25 @@
+#include "../firmware/esp-idf-crowpanel-epaper/logger/restore_order.h"
 #include "../firmware/esp-idf-crowpanel-epaper/logger/sensor_modules.h"
 #include "../firmware/esp-idf-crowpanel-epaper/logger/telemetry_contract.h"
 #include "board_template.h"
+#include "contract_rows.h"
 #include "epaper_ui/ui_model.h"
 #include "footer_fixture.h"
 #include "live_sample.h"
 #include "live_widest.h"
 #include <lz4_codec.h>
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
-#include <os_gnss.h>
 #include <os_logger_cadence.h>
 #include <os_logger_footer.h>
 #include <os_logger_live.h>
-#include <os_logger_location.h>
+#include <os_logger_sensors.h>
 
 using namespace telemetry;
 using namespace telemetry::contract;
@@ -42,6 +44,19 @@ static_assert(*embedded_sensor_codecs::Sen6x::decode_sen63c(
                    {0xFFFE, 0xFFFE, 0xFFFE, 0xFFFE, 0, 0, 0x7FFE})
                    .co2_ppm == ui::info(ui::Metric::Co2).highest);
 
+// The chart restore finds its columns by name. A name that is not in the table
+// gives an empty chart after a reboot and no error (decision 0008).
+namespace restore = opensensor::crowpanel::restore_order;
+static_assert(
+    std::ranges::all_of(restore::kMetricColumns, [](std::string_view name) {
+      const auto index = oslogger::find_field(kFields, name);
+      return index < field_count &&
+             (kFields[index].type == PhysicalType::Float ||
+              kFields[index].type == PhysicalType::Int32);
+    }));
+static_assert(kFields[oslogger::find_field(kFields, restore::kTimeColumn)]
+                  .type == PhysicalType::Int64);
+
 namespace {
 bool sink(void *context, const std::uint8_t *bytes, std::size_t count) {
   return std::fwrite(bytes, 1, count, static_cast<FILE *>(context)) == count;
@@ -54,6 +69,8 @@ constexpr std::int64_t kNow = kStart + 2 * kSen6xPmWarmupUs;
 board_modules::Sen63cSnapshot measuring(std::int64_t now) {
   board_modules::Sen63cSnapshot s{};
   s.present = true;
+  std::snprintf(s.model.data(), s.model.size(), "SEN63C");
+  std::snprintf(s.firmware.data(), s.firmware.size(), "4.0");
   s.measuring = true;
   s.start_mono_us = now - 2 * kSen6xPmWarmupUs;
   s.has_values = true;
@@ -69,27 +86,31 @@ board_modules::Sen63cSnapshot measuring(std::int64_t now) {
   return s;
 }
 
-// Widest values a real producer writes while each key is valid. INT64
-// counters and the microsecond `utc` take INT64_MAX so no uptime or date
-// horizon is assumed, 19 digits.
-// `sen` is one digit. A mass is a u16 tenth below the 0xFFFF sentinel.
-// `t` is clamped to -40..80 and `rh` to 0..100 by reading_of(). `co2` is a
-// signed int16, so -32768 prints widest.
-constexpr std::int64_t kI64 = std::numeric_limits<std::int64_t>::max();
+// Widest values a real producer writes while each key is valid. The
+// microsecond `utc` takes INT64_MAX so no date horizon is assumed, 19 digits,
+// and `seq` the INT32 maximum. `st` is one digit, so null is its widest. A
+// mass is a u16 tenth below the 0xFFFF sentinel. `t` is clamped to -40..80 and
+// `rh` to 0..100 by reading_of(). `co2` is a signed int16, so -32768 prints
+// widest.
 constexpr livewidest::Widest kWidest[] = {
-    {"seq", kI64, 0.0F}, {"mono", kI64, 0.0F},  {"utc", kI64, 0.0F},
-    {"sen", 9, 0.0F},    {"m1", 0, 6553.4F},    {"m25", 0, 6553.4F},
-    {"m4", 0, 6553.4F},  {"m10", 0, 6553.4F},   {"t", 0, -40.0F},
-    {"rh", 0, 100.0F},   {"co2", -32768, 0.0F},
+    {"utc", std::numeric_limits<std::int64_t>::max(), 0.0F},
+    {"seq", std::numeric_limits<std::int32_t>::max(), 0.0F},
+    {"st", 4, 0.0F},
+    {"pm1", 0, 6553.4F},
+    {"pm25", 0, 6553.4F},
+    {"pm10", 0, 6553.4F},
+    {"pm4", 0, 6553.4F},
+    {"t", 0, -40.0F},
+    {"rh", 0, 100.0F},
+    {"co2", -32768, 0.0F},
 };
-// Measured 2026-11-17 with every declared key present, a one digit code
+// Measured 2026-12-23 with every declared key present, a one digit code
 // counted as null since null is wider, and each float at its field's
-// decimals (all print one). The widest object is 175 bytes, 480 - 175 = 305
-// bytes of headroom. The all-null object sent on overflow is 118 bytes. A
-// change here means a LIVE key, its widest value or its decimals changed,
-// update the numbers.
-constexpr std::size_t kWidestLiveBytes = 175;
-constexpr std::size_t kAllNullLiveBytes = 118;
+// decimals (all print one). 480 bytes is the most one BLE JSON value takes.
+// The all null object is what the board sends on overflow. A change here means
+// a LIVE key, its widest value or its decimals changed, update the numbers.
+constexpr std::size_t kWidestLiveBytes = 142;
+constexpr std::size_t kAllNullLiveBytes = 109;
 void assert_live_keys(const oslogger::Field *table, std::size_t count) {
   const auto bytes = livewidest::measure(table, count, kWidest);
   const auto nulls = livewidest::all_null(table, count);
@@ -177,12 +198,12 @@ void assert_module() {
   snapshot.device_status_latest = 0;
   Sample first{}, second{};
   board_modules::collect(kTable, first, kNow);
-  assert(first.data[sen6x_status] == sen63c::kStatusSensorError &&
-         first.data[sen6x_device_status] == 0x800);
+  assert(first.data[sensor_status] == sen63c::kStatusSensorError &&
+         first.data[sensor_flags] == 0x800);
   assert(sources.last.status == sen63c::kStatusSensorError);
   board_modules::collect(kTable, second, kNow);
-  assert(second.data[sen6x_status] == sen63c::kStatusValid &&
-         second.data[sen6x_device_status] == 0 && second.valid[co2_ppm] &&
+  assert(second.data[sensor_status] == sen63c::kStatusValid &&
+         second.data[sensor_flags] == 0 && second.valid[co2_ppm] &&
          second.data[co2_ppm] == 612);
   for (std::size_t i = 0; i < field_count; ++i) {
     const bool own = kFields[i].procedure == std::string_view{"sen63c"};
@@ -219,21 +240,12 @@ void assert_gates() {
   assert_status_gates();
   assert_module();
   assert_module_init();
-  Sample earlier{}, corrected{};
-  apply_clock(earlier, 30000000, 15000000, 1788890000000000000LL, 1);
-  const auto utc = earlier.data[event_time_utc_us];
-  apply_clock(corrected, 40000000, 35000000, 1788889000000000000LL, 2);
-  assert(corrected.data[clock_epoch] == 2);
-  assert(corrected.data[event_time_utc_us] == 1788889005000000LL);
-  assert(earlier.data[event_time_utc_us] == utc);
-  Sample unsynced{};
-  apply_clock(unsynced, 30000000, 0, 0, 0, kClockNetwork);
-  assert(unsynced.data[clock_status] == kClockNone);
-  assert(!unsynced.valid[event_time_utc_us]);
+  contractrows::check_apply_clock();
 }
 
-// The synthetic snapshot of row i. Rows 0 to 6 each exercise one gate, the
-// rest are valid.
+// The synthetic snapshot of row i. Rows 0 to 7 each exercise one gate, the
+// rest are valid. Row 7 has bit 31 of the status register, which the INT32
+// column must keep.
 board_modules::Sen63cSnapshot snapshot_for(std::size_t i, std::int64_t now) {
   auto s = measuring(now);
   switch (i) {
@@ -258,10 +270,28 @@ board_modules::Sen63cSnapshot snapshot_for(std::size_t i, std::int64_t now) {
   case 6:
     s.values.co2_ppm.reset();
     break;
+  case 7:
+    s.device_status = 0x80000001U;
+    break;
   default:
     break;
   }
   return s;
+}
+
+// The footer `sensors` as collect() reports them, each_sensor on a snapshot.
+const footerfixture::Setup &setup() {
+  static const auto result = [] {
+    footerfixture::Setup found;
+    const auto keep = [&found](const oslogger::SensorReport &sensor) {
+      footerfixture::report(found.sensors, sensor);
+    };
+    board_modules::each_sensor(board_modules::Sen63cSnapshot{}, keep);
+    assert(found.sensors.entries().empty()); // nothing answered
+    board_modules::each_sensor(measuring(kNow), keep);
+    return found;
+  }();
+  return result;
 }
 } // namespace
 
@@ -309,9 +339,9 @@ int main(int argc, char **argv) {
       std::printf(
           "%s{\"name\":\"%s\",\"type\":%u,\"procedure\":\"%s\","
           "\"unit\":\"%s\",\"validity\":\"%s\",\"property\":\"%s\","
-          "\"field_id\":%zu,\"live\":\"%s\",\"decimals\":%u}",
+          "\"field_id\":%ld,\"live\":\"%s\",\"decimals\":%u}",
           i ? "," : "", field.name, unsigned(field.type), field.procedure,
-          field.unit, field.validity, field.property_uri, i + 1,
+          field.unit, field.validity, field.property_uri, long(field.field_id),
           field.live_key ? field.live_key : "", unsigned(field.decimals));
     }
     std::puts("]}");
@@ -323,7 +353,7 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (argc == 2 && std::strcmp(argv[1], "footer") == 0) {
-    footerfixture::print();
+    footerfixture::print(setup());
     return 0;
   }
   if (argc != 4 && argc != 5)
@@ -331,38 +361,19 @@ int main(int argc, char **argv) {
   assert_gates();
   const bool located = argc == 5 && std::strcmp(argv[4], "located") == 0;
   const bool compressed = std::strcmp(argv[2], "lz4") == 0;
-  const bool anchored = std::strcmp(argv[3], "anchored") == 0;
-  static oslogger::LocationSample<Sample> rows[90]{};
-  const config::LocationSettings location =
-      located ? config::LocationSettings{0x8828308281fffffULL, 8, "US"}
-              : config::LocationSettings{};
+  const bool corrected = std::strcmp(argv[3], "corrected") == 0;
+  static contractrows::Row rows[contractrows::kRows]{};
   Column columns[field_count]{};
   static Workspace workspace{};
   Lz4Workspace lz4{};
   const auto compression = lz4.configuration();
-  for (std::size_t i = 0; i < 90; ++i) {
-    auto &row = rows[i];
-    row.location = location;
-    // The production path of collect(), with no receiver fix.
-    const auto chosen =
-        opensensor::gnss::select_location(row.location, std::nullopt, 0);
-    oslogger::apply_cell(
-        row, chosen.cell, chosen.source,
-        {h3_cell_id, h3_resolution, location_source, geometry});
-    const auto now = std::int64_t(10000000 + i * 10000000);
-    row.integer(schema_version, kSchemaVersion);
-    row.counter(device_id, 123);
-    row.counter(boot_id_hi, 456);
-    row.counter(boot_id_lo, 789);
-    row.counter(sequence, i);
-    row.counter(monotonic_us, now);
-    row.counter(scheduled_us, now - 123);
-    row.counter(sample_jitter_us, 123);
-    apply_clock(row, now, 15000000, 1788890000000000000LL, anchored ? 1 : 0);
-    row.counter(collection_completed_mono_us, now + 1234);
+  for (std::size_t i = 0; i < contractrows::kRows; ++i) {
+    contractrows::write(rows[i], i, located, corrected);
+    const auto now = contractrows::mono_us(i);
     board_modules::write_sen63c(
-        row, board_modules::reading_of(snapshot_for(i, now), now));
+        rows[i], board_modules::reading_of(snapshot_for(i, now), now));
   }
+  contractrows::check_self_test(rows[0], rows[8]);
   prepare_columns(columns, rows);
   FILE *file = std::fopen(argv[1], "wb");
   if (!file)
@@ -377,7 +388,8 @@ int main(int argc, char **argv) {
   static char json[oslogger::footer::kMaxJsonBytes + 1];
   static char geo[oslogger::footer::kMaxGeoJsonBytes + 1];
   const auto metadata = oslogger::footer::metadata(
-      footerfixture::build(json, 1, compressed),
+      footerfixture::build(json, setup(), 1, compressed,
+                           contractrows::clock_of(rows)),
       footerfixture::geo(geo, writer, geometry), true);
   if (result.ok)
     result = writer.finish(metadata.entries.data(), metadata.count, kFirmware,

@@ -43,18 +43,14 @@ constinit board_modules::Sources fake_sources{
     .read_imu = telemetry::m5_sources::read_imu,
     .read_light = [] { return telemetry::m5_sources::read_light(fake_light); },
     .read_power = telemetry::m5_sources::read_supply,
-    .read_rtc = telemetry::m5_sources::read_rtc,
-    .read_touch = telemetry::m5_sources::read_touch,
 };
 constexpr auto kFakeModules = board_modules::table(fake_sources);
 // board.json segment order.
-static_assert(kFakeModules.size() == 6 &&
+static_assert(kFakeModules.size() == 4 &&
               kFakeModules[0].procedure == "pmsa003" &&
               kFakeModules[1].procedure == "m5_imu" &&
               kFakeModules[2].procedure == "ltr553" &&
-              kFakeModules[3].procedure == "m5_power" &&
-              kFakeModules[4].procedure == "m5_rtc" &&
-              kFakeModules[5].procedure == "m5_touch");
+              kFakeModules[3].procedure == "m5_power");
 
 [[noreturn]] void fail(const std::string &what) {
   std::fprintf(stderr, "cores3 row equality: %s\n", what.c_str());
@@ -274,59 +270,6 @@ void apply(const PowerCase &power, m5::charge_state_t charge) {
   M5.Power.charge = charge;
 }
 
-// --- RTC and touch cases ----------------------------------------------------
-
-struct RtcCase {
-  bool enabled;
-  bool read_ok;
-  m5::rtc_datetime_t value;
-};
-
-std::vector<RtcCase> rtc_cases() {
-  m5::rtc_datetime_t now{};
-  now.date.year = 2026;
-  now.date.month = 12;
-  now.date.date = 1;
-  now.time.hours = 23;
-  now.time.minutes = 5;
-  now.time.seconds = 9;
-  m5::rtc_datetime_t odd{};
-  odd.date.year = -1;
-  odd.date.month = -128;
-  odd.date.date = 127;
-  odd.time.hours = -1;
-  odd.time.minutes = 127;
-  odd.time.seconds = -128;
-  return {{false, true, now},
-          {true, false, now},
-          {true, true, now},
-          {true, true, odd},
-          {true, true, m5::rtc_datetime_t{}}};
-}
-
-struct TouchCase {
-  std::uint8_t count;
-  m5::touch_detail_t detail;
-};
-
-constexpr std::array kTouchCases{
-    TouchCase{0, {.x = 12, .y = 34}},
-    TouchCase{1, {.x = 10, .y = 200}},
-    TouchCase{2, {.x = 319, .y = 239}},
-    TouchCase{255, {.x = -1, .y = -32768}},
-};
-
-void apply(const RtcCase &rtc) {
-  M5.Rtc.enabled = rtc.enabled;
-  M5.Rtc.read_ok = rtc.read_ok;
-  M5.Rtc.value = rtc.value;
-}
-
-void apply(const TouchCase &touch) {
-  M5.Touch.count = touch.count;
-  M5.Touch.detail = touch.detail;
-}
-
 // --- The comparison ---------------------------------------------------------
 
 std::array<bool, kMaxColumns> seen{};
@@ -378,40 +321,24 @@ void expect_golden(const Golden &golden) {
   }
 }
 
-// A stale PMS frame, IMU off, no light sensor, every power read failed, RTC
-// off and one finger down.
-Golden golden_stale_touch() {
+// A stale PMS frame, IMU off, no light sensor and every power read failed.
+Golden golden_stale() {
   constexpr std::int64_t now = 90000000;
   fake_latest = frame(84000000, 0); // 6000 ms old, over the 5000 ms limit
   apply(ImuCase{"golden off", false, m5::IMU_Class::sensor_mask_none, false,
                 0.5F});
   fake_light = FakeLight{};
   apply(kPowerCases[0], m5::charge_state_t::not_initialized);
-  apply(RtcCase{false, true, m5::rtc_datetime_t{}});
-  apply(TouchCase{1, {.x = 10, .y = 200}});
-  Golden golden{"stale pms and touch", now, {}};
+  Golden golden{"stale pms", now, {}};
   auto &row = golden.row;
-  row.integer(pms_status, 2); // stale, so no PM values
-  row.counter(pms_frames, 812);
-  row.counter(pms_checksum_errors, 3);
-  row.counter(pms_length_errors, 1);
-  row.counter(pms_age_ms, 6000);
-  row.counter(pms_received_mono_us, 84000000);
-  row.integer(pms_firmware, 0x91);
-  row.integer(pms_error, 0);
-  row.integer(imu_fresh_mask, 0);
-  row.integer(light_status, 0);     // unavailable
-  row.integer(proximity_status, 0); // unavailable
-  row.integer(charging_status, 2);  // unknown
-  row.integer(rtc_read_ok, 0);
-  row.integer(touch_points, 1);
-  row.integer(touch_x_px, 10);
-  row.integer(touch_y_px, 200);
+  row.integer(sensor_status, 2);   // stale, so no PM values
+  row.integer(light_status, 0);    // unavailable
+  row.integer(charging_status, 2); // unknown
   return golden;
 }
 
-// A valid PMS frame, every IMU vector fresh, a valid light read, USB power
-// while charging, a good RTC read and two fingers down.
+// A valid PMS frame, every IMU vector fresh, a valid light read and USB power
+// while charging.
 Golden golden_valid() {
   constexpr std::int64_t now = 90000000;
   fake_latest = frame(89750000, 0); // 250 ms old
@@ -428,38 +355,21 @@ Golden golden_valid() {
                         .proximity_fresh = true,
                         .proximity_saturated = false};
   apply(kPowerCases[1], m5::charge_state_t::charging);
-  m5::rtc_datetime_t clock{};
-  clock.date.year = 2026;
-  clock.date.month = 12;
-  clock.date.date = 1;
-  clock.time.hours = 23;
-  clock.time.minutes = 5;
-  clock.time.seconds = 9;
-  apply(RtcCase{true, true, clock});
-  apply(TouchCase{2, {.x = 319, .y = 239}});
   Golden golden{"valid", now, {}};
   auto &row = golden.row;
-  row.integer(pms_status, 4);
-  row.counter(pms_frames, 812);
-  row.counter(pms_checksum_errors, 3);
-  row.counter(pms_length_errors, 1);
-  row.counter(pms_age_ms, 250);
-  row.counter(pms_received_mono_us, 89750000);
-  row.integer(pms_firmware, 0x91);
-  row.integer(pms_error, 0);
-  row.integer(pm1_cf1_ug_m3, 3);
-  row.integer(pm25_cf1_ug_m3, 14);
-  row.integer(pm10_cf1_ug_m3, 25);
-  row.integer(pm1_atmospheric_ug_m3, 36);
-  row.integer(pm25_atmospheric_ug_m3, 47);
-  row.integer(pm10_atmospheric_ug_m3, 58);
+  row.integer(sensor_status, 4);
+  row.number(pm1_cf1_ug_m3, 3.0F);
+  row.number(pm25_cf1_ug_m3, 14.0F);
+  row.number(pm10_cf1_ug_m3, 25.0F);
+  row.number(pm1_ug_m3, 36.0F);
+  row.number(pm25_ug_m3, 47.0F);
+  row.number(pm10_ug_m3, 58.0F);
   row.integer(particles_gt03_per_01l, 69);
   row.integer(particles_gt05_per_01l, 80);
   row.integer(particles_gt10_per_01l, 91);
   row.integer(particles_gt25_per_01l, 102);
   row.integer(particles_gt50_per_01l, 113);
   row.integer(particles_gt100_per_01l, 65535);
-  row.integer(imu_fresh_mask, 7);
   row.number(accel_x_g, 0.0123F);
   row.number(accel_y_g, -0.98F);
   row.number(accel_z_g, 0.004F);
@@ -470,23 +380,14 @@ Golden golden_valid() {
   row.integer(mag_y_raw, 0);
   row.integer(mag_z_raw, 32767);
   row.number(imu_temperature_c, 31.37F);
-  row.integer(light_status, 3);     // valid
-  row.integer(proximity_status, 3); // valid
+  row.integer(light_status, 3); // valid
   row.integer(light_ch0_raw, 1234);
   row.integer(light_ch1_raw, 65535);
   row.integer(proximity_raw, 2047);
   row.integer(vbus_mv, 5012);
   row.integer(battery_mv, 4105);
-  row.integer(battery_percent, 87);
-  row.integer(charging_status, 1);     // charging
-  row.integer(external_5v_enabled, 1); // port 0x22, bit 0x02
-  row.integer(usb_output_enabled, 1);  // port 0x22, bit 0x20
-  row.integer(rtc_read_ok, 1);
-  row.integer(rtc_date_yyyymmdd, 20261201);
-  row.integer(rtc_time_hhmmss, 230509);
-  row.integer(touch_points, 2);
-  row.integer(touch_x_px, 319);
-  row.integer(touch_y_px, 239);
+  row.number(battery_percent, 87.0F);
+  row.integer(charging_status, 1); // charging
   return golden;
 }
 
@@ -548,7 +449,7 @@ void expect_module_inits() {
       light.error() !=
           ossensor::init_error(board_modules::ltr553::InitError::unavailable))
     fail("init ltr553 not found");
-  for (const std::size_t index : {1U, 3U, 4U, 5U})
+  for (const std::size_t index : {1U, 3U})
     if (!ossensor::init_module(kInitModules[index]))
       fail("a module without init failed");
   if (init_calls != "pppl")
@@ -560,15 +461,13 @@ void expect_module_inits() {
 // every case of every module meets several cases of the rest.
 int cores3_collect_equality() {
   expect_module_inits();
-  expect_golden(golden_stale_touch());
+  expect_golden(golden_stale());
   expect_golden(golden_valid());
   const auto pms = pms_cases();
   const auto imu = imu_cases();
   const auto light = light_cases();
-  const auto rtc = rtc_cases();
   const std::size_t power = kPowerCases.size() * kChargeStates.size();
-  const std::size_t total = pms.size() + imu.size() + light.size() + power +
-                            rtc.size() + kTouchCases.size();
+  const std::size_t total = pms.size() + imu.size() + light.size() + power;
   std::size_t compared = 0;
   for (std::size_t round = 0; round < 3; ++round)
     for (std::size_t i = 0; i < total; ++i) {
@@ -577,16 +476,12 @@ int cores3_collect_equality() {
       const auto &m = imu[(k + 1) % imu.size()];
       const auto &l = light[(k + 2) % light.size()];
       const std::size_t w = (k + 3) % power;
-      const auto &r = rtc[(k + 4) % rtc.size()];
-      const auto &t = kTouchCases[(k + 5) % kTouchCases.size()];
       fake_latest = p.latest;
       apply(m);
       fake_light.found = l.found;
       fake_light.reading = l.reading;
       apply(kPowerCases[w / kChargeStates.size()],
             kChargeStates[w % kChargeStates.size()]);
-      apply(r);
-      apply(t);
       compare(std::string(p.name) + ", imu " + m.name + ", power " +
                   kPowerCases[w / kChargeStates.size()].name,
               p.now);
@@ -610,16 +505,14 @@ int cores3_collect_equality() {
       compare(std::string("power ") + w.name, 1);
       ++compared;
     }
-  // Every module column is written in some row, except the ones no driver
-  // fills (battery_current_ma). No row writes a column outside the modules.
+  // Every module column is written in some row, and no row writes a column
+  // outside the modules.
   for (std::size_t i = 0; i < field_count; ++i) {
     const std::string_view procedure = kFields[i].procedure;
     const bool module = procedure == "pmsa003" || procedure == "m5_imu" ||
                         procedure == "m5_imu_aux" || procedure == "ltr553" ||
-                        procedure == "m5_power" || procedure == "m5_rtc" ||
-                        procedure == "m5_touch";
-    const bool never = i == battery_current_ma;
-    if (seen[i] != (module && !never))
+                        procedure == "m5_power";
+    if (seen[i] != module)
       fail(std::string("column coverage, ") + kFields[i].name);
   }
   std::printf("%zu\n", compared);

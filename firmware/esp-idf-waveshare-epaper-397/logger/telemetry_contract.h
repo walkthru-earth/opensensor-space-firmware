@@ -5,6 +5,7 @@
 #include "telemetry_logical.h"
 #include "telemetry_template.h"
 #include <algorithm>
+#include <column_ids.h>
 #include <column_semantics.h>
 #include <cstdint>
 #include <cstring>
@@ -19,16 +20,15 @@
 
 namespace telemetry {
 namespace contract {
-// Schema v1 is the first Waveshare ESP32-S3-ePaper-3.97 table. It starts on
-// the Thing baseline (#83), so field ids are plain 1-based positions and
-// append only. The SEN63C writes Float mass columns at 0.1 ug/m3, never the
-// Int32 Plantower columns of the CoreS3 and Waveshare V2.
-// Dictionary v2 (#172) documents the salted device_id in the field
-// table comments. Columns are unchanged.
-constexpr std::int32_t kSchemaVersion = 1;
-constexpr const char *kSchemaName = "waveshare-epaper-397-telemetry-v1";
-constexpr const char *kDictionaryVersion = "waveshare-epaper-397-telemetry-v2";
-constexpr const char *kFirmware = "idf-epaper397-parquet-v0.16";
+// Schema v2 and dictionary v3 store only what is necessary (decision
+// 0008). Names, types, units and field ids come from registry/columns.json of
+// stac-opensensor, one list for all boards. This is a new baseline. An older
+// file has another schema and never joins the same Iceberg table. From here
+// the field table is append only.
+constexpr std::int32_t kSchemaVersion = 2;
+constexpr const char *kSchemaName = "waveshare-epaper-397-telemetry-v2";
+constexpr const char *kDictionaryVersion = "waveshare-epaper-397-telemetry-v3";
+constexpr const char *kFirmware = "idf-epaper397-parquet-v0.17";
 constexpr const char *kCreatedBy = "opensensor-space-firmware version 0.3";
 // Footer thing.board, the board slug of the template path. The free text name
 // is the template title (stac-opensensor 83787768).
@@ -39,7 +39,7 @@ constexpr const char *kBoard = "waveshare-esp32-s3-epaper-397";
 constexpr const char *kDictionaryUri =
     "https://raw.githubusercontent.com/walkthru-earth/"
     "opensensor-space-firmware/"
-    "b2a0f91d110de89c232c42f19e19905762a74b07/"
+    "b7ca67c2cd2f7f5dbec6a555b2b57a4c736af4df/"
     "firmware/esp-idf-waveshare-epaper-397/logger/telemetry_fields.inc";
 static_assert(
     opensensor::pinned::names(kDictionaryUri,
@@ -91,12 +91,12 @@ static_assert(kBatteryThresholds.external_power_mv == 4240 &&
               "kConfiguration embeds these numbers, update both");
 constexpr const char *kUnknown = "unknown";
 constexpr const char *kTimeSemantics =
-    "event_time_utc_us estimates snapshot start; collection_completed_mono_us "
-    "bounds sequential reads; the SEN63C result is the latest data-ready "
-    "reading, not sensor phenomenon time; result/ingestion time and clock "
-    "uncertainty unknown; a valid PCF85063 RTC read is an anchor of class "
-    "rtc until a host or network anchor replaces it; no retroactive UTC "
-    "assignment";
+    "event_time_utc_us estimates the start of the sample; the time since "
+    "boot is event_time_utc_us - clock.anchor_utc_us + clock.anchor_mono_us, "
+    "exact after the last clock correction of the file; the SEN63C values "
+    "are its newest result, at most 3 s old; the clock uncertainty is "
+    "unknown; a row from before the first time source is dated later from "
+    "that anchor";
 
 enum Field : std::size_t {
 #define FIELD(name, type, procedure, unit, validity, live, decimals) name,
@@ -152,11 +152,12 @@ constexpr Definition kFields[] = {
    #validity,                                                                  \
    opensensor::semantics::property_of(kSemantics, #name),                      \
    live_or_null(live),                                                         \
-   decimals},
+   decimals,                                                                   \
+   opensensor::columns::field_id(#name)},
 #include "telemetry_fields.inc"
 #undef FIELD
 };
-static_assert(field_count == 39, "Version the schema when changing fields");
+static_assert(field_count == 16, "Version the schema when changing fields");
 static_assert(field_count <= kMaxColumns,
               "More columns than OS_MAX_COLUMNS. The board CMakeLists.txt sets "
               "it with os_set_column_limit(), kColumnCeiling is the most");
@@ -170,6 +171,11 @@ static_assert(opensensor::semantics::well_formed(kFields, kSemantics),
               "telemetry_semantics.inc has a malformed row");
 static_assert(opensensor::semantics::every_property_set(kFields),
               "every FIELD needs a property from telemetry_semantics.inc");
+// The boot self test waits for one valid PM2.5 of the main sensor (#40). An
+// unknown name would fail the check on every boot, and then no image is ever
+// marked valid, so the name comes from the table.
+constexpr const char *kSelfTestField = kFields[pm25_ug_m3].name;
+static_assert(kFields[pm25_ug_m3].type == PhysicalType::Float);
 using Sample = oslogger::Row;
 
 // The unit label picks the logical type (telemetry_logical.h), which changes
@@ -180,11 +186,10 @@ constexpr LogicalType logical_type(const Definition &field) {
 template <typename Row>
 inline void prepare_columns(Column *columns, Row *rows) {
   for (std::size_t i = 0; i < field_count; ++i)
-    columns[i] = Column{
-        kFields[i].name,          kFields[i].type,
-        &rows[0].data[i],         sizeof(Row),
-        &rows[0].valid[i],        sizeof(Row),
-        logical_type(kFields[i]), static_cast<std::int32_t>(i + 1)}; // field_id
+    columns[i] = Column{kFields[i].name,          kFields[i].type,
+                        &rows[0].data[i],         sizeof(Row),
+                        &rows[0].valid[i],        sizeof(Row),
+                        logical_type(kFields[i]), kFields[i].field_id};
 }
 
 enum ClockSource : std::int32_t {
@@ -198,17 +203,14 @@ enum ClockSource : std::int32_t {
 inline void apply_clock(Sample &row, std::int64_t now, std::int64_t mono_anchor,
                         std::int64_t utc_anchor, std::int32_t generation,
                         std::int32_t source = kClockHost) {
-  row.integer(clock_status, generation ? source : kClockNone);
-  row.integer(clock_epoch, generation);
+  row.integer(time_source, generation ? source : kClockNone);
   if (generation) {
     row.counter(event_time_utc_us,
                 opensensor::utc::estimate_us(now, mono_anchor, utc_anchor));
-    row.counter(clock_anchor_mono_us, mono_anchor);
-    row.counter(clock_anchor_utc_us, opensensor::utc::ns_to_us(utc_anchor));
   }
 }
 
-// Status legend of sen6x_status. telemetry_classes.inc names the same values
+// Status legend of sensor_status. telemetry_classes.inc names the same values
 // for the board template (#85), and the static_assert below keeps the two
 // equal. The legend is a compile time check only, the footer carries no code
 // meanings (#88).
@@ -223,26 +225,26 @@ static constexpr opensensor::semantics::Class kClasses[] = {
 #include "telemetry_classes.inc"
 #undef CLASS
 };
-// Code columns with no classes. sen6x_device_status is the raw SEN6x device
-// status register, a bitmask.
-static constexpr std::string_view kClasslessColumns[] = {"sen6x_device_status"};
+// Code columns with no classes. sensor_flags is the raw SEN6x device status
+// register, a bitmask.
+static constexpr std::string_view kClasslessColumns[] = {"sensor_flags"};
 static_assert(opensensor::semantics::classes_complete(kSemantics, kClasses,
                                                       kClasslessColumns),
               "every code or boolean column needs telemetry_classes.inc rows");
-static_assert(opensensor::semantics::matches_legend(kClasses, "sen6x_status",
+static_assert(opensensor::semantics::matches_legend(kClasses, "sensor_status",
                                                     kSen6xStatusLegend),
               "telemetry_classes.inc and the status legend differ");
-// The clock sources this board writes, in code order. clock_status rows
+// The clock sources this board writes, in code order. time_source rows
 // must be exactly these, each named by opensensor::utc::source_name.
 static constexpr std::int64_t kClockSources[] = {kClockNone, kClockHost,
                                                  kClockRtc, kClockNetwork};
-static_assert(opensensor::semantics::matches_codes(
-                  kClasses, "clock_status", kClockSources,
-                  [](std::int64_t code) {
-                    return opensensor::utc::source_name(
-                        static_cast<std::int32_t>(code));
-                  }),
-              "clock_status classes must be the board's clock sources");
+static_assert(
+    opensensor::semantics::matches_codes(kClasses, "time_source", kClockSources,
+                                         [](std::int64_t code) {
+                                           return opensensor::utc::source_name(
+                                               static_cast<std::int32_t>(code));
+                                         }),
+    "time_source classes must be the board's clock sources");
 
 // opensensor:derived of the modelResult columns (#85). This board has none.
 static constexpr std::span<const opensensor::semantics::Derived> kDerived{};
@@ -266,9 +268,9 @@ static constexpr std::string_view kTemplateKeywords[] = {
 constexpr const char *kTemplateHref =
     "https://raw.githubusercontent.com/walkthru-earth/"
     "opensensor-space-firmware/"
-    "9f6c16ed7f11bd8dd5f4c52bf229dacfa18f17f8/"
+    "2c290185a4db613935b36ff46ba6869b48ce45d7/"
     "docs/shared/templates/waveshare-esp32-s3-epaper-397/"
-    "ebe7a1c200fb2e94d94df6dd6bb1bde8a6633fa6efe34b48e2d833de8bb727db.json";
+    "158c62c61074d1d1cd48622792f693b94f24255b8c3ae8d52e5ac0f9ad923c63.json";
 static_assert(opensensor::pinned::names_template(
                   kTemplateHref, "waveshare-esp32-s3-epaper-397",
                   kDictionarySha256),

@@ -1560,7 +1560,7 @@ void test_globs_and_hrefs() {
     return g ? std::string(g->scheme) + "://" + std::string(out.data(), g->size)
              : std::string();
   };
-  // The forms of stac-opensensor canonical.mjs targetOf at a2d9d426.
+  // The forms of stac-opensensor canonical.mjs targetOf at 3e0b0568.
   CHECK(glob(kCoopTarget, dev) == "s3://walkthru-earth/opensensor-space/dev/"
                                   "opensensor-space-firmware/cores3");
   CHECK(glob(kAwsTarget, dev) ==
@@ -1667,7 +1667,7 @@ void test_globs_and_hrefs() {
   CHECK(storage_platform(resolved(kAwsTarget), tiny).error() ==
         TargetError::Overflow);
 
-  // Every storage:schemes member, as the a2d9d426 collection_cases.json
+  // Every storage:schemes member, as the 3e0b0568 collection_cases.json
   // "s3 aws", "s3 generic with region", "s3 generic bucket host",
   // "sourcecoop with prefix", "azure with prefix" and "s3 gcs" entries.
   const auto fields = [&](const Target &t, std::string_view region) {

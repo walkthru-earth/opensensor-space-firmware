@@ -15,6 +15,20 @@ import pyarrow.parquet as pq
 import parquet_device as device
 
 
+HEALTH_COUNTERS = ("rows_dropped", "sample_deadlines_missed", "storage_errors")
+
+
+def check_health(metadata: dict | None) -> None:
+    """Refuse a file whose footer `health` counted a loss, or has no such counter (decision record 0008)."""
+    document = json.loads((metadata or {}).get(b"opensensor", b"{}"))
+    health = document.get("health", {})
+    for key in HEALTH_COUNTERS:
+        if key not in health:
+            raise ValueError(f"no footer health counter {key}")
+        if health[key] != 0:
+            raise ValueError(f"nonzero recorded health counter: {key}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", required=True)
@@ -80,9 +94,8 @@ def main():
                 tables.append(pq.ParquetFile(summary["path"]).read())
             if not tables[0].equals(tables[1], check_metadata=False):
                 raise ValueError("compressed values differ from the identical-row baseline")
-            for key in ("rows_dropped", "sample_deadlines_missed", "storage_errors"):
-                if any(value != 0 for value in tables[0][key].to_pylist()):
-                    raise ValueError(f"nonzero recorded health counter: {key}")
+            for table in tables:
+                check_health(table.schema.metadata)
             results.append({"attempt": attempt, "identical_rows": True, "files": ready})
             print(f"PASS identical-row codec pair {attempt + 1}", flush=True)
         device.send_command(port, "parquet status")

@@ -4,7 +4,7 @@
   "title": "OpenSensor Parquet footer",
   "description": "Value of the single `opensensor` key in a Parquet file's key-value metadata, as compact UTF-8 JSON. Modelled on the GeoParquet `geo` key. Holds no location, the rows and the standard `geo` key carry it. Not a STAC document. Every object stays open to new members, and readers ignore members they do not know.",
   "type": "object",
-  "required": ["version", "thing", "firmware", "dictionary", "template", "acquisition", "file"],
+  "required": ["version", "thing", "firmware", "dictionary", "template", "acquisition", "clock", "sensors", "health", "file"],
   "properties": {
     "version": {
       "description": "Version of this footer contract, the same as the profile version. Readers compare major and minor, so any 0.1 patch passes.",
@@ -55,7 +55,7 @@
           "minLength": 1
         },
         "boot_id": {
-          "description": "32 lowercase hex characters, the same token as in the file name.",
+          "description": "32 lowercase hex characters, all 128 bits of the boot id. The first 16 are the row column `boot_id`.",
           "type": "string",
           "pattern": "^[0-9a-f]{32}$"
         }
@@ -105,7 +105,7 @@
           "minimum": 1
         },
         "time_semantics": {
-          "description": "Free text written by the firmware. Says which instant event_time_utc_us estimates and which clocks the other time columns use. Readers show it and never parse it.",
+          "description": "Free text written by the firmware. Says which instant event_time_utc_us estimates. It names only columns the file has. Readers show it and never parse it.",
           "type": "string",
           "minLength": 1
         },
@@ -119,6 +119,69 @@
         "calibration_id": {
           "type": "string"
         }
+      }
+    },
+    "clock": {
+      "description": "The clock anchor of the last row of the file. The time since boot of a row is event_time_utc_us - anchor_utc_us + anchor_mono_us, less exact for rows before a small clock correction.",
+      "type": "object",
+      "required": ["anchor_utc_us", "anchor_mono_us"],
+      "properties": {
+        "anchor_utc_us": {
+          "description": "UTC time at which the clock was last set, in microseconds since the Unix epoch.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "anchor_mono_us": {
+          "description": "Time since boot of that same moment, in microseconds.",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "sensors": {
+      "description": "The particle, gas and climate sensors that answered since boot. The main one has the empty prefix and goes first. It is absent when only a second sensor answered. No two entries have the same prefix.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["model", "prefix"],
+        "properties": {
+          "model": {
+            "description": "Model the sensor reported at boot. A Plantower sensor does not report one, so there it is the model the firmware was built for.",
+            "type": "string",
+            "minLength": 1
+          },
+          "prefix": {
+            "description": "Start of the column names this sensor wrote, such as `sen6x_`. Empty for the main sensor, which has the plain names.",
+            "type": "string",
+            "pattern": "^(?:[a-z][a-z0-9]*_)?$"
+          },
+          "firmware": {
+            "description": "Firmware version the sensor reported.",
+            "type": "string",
+            "minLength": 1
+          },
+          "serial": {
+            "description": "Serial number the owner entered. Never one the board read from the sensor, since that would name the hardware for ever. A new one starts a new file.",
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "health": {
+      "description": "Board values at file close. Counters run since boot. A board leaves out the sensor_ members its main sensor does not have.",
+      "type": "object",
+      "required": ["heap_min_free_bytes", "psram_free_bytes", "rows_dropped", "sample_deadlines_missed", "storage_errors", "queue_high_water"],
+      "properties": {
+        "heap_min_free_bytes": { "description": "Lowest free internal memory since boot.", "type": "integer", "minimum": 0 },
+        "psram_free_bytes": { "description": "Free external memory.", "type": "integer", "minimum": 0 },
+        "rows_dropped": { "description": "Rows lost. The gap in `sequence` says when.", "type": "integer", "minimum": 0 },
+        "sample_deadlines_missed": { "type": "integer", "minimum": 0 },
+        "storage_errors": { "type": "integer", "minimum": 0 },
+        "queue_high_water": { "description": "Most rows that waited for the storage worker.", "type": "integer", "minimum": 0 },
+        "sensor_checksum_errors": { "description": "Main sensor frames with a bad checksum.", "type": "integer", "minimum": 0 },
+        "sensor_length_errors": { "description": "Main sensor frames with a bad length.", "type": "integer", "minimum": 0 },
+        "sensor_error": { "description": "Last error code the main sensor sent, 0 for none.", "type": "integer", "minimum": 0 }
       }
     },
     "file": {

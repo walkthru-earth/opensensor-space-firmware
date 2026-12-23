@@ -302,7 +302,7 @@ std::string build(const Board &board, const Fields &fields,
   i = 0;
   for (const auto &field : fields) {
     const auto &row = rows[i];
-    const auto field_id = std::int64_t(++i);
+    ++i;
     out.open('{');
     out.key("name");
     out.value(row.name);
@@ -348,7 +348,7 @@ std::string build(const Board &board, const Fields &fields,
     out.key("opensensor:procedure");
     out.value(field.procedure);
     out.key("opensensor:field_id");
-    out.integer(field_id);
+    out.integer(field.field_id);
     gate(out, row);
     if (row.settle_s > 0) {
       out.key("opensensor:settle_s");

@@ -6,6 +6,8 @@
 // Pure C++23 over caller memory, so host tests compile it as is. The logger
 // keeps one ring in PSRAM and only the main task touches it.
 
+#include "os_logger_sample_clock.h"
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -32,8 +34,12 @@ namespace oslogger::hold {
   return 8;
 }
 
-// One record is a label slot byte, the validity bits and the field values at
-// their widths.
+// The clock of a held row, its four members packed with no padding.
+inline constexpr std::size_t kClockBytes =
+    3 * sizeof(std::int64_t) + sizeof(std::int32_t);
+
+// One record is a label slot byte, the clock of the row, the validity bits and
+// the field values at their widths.
 struct Layout {
   std::array<std::uint8_t, telemetry::kMaxColumns> width{};
   std::size_t fields = 0;
@@ -46,7 +52,7 @@ layout(std::span<const telemetry::PhysicalType> types) {
   Layout l{};
   l.fields = std::min(types.size(), telemetry::kMaxColumns);
   l.valid_bytes = (l.fields + 7) / 8;
-  l.record_bytes = 1 + l.valid_bytes;
+  l.record_bytes = 1 + kClockBytes + l.valid_bytes;
   for (std::size_t i = 0; i < l.fields; ++i) {
     l.width[i] = width(types[i]);
     l.record_bytes += l.width[i];
@@ -95,10 +101,11 @@ struct Anchor {
 }
 
 // A first in, first out ring of packed rows. Full means the oldest row drops.
-// Rows keep their own file labels (location and deployment) through a few
-// label slots. A row whose labels match no slot takes a free one, and when
-// every slot is in use the oldest rows drop until one frees. A slot keeps the
-// labels only, never a whole Sample (#260). `Labels` is a value type with
+// Rows keep their own file labels (location, deployment and typed sensor
+// serial) through a few label slots. A row whose labels match no slot takes a
+// free one, and when every slot is in use the oldest rows drop until one frees.
+// A slot keeps the labels only, never a whole Sample (#260). `Labels` is a
+// value type with
 //   static Labels of(const Sample &);   the labels of a row
 //   bool same(const Sample &) const;     the file split rule
 //   void apply(Sample &) const;          writes them into a row
@@ -121,7 +128,7 @@ public:
     const std::uint8_t slot = slot_for(sample);
     std::byte *record = at((head_ + count_) % capacity_);
     record[0] = static_cast<std::byte>(slot);
-    std::byte *valid = record + 1;
+    std::byte *valid = write_clock(record + 1, sample.clock);
     std::memset(valid, 0, layout_.valid_bytes);
     std::byte *value = valid + layout_.valid_bytes;
     for (std::size_t i = 0; i < layout_.fields; ++i) {
@@ -135,15 +142,15 @@ public:
     ++count_;
   }
 
-  // Writes the oldest row into `out` in place, labels included, and clears
-  // every other field, so `out` holds nothing of the row it held before.
+  // Writes the oldest row into `out` in place, clock and labels included, and
+  // clears every other field, so `out` holds nothing of the row it held before.
   // False when empty.
   [[nodiscard]] bool front(Sample &out) const {
     if (!count_)
       return false;
     const std::byte *record = at(head_);
     slots_[static_cast<std::uint8_t>(record[0])].labels.apply(out);
-    const std::byte *valid = record + 1;
+    const std::byte *valid = read_clock(record + 1, out.clock);
     const std::byte *value = valid + layout_.valid_bytes;
     for (std::size_t i = 0; i < layout_.fields; ++i) {
       out.valid[i] = (static_cast<std::uint8_t>(valid[i / 8]) >> (i % 8)) & 1U;
@@ -175,6 +182,31 @@ private:
     Labels labels{};
     std::size_t refs = 0;
   };
+
+  // Both return the byte behind the clock.
+  static std::byte *write_clock(std::byte *to, const SampleClock &clock) {
+    const auto put = [&to](const auto &value) {
+      std::memcpy(to, &value, sizeof(value));
+      to += sizeof(value);
+    };
+    put(clock.mono_us);
+    put(clock.anchor_mono_us);
+    put(clock.anchor_utc_us);
+    put(clock.epoch);
+    return to;
+  }
+  static const std::byte *read_clock(const std::byte *from,
+                                     SampleClock &clock) {
+    const auto take = [&from](auto &value) {
+      std::memcpy(&value, from, sizeof(value));
+      from += sizeof(value);
+    };
+    take(clock.mono_us);
+    take(clock.anchor_mono_us);
+    take(clock.anchor_utc_us);
+    take(clock.epoch);
+    return from;
+  }
 
   std::byte *at(std::size_t index) {
     return storage_.data() + index * layout_.record_bytes;

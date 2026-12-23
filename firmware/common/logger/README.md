@@ -11,13 +11,23 @@ versions are pinned by the shared toolchain lock and component manifests.
 
 Include `os_logger.h`. Define a static `oslogger::Field[]` dictionary and fill
 `Config` with its schema/dictionary identity, digest, acquisition configuration,
-board identity and optional board metadata. The runtime requires `sequence`,
-`monotonic_us` and `event_time_utc_us` as INT64, and `clock_epoch` as INT32. Other
-standard runtime fields are mapped by name and set only when present with the
-matching type. Field units `us_since_unix_epoch` receive TIMESTAMP(MICROS, UTC),
-which Apache Iceberg maps to `timestamptz` (v1, v2 and v3). Every column gets Parquet
-`field_id` = its 1-based position in the dictionary, so dictionaries are append
-only. Never reorder, remove or reuse a position.
+board identity and optional board metadata. The runtime requires the seven
+columns every board has, `event_time_utc_us`, `boot_id`, `sequence`,
+`time_source`, `h3_cell_id`, `location_source` and `geometry`, with the types in
+`os_logger_columns.h`. When one is missing or has another type, `begin()` prints
+`PARQUET ERROR operation=columns` with the reason and logging stays off. Field
+units `us_since_unix_epoch` receive TIMESTAMP(MICROS, UTC), which Apache Iceberg
+maps to `timestamptz` (v1, v2 and v3). Every column gets its Parquet `field_id`
+by name from `column_ids.h`, the generated copy of `registry/columns.json` of
+stac-opensensor, one list for all boards
+([decision 0008](../../../docs/shared/decisions/0008-lean-columns.md)). A
+column that is not in the list does not compile.
+
+The time since boot, the clock epoch and the clock anchor of a row are plain
+members of the queued sample and no columns. The logger uses them to date held
+rows and to split files, and writes the anchor of the last row to `clock` in the
+footer. The footer also has `sensors`, from the board hook, and `health`, the
+counters when the file closes.
 
 Call `begin(config, hooks, sd_mounted)` once after board/storage initialization,
 then `start_links(display_detected)` and `poll()` on every main-loop pass.
@@ -234,8 +244,7 @@ cells and their grid centers. OSLogger snapshots cell, resolution (always 8
 since #139) and optional declared country at acquisition, copies them through the queue and
 uses the first row's snapshot for file metadata. Changing any of those settings
 closes the previous file before adding new-location rows, including while a RAM
-batch is waiting. Four nullable fields are mapped only when the board dictionary
-contains all four: `h3_cell_id` (INT64), `h3_resolution` (INT32),
+batch is waiting. Three nullable columns hold it, `h3_cell_id` (INT64),
 `location_source` (UINT8) and `geometry` (GEOMETRY, a 21 byte WKB Point at the
 cell centre, null exactly when the cell is null). Raw GPS never
 enters the logger. Since #88 the `opensensor` footer holds no location, country
@@ -248,7 +257,7 @@ See [time and location](../../../docs/shared/time-and-location.md) for owner pol
 `Hooks::gnss_fix` is optional and board-neutral. Its type is
 `bool (*)(opensensor::gnss::Fix &fix, void *context)`, with the `Fix` type
 from the [gnss component](../gnss/README.md). OSLogger calls it on the main
-loop once per row when the board dictionary has the four location fields. It
+loop once per row. It
 also calls it on the storage worker for GET_CONFIG page 1
 `location.gnss_cell`, so the hook must be safe from any task, and it is never
 called from an ISR. It must
@@ -259,7 +268,7 @@ must not block, allocate or touch the card. `opensensor::gnss::latest` from
 `collect` applies `opensensor::gnss::select_location`. A fixed Thing keeps the
 configured cell with `location_source` 1 and ignores the fix. A moving
 Thing gets the resolution 8 fix cell with
-`location_source` 2 when the fix is at most `kFixMaxAgeUs` (15 s) old, and four
+`location_source` 2 when the fix is at most `kFixMaxAgeUs` (15 s) old, and three
 location nulls otherwise. A moving Thing with no hook writes nulls on every
 row. The fix cell is written only to the row, never to the location snapshot,
 so a GNSS cell change never splits a batch or file. A change of mobility, cell
@@ -348,7 +357,7 @@ and the `device_id` salt, wipes the secret slots, keeps the archive and
 restarts, see
 [factory reset](../../../docs/shared/security-hardening.md#factory-reset).
 
-Rows carry the salted `device_id` (#172), the first six bytes of SHA-256 over
+The footer carries the salted `device_id` (#172), the first six bytes of SHA-256 over
 `opensensor-device-id-v1`, a 16 byte salt in NVS `parquet/devsalt` and the
 Wi-Fi MAC (`os_logger_device_id.h`). The first boot makes the salt. A salt that
 cannot be read stops logging with
@@ -371,7 +380,7 @@ Every row a dated telemetry file gets is also fed to the builder. At finalize
 the read back that checks structure and CRC-32 also feeds a SHA-256 of the
 whole file through PSA, so the file is read once. After the Parquet rename and
 the `PARQUET READY` line the worker writes the STAC File Item of the canonical
-form of stac-opensensor commit `a2d9d4267afa41b8eb1f6498c1799d0b839344d2` as
+form of stac-opensensor commit `3e0b05687dfab94c673f75c763667bed745d9a9f` as
 `<stem>.json` beside the `.parquet` file, in the same folder, so `data_1300.json`
 for `data_1300.parquet`.
 

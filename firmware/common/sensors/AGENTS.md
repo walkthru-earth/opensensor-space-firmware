@@ -45,8 +45,8 @@
   segments. The checked-in `<id>_module.h` beside it is generated. Never edit
   it by hand, change the manifest and run `pixi run plugin-headers`.
   `plugin-contract-test` and `sensor-module-test` fail on a stale header.
-- Shared manifests are `pmsa003`, `pms5003t`, `ltr553`, `sht20`,
-  `max17048`, `battery_health`, `sen63c` and `sps30`. The SPS30 driver is
+- Shared manifests are `pmsa003`, `pms5003t`, `ltr553`, `max17048`,
+  `battery_health`, `sen63c` and `sps30`. The SPS30 driver is
   `embedded_sensor_codecs/sps30.h` (codecs 1.2.0 and later). The
   Waveshare V2 is the first board with an SPS30, and has the SEN63C with both
   segments (#292).

@@ -128,6 +128,34 @@ constexpr bool same_name(const char *text, std::string_view name) {
   return *text == '\0';
 }
 
+// The next two read raw pointers and not a string_view. The check of a 128
+// column board looks at all pairs of rows and at 26 words in each row, and the
+// checked index of libstdc++ alone took it over the step limit.
+
+// `a` equals `b`, compared from the end, since property ids share a long start.
+constexpr bool same_from_end(std::string_view a, std::string_view b) {
+  if (a.size() != b.size())
+    return false;
+  const char *left = a.data() + a.size();
+  const char *right = b.data() + b.size();
+  while (left != a.data())
+    if (*--left != *--right)
+      return false;
+  return true;
+}
+
+// `text` holds `word`, which is not empty.
+constexpr bool contains_word(std::string_view text, std::string_view word) {
+  if (text.size() < word.size())
+    return false;
+  const char *const last = text.data() + (text.size() - word.size());
+  const char first = *word.data();
+  for (const char *at = text.data(); at <= last; ++at)
+    if (*at == first && same_from_end({at, word.size()}, word))
+      return true;
+  return false;
+}
+
 template <typename Fields>
 constexpr bool has_column(const Fields &fields, std::string_view name) {
   for (const auto &field : fields)
@@ -189,7 +217,7 @@ constexpr bool board_neutral_property(std::string_view property) {
   // prefix holds one and no word has a ':' or '/', so none can cross over.
   const auto neutral = [](std::string_view quantity) {
     for (const auto word : kProcedureWords)
-      if (quantity.find(word) != std::string_view::npos)
+      if (contains_word(quantity, word))
         return false;
     return true;
   };
@@ -282,12 +310,16 @@ constexpr bool well_formed(const Fields &fields, std::span<const Column> rows) {
     if (!board_neutral_property(row.property))
       return false;
   }
-  for (std::size_t i = 0; i < rows.size(); ++i)
-    for (std::size_t j = i + 1; j < rows.size(); ++j)
-      if (rows[i].property == rows[j].property &&
-          procedure_of(fields, rows[i].name, i) ==
-              procedure_of(fields, rows[j].name, j))
+  const Column *const row = rows.data();
+  const std::size_t count = rows.size();
+  for (std::size_t i = 0; i < count; ++i) {
+    const auto property = row[i].property;
+    for (std::size_t j = i + 1; j < count; ++j)
+      if (same_from_end(property, row[j].property) &&
+          same_from_end(procedure_of(fields, row[i].name, i),
+                        procedure_of(fields, row[j].name, j)))
         return false;
+  }
   return true;
 }
 

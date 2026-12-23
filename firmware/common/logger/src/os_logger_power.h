@@ -92,25 +92,28 @@ Change report(Tracker &tracker, EmergencyClose &close,
   return change;
 }
 
-// `POWER STATE state=<name> mv=<n>` with ` action=finalize` when a
-// finalize was requested, which also pauses recording, and ` action=resume`
+// `POWER STATE state=<name> mv=<n>`, then ` gauge=<text>` when the board has a
+// fuel gauge and passes its mode, then ` action=finalize` when a finalize was
+// requested, which also pauses recording, and ` action=resume`
 // when a recovery ended that pause (#167). A negative mV prints as
 // `mv=null`. Returns the length without the NUL, or zero when `capacity` is
 // too small.
 inline std::size_t format_line(char *out, std::size_t capacity,
                                opensensor::battery::State state,
-                               std::int32_t mv, const Change &change) {
+                               std::int32_t mv, const char *gauge,
+                               const Change &change) {
   if (!out || capacity == 0)
     return 0;
   const char *action = change.finalize ? " action=finalize"
                        : change.resume ? " action=resume"
                                        : "";
   const char *name = opensensor::battery::state_name(state);
+  char volts[16] = "null";
+  if (mv >= 0)
+    std::snprintf(volts, sizeof(volts), "%ld", static_cast<long>(mv));
   const int written =
-      mv < 0 ? std::snprintf(out, capacity, "POWER STATE state=%s mv=null%s",
-                             name, action)
-             : std::snprintf(out, capacity, "POWER STATE state=%s mv=%ld%s",
-                             name, static_cast<long>(mv), action);
+      std::snprintf(out, capacity, "POWER STATE state=%s mv=%s%s%s%s", name,
+                    volts, gauge ? " gauge=" : "", gauge ? gauge : "", action);
   if (written < 0 || static_cast<std::size_t>(written) >= capacity) {
     out[0] = '\0';
     return 0;

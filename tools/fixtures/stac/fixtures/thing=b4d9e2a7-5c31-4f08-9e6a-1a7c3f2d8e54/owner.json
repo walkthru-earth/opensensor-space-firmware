@@ -23,9 +23,9 @@
     "container": "opensensor"
   },
   "source_url": "https://ridge-air.example.org",
-  "primary": "pm25_mass_ug_m3",
+  "primary": "pm25_ug_m3",
   "columns": {
-    "pm25_mass_ug_m3": {
+    "pm25_ug_m3": {
       "title": "PM2.5 fine particles",
       "description": "Fine particles from the SEN63C, the latest reading at each 10 second sample.",
       "opensensor:title_i18n": {
@@ -35,12 +35,12 @@
       "opensensor:group": "particulate",
       "opensensor:scale": "who-2021-pm25"
     },
-    "pm10_mass_ug_m3": {
+    "pm10_ug_m3": {
       "title": "PM10",
       "opensensor:decimals": 1,
       "opensensor:scale": "who-2021-pm10"
     },
-    "pm4_mass_ug_m3": {
+    "pm4_ug_m3": {
       "title": "PM4",
       "opensensor:decimals": 1
     },

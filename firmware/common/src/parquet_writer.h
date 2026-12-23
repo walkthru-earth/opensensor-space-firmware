@@ -125,7 +125,7 @@ struct Compression {
 // field_id is written as SchemaElement.field_id on every leaf. It must be
 // positive and unique within the file; Apache Iceberg uses it, not the name,
 // to map Parquet columns to table columns. Callers derive it from a stable
-// table (the board telemetry dictionaries use 1-based append-only position).
+// table (column_ids.h, one list for all boards).
 struct Column {
   const char *name = nullptr;
   PhysicalType type = PhysicalType::Int32;

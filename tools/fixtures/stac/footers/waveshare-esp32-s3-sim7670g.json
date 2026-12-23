@@ -8,25 +8,55 @@
     "mobility": "moving"
   },
   "firmware": {
-    "version": "idf-waveshare-parquet-v2.34",
-    "schema": "waveshare-sim7670g-telemetry-v7",
+    "version": "idf-waveshare-parquet-v2.41",
+    "schema": "waveshare-sim7670g-telemetry-v8",
     "boot_id": "5e9d0c7b31a84f62b8d47a10c3e6f295"
   },
   "dictionary": {
-    "sha256": "b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8",
-    "version": "waveshare-sim7670g-telemetry-v10",
-    "uri": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/295f1224996a82be63252065590680302719eb66/firmware/esp-idf-waveshare-sim7670g/logger/telemetry_fields.inc"
+    "sha256": "af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c",
+    "version": "waveshare-sim7670g-telemetry-v11",
+    "uri": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/b7ca67c2cd2f7f5dbec6a555b2b57a4c736af4df/firmware/esp-idf-waveshare-sim7670g/logger/telemetry_fields.inc"
   },
   "template": {
-    "href": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/b50f93e510163cd7d151db253d67b0e0cde55852/docs/shared/templates/waveshare-esp32-s3-sim7670g/b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8.json",
-    "sha256": "1e60a35ec77fd9e63cb5e14420ed4a51df71b099b39b6e898e95bdfd891f5028"
+    "href": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/2c290185a4db613935b36ff46ba6869b48ce45d7/docs/shared/templates/waveshare-esp32-s3-sim7670g/af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c.json",
+    "sha256": "00fa3381673873e446264449fed5e9cf1b2006f6ab0726c0f230e648b886af08"
   },
   "acquisition": {
     "sample_interval_ms": 10000,
-    "time_semantics": "event_time_utc_us estimates snapshot start; collection_completed_mono_us bounds sequential reads; pms_received_mono_us is last checksum-valid UART frame receipt, not sensor phenomenon time; SEN63C and SPS30 values are the newest one second result, at most 3 s old; result/ingestion time and clock uncertainty unknown; no RTC anchor and no retroactive UTC assignment",
-    "config_id": "waveshare-sim7670g-acquisition-v5",
-    "config": "{\"sample_interval_ms\":10000,\"pms_warmup_us\":30000000,\"pms_stale_after_ms\":5000,\"pms_uart_rx\":1,\"pms_uart_tx\":2,\"pms_baud\":9600,\"pms_model\":\"PMS5003T\",\"battery_presence\":\"explicit-owner-configuration\",\"battery_percent\":\"integer-percent-truncated-capped-at-100\",\"snapshot\":\"latest-available-not-average\",\"sensor_identity\":\"owner-provisioned-nvs-and-per-row\",\"batch_candidate\":\"off-by-default-not-cairo-validated\",\"battery_health\":{\"source\":\"max17048-vcell\",\"external_power_mv\":4240,\"external_power_hysteresis_mv\":20,\"low_enter_mv\":3500,\"critical_enter_mv\":3350,\"hysteresis_mv\":75,\"debounce_samples\":3,\"settling_minutes\":60,\"calibration\":\"uncalibrated-defaults\",\"critical_action\":\"finalize-and-pause-until-recovery\"},\"i2c_sda\":15,\"i2c_scl\":16,\"i2c_hz\":100000,\"sen6x\":{\"model\":\"SEN63C\",\"address\":107,\"pm_warmup_us\":30000000,\"stale_after_us\":3000000,\"temperature_range_c\":[-40,80],\"humidity_range_percent\":[0,100],\"settings\":\"power-on-defaults\"},\"sps30\":{\"address\":105,\"format\":\"float32\",\"warmup_us\":30000000,\"stale_after_us\":3000000,\"max_value\":65535}}",
+    "time_semantics": "event_time_utc_us estimates the start of the sample; the time since boot is event_time_utc_us - clock.anchor_utc_us + clock.anchor_mono_us, exact after the last clock correction of the file; the PMS5003T values are its newest checksum-valid frame, at most 5 s old; the SEN63C and SPS30 values are the newest one second result, at most 3 s old; the clock uncertainty is unknown; a row from before the first time source is dated later from that anchor",
+    "config_id": "waveshare-sim7670g-acquisition-v6",
+    "config": "{\"sample_interval_ms\":10000,\"pms_warmup_us\":30000000,\"pms_stale_after_ms\":5000,\"pms_uart_rx\":1,\"pms_uart_tx\":2,\"pms_baud\":9600,\"pms_model\":\"PMS5003T\",\"battery_presence\":\"explicit-owner-configuration\",\"battery_percent\":\"gauge-soc-uncapped\",\"snapshot\":\"latest-available-not-average\",\"sensor_serial\":\"owner-provisioned-nvs\",\"battery_health\":{\"source\":\"max17048-vcell\",\"external_power_mv\":4240,\"external_power_hysteresis_mv\":20,\"low_enter_mv\":3500,\"critical_enter_mv\":3350,\"hysteresis_mv\":75,\"debounce_samples\":3,\"settling_minutes\":60,\"calibration\":\"uncalibrated-defaults\",\"critical_action\":\"finalize-and-pause-until-recovery\"},\"i2c_sda\":15,\"i2c_scl\":16,\"i2c_hz\":100000,\"sen6x\":{\"model\":\"SEN63C\",\"address\":107,\"pm_warmup_us\":30000000,\"stale_after_us\":3000000,\"temperature_range_c\":[-40,80],\"humidity_range_percent\":[0,100],\"settings\":\"power-on-defaults\"},\"sps30\":{\"address\":105,\"format\":\"float32\",\"warmup_us\":30000000,\"stale_after_us\":3000000,\"max_value\":65535}}",
     "calibration_id": "unknown"
+  },
+  "clock": {
+    "anchor_utc_us": 1792825751500000,
+    "anchor_mono_us": 21500000
+  },
+  "sensors": [
+    {
+      "model": "PMS5003T",
+      "prefix": "",
+      "firmware": "145"
+    },
+    {
+      "model": "SEN63C",
+      "prefix": "sen6x_"
+    },
+    {
+      "model": "SPS30",
+      "prefix": "sps30_"
+    }
+  ],
+  "health": {
+    "heap_min_free_bytes": 198656,
+    "psram_free_bytes": 3276800,
+    "rows_dropped": 0,
+    "sample_deadlines_missed": 0,
+    "storage_errors": 0,
+    "queue_high_water": 1,
+    "sensor_checksum_errors": 1,
+    "sensor_length_errors": 0,
+    "sensor_error": 0
   },
   "file": {
     "rotation_interval_s": 900,

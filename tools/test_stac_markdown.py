@@ -3,7 +3,7 @@ firmware/common/stac (#144).
 
 Builds tools/test_stac_markdown.cpp and proves four things.
 
-1. The vendored fixtures are the bytes of stac-opensensor commit a2d9d426
+1. The vendored fixtures are the bytes of stac-opensensor commit 3e0b0568
    (tools/fixtures/stac/SHA256SUMS), and markdown_cases.json came from
    portolan.mjs at that commit.
 2. render_markdown() gives the bytes of portolan.mjs renderCollectionReadme
@@ -59,7 +59,7 @@ def escape_text(text: str) -> str:
 
 
 def markdown_errors(kind: str, text: str, doc: dict) -> list[str]:
-    """portolan.mjs markdownErrors at a2d9d426."""
+    """portolan.mjs markdownErrors at 3e0b0568."""
     errors = []
     lines = text.split("\n")
     first = lines[0] if lines else ""
@@ -184,8 +184,8 @@ def first_difference(got: bytes, want: bytes) -> str:
 # ---- error paths ----
 
 def gate_of(doc: dict, gate: object) -> None:
-    doc["opensensor:primary"] = "pm25_atmospheric_ug_m3"
-    column = next(c for c in doc["item_assets"]["data"]["table:columns"] if c["name"] == "pm25_atmospheric_ug_m3")
+    doc["opensensor:primary"] = "pm25_ug_m3"
+    column = next(c for c in doc["item_assets"]["data"]["table:columns"] if c["name"] == "pm25_ug_m3")
     column["opensensor:valid_when"] = gate
 
 
@@ -258,7 +258,7 @@ def error_problems(executable: Path, directory: Path, base: dict,
         gate_of(doc, {"column": "pms", "equals": equals})
         got = run(executable, directory, "agents", compact(doc)).decode()
         count += 1
-        if f"FILTER (WHERE {want} AS mean_pm25_atmospheric_ug_m3" not in got:
+        if f"FILTER (WHERE {want} AS mean_pm25_ug_m3" not in got:
             problems.append(f"gate equals {equals!r} gave no FILTER (WHERE {want}")
         if first and problems:
             return problems, count
@@ -403,7 +403,7 @@ def main() -> None:
     args = parser.parse_args()
     manifest()
     cases = json.loads((FIXTURES / "markdown_cases.json").read_text())
-    require(cases["portolan_sha256"] == PORTOLAN_SHA256, "markdown_cases.json is not from portolan.mjs at a2d9d426")
+    require(cases["portolan_sha256"] == PORTOLAN_SHA256, "markdown_cases.json is not from portolan.mjs at 3e0b0568")
     resolve_collections(cases)
     names = [case["name"] for case in cases["cases"]]
     require(len(set(names)) == len(names), "markdown case names repeat")

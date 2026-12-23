@@ -28,7 +28,6 @@ import subprocess
 import tempfile
 
 import boards as registry
-import compact_archive
 from h3_library import compile_library
 from host_cxx import CXX_STD
 import parquet_device
@@ -117,8 +116,6 @@ def host_copies(item_limit: int) -> None:
     sync = re.search(r"\bkMaxSidecarBytes = (\d+);", (ROOT / "firmware/common/src/sync_codec.h").read_text())
     for name, copy, firmware in (
             ("kMaxSidecarBytes in firmware/common/src/sync_codec.h", int(sync.group(1)), item_limit),
-            ("DEVICE_MAX_FIELD_ID in tools/compact_archive.py", compact_archive.DEVICE_MAX_FIELD_ID,
-             wide_board.COLUMNS),
             ("MAX_SIDECAR_BYTES in tools/parquet_device.py", parquet_device.MAX_SIDECAR_BYTES, item_limit)):
         require(copy == firmware, f"{name} is {copy}, the firmware has {firmware}")
 

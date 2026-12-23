@@ -1,9 +1,9 @@
 #pragma once
 
 // Waveshare V2 sensor identity rules for the wired Plantower PMS5003T. The
-// shared runtime only stores an owner-provisioned identity; this board decides
-// which sticker serials and which batch opt-in are acceptable and installs the
-// rules through config::set_sensor_policy. Pure and host-testable.
+// shared runtime only stores an owner-provisioned identity. This board decides
+// which sticker serials are acceptable and installs the rules through
+// config::set_sensor_policy. Pure and host-testable.
 
 #include <cstdint>
 #include <cstring>
@@ -13,9 +13,6 @@ constexpr const char *kVendor = "Plantower";
 constexpr const char *kModel = "PMS5003T";
 constexpr const char *kSerialPrefix = "PMS5003T-";
 constexpr std::size_t kSerialPrefixLength = 9;
-// The one unvalidated batch whose PM2.5 candidate formula this firmware ships.
-constexpr const char *kBatchPrefix = "PMS5003T-20260408";
-constexpr std::size_t kBatchPrefixLength = 17;
 
 // `PMS5003T-` + a real YYYYMMDD (year >= 2000) + 1..9 unit digits.
 inline bool valid_serial(const char *serial) {
@@ -44,21 +41,4 @@ inline bool wired_identity(const char *vendor, const char *model) {
          std::strcmp(model, kModel) == 0;
 }
 
-// All sticker digits as one integer, or 0 when the identity is not a valid
-// PMS5003T profile. At most 17 digits, so it always fits in int64.
-inline std::int64_t serial_code(const char *vendor, const char *model,
-                                const char *serial) {
-  if (!wired_identity(vendor, model) || !valid_serial(serial))
-    return 0;
-  std::int64_t code = 0;
-  for (const char *p = serial + kSerialPrefixLength; *p; ++p)
-    code = code * 10 + (*p - '0');
-  return code;
-}
-
-inline bool batch_eligible(const char *vendor, const char *model,
-                           const char *serial) {
-  return serial_code(vendor, model, serial) != 0 &&
-         std::strncmp(serial, kBatchPrefix, kBatchPrefixLength) == 0;
-}
 } // namespace pms5003t

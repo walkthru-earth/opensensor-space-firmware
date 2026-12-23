@@ -281,50 +281,6 @@
       "unit": "{code}",
       "decimals": 0
     },
-    "urn:walkthru-earth:property:battery_current": {
-      "label": {
-        "en": "Battery current"
-      },
-      "definition": {
-        "en": "Current into or out of the battery."
-      },
-      "group": "power",
-      "unit": "mA",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:battery_gauge_alert_flags": {
-      "label": {
-        "en": "Battery gauge alert flags"
-      },
-      "definition": {
-        "en": "Bit flags the battery fuel gauge raises."
-      },
-      "group": "power",
-      "unit": "{bitmask}",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:battery_gauge_hibernating": {
-      "label": {
-        "en": "Battery gauge hibernating"
-      },
-      "definition": {
-        "en": "Whether the battery fuel gauge is in its low power state."
-      },
-      "group": "power",
-      "unit": "{boolean}",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:battery_gauge_status": {
-      "label": {
-        "en": "Battery gauge status"
-      },
-      "definition": {
-        "en": "State of the battery fuel gauge reading."
-      },
-      "group": "power",
-      "unit": "{code}",
-      "decimals": 0
-    },
     "urn:walkthru-earth:property:battery_health_state": {
       "label": {
         "en": "Battery health"
@@ -346,32 +302,10 @@
         "ar": "البطارية"
       },
       "definition": {
-        "en": "Charge left in the battery as a percentage of full."
+        "en": "Charge left in the battery as a percentage of full. A board that stores the fuel gauge value as it is can report more than 100."
       },
       "group": "power",
       "unit": "%",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:battery_state_of_charge_raw": {
-      "label": {
-        "en": "Battery charge, raw"
-      },
-      "definition": {
-        "en": "Charge left in the battery as the fuel gauge reports it, before rounding."
-      },
-      "group": "power",
-      "unit": "%",
-      "decimals": 2
-    },
-    "urn:walkthru-earth:property:battery_time_to_empty": {
-      "label": {
-        "en": "Battery time to empty"
-      },
-      "definition": {
-        "en": "Minutes until the battery is empty at the present rate."
-      },
-      "group": "power",
-      "unit": "min",
       "decimals": 0
     },
     "urn:walkthru-earth:property:battery_voltage": {
@@ -401,59 +335,15 @@
       "unit": "Cel",
       "decimals": 1
     },
-    "urn:walkthru-earth:property:boot_identifier_high": {
+    "urn:walkthru-earth:property:boot_identifier": {
       "label": {
-        "en": "Boot identifier, high half"
+        "en": "Boot identifier"
       },
       "definition": {
-        "en": "Upper 64 bits of the random identifier of the boot that wrote the row."
+        "en": "First 64 bits of the random identifier of the boot that wrote the row, as a signed integer. The footer firmware.boot_id holds all 128 bits as hex."
       },
       "group": "device",
       "unit": "1",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:boot_identifier_low": {
-      "label": {
-        "en": "Boot identifier, low half"
-      },
-      "definition": {
-        "en": "Lower 64 bits of the random identifier of the boot that wrote the row."
-      },
-      "group": "device",
-      "unit": "1",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:clock_anchor_time_since_boot": {
-      "label": {
-        "en": "Clock anchor since boot"
-      },
-      "definition": {
-        "en": "Monotonic time since boot at which the UTC clock was last set."
-      },
-      "group": "time",
-      "unit": "us",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:clock_anchor_utc_time": {
-      "label": {
-        "en": "Clock anchor UTC time"
-      },
-      "definition": {
-        "en": "UTC time that the clock was set to at its last anchor."
-      },
-      "group": "time",
-      "unit": "us",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:clock_epoch": {
-      "label": {
-        "en": "Clock epoch"
-      },
-      "definition": {
-        "en": "Counter that grows each time the UTC clock is set during a boot."
-      },
-      "group": "time",
-      "unit": "{count}",
       "decimals": 0
     },
     "urn:walkthru-earth:property:clock_status": {
@@ -465,39 +355,6 @@
       },
       "group": "time",
       "unit": "{code}",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:collection_completed_time_since_boot": {
-      "label": {
-        "en": "Collection end since boot"
-      },
-      "definition": {
-        "en": "Monotonic time since boot when all sensor reads of the sample finished."
-      },
-      "group": "time",
-      "unit": "us",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:device_identifier": {
-      "label": {
-        "en": "Device identifier"
-      },
-      "definition": {
-        "en": "Hardware identifier of the board that wrote the row."
-      },
-      "group": "device",
-      "unit": "1",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:dropped_row_count": {
-      "label": {
-        "en": "Dropped rows"
-      },
-      "definition": {
-        "en": "Rows dropped since boot because the logger could not keep up."
-      },
-      "group": "device",
-      "unit": "{count}",
       "decimals": 0
     },
     "urn:walkthru-earth:property:environmental_sensor_device_status_flags": {
@@ -522,50 +379,6 @@
       "unit": "{code}",
       "decimals": 0
     },
-    "urn:walkthru-earth:property:external_5v_output_enabled": {
-      "label": {
-        "en": "External 5 V output on"
-      },
-      "definition": {
-        "en": "Whether the board supplies 5 V to its external port."
-      },
-      "group": "power",
-      "unit": "{boolean}",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:finalized_file_count": {
-      "label": {
-        "en": "Finalized files"
-      },
-      "definition": {
-        "en": "Parquet files closed since boot."
-      },
-      "group": "device",
-      "unit": "{count}",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:free_heap_memory": {
-      "label": {
-        "en": "Free heap memory"
-      },
-      "definition": {
-        "en": "Free heap memory of the board when the sample was written."
-      },
-      "group": "device",
-      "unit": "By",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:free_psram_memory": {
-      "label": {
-        "en": "Free PSRAM"
-      },
-      "definition": {
-        "en": "Free external PSRAM of the board when the sample was written."
-      },
-      "group": "device",
-      "unit": "By",
-      "decimals": 0
-    },
     "urn:walkthru-earth:property:h3_cell_center_point": {
       "label": {
         "en": "Cell centre point"
@@ -586,41 +399,6 @@
       "group": "location",
       "unit": "{h3_index}",
       "decimals": 0
-    },
-    "urn:walkthru-earth:property:h3_resolution": {
-      "label": {
-        "en": "H3 resolution"
-      },
-      "definition": {
-        "en": "Resolution of the H3 cell of the row."
-      },
-      "group": "location",
-      "unit": "1",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:last_storage_sync_time": {
-      "label": {
-        "en": "Last storage sync"
-      },
-      "definition": {
-        "en": "How long the last flush and sync of a data file to storage took, in microseconds. Zero until the first sync since boot."
-      },
-      "group": "device",
-      "unit": "us",
-      "decimals": 0,
-      "note": "A duration, not a point in time. The name says time and stays, since published files carry it."
-    },
-    "urn:walkthru-earth:property:last_storage_write_time": {
-      "label": {
-        "en": "Last storage write"
-      },
-      "definition": {
-        "en": "How long the last data file took from opening to finishing on storage, in microseconds. It includes any wait for more rows while the file was open. Zero until the first file since boot."
-      },
-      "group": "device",
-      "unit": "us",
-      "decimals": 0,
-      "note": "A duration, not a point in time. The name says time and stays, since published files carry it."
     },
     "urn:walkthru-earth:property:location_source": {
       "label": {
@@ -664,50 +442,6 @@
       },
       "group": "motion",
       "unit": "{raw_count}",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:minimum_free_heap_memory": {
-      "label": {
-        "en": "Lowest free heap memory"
-      },
-      "definition": {
-        "en": "Lowest free heap memory since boot."
-      },
-      "group": "device",
-      "unit": "By",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:missed_sample_deadline_count": {
-      "label": {
-        "en": "Missed sample deadlines"
-      },
-      "definition": {
-        "en": "Samples since boot that started after their deadline."
-      },
-      "group": "device",
-      "unit": "{count}",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:monotonic_time_since_boot": {
-      "label": {
-        "en": "Time since boot"
-      },
-      "definition": {
-        "en": "Monotonic time since boot when the sample started."
-      },
-      "group": "time",
-      "unit": "us",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:motion_sensor_fresh_mask": {
-      "label": {
-        "en": "Motion sensor fresh mask"
-      },
-      "definition": {
-        "en": "Bit flags that tell which motion sensor readings are new in this sample."
-      },
-      "group": "motion",
-      "unit": "{bitmask}",
       "decimals": 0
     },
     "urn:walkthru-earth:property:particle_count_gt_0p3um": {
@@ -806,17 +540,6 @@
       "unit": "{particles}/dL",
       "decimals": 0
     },
-    "urn:walkthru-earth:property:particle_sensor_checksum_error_count": {
-      "label": {
-        "en": "Particle sensor checksum errors"
-      },
-      "definition": {
-        "en": "Frames from the particle sensor with a bad checksum since boot."
-      },
-      "group": "particulate",
-      "unit": "{count}",
-      "decimals": 0
-    },
     "urn:walkthru-earth:property:particle_sensor_device_status_flags": {
       "label": {
         "en": "Particle sensor status flags"
@@ -826,83 +549,6 @@
       },
       "group": "device",
       "unit": "{bitmask}",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:particle_sensor_error_code": {
-      "label": {
-        "en": "Particle sensor error code"
-      },
-      "definition": {
-        "en": "Error code the particle sensor reports."
-      },
-      "group": "particulate",
-      "unit": "{code}",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:particle_sensor_firmware_version": {
-      "label": {
-        "en": "Particle sensor firmware version"
-      },
-      "definition": {
-        "en": "Firmware version the particle sensor reports."
-      },
-      "group": "particulate",
-      "unit": "{code}",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:particle_sensor_frame_age": {
-      "label": {
-        "en": "Particle sensor frame age"
-      },
-      "definition": {
-        "en": "Age of the particle sensor frame used for the sample."
-      },
-      "group": "particulate",
-      "unit": "ms",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:particle_sensor_frame_count": {
-      "label": {
-        "en": "Particle sensor frames"
-      },
-      "definition": {
-        "en": "Valid frames received from the particle sensor since boot."
-      },
-      "group": "particulate",
-      "unit": "{count}",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:particle_sensor_frame_received_time_since_boot": {
-      "label": {
-        "en": "Particle sensor frame time since boot"
-      },
-      "definition": {
-        "en": "Monotonic time since boot when the particle sensor frame arrived."
-      },
-      "group": "particulate",
-      "unit": "us",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:particle_sensor_length_error_count": {
-      "label": {
-        "en": "Particle sensor length errors"
-      },
-      "definition": {
-        "en": "Frames from the particle sensor with a bad length since boot."
-      },
-      "group": "particulate",
-      "unit": "{count}",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:particle_sensor_serial_code": {
-      "label": {
-        "en": "Particle sensor serial code"
-      },
-      "definition": {
-        "en": "Serial code the particle sensor reports."
-      },
-      "group": "particulate",
-      "unit": "1",
       "decimals": 0
     },
     "urn:walkthru-earth:property:particle_sensor_status": {
@@ -998,34 +644,6 @@
       "scale": null,
       "note": "WHO 2021 sets no guideline for particle number at these sizes, so it gets no scale."
     },
-    "urn:walkthru-earth:property:pm25_batch_candidate_mass_concentration": {
-      "label": {
-        "en": "PM2.5 batch candidate"
-      },
-      "short_label": {
-        "en": "PM2.5 candidate",
-        "ar": "PM2.5 المقترح"
-      },
-      "definition": {
-        "en": "PM2.5 after a candidate correction for the sensor batch. Under review, not the reported value."
-      },
-      "group": "particulate",
-      "unit": "ug/m3",
-      "decimals": 1,
-      "scale": null,
-      "note": "A candidate correction under review, so it gets no health scale."
-    },
-    "urn:walkthru-earth:property:pm25_batch_candidate_status": {
-      "label": {
-        "en": "PM2.5 batch candidate status"
-      },
-      "definition": {
-        "en": "Whether the batch candidate correction could be applied to the sample."
-      },
-      "group": "particulate",
-      "unit": "{code}",
-      "decimals": 0
-    },
     "urn:walkthru-earth:property:pm25_cf1_mass_concentration": {
       "label": {
         "en": "PM2.5 mass concentration, CF=1"
@@ -1105,72 +723,6 @@
       "unit": "{raw_count}",
       "decimals": 0
     },
-    "urn:walkthru-earth:property:proximity_status": {
-      "label": {
-        "en": "Proximity sensor status"
-      },
-      "definition": {
-        "en": "State of the proximity sensor reading."
-      },
-      "group": "light",
-      "unit": "{code}",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:queue_high_water_mark": {
-      "label": {
-        "en": "Queue high water mark"
-      },
-      "definition": {
-        "en": "Most rows waiting in the logger queue at once since boot."
-      },
-      "group": "device",
-      "unit": "{count}",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:real_time_clock_date": {
-      "label": {
-        "en": "Real time clock date"
-      },
-      "definition": {
-        "en": "Date the battery backed clock reads, as YYYYMMDD."
-      },
-      "group": "time",
-      "unit": "{YYYYMMDD}",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:real_time_clock_read_status": {
-      "label": {
-        "en": "Real time clock read"
-      },
-      "definition": {
-        "en": "Whether the battery backed clock was read."
-      },
-      "group": "time",
-      "unit": "{boolean}",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:real_time_clock_time": {
-      "label": {
-        "en": "Real time clock time"
-      },
-      "definition": {
-        "en": "Time the battery backed clock reads, as hhmmss."
-      },
-      "group": "time",
-      "unit": "{hhmmss}",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:sample_jitter": {
-      "label": {
-        "en": "Sample jitter"
-      },
-      "definition": {
-        "en": "How late the sample started compared with its schedule."
-      },
-      "group": "time",
-      "unit": "us",
-      "decimals": 0
-    },
     "urn:walkthru-earth:property:sample_sequence_number": {
       "label": {
         "en": "Sample sequence number"
@@ -1180,94 +732,6 @@
       },
       "group": "device",
       "unit": "{count}",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:scheduled_sample_time_since_boot": {
-      "label": {
-        "en": "Scheduled sample time since boot"
-      },
-      "definition": {
-        "en": "Monotonic time since boot at which the sample was due."
-      },
-      "group": "time",
-      "unit": "us",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:schema_version": {
-      "label": {
-        "en": "Row schema version"
-      },
-      "definition": {
-        "en": "Version of the row layout the firmware wrote."
-      },
-      "group": "device",
-      "unit": "1",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:storage_capacity": {
-      "label": {
-        "en": "Storage capacity"
-      },
-      "definition": {
-        "en": "Total size of the storage card."
-      },
-      "group": "device",
-      "unit": "By",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:storage_error_count": {
-      "label": {
-        "en": "Storage errors"
-      },
-      "definition": {
-        "en": "Storage write or sync errors since boot."
-      },
-      "group": "device",
-      "unit": "{count}",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:storage_used": {
-      "label": {
-        "en": "Storage used"
-      },
-      "definition": {
-        "en": "Space in use on the storage card."
-      },
-      "group": "device",
-      "unit": "By",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:touch_point_count": {
-      "label": {
-        "en": "Touch points"
-      },
-      "definition": {
-        "en": "Number of touches on the screen."
-      },
-      "group": "device",
-      "unit": "{count}",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:touch_x_position": {
-      "label": {
-        "en": "Touch X"
-      },
-      "definition": {
-        "en": "Horizontal screen position of the first touch."
-      },
-      "group": "device",
-      "unit": "{pixel}",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:touch_y_position": {
-      "label": {
-        "en": "Touch Y"
-      },
-      "definition": {
-        "en": "Vertical screen position of the first touch."
-      },
-      "group": "device",
-      "unit": "{pixel}",
       "decimals": 0
     },
     "urn:walkthru-earth:property:typical_particle_size": {
@@ -1293,17 +757,6 @@
       },
       "group": "power",
       "unit": "mV",
-      "decimals": 0
-    },
-    "urn:walkthru-earth:property:usb_output_enabled": {
-      "label": {
-        "en": "USB output on"
-      },
-      "definition": {
-        "en": "Whether the board supplies power on its USB port."
-      },
-      "group": "power",
-      "unit": "{boolean}",
       "decimals": 0
     }
   }

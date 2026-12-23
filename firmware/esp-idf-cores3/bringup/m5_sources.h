@@ -125,25 +125,4 @@ template <class Sensor>
   return {.supply = supply,
           .charging = charging_status_of(M5.Power.getChargeState())};
 }
-
-[[nodiscard]] inline board_modules::RtcRead read_rtc() {
-  m5::rtc_datetime_t rtc{};
-  if (!M5.Rtc.isEnabled() || !M5.Rtc.getDateTime(&rtc))
-    return {};
-  return {.ok = true,
-          .year = rtc.date.year,
-          .month = rtc.date.month,
-          .date = rtc.date.date,
-          .hours = rtc.time.hours,
-          .minutes = rtc.time.minutes,
-          .seconds = rtc.time.seconds};
-}
-
-[[nodiscard]] inline board_modules::TouchRead read_touch() {
-  const std::int32_t count = M5.Touch.getCount();
-  if (count == 0)
-    return {};
-  const auto &touch = M5.Touch.getDetail();
-  return {.count = count, .x = touch.x, .y = touch.y};
-}
 } // namespace telemetry::m5_sources

@@ -99,15 +99,17 @@
   "additionalProperties": false,
   "definitions": {
     "columnOverride": {
-      "description": "What a board may change on one module column. Only these four, so units, types, validity and semantics stay the module's. The gate also refuses a name that is a C++ keyword, holds __ or is reserved in namespace telemetry::contract, see the plugin README.",
+      "description": "What a board may change on one module column. Only these five, so units, types, validity and the other semantics stay the module's. A property needs a new name with it, for a sensor that is the main one on one board and the second one on another. The gate also refuses a name that is a C++ keyword, holds __ or is reserved in namespace telemetry::contract, see the plugin README.",
       "type": "object",
       "minProperties": 1,
       "properties": {
         "name": {"$ref": "module.json#/definitions/name"},
         "live_key": {"$ref": "module.json#/definitions/firmware/properties/live_key"},
         "title": {"type": "string", "minLength": 1},
-        "opensensor:title_i18n": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/schema.json#/definitions/i18n"}
+        "opensensor:title_i18n": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/schema.json#/definitions/i18n"},
+        "opensensor:property": {"type": "string", "format": "uri"}
       },
+      "dependencies": {"opensensor:property": ["name"]},
       "additionalProperties": false
     },
     "stepId": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$", "not": {"enum": ["find", "pair", "permission", "done"]}},

@@ -12,7 +12,7 @@
 // Run with Node from the repo root, against a stac-opensensor checkout at the
 // pinned commit with its npm dependencies installed.
 //   node tools/fixtures/stac/generate_markdown_cases.mjs <stac-opensensor>/scripts/portolan.mjs tools/fixtures/stac > tools/fixtures/stac/markdown_cases.json
-// It refuses any portolan.mjs other than the one at commit a2d9d426.
+// It refuses any portolan.mjs other than the one at commit 3e0b0568.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -25,7 +25,7 @@ const PORTOLAN_SHA256 =
   "27d52fe9d3c0e8f2b5395af8588aa2aaf14b4218b204892814b9e28ec447d4a4";
 const actual = createHash("sha256").update(readFileSync(portolanPath)).digest("hex");
 if (actual !== PORTOLAN_SHA256)
-  throw new Error(`portolan.mjs is ${actual}, not the a2d9d426 bytes`);
+  throw new Error(`portolan.mjs is ${actual}, not the 3e0b0568 bytes`);
 const portolan = await import(pathToFileURL(resolve(portolanPath)).href);
 
 const collections = JSON.parse(readFileSync(join(root, "collection_cases.json"), "utf8")).collections;
@@ -70,7 +70,7 @@ const EDITS = [
     d["partition:glob"] = `s3://walkthru-earth/${folder}/year=*/month=*/day=*/*.parquet`;
   }],
   ["column hints", (d) => {
-    const pm = column(d, "pm25_atmospheric_ug_m3") ?? columns(d)[3];
+    const pm = column(d, "pm25_ug_m3") ?? columns(d)[3];
     pm.title = "PM2.5 | mass [fine] <ug>";
     const first = columns(d)[1];
     delete first.title;
@@ -88,7 +88,7 @@ const EDITS = [
   }],
   // A table row past the width with spaces in it, which never wraps.
   ["long column title stays on one row", (d) => {
-    const c = column(d, "pm25_atmospheric_ug_m3") ?? columns(d)[3];
+    const c = column(d, "pm25_ug_m3") ?? columns(d)[3];
     c.title = "Fine particulate matter mass concentration, atmospheric correction, "
       + "as the sensor reports it over one ten second sample";
   }],
@@ -106,28 +106,28 @@ const EDITS = [
     delete d["opensensor:primary"];
   }],
   ["primary with a finite gate", (d) => {
-    d["opensensor:primary"] = "pm25_atmospheric_ug_m3";
-    column(d, "pm25_atmospheric_ug_m3")["opensensor:valid_when"] = { column: "pms_status", finite: true };
+    d["opensensor:primary"] = "pm25_ug_m3";
+    column(d, "pm25_ug_m3")["opensensor:valid_when"] = { column: "sensor_status", finite: true };
   }],
   ["primary with a string gate", (d) => {
-    d["opensensor:primary"] = "pm25_atmospheric_ug_m3";
-    column(d, "pm25_atmospheric_ug_m3")["opensensor:valid_when"] = { column: "pms_mode", equals: "it's ok" };
+    d["opensensor:primary"] = "pm25_ug_m3";
+    column(d, "pm25_ug_m3")["opensensor:valid_when"] = { column: "pms_mode", equals: "it's ok" };
   }],
   ["primary with a number gate", (d) => {
-    d["opensensor:primary"] = "pm25_atmospheric_ug_m3";
-    column(d, "pm25_atmospheric_ug_m3")["opensensor:valid_when"] = { column: "pms_status", equals: -2.5 };
+    d["opensensor:primary"] = "pm25_ug_m3";
+    column(d, "pm25_ug_m3")["opensensor:valid_when"] = { column: "sensor_status", equals: -2.5 };
   }],
   ["primary with a boolean gate", (d) => {
-    d["opensensor:primary"] = "pm25_atmospheric_ug_m3";
-    column(d, "pm25_atmospheric_ug_m3")["opensensor:valid_when"] = { column: "pms_ok", equals: false, finite: false };
+    d["opensensor:primary"] = "pm25_ug_m3";
+    column(d, "pm25_ug_m3")["opensensor:valid_when"] = { column: "pms_ok", equals: false, finite: false };
   }],
   ["primary with a null gate", (d) => {
-    d["opensensor:primary"] = "pm25_atmospheric_ug_m3";
-    column(d, "pm25_atmospheric_ug_m3")["opensensor:valid_when"] = { column: "pms_ok", equals: null };
+    d["opensensor:primary"] = "pm25_ug_m3";
+    column(d, "pm25_ug_m3")["opensensor:valid_when"] = { column: "pms_ok", equals: null };
   }],
   ["primary gate not an object", (d) => {
-    d["opensensor:primary"] = "pm25_atmospheric_ug_m3";
-    column(d, "pm25_atmospheric_ug_m3")["opensensor:valid_when"] = null;
+    d["opensensor:primary"] = "pm25_ug_m3";
+    column(d, "pm25_ug_m3")["opensensor:valid_when"] = null;
   }],
   ["primary that is no column", (d) => {
     d["opensensor:primary"] = "nope";
@@ -237,7 +237,7 @@ const refused = REFUSED.map(([name, edit, error]) => {
 });
 
 process.stdout.write(`${JSON.stringify({
-  source: "stac-opensensor a2d9d4267afa41b8eb1f6498c1799d0b839344d2 scripts/portolan.mjs",
+  source: "stac-opensensor 3e0b05687dfab94c673f75c763667bed745d9a9f scripts/portolan.mjs",
   portolan_sha256: PORTOLAN_SHA256,
   width: 120,
   cases,

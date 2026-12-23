@@ -11,6 +11,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 
@@ -19,6 +20,7 @@ import sensor_codecs_library
 
 import duckdb
 import board_template
+import contract_columns
 import footer_contract
 import live_key_fixture
 import pyarrow as pa
@@ -27,12 +29,9 @@ from host_cxx import CXX_STD
 
 FIRMWARE = Path(__file__).resolve().parents[1] / "firmware/esp-idf-crowpanel-epaper/logger"
 TEMPLATES = "elecrow-crowpanel-epaper-42"
-MASS = ("pm1_mass_ug_m3", "pm25_mass_ug_m3", "pm4_mass_ug_m3", "pm10_mass_ug_m3")
+MASS = ("pm1_ug_m3", "pm25_ug_m3", "pm4_ug_m3", "pm10_ug_m3")
 MASS_VALUES = (1.2, 3.4, 5.6, 7.8)
-# SHA-256 of the (name, type) pairs of the first 39 fields, the schema v1
-# Thing baseline. Fields append only, so later fields never change it.
-BASELINE_FIELDS = 39
-BASELINE_SHA256 = "c18588b4d31725ecd24cf1f6422a8799eb31e4e336addc2efd8d651e715fe1aa"
+SENSORS = [{"model": "SEN63C", "prefix": "", "firmware": "4.0"}]
 
 
 def require(condition: bool, message: str) -> None:
@@ -44,14 +43,14 @@ def close(value: float | None, expected: float) -> bool:
     return value is not None and abs(value - expected) < 1e-5
 
 
-def check_file(path: Path, dictionary: dict, anchored: bool, compressed: bool, located: bool) -> None:
+def check_file(path: Path, dictionary: dict, corrected: bool, compressed: bool, located: bool) -> None:
     parquet = pq.ParquetFile(path)
     table = parquet.read()
     fields = dictionary["fields"]
     require(table.num_rows == 90, "row count")
     require(table.column_names == [field["name"] for field in fields], "dictionary order")
     utc_fields = {field["name"] for field in fields if field["unit"] == "us_since_unix_epoch"}
-    require(utc_fields == {"event_time_utc_us", "clock_anchor_utc_us"}, "UTC annotation scope")
+    require(utc_fields == {"event_time_utc_us"}, "UTC annotation scope")
     types = {1: pa.int32(), 2: pa.int64(), 4: pa.float32(), 6: pa.binary()}
     for field, definition in zip(parquet.schema_arrow, fields, strict=True):
         expected = (pa.timestamp("us", tz="UTC") if field.name in utc_fields else
@@ -62,9 +61,11 @@ def check_file(path: Path, dictionary: dict, anchored: bool, compressed: bool, l
     bbox = footer_contract.check_location(path, located)
     dict_sha, desc = footer_contract.board_digests(FIRMWARE)
     footer = footer_contract.check_file(path, dict_sha=dict_sha, desc=desc, bbox=bbox)
-    footer_contract.check_document(footer, dictionary, TEMPLATES, compressed=compressed, row_groups=1)
-    require(dictionary["schema"] == "crowpanel-epaper-telemetry-v1", "schema identity")
-    require(dictionary["dictionary"] == "crowpanel-epaper-telemetry-v2", "dictionary identity")
+    footer_contract.check_document(footer, dictionary, TEMPLATES, compressed=compressed, row_groups=1,
+                                   sensors=SENSORS, plantower=False)
+    footer_contract.check_logger_columns(table, footer, corrected)
+    require(dictionary["schema"] == "crowpanel-epaper-telemetry-v2" and dictionary["schema_version"] == 2, "schema identity")
+    require(dictionary["dictionary"] == "crowpanel-epaper-telemetry-v3", "dictionary identity")
     require(parquet.metadata.created_by ==
             f"opensensor-space-firmware version 0.3 (build {dictionary['firmware']})", "CrowPanel writer identity")
     config = json.loads(footer["acquisition"]["config"])
@@ -83,25 +84,20 @@ def check_file(path: Path, dictionary: dict, anchored: bool, compressed: bool, l
     ambient = group.column(by_name["ambient_temperature_c"]).statistics
     require(ambient.null_count == 3 and close(ambient.min, -3.7) and close(ambient.max, -3.7),
             "signed temperature bounds")
-    for name, nulls in (("relative_humidity_percent", 4), ("pm25_mass_ug_m3", 5), ("co2_ppm", 6),
-                        ("sen6x_device_status", 1)):
+    for name, nulls in (("relative_humidity_percent", 4), ("pm25_ug_m3", 5), ("co2_ppm", 6),
+                        ("sensor_flags", 1)):
         require(group.column(by_name[name]).statistics.null_count == nulls, f"null count: {name}")
     utc = group.column(by_name["event_time_utc_us"]).statistics
-    require(utc.null_count == (0 if anchored else 90) and utc.has_min_max == anchored, "UTC bounds")
+    require(utc.null_count == 0 and utc.has_min_max, "UTC bounds")
     for i in range(len(fields)):
         require(group.column(i).compression == ("LZ4" if compressed else "UNCOMPRESSED"), "codec")
     table = pa.table({name: column.cast(pa.int64()) if name in utc_fields else column
                       for name, column in zip(table.column_names, table.columns, strict=True)})
     status = {0: 0, 1: 1, 2: 2, 3: 3, 4: 3}
     for i, row in enumerate(table.to_pylist()):
-        now = 10000000 + i * 10000000
-        require(row["schema_version"] == 1 and row["sequence"] == i, "row identity")
-        require(row["monotonic_us"] == now and row["scheduled_us"] == now - 123 and
-                row["sample_jitter_us"] == 123, "synthetic cadence")
-        require(row["collection_completed_mono_us"] == now + 1234, "collection completion")
-        require(row["sen6x_status"] == status.get(i, 4), "SEN63C status gates")
-        require(row["sen6x_device_status"] == (None if i == 0 else 0x800 if i == 3 else 0x40 if i == 4 else 0),
-                "device status bits")
+        require(row["sensor_status"] == status.get(i, 4), "SEN63C status gates")
+        flags = None if row["sensor_flags"] is None else row["sensor_flags"] & 0xFFFFFFFF
+        require(flags == {0: None, 3: 0x800, 4: 0x40, 7: 0x80000001}.get(i, 0), "device status bits, bit 31 too")
         for name, value in zip(MASS, MASS_VALUES, strict=True):
             require(row[name] is None if i < 5 else close(row[name], value), f"mass mapping: {name}")
         require(row["co2_ppm"] == (None if i < 5 or i == 6 else 612), "CO2 validity")
@@ -109,15 +105,9 @@ def check_file(path: Path, dictionary: dict, anchored: bool, compressed: bool, l
                 close(row["ambient_temperature_c"], -3.7), "temperature through warm-up and PM error")
         require(row["relative_humidity_percent"] is None if i in (0, 2, 4, 5) else
                 close(row["relative_humidity_percent"], 63.4), "RH validity and range")
-        require(row["clock_status"] == row["clock_epoch"] == int(anchored), "clock provenance")
-        require(row["clock_anchor_mono_us"] == (15000000 if anchored else None) and
-                row["clock_anchor_utc_us"] == (1788890000000000 if anchored else None), "anchor")
-        require(row["event_time_utc_us"] ==
-                (1788890000000000 + (now - 15000000) if anchored else None), "UTC estimate")
     with duckdb.connect() as connection:
         other = connection.sql(
-            "SELECT * REPLACE (epoch_us(event_time_utc_us) AS event_time_utc_us, "
-            "epoch_us(clock_anchor_utc_us) AS clock_anchor_utc_us) "
+            "SELECT * REPLACE (epoch_us(event_time_utc_us) AS event_time_utc_us) "
             "FROM read_parquet(?, hive_partitioning=false)",
             params=[str(path)]).to_arrow_table()
     # check_location compares geometry, which DuckDB presents as GEOMETRY.
@@ -170,6 +160,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sanitize", action="store_true")
     parser.add_argument("--dictionary-out", type=Path)
+    parser.add_argument("--file-out", type=Path, help="keep one written file, for test_four_board_files.py")
     parser.add_argument("--write-template", action="store_true",
                         help="regenerate telemetry_template.h and telemetry_descriptor_digest.h")
     args = parser.parse_args()
@@ -202,21 +193,15 @@ def main() -> None:
             return
         fields = dictionary["fields"]
         names = {field["name"] for field in fields}
-        # Schema v1 is the Thing baseline of this board. Later fields append
-        # only, so this 39-column prefix never changes.
-        baseline = hashlib.sha256(json.dumps([(f["name"], f["type"]) for f in fields[:BASELINE_FIELDS]],
-                                             separators=(",", ":")).encode()).hexdigest()
-        require(len(fields) >= BASELINE_FIELDS and baseline == BASELINE_SHA256,
-                f"39-column baseline changed, got {baseline}")
-        print(f"PASS CrowPanel 39-column baseline {baseline[:8]}", flush=True)
-        require(len(fields) == len(names) == 39, "unique versioned fields")
+        contract_columns.check(TEMPLATES, fields)
+        require(len(fields) == len(names) == 16, "unique versioned fields")
         require([f["live"] for f in fields if f["live"]] == [
-            "seq", "mono", "utc", "sen", "m1", "m25", "m4", "m10", "t", "rh", "co2"], "LIVE keys in field order")
+            "utc", "seq", "st", "pm1", "pm25", "pm10", "pm4", "t", "rh", "co2"], "LIVE keys in field order")
         require([(f["name"], f["type"], f["decimals"]) for f in fields if f["procedure"] == "sen63c"] == [
-            ("sen6x_status", 1, 0), ("sen6x_device_status", 2, 0), ("pm1_mass_ug_m3", 4, 1),
-            ("pm25_mass_ug_m3", 4, 1), ("pm4_mass_ug_m3", 4, 1), ("pm10_mass_ug_m3", 4, 1),
-            ("ambient_temperature_c", 4, 1), ("relative_humidity_percent", 4, 1), ("co2_ppm", 1, 0)],
-                "SEN63C Float mass columns, never the Int32 Plantower columns")
+            ("sensor_status", 1, 0), ("pm1_ug_m3", 4, 1), ("pm25_ug_m3", 4, 1), ("pm10_ug_m3", 4, 1),
+            ("sensor_flags", 1, 0), ("pm4_ug_m3", 4, 1), ("ambient_temperature_c", 4, 1),
+            ("relative_humidity_percent", 4, 1), ("co2_ppm", 1, 0)],
+                "the SEN63C is the main sensor and has the plain names")
         inc = (firmware / "telemetry_fields.inc").read_text()
         rows = re.findall(r'^FIELD\((\w+), .*, "([a-z0-9_]*)", ([0-9])\)$', inc, re.M)
         require(rows == [(f["name"], f["live"], str(f["decimals"])) for f in fields],
@@ -224,13 +209,12 @@ def main() -> None:
         require(all(f["decimals"] == 0 if f["type"] != 4 else 0 <= f["decimals"] <= live_key_fixture.MAX_LIVE_DECIMALS
                     for f in fields),
                 f"decimals is 0 for integer fields and at most {live_key_fixture.MAX_LIVE_DECIMALS} for Float")
-        require([f["field_id"] for f in fields] == list(range(1, 40)), "append-only 1-based field ids")
         require(len({field["property"] for field in fields}) == len(fields), "property identifiers")
-        require(not names.intersection({"pm25_atmospheric_ug_m3", "particles_gt03_per_01l", "battery_mv",
+        require(not names.intersection({"pm25_cf1_ug_m3", "particles_gt03_per_01l", "battery_mv",
                                         "imu_temperature_c", "touch_points"}),
                 "no Plantower, battery or CoreS3 columns")
-        require(dictionary["firmware"] == "idf-crowpanel-parquet-v0.16", "firmware identity")
-        footer_contract.check_board(executable, firmware, dictionary, TEMPLATES)
+        require(dictionary["firmware"] == "idf-crowpanel-parquet-v0.17", "firmware identity")
+        footer_contract.check_board(executable, firmware, dictionary, TEMPLATES, sensors=SENSORS, plantower=False)
         live = subprocess.check_output([str(executable), "live"], text=True).strip()
         live_key_fixture.assert_rejects_drift("crowpanel", dictionary["sha256"], dictionary["firmware"], live)
         live_key_fixture.check("crowpanel", dictionary["sha256"], dictionary["firmware"], live)
@@ -245,16 +229,18 @@ def main() -> None:
                     and re.search(r"crowpanel|elecrow|epaper|uc8276|esp32|espressif|sen6|sensirion|pms|plantower",
                                   field["property"]) is None,
                     "board neutral property")
-        for anchored in (False, True):
+        for corrected in (False, True):
             for compressed in (False, True):
                 for located in (False, True):
-                    path = directory / f"{anchored}-{compressed}-{located}.parquet"
+                    path = directory / f"{corrected}-{compressed}-{located}.parquet"
                     subprocess.run([str(executable), str(path), "lz4" if compressed else "none",
-                                    "anchored" if anchored else "unsynced",
+                                    "corrected" if corrected else "anchored",
                                     "located" if located else "unset"], check=True)
-                    check_file(path, dictionary, anchored, compressed, located)
-                    print(f"PASS CrowPanel 90 x 39: anchored={anchored} lz4={compressed} location={located}, "
+                    check_file(path, dictionary, corrected, compressed, located)
+                    print(f"PASS CrowPanel 90 x 16: corrected={corrected} lz4={compressed} location={located}, "
                           "both readers", flush=True)
+        if args.file_out:
+            shutil.copyfile(directory / "True-True-True.parquet", args.file_out)
         if args.dictionary_out:
             with args.dictionary_out.open("x") as output:
                 json.dump(dictionary, output, indent=2)

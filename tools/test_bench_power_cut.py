@@ -534,7 +534,7 @@ def test_cutters() -> None:
 def test_manifest_compare(work: Path) -> None:
     root = work / "card"
     (root / "Y=2026").mkdir(parents=True)
-    pq.write_table(pa.table({"sequence": [1, 2, 3]}), root / "Y=2026/a.parquet")
+    pq.write_table(pa.table({"sequence": [1, 2, 3], "event_time_utc_us": [10_000_000, 20_000_000, 30_000_000]}), root / "Y=2026/a.parquet")
     (root / "notes.txt").write_text("hello")
     baseline = bpc.manifest(root)
     entry = baseline["files"]["Y=2026/a.parquet"]
