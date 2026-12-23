@@ -98,7 +98,8 @@ in `firmware/common/`. Device protocol and telemetry contracts live in
   [0005](docs/shared/decisions/0005-record-only-with-time-and-setup.md)). Rows
   taken before the first anchor of a boot wait in PSRAM and are dated from it,
   and a reset drops them. A file with any other name
-  than `data_HHMM[_NN]` stays on the card and is ignored.
+  than `data_HHMM[_NN]` stays on the card and is ignored. Only the owner's serial
+  `parquet erase-archive <pin>` deletes it, as that wipes the whole card archive.
   The storage worker alone accesses files after
   startup. Finalized Parquet is immutable. Retain failed `.partial` files in
   provenance quarantine and leave crosslink suspects in place. A failed STAC

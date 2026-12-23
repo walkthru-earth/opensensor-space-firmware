@@ -190,8 +190,16 @@ name from `thing=<UUID>/` on, see [uploader software](#uploader-software-129).
 
 This is the only name form ([record 0007](decisions/0007-predictable-names-and-day-index.md)). The slot is 15 minutes on
 every board and no command changes it. A file with any other name is never
-listed, served, uploaded, renamed or deleted, and the boot log counts it once in
+listed, served or uploaded, and the logger never renames or deletes it on its own.
+The boot log counts such finished files as `ignored_names=<n>` in the
+`PARQUET SCAN` line, and such `.partial` files in
 `PARQUET RECOVERY other-names=<n>`.
+
+**One owner command does delete them.** The serial `parquet erase-archive <pin>`
+is a full wipe. It needs the device PIN and removes everything on the card under
+`/sd/output`, whatever its name, quarantine too, and under the legacy folder of a
+board that sets one. The benchmark folder and the internal flash stay. No BLE or
+LAN request can start it.
 
 Only these dated files are meant for publication. Quarantine and bench copies
 stay in the local archive.
