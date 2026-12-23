@@ -105,6 +105,11 @@ def build_tree(work: Path, fixtures: dict[str, Path]) -> tuple[Path, int]:
     # So is one that is no slot name.
     for name in OFF_SLOT:
         shutil.copyfile(first, first.with_name(name))
+    # unsynced/ is ignored, also with a Thing day folder and a slot name in it.
+    for parent in (raw / "unsynced", raw / "unsynced/boot=ab"):
+        unsynced = parent / first.relative_to(raw)
+        unsynced.parent.mkdir(parents=True)
+        shutil.copyfile(first, unsynced)
     # A file from a writer without field ids, at a dated Thing path.
     without_ids = first.parent / "data_2345_99.parquet"
     pq.write_table(pa.table({"sequence": pa.array([1, 2], pa.int32())}), without_ids)
@@ -165,7 +170,7 @@ def check_compact(raw: Path, rows: int, work: Path) -> None:
     require(tree_digest(raw) == before, "sources unchanged after a month run")
     require(report["totals"]["rows"] == rows, f"month rows {report['totals']['rows']} != {rows}")
     reasons = sorted(item["reason"] for item in report["skipped"])
-    require(reasons == ["no field ids"] + ["not a data_HHMM file in a Thing day folder"] * (1 + len(OFF_SLOT)),
+    require(reasons == ["no field ids"] + ["not a data_HHMM file in a Thing day folder"] * (3 + len(OFF_SLOT)),
             f"skip reasons {reasons}")
     dirs = sorted(Path(o["path"]).parent.as_posix() for o in report["outputs"])
     require(dirs == [
