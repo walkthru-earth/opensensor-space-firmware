@@ -6,10 +6,12 @@
 # a LAN peer or the ESP-IDF SDK are deliberately absent. The SDK builds run in
 # the CI board job instead.
 #
-# One network use remains. The tests that build the pinned embedded-h3-location
+# Two network uses remain. The tests that build the pinned embedded-h3-location
 # library (tools/h3_library.py) clone its tag from GitHub the first time, into
 # the user cache, and check the clone against the commit in the board locks.
-# Later runs with that cache need no network.
+# Later runs with that cache need no network. upload-catalog-test does the same
+# for stac-opensensor (tools/stac_spec.py), whose npm packages also come from
+# the npm registry the first time, checked by the hashes in its lock file.
 #
 # Each task runs under GNU timeout from the pixi coreutils pin. A task that
 # outlives OS_GATE_TASK_TIMEOUT seconds (default 300) is stopped, reported as
@@ -61,6 +63,8 @@ tasks=(
   "analyze-discharge-test"
   "size-survey-test"
   "compact-test --sanitize"
+  # Catalog documents of a store on a fake S3 server
+  "upload-catalog-test"
   "size-report-test"
   "ota-slot-check-test"
   # LAN OTA rules, boot self test and core dump readback (#40)

@@ -239,6 +239,67 @@ failure is complete and is never written again. The rule is in the
 [sync protocol](ble-sync-protocol.md). USB serial `parquet list` shows Parquet
 files only.
 
+### Catalog documents of a store
+
+A board uploads its files and its Collection and never reads the store. So a
+computer writes the documents that link them, the root `catalog.json`,
+`README.md` and `AGENTS.md` and the same three files for each year and month of
+a Thing. `pixi run upload-catalog` does that. It runs the catalog host job of
+stac-opensensor at the commit in `tools/contract_copies.json`. The first run
+fetches that repository and its npm packages into
+`${XDG_CACHE_HOME:-~/.cache}/opensensor-space-firmware/stac-opensensor/<commit>/`.
+
+1. Write a JSON file with the `id`, `title` and `description` of the root
+   Catalog. It is needed only while the store has no root `catalog.json`.
+2. Look at what it would write. This changes nothing online and needs no key
+   for a public store.
+
+   ```sh
+   pixi run upload-catalog https://data.source.coop/<account>/<product>/<prefix> --host host.json
+   ```
+
+   The documents that are new or changed go into `artifacts/upload-catalog/`,
+   or the folder after `--out`. `upload-catalog-plan.json` beside them lists
+   each one.
+3. Run the same command with `--upload`. It plans again from the store, prints
+   the list and then writes it. Credentials come only from the standard AWS
+   environment variables or profile. They need read, list and write on the
+   prefix, and never go on a board.
+
+   For source.coop use a service account of its own with Read and write on the
+   product, and save its `sck_` key in a file only you can read. The SDK trades
+   the key at source.coop ([their guide](https://docs.source.coop/automated-access#api-keys)).
+   Set all four variables, because without the second one the key goes to AWS.
+
+   ```sh
+   export AWS_REGION=us-west-2
+   export AWS_ENDPOINT_URL_STS=https://data.source.coop/.sts
+   export AWS_ROLE_ARN=arn:aws:iam::<account>--<name>:role/FullAccess
+   export AWS_WEB_IDENTITY_TOKEN_FILE=/absolute/path/of/the/key/file
+   ```
+
+The store can also be a folder, which is only read, or `s3://bucket/prefix`
+with `--region`, and with `--endpoint` for a store that is not Amazon S3.
+Azure is not supported.
+
+- A File Item is linked only when its name is `data_HHMM.json` or
+  `data_HHMM_NN.json` and its Parquet file is there too.
+- A Thing with no valid `collection.json` gets no link and no Catalogs. The run
+  says so and the root `README.md` names it. Set the owner fields in the app,
+  and the first run after the board uploaded its Collection links it.
+- A listing never removes a link. When a published target is missing, the run
+  keeps the link, warns and exits with 3. `--drop <uuid>` takes out the dead
+  links of one Thing. Exit code 4 means that a Collection is not valid.
+- `--join` adds the Thing links to a root Catalog someone else wrote.
+- It never deletes, and it writes no name that a board writes. Files with the
+  same bytes are skipped.
+- Each write is conditional on the ETag the plan read, so a second run at the
+  same time stops with an error. A store that ignores such conditions,
+  as Garage does with `If-None-Match`, has no such guard. A store that refuses
+  them cannot be written.
+- It makes no `thumbnail.png` and no `items.parquet`, and it does not run
+  rashid.
+
 ### LAN OTA and core dump readback
 
 A logger on the LAN takes a new app image without USB (#40). Build the image,

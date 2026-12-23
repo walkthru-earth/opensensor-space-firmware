@@ -113,12 +113,13 @@ source. Its findings that shape this record follow.
    [threat model](#threat-model).
 10. **Device and host split the catalog.** The device writes each Parquet,
     its File Item, the Thing Collection and the Collection README.md and
-    AGENTS.md rendered from the board template. A host tool in this repo
-    (planned pixi task `upload-catalog`) writes the root `catalog.json`,
-    `README.md`, `AGENTS.md`, the year and month Catalogs with their own
-    README.md and AGENTS.md, and the thumbnail, and runs Portolan validation
-    for a bucket. The stac-opensensor profile at `7af9be2e` fixes these
-    documents, and the firmware follows it.
+    AGENTS.md rendered from the board template. The host tool
+    `pixi run upload-catalog` writes the root `catalog.json`,
+    `README.md`, `AGENTS.md`, and the year and month Catalogs with their own
+    README.md and AGENTS.md. The stac-opensensor profile fixes these
+    documents, and the tool runs that repository's own catalog host job at
+    the commit in `tools/contract_copies.json`. The thumbnail, the
+    `items.parquet` mirror and a rashid run are not built.
 12. **Target fields follow the profile.** The `up.` keys hold exactly the
     profile's owner `target` fields (`kind`, `flavor`, `bucket`, `region`,
     `endpoint`, `prefix`, `account`, `product`, `container`) and refuse every
@@ -222,7 +223,7 @@ links with what is already there.
 | Writer | Writes | Needs |
 | --- | --- | --- |
 | Device | Parquet, File Items, `thing=<uuid>/collection.json`, its README.md and AGENTS.md | write only credential on the prefix, overwrite on the three Collection files |
-| Host tool, `pixi run upload-catalog` (planned) | root `catalog.json`, `README.md`, `AGENTS.md`, year and month Catalogs with their README.md and AGENTS.md, `thumbnail.png`, an optional `items.parquet` mirror, then a rashid run | a separate read, list and write credential held by the owner or CI, never by a device or the phone |
+| Host tool, `pixi run upload-catalog` ([how to run it](../development.md#catalog-documents-of-a-store)) | root `catalog.json`, `README.md`, `AGENTS.md`, year and month Catalogs with their README.md and AGENTS.md. Not built, `thumbnail.png`, an optional `items.parquet` mirror and a rashid run | a separate read, list and write credential held by the owner or CI, never by a device or the phone |
 
 As the profile's
 [Catalog host documents](https://github.com/walkthru-earth/stac-opensensor/blob/7af9be2e69a3a546d3012a272567a488331c6ceb/PROFILE.md#catalog-host-documents)
@@ -235,6 +236,11 @@ A month Catalog links each File Item, `./day=DD/<file>.json`, and an Item's
 never lists Items, and a late backlog upload never rewrites a host file.
 Without the host the bucket still holds a valid STAC Collection with Items
 beside it, but not a complete Portolan catalog.
+
+A Thing with no valid Collection gets no link and no year or month Catalogs,
+as the profile says, and the root README.md names it. So its files are not
+reachable from the root until the owner has set the name and link the board
+needs for its Collection.
 
 ## Storage worker handoff
 

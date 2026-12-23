@@ -254,8 +254,8 @@ rules in `firmware/common/upload/AGENTS.md`.
   prefix. `dev/...` is only a convention for bench
   uploads.
 - A board with no usable card does not upload, because the ledger lives there.
-- The month, year and root Catalogs are the job of a catalog host. That tool
-  is not built.
+- The month, year and root Catalogs are the job of a catalog host,
+  [`pixi run upload-catalog`](development.md#catalog-documents-of-a-store).
 - CoreS3 uploaded to source.coop on 2026-12-19 (#297) and on 2026-12-20, see
   the [bench record](../boards/m5stack-cores3/bench-verified.md). ePaper-3.97
   uploaded there on 2026-12-23, see its

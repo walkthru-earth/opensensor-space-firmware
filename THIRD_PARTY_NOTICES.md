@@ -159,7 +159,9 @@ lock resolves Python 3.15.3, pyarrow 26.0.1, NumPy 2.5.5, DuckDB 2.0.1, bleak
 3.1.0, pyserial 3.5, esptool 5.7.0, CMake 4.5.1, Ninja 1.13.2, ccache 4.14.4,
 clang-tools, clangxx and compiler-rt 23.1.7, cppcheck 2.23.0, jsonschema
 4.26.0, rfc3986-validator 0.1.1, PyYAML 6.0.5, cryptography 51.0.1, Pillow
-13.0.0, ripgrep 16.0.0, GNU coreutils 9.12, Git 2.56.1 and pip 26.3.1. The
+13.0.0, ripgrep 16.0.0, GNU coreutils 9.12, Git 2.56.1, pip 26.3.1 and Node.js
+26.15.1. `pixi run upload-catalog` fetches stac-opensensor and the npm packages
+of its lock file, such as the AWS SDK for JavaScript, into the user cache. The
 opt-in `cad` environment adds text-to-cad `cad` 0.11.30 and uv 0.13.17 from
 PyPI. The ESP-IDF Python venv is a separate hashed lock in
 [`tools/idf-python`](tools/idf-python), see
