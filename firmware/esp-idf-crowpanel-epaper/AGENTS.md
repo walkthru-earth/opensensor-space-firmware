@@ -64,8 +64,8 @@ Never borrow a sibling trial's settings.
   `numbers` segment maps to `kNoSlot` and writes nothing. The screen and the stored row come from the
   same `reading_of` result. The checked-in `telemetry_*.inc` must equal the
   manifest expansion. `shipped.lock` is append only.
-- Field ids are the 1-based `telemetry_fields.inc` position, append only.
-  Every `FIELD` row carries its LIVE key and decimals, so the dict digest
+- Field ids come from the shared column list by name, and the table is append
+  only. Every `FIELD` row carries its LIVE key and decimals, so the dict digest
   covers both and any change needs a matching app release and a
   `docs/shared/mobile-migration.md` entry.
 - No external RTC. UTC stays null until a host or network anchor, and a reboot

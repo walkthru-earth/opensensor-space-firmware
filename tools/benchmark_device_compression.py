@@ -94,7 +94,8 @@ def main():
                 tables.append(pq.ParquetFile(summary["path"]).read())
             if not tables[0].equals(tables[1], check_metadata=False):
                 raise ValueError("compressed values differ from the identical-row baseline")
-            check_health(tables[0].schema.metadata)
+            for table in tables:
+                check_health(table.schema.metadata)
             results.append({"attempt": attempt, "identical_rows": True, "files": ready})
             print(f"PASS identical-row codec pair {attempt + 1}", flush=True)
         device.send_command(port, "parquet status")

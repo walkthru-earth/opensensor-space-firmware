@@ -2,8 +2,8 @@
 
 
 > **Board scope:** OSCommon/OSLogger implement the shared pipeline for both native
-> ESP-IDF 6.1.1 board adapters. CoreS3 uses the 81-column `cores3-telemetry-v6`
-> schema and Waveshare V2 the 88-column PMS5003T, SEN63C and SPS30 `waveshare-sim7670g-telemetry-v7`
+> ESP-IDF 6.1.1 board adapters. CoreS3 uses the 38-column `cores3-telemetry-v7`
+> schema and Waveshare V2 the 50-column PMS5003T, SEN63C and SPS30 `waveshare-sim7670g-telemetry-v8`
 > schema. Firmware and dictionary versions are in the [status table](../../README.md#status). Schema identities and hardware
 > acquisition remain board-owned. Dated SD/throughput results below are historical
 > Arduino image evidence. A [short native CoreS3 readback](../boards/m5stack-cores3/bench-verified.md#board-1-first-native-esp-idf-flash-and-readback)
@@ -67,7 +67,7 @@ Every sample has an identity independent of wall-clock quality. Never turn a tim
 | Footer | What it holds |
 | --- | --- |
 | `thing`, `firmware` | The Thing id, a UUID generated once and kept in NVS (`parquet` namespace, `thing` key, owner decision 31), the salted `device_id` (#172), the board, the deployment id (`unknown` while unset, #148), the firmware and the full boot id. The Hive directory `thing=<uuid>` has the Thing id too. Erasing NVS makes a new Thing. |
-| `clock` | The UTC and monotonic anchor of the last row. The time since boot of a row is `event_time_utc_us - anchor_utc_us + anchor_mono_us`. |
+| `clock` | The UTC and monotonic anchor of the last row. The time since boot of a row is `event_time_utc_us - anchor_utc_us + anchor_mono_us`. It is exact for rows after the last clock correction. An earlier row is off by the sum of the corrections after it, each at most 2 s. |
 | `sensors` | Each sensor that answered since boot, with its column prefix, the main one first. `serial` only when the owner typed it. |
 | `health` | Free memory, dropped rows, missed deadlines, storage errors and sensor frame errors, when the file closes. |
 | `acquisition` | Sample period, time semantics and configuration. The calibration identifier remains explicitly unknown. |
@@ -96,7 +96,8 @@ Every board holds three nullable location columns next to each other.
 | `location_source` | INT32 with `INTEGER(8,false)` (UINT8) | Where the row location came from. 0 none, 1 configured, 2 gnss, 3 phone. Classes live in `telemetry_classes.inc` |
 | `geometry` | BYTE_ARRAY with the Parquet `GEOMETRY` logical type, no crs (OGC:CRS84) | 2D WKB Point, little endian, 21 bytes, at the H3 cell centre |
 
-All three are null while the deployment cell is unset, and `geometry` is null
+All three are null when the row has no cell. That is a fixed Thing with no deployment
+cell, or a moving Thing with neither a fresh GNSS fix nor a phone cell. The `geometry` is null
 exactly when `h3_cell_id` is null. Since the Thing release (#83) the centre is
 no longer two integer columns (decision 32). Each `geometry` chunk carries
 Parquet `GeospatialStatistics` (bbox and geometry type) and no min or max. A
@@ -271,7 +272,7 @@ Internet is not required for acquisition or SD finalization. With continuous pow
 
 **Capacity estimate, not lifetime qualification.** The tested nominal 32 GB card reports a 31,441,764,352-byte filesystem. At one row every ten seconds, there are 8,640 rows/day. Assuming future file sizes resemble the measured files and reserving 20% of the filesystem:
 
-The following file sizes are from the **73-column hardware baseline**. Current 81-column source adds timing, location and footer metadata; measure its real compressed files before reusing these rates for deployment planning.
+The following file sizes are from the **73-column hardware baseline**. The current 38-column source is much smaller, see [record 0008](decisions/0008-lean-columns.md#measured-in-the-build); measure its real compressed files before reusing these rates for deployment planning.
 
 | Measured file basis | Rotation assumed | File bytes/day, excluding FAT allocation overhead | Decimal GB/year | Capacity-only years with 20% reserve |
 | --- | --- | ---: | ---: | ---: |

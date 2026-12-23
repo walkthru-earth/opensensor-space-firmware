@@ -57,7 +57,9 @@ fit one table.
 - Read `boot_id` and `sequence` as the row key, with the Thing. Never drop repeats in
   a file with no `boot_id`.
 - Take the time since boot from the footer `clock`, as
-  `event_time_utc_us - anchor_utc_us + anchor_mono_us`.
+  `event_time_utc_us - anchor_utc_us + anchor_mono_us`. It is exact for rows after the last
+  clock correction. An earlier row is off by the sum of the corrections after it,
+  each at most 2 s, so a row close to `settle_s` can be judged wrong by that much.
 - Use the new column names and LIVE keys, and show at most 100 % for the battery.
 - Take the sensor model and serial from `sensors`, and the counters from `health`.
 - Stop sending `sensor.batch_candidate`.

@@ -53,8 +53,8 @@ trial's settings or pins.
   the shared `sen63c` manifest. The board ships its `core` segment only and
   resolves slots with the segment form of `ossensor::resolve`, so the
   `numbers` segment maps to `kNoSlot` and writes nothing. The checked-in `telemetry_*.inc` must equal
-  the manifest expansion. `shipped.lock` is append only. Field ids are the
-  1-based `telemetry_fields.inc` position, append only. Every `FIELD` row
+  the manifest expansion. `shipped.lock` is append only. Field ids come from
+  the shared column list by name, and the table is append only. Every `FIELD` row
   carries its LIVE key and decimals, so any change moves the dict digest and
   needs a `docs/shared/mobile-migration.md` entry.
 - Never put the device PIN, a Wi-Fi PSK or the LAN token in logs, artifacts

@@ -284,6 +284,9 @@ What the text above did not have right.
 - Each queued sample also has the serial the owner typed, 33 B, so a new serial can
   start a new file. The queue is about 260 B larger for it.
 - The battery classifier still computes the minutes to empty. No column or log uses it.
+- A `.partial` after a power cut has no footer, so its rebuilt file has the Thing id
+  from its folder and 64 bits of the boot id. The device id and the other half are lost
+  for those rows.
 - The compactor skips a file with no `boot_id` and says so. It does not read old files.
 - The firmware copies its STAC test fixtures from `main` of stac-opensensor, and the
   second spec PR takes its templates from the firmware branch. So that spec PR merges

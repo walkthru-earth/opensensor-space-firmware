@@ -293,12 +293,12 @@ gap and `late_ms` is below 200. A status of 4 means valid and 0 means missing.
     find $A/step4 $A/step10-ble $A/step10-lan -name '*.parquet' -exec shasum -a 256 {} +
     F=$(find $A/step4 -name '*.parquet' | head -1)
     pixi run python tools/inspect_parquet.py "$F"
-    for digest in b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8 1e60a35ec77fd9e63cb5e14420ed4a51df71b099b39b6e898e95bdfd891f5028; do
+    for digest in af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c 00fa3381673873e446264449fed5e9cf1b2006f6ab0726c0f230e648b886af08; do
       grep -a -q $digest "$F" && echo "$digest found" || echo "$digest MISSING"
     done
     rm $A/lan-token.txt
     ```
 
     - Pass when `shasum` prints three equal hashes, the inspect output says
-      `88 columns` and ends with `PASS`, and both digests are found.
+      `50 columns` and ends with `PASS`, and both digests are found.
     - Fail otherwise. Never post the token file.

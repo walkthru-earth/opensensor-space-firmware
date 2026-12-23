@@ -51,7 +51,8 @@ columns of each published dictionary digest.
 | `location_source` | INT32 with `INTEGER(8,false)` (UINT8) | Where the row location came from. 0 none, 1 configured, 2 gnss, 3 phone. Classes live in `telemetry_classes.inc` |
 | `geometry` | BYTE_ARRAY with the Parquet `GEOMETRY` logical type, no crs (OGC:CRS84) | 2D WKB Point, little endian, 21 bytes, at the H3 cell centre |
 
-All three are null while the deployment cell is unset, and `geometry` is null
+All three are null when the row has no cell. That is a fixed Thing with no deployment
+cell, or a moving Thing with neither a fresh GNSS fix nor a phone cell. The `geometry` is null
 exactly when `h3_cell_id` is null. Since the Thing release (#83) the centre is
 no longer two integer columns (decision 32). Each `geometry` chunk carries
 Parquet `GeospatialStatistics` (bbox and geometry type) and no min or max. A

@@ -85,7 +85,8 @@ find the sensor model and how to mix sensors.
 
 **Files from older firmware are not converted.** They have other names, such as
 `pm25_atmospheric_ug_m3`, and other field ids. This query drops their rows, since
-they have no `sensor_status`. Never put them in one Iceberg table with new files.
+they have no `sensor_status`. When the glob finds only such files it stops with an
+error about a missing column, so point it at a folder with new files. Never put them in one Iceberg table with new files.
 
 ### Find a file from the time
 
