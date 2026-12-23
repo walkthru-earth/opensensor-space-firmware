@@ -35,6 +35,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -2107,7 +2108,8 @@ struct FakeCloud final : Transport {
   // Answers the next PUTs with put_status, then behaves again.
   int put_status_times = -1;
   std::optional<TransportError> fail_transport{};
-  std::vector<std::string> seen; // every path and header value sent
+  std::function<void()> on_sts{}; // runs while the STS request is open
+  std::vector<std::string> seen;  // every path and header value sent
 
   std::expected<HttpResponse, TransportFailure>
   send(const HttpRequest &r, std::span<char> out) override {
@@ -2142,6 +2144,15 @@ struct FakeCloud final : Transport {
       CHECK(body.find("WebIdentityToken=%3Csck-key%3E") != std::string::npos);
       CHECK(body.find("RoleArn=arn%3Aaws%3Aiam%3A%3Aexample--board%3Arole%"
                       "2FFullAccess") != std::string::npos);
+      if (on_sts) {
+        on_sts();
+        // The request reads the engine's own buffer, so this is what is left.
+        for (std::size_t at = 0; at < r.body_bytes; at += buf.size()) {
+          const auto got = r.body->read(at, buf);
+          CHECK(got && std::ranges::all_of(std::span(buf).first(*got),
+                                           [](auto b) { return b == 0; }));
+        }
+      }
       return reply(sts_status, sts_body);
     }
     ++put_calls;
@@ -2841,6 +2852,19 @@ void test_engine_gates() {
 
 void test_engine_stops_and_retry() {
   RefSha256 hash;
+  {
+    // park() wipes the STS request with the API key in it. The device parks an
+    // engine only after its task stopped, which can be inside the request.
+    MemFs fs;
+    sample_archive(fs);
+    FakeCloud cloud;
+    FakeTarget target;
+    FakeStorage storage(fs);
+    Engine e(kDevConfig, target, hash, cloud, storage);
+    cloud.on_sts = [&] { e.park(); };
+    (void)put_step(e, running());
+    CHECK(cloud.sts_calls == 1);
+  }
   {
     // A revoked key, STS says InvalidIdentityToken.
     MemFs fs;
@@ -4048,6 +4072,34 @@ void test_engine_slot_in_use() {
     s = step();
   while (s.more);
   CHECK(!s.next && s.queued == 1);
+
+  // Two days wait, one on each side of midnight, and a new file of the second
+  // day sends the walk back. It starts at the first day, so nothing counts
+  // twice and the file of the slot that is over goes now (#328).
+  FakeStorage both(night);
+  Planner &w = both.planner;
+  std::int64_t now = kMidnight - 1;
+  const auto walk = [&] {
+    auto x = w.plan(night, kThingId, kLedger, now);
+    CHECK(x.has_value());
+    return *x;
+  };
+  while (walk().queued == kQueuedUnknown) {
+  }
+  s = walk(); // the day before midnight
+  CHECK(!s.next && s.more);
+  now = kMidnight;
+  s = walk(); // and the day after it
+  CHECK(!s.next && s.more);
+  night.card[dated(27, 0, 2)] = "n";
+  w.changed(dated(27, 0, 2), 1);
+  s = walk();
+  CHECK(s.next && s.next->view() == late);
+  CHECK(both.record({.name = late, .bytes = 1, .etag = "-"}, kLedger));
+  do
+    s = walk();
+  while (s.more);
+  CHECK(!s.next && s.queued == 2);
 }
 
 // The census goes back when a file of an earlier day is finalized while it
