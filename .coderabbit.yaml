@@ -31,3 +31,7 @@ reviews:
     - "!tools/contract_columns.py"
     - "!tools/footer_contract.py"
     - "!tools/wide_board.py"
+    # Only for the review of #329, to be removed before the merge. The records
+    # were reviewed in #327 and the audit is dated history.
+    - "!docs/shared/decisions/**"
+    - "!docs/shared/stac-contract/firmware-audit.md"
