@@ -58,6 +58,11 @@ enum class [[nodiscard]] Stage : std::uint8_t {
   return "unknown";
 }
 
+// Where the id in `text` came from. Created only in the boot that stored it,
+// so the record of used file names knows a new Thing from a lost record
+// (os_logger_slot_names.h).
+enum class [[nodiscard]] Origin : std::uint8_t { Stored, Created };
+
 // The stage and the esp_err_t it returned. A Format error read fine, so its
 // code is 0.
 struct Error {
@@ -102,7 +107,7 @@ inline void format(std::array<std::uint8_t, 16> id,
 // std::array<std::uint8_t, 16>. On any error `text` is left empty, so no
 // unchecked value reaches a file name or a radio.
 template <class Store, class Fill>
-[[nodiscard]] std::expected<void, Error>
+[[nodiscard]] std::expected<Origin, Error>
 load_or_create(Store &store, std::span<char, kTextBytes> text, Fill &&fill) {
   const auto fail = [&](Stage stage, int code) {
     text[0] = '\0';
@@ -113,7 +118,9 @@ load_or_create(Store &store, std::span<char, kTextBytes> text, Fill &&fill) {
     return fail(Stage::Open, opened);
   std::size_t length = text.size();
   const int found = store.get(text, length);
+  auto origin = Origin::Stored;
   if (found == kNotFound) {
+    origin = Origin::Created;
     std::array<std::uint8_t, 16> id{};
     fill(id);
     format(id, text);
@@ -135,7 +142,7 @@ load_or_create(Store &store, std::span<char, kTextBytes> text, Fill &&fill) {
       !valid(std::string_view{text.data(),
                               static_cast<std::size_t>(end - text.begin())}))
     return fail(Stage::Format, kOk);
-  return {};
+  return origin;
 }
 
 // Stores a new Thing id over the old one and leaves it in `text`. Only the

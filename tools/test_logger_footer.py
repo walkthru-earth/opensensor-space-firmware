@@ -278,8 +278,8 @@ def main() -> None:
         parquet = pq.ParquetFile(output)
         footer = footer_contract.check_file(output, dict_sha=DICT_SHA, desc=DESC_SHA, geometry=False)
         acquisition, file = footer["acquisition"], footer["file"]
-        assert acquisition["sample_interval_ms"] == 30000
-        assert file == {"rotation_interval_s": 3600, "row_groups": 2, "row_group_rows_max": 90,
+        assert acquisition["sample_interval_ms"] == 5000
+        assert file == {"rotation_interval_s": 900, "counter": 7, "row_groups": 2, "row_group_rows_max": 90,
                         "compression": "UNCOMPRESSED", "purpose": "telemetry"}, file
         assert footer["thing"]["deployment_id"] == "fixture-plot-7"
         assert acquisition["calibration_id"] == "soil-cal-2026-10"
@@ -288,7 +288,7 @@ def main() -> None:
 
         groups = [parquet.metadata.row_group(i).num_rows
                   for i in range(parquet.metadata.num_row_groups)]
-        assert groups == [90, 30], groups
+        assert groups == [90, 80], groups
         assert max(groups) <= file["row_group_rows_max"]
         names = parquet.schema_arrow.names
         assert not any(name.startswith("pm") for name in names), names
@@ -298,21 +298,21 @@ def main() -> None:
         mono = table.column("monotonic_us").to_pylist()
         steps = {b - a for a, b in zip(mono, mono[1:])}
         assert steps == {acquisition["sample_interval_ms"] * 1000}, steps
-        assert len(mono) == 120
+        assert len(mono) == 170
 
         connection = duckdb.connect()
         rows, step, nulls = connection.execute(
             "SELECT count(*), max(monotonic_us) - min(monotonic_us), "
             "count(*) - count(soil_moisture_pct) FROM read_parquet(?)",
             [str(output)]).fetchone()
-        assert rows == 120 and step == 119 * 30_000_000 and nulls == 24
+        assert rows == 170 and step == 169 * 5_000_000 and nulls == 34
         keys, interval = connection.execute(
             "SELECT list(decode(key)), any_value(decode(value)::JSON->>'$.acquisition.sample_interval_ms') "
             "FROM parquet_kv_metadata(?)", [str(output)]).fetchone()
-        assert keys == ["opensensor"] and interval == "30000", (keys, interval)
+        assert keys == ["opensensor"] and interval == "5000", (keys, interval)
     print("begin() runs footer::check_config() before any file work and fails closed. "
           "Default opensensor footer JSON pinned, OS- BLE name and os- mDNS host. "
-          "SL- soil fixture at 30 s wrote 90 + 30 rows with matching "
+          "SL- soil fixture at 5 s wrote 90 + 80 rows with matching "
           "sample_interval_ms in one valid opensensor key, read by PyArrow and DuckDB")
 
 

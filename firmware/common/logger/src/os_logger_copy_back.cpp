@@ -317,16 +317,21 @@ bool take_listed(FlashDrain &drain) {
 bool copy_back_next() {
   FlashDrain &drain = *flash_drain;
   drain.best[0] = '\0';
-  std::uint32_t files = 0;
+  // Files that move to the card, and files with another name, which stay.
+  std::uint32_t files = 0, others = 0;
   if (!take_listed(drain)) {
     drain.candidates.clear();
     drain.parquet_moved = false;
     auto visit = [&](const char *name, const struct stat &info) {
       if (!S_ISREG(info.st_mode))
         return true;
-      ++files;
       const auto kind = flash_copy::copy_kind(name);
-      if (!kind || std::strlen(name) >= drain.best.size())
+      if (!kind) {
+        ++others;
+        return true;
+      }
+      ++files;
+      if (std::strlen(name) >= drain.best.size())
         return true;
       const std::uint32_t hash = name_hash(name);
       if (drain.held.contains(hash) || drain.failed.contains(hash))
@@ -362,8 +367,9 @@ bool copy_back_next() {
     if (!files) {
       worker::flash_empty();
       drain.left_logged = UINT32_MAX;
-      oslog.printf("OS FLASH copy done files=%lu\n",
-                   static_cast<unsigned long>(drain.moved));
+      oslog.printf("OS FLASH copy done files=%lu other_names=%lu\n",
+                   static_cast<unsigned long>(drain.moved),
+                   static_cast<unsigned long>(others));
       drain.moved = 0;
       return false;
     }

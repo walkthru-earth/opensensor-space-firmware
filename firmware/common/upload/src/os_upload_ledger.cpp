@@ -20,8 +20,8 @@ std::uint32_t crc_of(std::string_view s) {
 
 bool etag_char(char c) { return text::is_alnum(c) || c == '-'; }
 
-// A Parquet name as before, or the sidecar of a finalized dated Parquet
-// (#144). The Collection is rewritten and never recorded.
+// A Parquet name, or the sidecar of a finalized dated Parquet (#144). The
+// Collection is rewritten and never recorded.
 bool recordable(std::string_view name) {
   if (safe_archive_name(name))
     return true;
@@ -108,6 +108,12 @@ std::string_view sanitize_etag(std::string_view raw) {
       !std::ranges::all_of(raw, etag_char))
     return "-";
   return raw;
+}
+
+std::string_view reply_etag(std::string_view raw) {
+  const std::string_view etag = sanitize_etag(raw);
+  return etag == kEtagExists || etag == kEtagTaken ? std::string_view("-")
+                                                   : etag;
 }
 
 std::expected<std::size_t, LedgerError>

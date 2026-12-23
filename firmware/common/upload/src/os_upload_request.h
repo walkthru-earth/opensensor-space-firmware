@@ -10,6 +10,8 @@
 //                       static key and no stored token. The
 //                       create only header is If-None-Match: * or, for GCS,
 //                       x-goog-if-generation-match: 0. No x-amz-checksum.
+//                       The three files the device rewrites also carry
+//                       Cache-Control: no-cache.
 //   AzureSas            Put Blob with x-ms-blob-type BlockBlob and a pinned
 //                       x-ms-version, the SAS as the query, If-None-Match: *
 //                       for create only. Nothing is signed on the device.
@@ -101,6 +103,7 @@ public:
   void wipe();
 
 private:
+  // The most an S3 kind signs is 7, `host` among them, and Azure adds 6.
   static constexpr std::size_t kMaxHeaders = 8;
 
   std::expected<void, RequestError>

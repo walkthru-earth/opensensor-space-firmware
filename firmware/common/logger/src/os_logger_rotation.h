@@ -1,23 +1,20 @@
 #pragma once
 
+#include "os_logger_cadence.h"
+
 #include <cstddef>
 #include <cstdint>
 
 namespace oslogger {
-// Dated rows use UTC seconds / rotation. Unsynced rows have no UTC, so they
-// rotate on monotonic seconds / rotation within one boot and clock epoch.
-constexpr std::int64_t rotation_window(std::int64_t seconds,
-                                       std::int64_t rotation_seconds) {
-  return rotation_seconds > 0 ? seconds / rotation_seconds : 0;
+// The UTC slot of a row, its UTC seconds / 900.
+constexpr std::int64_t rotation_window(std::int64_t seconds) {
+  return seconds / cadence::kRotationSeconds;
 }
 
-constexpr bool same_rotation_window(std::int32_t epoch, bool dated,
-                                    std::int64_t window,
+constexpr bool same_rotation_window(std::int32_t epoch, std::int64_t window,
                                     std::int32_t reference_epoch,
-                                    bool reference_dated,
                                     std::int64_t reference_window) {
-  return epoch == reference_epoch && dated == reference_dated &&
-         window == reference_window;
+  return epoch == reference_epoch && window == reference_window;
 }
 
 // Row count is a RAM/row-group bound, not a UTC file boundary. An offset

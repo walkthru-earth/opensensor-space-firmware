@@ -49,7 +49,7 @@ public:
   // 30 s per request, the contract's `timeout` class.
   explicit HttpsTransport(int timeout_ms = 30000) : timeout_ms_(timeout_ms) {}
 
-  [[nodiscard]] std::expected<HttpResponse, TransportError>
+  [[nodiscard]] std::expected<HttpResponse, TransportFailure>
   send(const HttpRequest &request, std::span<char> body_out) override;
 
 private:

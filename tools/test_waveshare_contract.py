@@ -79,7 +79,7 @@ def check_file(path: Path, dictionary: dict, anchored: bool, compressed: bool, l
     dict_sha, desc = footer_contract.board_digests(FIRMWARE)
     footer = footer_contract.check_file(path, dict_sha=dict_sha, desc=desc, bbox=bbox)
     footer_contract.check_document(footer, dictionary, "waveshare-esp32-s3-sim7670g", compressed=compressed,
-                                   rotation=900, row_groups=1)
+                                   row_groups=1)
     require(dictionary["schema"] == "waveshare-sim7670g-telemetry-v7", "schema identity")
     require(dictionary["dictionary"] == "waveshare-sim7670g-telemetry-v10", "dictionary identity")
     require(parquet.metadata.created_by ==
@@ -269,7 +269,7 @@ def main() -> None:
         require(not names.intersection({"particles_gt50_per_01l", "particles_gt100_per_01l",
                                         "imu_temperature_c", "accel_x_g", "rtc_read_ok", "touch_points"}),
                 "no invented PMS5003T bins or CoreS3 peripherals")
-        require(dictionary["firmware"] == "idf-waveshare-parquet-v2.39", "firmware identity")
+        require(dictionary["firmware"] == "idf-waveshare-parquet-v2.40", "firmware identity")
         footer_contract.check_board(executable, firmware, dictionary, "waveshare-esp32-s3-sim7670g")
         live = subprocess.check_output([str(executable), "live"], text=True).strip()
         live_key_fixture.assert_rejects_drift("waveshare", dictionary["sha256"], dictionary["firmware"], live)

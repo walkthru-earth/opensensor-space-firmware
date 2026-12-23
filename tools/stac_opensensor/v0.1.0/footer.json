@@ -123,12 +123,17 @@
     },
     "file": {
       "type": "object",
-      "required": ["rotation_interval_s", "row_groups", "row_group_rows_max", "compression", "purpose"],
+      "required": ["rotation_interval_s", "counter", "row_groups", "row_group_rows_max", "compression", "purpose"],
       "properties": {
         "rotation_interval_s": {
-          "description": "Length of the file window in seconds. It divides 3600, so a window never crosses an hour or a day.",
+          "description": "Length of the file window in seconds, 15 minutes for every file.",
           "type": "integer",
-          "enum": [600, 900, 1800, 3600]
+          "const": 900
+        },
+        "counter": {
+          "description": "Number of the file within its boot, from 0.",
+          "type": "integer",
+          "minimum": 0
         },
         "row_groups": {
           "type": "integer",

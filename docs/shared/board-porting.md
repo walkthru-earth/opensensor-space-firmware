@@ -314,11 +314,10 @@ Use the Waveshare V2 files as the example.
 8. STAC writer duty. Since OD-2026-11-04-D
    ([decision 0001](decisions/0001-standalone-thing-stac.md)) the board owns
    STAC writing. At finalize it writes a File Item sidecar `<file>.json` next
-   to each dated `data_HHMM_` file, with the data href `./<file>.parquet`. The
+   to each dated `data_HHMM` file, with the data href `./<file>.parquet`. The
    File Item writer is built in `firmware/common/stac` ([#142](https://github.com/walkthru-earth/opensensor-space-firmware/issues/142)), and a board opts in
    through `Config::stac_columns`. A dated file still gets no sidecar when the
-   Thing id is empty, the rotation interval is not 600, 900, 1800 or 3600
-   seconds, the file has no rows, a row has no UTC time, no row has an H3
+   Thing id is empty, the file has no rows, a row has no UTC time, no row has an H3
    cell, a cell is not a valid resolution 8 cell, a fixed Thing file holds
    more than one cell, or the HHMM of the file name is not the start of the
    window that holds its earliest row. The logger prints

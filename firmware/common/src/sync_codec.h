@@ -1,5 +1,7 @@
 #pragma once
 
+#include "data_file_name.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -72,59 +74,63 @@ constexpr bool take_field(std::string_view &rest, std::string_view key,
   rest.remove_prefix(key.size() + count + 1);
   return true;
 }
-
-// Takes "<digits><end>" off the front of rest.
-constexpr bool take_number(std::string_view &rest, char end) {
-  const auto at = rest.find(end);
-  if (at == std::string_view::npos || !decimal(rest.substr(0, at)))
-    return false;
-  rest.remove_prefix(at + 1);
-  return true;
-}
 } // namespace detail
 
-// The shape of a dated finalized name, the only kind with a STAC sidecar:
-// thing=<id>/year=YYYY/month=MM/day=DD/data_HHMM_<32 hex>_<n>-<n>-<n>.parquet.
-// The file part is the stac::item_id rule. Unsynced, flash-conflict,
-// quarantine and legacy-parquet/ names are never dated. The charset and
-// traversal rules are safe_parquet_name's, see dated_parquet_name.
-constexpr bool dated_parquet_shape(std::string_view name) {
-  constexpr std::string_view kThing = "thing=", kData = "data_",
-                             kSuffix = ".parquet";
-  if (!name.starts_with(kThing) || !name.ends_with(kSuffix))
+namespace detail {
+// thing=<id>/year=YYYY/month=MM/day=DD/data_HHMM[_NN], without the suffix.
+constexpr bool dated_stem(std::string_view stem) {
+  constexpr std::string_view kThing = "thing=";
+  if (!stem.starts_with(kThing))
     return false;
-  name.remove_suffix(kSuffix.size());
-  auto rest = name.substr(kThing.size());
+  auto rest = stem.substr(kThing.size());
   const auto slash = rest.find('/');
   if (slash == 0 || slash == std::string_view::npos)
     return false;
   rest.remove_prefix(slash + 1);
-  if (!detail::take_field(rest, "year=", 4) ||
-      !detail::take_field(rest, "month=", 2) ||
-      !detail::take_field(rest, "day=", 2) || !rest.starts_with(kData))
-    return false;
-  rest.remove_prefix(kData.size());
-  if (rest.size() < 4 + 1 + 32 + 1 || !detail::decimal(rest.substr(0, 4)) ||
-      rest[4] != '_' || rest[37] != '_')
-    return false;
-  const std::string_view boot = rest.substr(5, 32);
-  if (!std::all_of(boot.begin(), boot.end(), [](char c) {
-        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-      }))
-    return false;
-  rest.remove_prefix(38);
-  return detail::take_number(rest, '-') && detail::take_number(rest, '-') &&
-         detail::decimal(rest);
+  return take_field(rest, "year=", 4) && take_field(rest, "month=", 2) &&
+         take_field(rest, "day=", 2) && data_name::parse(rest).has_value();
+}
+} // namespace detail
+
+inline constexpr std::string_view kParquetSuffix = ".parquet";
+inline constexpr std::string_view kSidecarSuffix = ".json";
+
+// The shape of a dated finalized name, the only kind with a STAC sidecar:
+// thing=<id>/year=YYYY/month=MM/day=DD/data_HHMM[_NN].parquet. The file part
+// is data_name::parse(). Any other name in a day folder, and every name in
+// another folder, is never dated. The charset and traversal rules are
+// safe_parquet_name's, see dated_parquet_name.
+constexpr bool dated_parquet_shape(std::string_view name) {
+  return name.ends_with(kParquetSuffix) &&
+         detail::dated_stem(
+             name.substr(0, name.size() - kParquetSuffix.size()));
+}
+// The same with ".json", the STAC sidecar of that file.
+constexpr bool dated_sidecar_shape(std::string_view name) {
+  return name.ends_with(kSidecarSuffix) &&
+         detail::dated_stem(
+             name.substr(0, name.size() - kSidecarSuffix.size()));
 }
 
 [[nodiscard]] inline bool dated_parquet_name(const char *name) {
   return safe_parquet_name(name) && dated_parquet_shape(name);
 }
 
+// The Parquet names LIST, OPEN and the serial get take: a dated name, or a
+// dated name below "flash-conflict/", where copy back keeps a flash file whose
+// name the card holds with other bytes. Every other file stays unlisted.
+inline constexpr std::string_view kConflictFolder = "flash-conflict/";
+[[nodiscard]] inline bool archive_parquet_name(const char *name) {
+  if (!safe_parquet_name(name))
+    return false;
+  std::string_view dated{name};
+  if (dated.starts_with(kConflictFolder))
+    dated.remove_prefix(kConflictFolder.size());
+  return dated_parquet_shape(dated);
+}
+
 // The STAC sidecar of a dated finalized Parquet file is "<stem>.json" beside
 // "<stem>.parquet" (#142). LIST and OPEN serve it next to its Parquet (#143).
-inline constexpr std::string_view kParquetSuffix = ".parquet";
-inline constexpr std::string_view kSidecarSuffix = ".json";
 // The largest sidecar the logger writes, stac::kMaxItemBytes. A copy keeps
 // this header free of the STAC component. os_logger.cpp and
 // tools/test_stac_item.cpp check that the two agree.

@@ -12,7 +12,7 @@
 #include <string_view>
 
 // The STAC Thing Collection of one Thing (#145). It follows the canonical form
-// of the stac-opensensor profile at commit dbcc4a41 (PROFILE.md "Canonical
+// of the stac-opensensor profile at commit a2d9d426 (PROFILE.md "Canonical
 // Thing Collection" and "Portolan", scripts/canonical.mjs buildCollection,
 // latestFile and compareFiles). The host gate stac-collection-test proves the
 // output equal to that script under its `differences` rules.
@@ -87,8 +87,8 @@ enum class [[nodiscard]] CollectionError : std::uint8_t {
 };
 [[nodiscard]] const char *collection_error_name(CollectionError error);
 
-// One uploaded file as the Collection needs it. The name is the Item id, the
-// file name without ".parquet". Times are int64 microseconds since the epoch
+// One uploaded file as the Collection needs it. The name is the Item id,
+// "YYYY-MM-DD_data_HHMM[_NN]". Times are int64 microseconds since the epoch
 // and always compare as integers, never as text.
 struct FileSummary {
   std::string_view name;

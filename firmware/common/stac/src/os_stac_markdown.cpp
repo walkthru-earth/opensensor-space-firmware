@@ -979,13 +979,22 @@ void agents(Markdown &md, const Doc &doc) {
   https(md.line().raw("- One file over https is `"), a);
   md.more().raw("year=YYYY/month=MM/day=DD/<file>.parquet`.");
   md.end();
+  md.put("- `<file>` is `data_HHMM`, the UTC start of its 15 minute window. "
+         "More files of the window are `data_HHMM_02`, `data_HHMM_03` and so "
+         "on.");
+  md.put("- Without a listing, ask for each `.parquet` in turn and stop after "
+         "two in a row are missing. This is a quick look.");
+  md.put("  Numbers can be skipped, so it can miss a file. Only a listing "
+         "finds every file.");
+  md.put("- `updated` in collection.json counts only files with an Item, and "
+         "a file can arrive weeks late. List the day folders again.");
   md.put("- Set `hive_types` so the zero padded keys read as integers, and "
          "`union_by_name = true`.");
   gdal(md.line().raw("- GDAL opens one file at a time as `"), a);
   md.more().raw(".");
   md.end();
-  md.put("- Each file has a STAC Item beside it, `<file>.json`, with row "
-         "count, time range and column statistics.");
+  md.put("- A file with a location has a STAC Item beside it, "
+         "`<file>.json`, with row count, time range and column statistics.");
   md.put("");
   md.put("## Schema");
   md.put("");
@@ -1036,8 +1045,10 @@ void agents(Markdown &md, const Doc &doc) {
          "mark them missing.");
   md.put("- `opensensor:aggregate` says how a column rolls up over time, "
          "such as mean or mode.");
-  md.put("- After a reboot one window can hold more than one file, each "
-         "named with its own boot id. Read them all.");
+  md.put("- One window can hold more than one file, after a reboot for "
+         "example. Read them all.");
+  md.put("- A repeated row has the same Thing, boot id and `sequence`. Drop "
+         "repeats by those and never by time.");
   md.put("");
   md.put("## Queries");
   md.put("");

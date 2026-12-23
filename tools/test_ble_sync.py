@@ -24,7 +24,8 @@ from unittest.mock import AsyncMock, patch
 
 import ble_sync as ble
 
-NAME = "thing=abc/unsynced/boot=def/data_unsynced_def_0-1-0.parquet"
+NAME = "thing=abc/year=2026/month=10/day=24/data_0815.parquet"
+OTHER = NAME.replace("_0815", "_0815_02")
 FILE = b"PAR1" + bytes(range(256)) * 3 + struct.pack("<I", 40) + b"PAR1"
 CONFIG = (b'{"ble":{"pair":"random","pin_set":1,"pin_default":0,"bonds":1,"display":1},'
           b'"wifi":{"on":0,"ssid":"","psk_set":0,"state":"off","ip":"","rssi":0,"mac":"aa"},'
@@ -47,9 +48,9 @@ DESCRIPTOR = b'{"type":"Feature","id":"template","x":"' + b"a" * 1259 + b'"}'
 GOLDEN_ABORTED_IDLE = bytes.fromhex("4d00")
 GOLDEN_ABORTED_READ = bytes.fromhex("4d03")
 # LIST_SINCE request and LIST_SINCE_END, byte for byte from the protocol doc.
-GOLDEN_LIST_SINCE = bytes.fromhex("10d4c3b2a1db25350100112233445566778899aabbccddeeff0700000000000000")
-GOLDEN_LIST_SINCE_END = bytes.fromhex("4e020000000000e80300000a00000002d4c3b2a1dc253501"
-                                      "00112233445566778899aabbccddeeff2a00000000000000")
+GOLDEN_LIST_SINCE = bytes.fromhex("10d4c3b2a1db253501" + "00" * 16 + "ff" * 8)
+GOLDEN_LIST_SINCE_END = bytes.fromhex("4e020000000000e80300000a00000000d4c3b2a1dc253501"
+                                      + "00" * 16 + "ff" * 8)
 
 
 # GET_CONFIG page 6, the owner description, with two byte UTF-8 characters.
@@ -151,11 +152,11 @@ class FakeClient:
                 self.emit(bytes([ble.F_ERROR, op, 11]))
                 return
             self.emit(bytes([ble.F_FILE]) + struct.pack("<I", len(FILE)) + NAME.encode())
-            self.emit(bytes([ble.F_FILE]) + struct.pack("<I", 7) + b"legacy-parquet/x.parquet")
+            self.emit(bytes([ble.F_FILE]) + struct.pack("<I", 7) + OTHER.encode())
             self.emit(GOLDEN_LIST_SINCE_END)
         elif op == ble.OP_LIST:
             self.emit(bytes([ble.F_FILE]) + struct.pack("<I", len(FILE)) + NAME.encode())
-            self.emit(bytes([ble.F_FILE]) + struct.pack("<I", 7) + b"legacy-parquet/x.parquet")
+            self.emit(bytes([ble.F_FILE]) + struct.pack("<I", 7) + OTHER.encode())
             self.emit(self.list_end or bytes([ble.F_LIST_END]) + struct.pack("<IHII", 2, 0, 1000, 10))
         elif op == ble.OP_OPEN:
             name = data[1:].decode()
@@ -263,13 +264,11 @@ class FakeClient:
 
 async def run_list_since():
     """LIST_SINCE request, LIST_SINCE_END, cursor file and the ERROR 11 fallback."""
-    cursor = {"mount_epoch": 0xA1B2C3D4, "day": 20260315, "boot": "00112233445566778899aabbccddeeff", "seq": 7}
+    cursor = {"mount_epoch": 0xA1B2C3D4, "day": 20260315, "boot": "00" * 16, "seq": 2**64 - 1}
     assert bytes([ble.OP_LIST_SINCE]) + ble.encode_cursor(cursor) == GOLDEN_LIST_SINCE
     end = ble.decode_list_since_end(GOLDEN_LIST_SINCE_END)
     assert end == {"count": 2, "partials": 0, "sd_kib": 1000, "sd_used_kib": 10, "full": False,
-                   "unsynced_full": True,
-                   "cursor": {"mount_epoch": 0xA1B2C3D4, "day": 20260316,
-                              "boot": "00112233445566778899aabbccddeeff", "seq": 42}}, end
+                   "cursor": {"mount_epoch": 0xA1B2C3D4, "day": 20260316, "boot": "00" * 16, "seq": 2**64 - 1}}, end
     # LIST_END is its first 15 bytes.
     assert ble.decode_list_end(bytes([ble.F_LIST_END]) + GOLDEN_LIST_SINCE_END[1:15])["count"] == 2
     for frame in (GOLDEN_LIST_SINCE_END[:47], GOLDEN_LIST_SINCE_END + b"\0"):
@@ -279,7 +278,7 @@ async def run_list_since():
     await session.start()
     listed, end = await session.list_since(cursor)
     assert client.since_requests == [GOLDEN_LIST_SINCE]
-    assert listed == {NAME: len(FILE), "legacy-parquet/x.parquet": 7} and end["cursor"]["seq"] == 42
+    assert listed == {NAME: len(FILE), OTHER: 7} and end["cursor"]["day"] == 20260316
     old = ble.Session(FakeClient(list_since=False))
     await old.start()
     try:
@@ -496,14 +495,14 @@ SIDECAR_DAY = f"thing={SIDECAR_THING}/year=2026/month=10/day=24"
 # The pinned File Item of that Thing. Only the values that describe the
 # Parquet bytes change below.
 EXAMPLE_ITEM = (Path(__file__).parent / "fixtures/stac/examples" / SIDECAR_DAY
-                / f"data_0815_{SIDECAR_BOOT}_412-487-0.json")
+                / "data_0815.json")
 
 
 def sidecar_for(parquet_name: str, parquet: bytes, rows: int, **asset) -> bytes:
     """The canonical one line File Item a board writes beside `parquet_name`."""
     item = json.loads(EXAMPLE_ITEM.read_text())
     stem = parquet_name.rsplit("/", 1)[1].removesuffix(".parquet")
-    item["id"] = stem
+    item["id"] = f"2026-10-24_{stem}"
     item["assets"]["data"] |= {"href": f"./{stem}.parquet", "file:size": len(parquet),
                                "file:checksum": "1220" + hashlib.sha256(parquet).hexdigest(),
                                "table:row_count": rows} | asset
@@ -511,16 +510,16 @@ def sidecar_for(parquet_name: str, parquet: bytes, rows: int, **asset) -> bytes:
 
 
 def board_archive() -> dict[str, bytes]:
-    """Two dated Parquet files with sidecars, one dated without and one
-    undated, in the order LIST sends them."""
+    """Two Parquet files with sidecars and two without, in the order LIST
+    sends them."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
     files: dict[str, bytes] = {}
-    for index, name in enumerate((f"{SIDECAR_DAY}/data_0815_{SIDECAR_BOOT}_1-3-0.parquet",
-                                  f"{SIDECAR_DAY}/data_0830_{SIDECAR_BOOT}_4-6-0.parquet",
-                                  f"{SIDECAR_DAY}/data_0845_{SIDECAR_BOOT}_7-9-0.parquet",
-                                  f"thing={SIDECAR_THING}/unsynced/boot={SIDECAR_BOOT}/data_unsynced_1-3-0.parquet")):
+    for index, name in enumerate((f"{SIDECAR_DAY}/data_0815.parquet",
+                                  f"{SIDECAR_DAY}/data_0815_02.parquet",
+                                  f"{SIDECAR_DAY}/data_0830.parquet",
+                                  f"{SIDECAR_DAY}/data_0845_47.parquet")):
         sink = pa.BufferOutputStream()
         pq.write_table(pa.table({"sequence": [index * 3 + 1, index * 3 + 2, index * 3 + 3]}), sink)
         files[name] = sink.getvalue().to_pybytes()
@@ -641,10 +640,11 @@ async def run_sidecars():
     for bad in (stem + ".json.partial", stem + ".jsonl", stem + ".txt", stem + ".JSON", stem + ".parquet.json",
                 "/" + sidecar, "../" + sidecar, sidecar.replace("/year", "/../year"), sidecar.replace("/year", "//year"),
                 sidecar + "\n", sidecar.replace("2026", "\u0662026"), "output/" + sidecar, "flash-conflict/" + sidecar,
-                "quarantine/" + sidecar, "legacy-parquet/x.json", "manifest.json", "x.json", ".json",
-                names[-1].removesuffix(".parquet") + ".json", sidecar.replace(SIDECAR_BOOT, SIDECAR_BOOT.upper()),
-                sidecar.replace(SIDECAR_THING, "a" * 129), sidecar.replace("_1-3-0", "_1-3"),
-                sidecar.replace("_1-3-0", "_1-3-" + "0" * 400)):
+                "quarantine/" + sidecar, "manifest.json", "x.json", ".json",
+                sidecar.replace("_0815", f"_0815_{SIDECAR_BOOT}_1-3-0"), sidecar.replace("_0815", "_0815_01"),
+                sidecar.replace("_0815", "_0815_2"), sidecar.replace("_0815", "_0810"),
+                sidecar.replace("_0815", "_2415"), sidecar.replace(SIDECAR_THING, "a" * 129),
+                sidecar.replace("_0815", "_0815_100")):
         try:
             device.safe_archive_name(bad)
         except ValueError:
@@ -676,7 +676,7 @@ async def run_sidecars():
         assert manifest["total_rows"] == 12 and manifest["sidecar_failures"] == [], manifest
         # --limit cuts the same order, so a sidecar never comes without its Parquet.
         client, _, failure = await archive_command(ble.cmd_sync, files, out=root / "some", limit=3)
-        assert failure is None and client.opened == [names[-1], parquet, sidecar], (client.opened, failure)
+        assert failure is None and client.opened == names[:3], (client.opened, failure)
 
         # A single sidecar needs its Parquet in the same archive folder.
         single = root / "single"
@@ -822,7 +822,7 @@ async def run_sidecars():
         out, second = root / "limited", pairs[1]
         await archive_command(ble.cmd_sync, files, {"open_errors": {second: 3}}, out=out, limit=0)
         first_report = json.loads((out / "manifest.json").read_text())["sidecar_failures"]
-        for limit in (1, 4):
+        for limit in (1, 3):
             client, text, failure = await archive_command(ble.cmd_sync, files, out=out, limit=limit)
             assert second not in client.opened and len(client.opened) == limit
             assert isinstance(failure, ble.ProtocolError) and "1 sidecar" in str(failure), (limit, failure)
@@ -903,7 +903,7 @@ async def run():
     status = await session.status()
     assert status["qf"] == 7 and status["qb"] == 123456 and status["part"] == 3, status
     listed, end = await session.list_files()
-    assert listed == {NAME: len(FILE), "legacy-parquet/x.parquet": 7}, listed
+    assert listed == {NAME: len(FILE), OTHER: 7}, listed
     assert end["count"] == 2 and end["sd_kib"] == 1000
     payload, transfer = await session.fetch(NAME, 250)
     assert payload == FILE

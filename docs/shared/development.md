@@ -653,7 +653,9 @@ and by hand from the Actions tab (`workflow_dispatch`).
   index and the job count, so a matrix with a shard too few or too many fails.
   Each task runs under GNU `timeout` from the Pixi
   `coreutils` pin, 300 s by default (`OS_GATE_TASK_TIMEOUT` overrides it), and
-  a stalled task is reported as `TIMEOUT` by name in the gate summary. The
+  a stalled task is reported as `TIMEOUT` by name in the gate summary. Split a
+  task that comes near this limit, as `upload-test` and `upload-mutations-test`
+  run half of the upload mutations each. The
   gate refuses to start when a `*-test` task in `pixi.toml` is missing from its
   list, except the two SDK fixtures the board job runs. Rebalance the shards
   from a fresh CI run's gate summaries when one shard passes 60 percent of its
@@ -723,6 +725,11 @@ CI proves compilation and host logic only. It never flashes a board, and board
 runs stay manual and dated in each bench record. Every action is pinned to a
 full commit SHA. Check the latest stable release before changing a pin.
 
+CodeRabbit skips a pull request with more than 100 files. `.coderabbit.yaml`
+leaves copied and generated files, fixtures and tests out of its review. The
+gate covers those. Use only patterns that start with `!`, any other pattern
+turns the list into an allowlist.
+
 #### Required checks
 
 Make only `CI result` required for `main`. In Settings, Rules, Rulesets, open
@@ -746,7 +753,7 @@ job name `CI result` stable. If a merge queue is enabled later, add a
 | Disconnects, LAN rings or BLE policy | `disconnect-test`, `frame-ring-test`, `ble-policy-test`, `ble-advert-test`, `ble-sync-test`, `lan-concurrency-bench` |
 | Settings, time or location | `config-test`, `network-time-test`, `location-test`, `logger-provision-test` |
 | Logs and persistence | `debug-log-test`, `disconnect-test`, `logger-export-test` |
-| Logger queues and lifecycle | `logger-build-test`, `logger-work-queue-test`, `logger-watchdog-test`, `logger-codec-store-test`, `logger-encoding-test`, `logger-rotation-test`, `logger-footer-test`, `logger-directory-test`, `logger-archive-reset-test` |
+| Logger queues and lifecycle | `logger-build-test`, `logger-work-queue-test`, `logger-watchdog-test`, `logger-codec-store-test`, `logger-encoding-test`, `logger-rotation-test`, `logger-slot-names-test`, `logger-footer-test`, `logger-directory-test`, `logger-archive-reset-test` |
 | Storage governor, CRC cache or DMA buffer | `storage-governor-test`, `crc-cache-test`, `sd-transfer-buffer-test` |
 | An e-paper driver or `epaper_ui/frame_stream.h` | `epd-bus-test`, `epaper-ui-test`, both e-paper board builds |
 | Backup tooling | `backup-test` with offline fake esptool |
@@ -785,7 +792,7 @@ Notifications exceeding negotiated MTU − 3 are omitted after the complete valu
 is cached; use characteristic long reads for complete snapshots.
 LIVE `t`/`rh` are ambient only and CoreS3 sends IMU temperature as `imu_t`. A board
 without an RTC hook has no retained clock anchor; UTC stays null after boot until
-automatic host SET_TIME or successful Wi-Fi SNTP. Raw unsynchronized rows remain in the `unsynced` tree; the mobile archive reconciles derived partitions from same-boot anchors.
+automatic host SET_TIME or successful Wi-Fi SNTP. Until then no row is stored (decision record 0005).
 
 Physical UART owner commands (`owner-pin`, `wifi-profile`, `config-hex`) bypass
 DebugLog for secret-bearing replies. Use `pixi run owner-pin` and

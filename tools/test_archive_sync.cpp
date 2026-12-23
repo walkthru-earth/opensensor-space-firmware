@@ -1536,7 +1536,7 @@ void list_since_cases(Fixture &f, ossync::ArchiveSession &session) {
       .boot = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
       .seq = 0x0102030405060708ULL};
   f.since_result = {
-      .flags = ossync::kListSinceUnsyncedFull,
+      .flags = ossync::kListSinceFull,
       .next = {.mount_epoch = 0xa1b2c3d4,
                .day = 20260316,
                .boot = {0xf0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0f},
@@ -1559,7 +1559,7 @@ void list_since_cases(Fixture &f, ossync::ArchiveSession &session) {
     assert(end.size() == 48 && end[0] == ble::kFrameListSinceEnd);
     assert(get_u32(end.data() + 1) == 3 && get_u16(end.data() + 5) == 65535);
     assert(get_u32(end.data() + 7) == 123 && get_u32(end.data() + 11) == 45);
-    assert(end[15] == ossync::kListSinceUnsyncedFull);
+    assert(end[15] == ossync::kListSinceFull);
     assert(get_u32(end.data() + 16) == 0xa1b2c3d4);
     assert(get_u32(end.data() + 20) == 20260316);
     assert(end[24] == 0xf0 && end[39] == 0x0f);
@@ -1698,8 +1698,7 @@ void sidecar_cases(const std::string &root) {
     made += part;
     assert(::mkdir(made.c_str(), 0700) == 0);
   }
-  const std::string stem =
-      day + "/data_0910_0123456789abcdef0123456789abcdef_1-90-0";
+  const std::string stem = day + "/data_0915";
   const std::string parquet = stem + ".parquet", json = stem + ".json";
   Fixture f(directory.c_str());
   write_file(directory + "/" + parquet, f.bytes);
@@ -1803,8 +1802,7 @@ void sidecar_cases(const std::string &root) {
   }
 
   // A sidecar whose Parquet is gone is not a finalized file.
-  const std::string lone =
-      day + "/data_0920_0123456789abcdef0123456789abcdef_91-180-0.json";
+  const std::string lone = day + "/data_0930.json";
   write_file(directory + "/" + lone, sidecar);
   open_name(lone, ble::Link::Ble);
   expect_error(f, ble::kErrNotFinalized);

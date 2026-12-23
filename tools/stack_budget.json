@@ -4638,8 +4638,8 @@
       "tasks": {
         "parquet-sd": {
           "stack_bytes": 24576,
-          "measured": 12032,
-          "budget": 13248
+          "measured": 11552,
+          "budget": 12736
         },
         "nimble_host": {
           "measured": 6944,
@@ -4657,8 +4657,8 @@
         },
         "os-upload": {
           "stack_bytes": 12288,
-          "measured": 11280,
-          "budget": 11680
+          "measured": 8880,
+          "budget": 9792
         },
         "board": {
           "task_name": "cores3-board",
@@ -4809,8 +4809,8 @@
       "tasks": {
         "parquet-sd": {
           "stack_bytes": 24576,
-          "measured": 12096,
-          "budget": 13312
+          "measured": 11616,
+          "budget": 12800
         },
         "nimble_host": {
           "measured": 6944,
@@ -4828,8 +4828,8 @@
         },
         "os-upload": {
           "stack_bytes": 12288,
-          "measured": 11280,
-          "budget": 11680
+          "measured": 8880,
+          "budget": 9792
         },
         "os-gnss": {
           "stack_bytes": 4096,
@@ -5526,8 +5526,8 @@
       "tasks": {
         "parquet-sd": {
           "stack_bytes": 24576,
-          "measured": 11632,
-          "budget": 12800
+          "measured": 11152,
+          "budget": 12288
         },
         "nimble_host": {
           "measured": 6944,
@@ -5545,8 +5545,8 @@
         },
         "os-upload": {
           "stack_bytes": 12288,
-          "measured": 11280,
-          "budget": 11680
+          "measured": 8880,
+          "budget": 9792
         },
         "board": {
           "task_name": "os-board",
@@ -5680,8 +5680,8 @@
       "tasks": {
         "parquet-sd": {
           "stack_bytes": 24576,
-          "measured": 11664,
-          "budget": 12864
+          "measured": 11184,
+          "budget": 12352
         },
         "nimble_host": {
           "measured": 6944,
@@ -5699,8 +5699,8 @@
         },
         "os-upload": {
           "stack_bytes": 12288,
-          "measured": 11280,
-          "budget": 11680
+          "measured": 8880,
+          "budget": 9792
         },
         "board": {
           "task_name": "os-board",

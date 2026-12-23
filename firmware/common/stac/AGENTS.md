@@ -2,21 +2,20 @@
 
 `src/os_stac_item.*` builds the STAC File Item a board writes as `<file>.json`
 next to each finalized dated Parquet file (#142). It follows the canonical form
-of stac-opensensor commit `dbcc4a41050c13460b0f7c129f6e66f6e74c52be`
+of stac-opensensor commit `a2d9d4267afa41b8eb1f6498c1799d0b839344d2`
 (`PROFILE.md` "Canonical File Item" and `scripts/canonical.mjs` `buildItem`).
 The extension and profile URLs stay `/v0.1.0/` (stac-opensensor OD-2026-12-17-2).
-That `buildItem` adds two no Item rules. The rotation interval must be 600,
-900, 1800 or 3600 seconds, and the HHMM of the file name must be the start of
-the window that holds the earliest row.
+The HHMM of the file name must be the start of the 15 minute window that holds
+the earliest row. The Item id is `YYYY-MM-DD_data_HHMM[_NN]`, and the name holds
+only the time, so the Item carries `opensensor:boot_id`,
+`opensensor:sequence_range` and `opensensor:file_counter`. A file without a boot
+id or with a row that has no sequence gets no Item.
 
 - The `parent` link is `../catalog.json`, the month Catalog a catalog host
   writes in the bucket. The data asset has a `title` and a `description`.
   The card and the phone archive hold no month Catalog, so there `parent`
   dangles. The app must never resolve `parent` locally and reads sidecars by
-  path. Sidecars written before this change keep `parent`
-  `../../../collection.json` and no data `title` or `description`, and the
-  firmware never rewrites them. The `parent` href is how the app tells the
-  two Item shapes apart (PROFILE.md "File Item forms").
+  path.
 - Board neutral. It touches no storage, NVS, radio or board pins. A board opts
   in through `oslogger::Config::stac_columns`, a table built at compile time by
   `stat_columns()` from its FIELD and SEM tables. No board name appears here.
@@ -38,7 +37,7 @@ the window that holds the earliest row.
   `profile.json` and extension `schema.json`. A new profile commit means copying
   the fixtures again and regenerating `cases.json`, never editing them here.
   The copies come from stac-opensensor commit
-  `732983f0f65a3cb23614c0c589c1886455d420cb`. Move them with
+  `a2d9d4267afa41b8eb1f6498c1799d0b839344d2`. Move them with
   `contract-copies-update`, see `tools/AGENTS.md`. The values of the 88
   column Waveshare fixture are synthetic, not measurements (#292). When a
   board gains a statistics column, the gate fails until the fixture rows hold it. stac-opensensor
@@ -107,7 +106,7 @@ and the box are the union of every uploaded File Item.
   unknown provider role, a storage scheme that breaks the checks.mjs
   `portolanErrors` rules (`BadStorage`) and a prefix that is empty, over 384
   bytes, not printable ASCII or has a slash at either end.
-- Prefix change (dbcc4a41). The script reads `owner.target`, builds the glob
+- The prefix (since dbcc4a41, the same at a2d9d426). The script reads `owner.target`, builds the glob
   and the storage scheme with `targetOf`, and ignores the old `owner.prefix`.
   The builder never reads a target. The upload component gives its results,
   `Owner.glob_scheme` (s3, gs or az, empty means s3), `Owner.prefix` (the
@@ -118,7 +117,7 @@ and the box are the union of every uploaded File Item.
   extension is listed exactly when `Owner.storage` has a type, and the
   Portolan extension is always listed. `upload::storage_fields()` fills
   `Owner.storage`, and `tools/test_upload.cpp` checks it and
-  `glob_location` against the `targetOf` values of the dbcc4a41 cases for
+  `glob_location` against the `targetOf` values of the a2d9d426 cases for
   aws, generic with and without region, sourcecoop, azure_sas and gcs.
 - Input JSON (the template, contacts, hint and scale values) is read by a
   bounded scanner, at most 24 levels deep and with no escaped key, and copied
@@ -153,7 +152,7 @@ and the box are the union of every uploaded File Item.
 
 `src/os_stac_markdown.*` renders the README.md and AGENTS.md a host puts next
 to a Thing Collection, the text of `scripts/portolan.mjs`
-`renderCollectionReadme` and `renderCollectionAgents` at commit `732983f0`,
+`renderCollectionReadme` and `renderCollectionAgents` at commit `a2d9d426`,
 byte for byte. The storage worker renders both from the Collection bytes
 for the uploader (#144).
 

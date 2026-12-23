@@ -173,7 +173,7 @@ Base UUID `255f595e-XXXX-47ed-8e0d-59994199b680`; the 16-bit field selects the a
 ### `info` (read)
 
 ```json
-{"proto":3,"fw":"idf-cores3-parquet-v6.45","schema":"cores3-telemetry-v6","cols":81,
+{"proto":3,"fw":"idf-cores3-parquet-v6.46","schema":"cores3-telemetry-v6","cols":81,
  "dict":"<64 hex, SHA-256 of telemetry_fields.inc>","desc":"<first 16 hex of desc>",
  "thing":"<uuid>","dev":"<12 hex device_id>","boot":"<32 hex boot id>","max_read":16384}
 ```
@@ -181,7 +181,7 @@ Base UUID `255f595e-XXXX-47ed-8e0d-59994199b680`; the 16-bit field selects the a
 `schema`, `cols`, `dict` and `fw` describe the consuming board image. The example
 is CoreS3, while Waveshare advertises its own 88-column schema
 `waveshare-sim7670g-telemetry-v7`, dictionary `waveshare-sim7670g-telemetry-v10`
-and firmware `idf-waveshare-parquet-v2.39`. Clients use that identity to interpret shortened LIVE keys. `thing`, `dev`
+and firmware `idf-waveshare-parquet-v2.40`. Clients use that identity to interpret shortened LIVE keys. `thing`, `dev`
 and `boot` match the archive identities. `dev` is the salted `device_id`
 (#172), the first six bytes of SHA-256 over `opensensor-device-id-v1`, the
 device salt in NVS `parquet/devsalt` and the Wi-Fi MAC, never the MAC itself. `max_read` is the largest `length` the
@@ -200,7 +200,7 @@ Waveshare 327, checked by `pixi run ble-advert-test` with 48 bytes of headroom.
 Notified after every sample (every 10 s), stored, held or skipped, and after any `control` request that changes state.
 
 ```json
-{"up_s":12345,"int_s":900,"buf":12,"fin":764,"drop":0,"err":0,"miss":0,
+{"up_s":12345,"buf":12,"fin":764,"drop":0,"err":0,"miss":0,
  "fail":0,"codec":"LZ4_RAW","utc":1,"gen":1,"clk":2,"rtc":1,"sd":1,
  "sd_state":0,"sd_kib":31166976,"sd_used_kib":34176,"heap":180000,"part":0,"open":180,
  "open_rg":2,"dc":3,"dr":12}
@@ -209,7 +209,6 @@ Notified after every sample (every 10 s), stored, held or skipped, and after any
 | Key | Meaning |
 | --- | --- |
 | `up_s` | seconds since boot |
-| `int_s` | rotation interval in seconds (600 or 900; firmware v6 adds 1800 and 3600, set over serial only) |
 | `buf` | rows buffered in RAM, not yet in any file. Since decision record 0005 it includes rows waiting for the first UTC anchor |
 | `open` / `open_rg` | firmware v6: rows and row groups already written and synced into the open `.partial` file whose footer is still pending; they become listable after the window closes or a `FLUSH`. Absent on v5 |
 | `fin` / `drop` / `err` / `miss` | same counters as `PARQUET STATUS` and the row fields `files_finalized`, `rows_dropped`, `storage_errors`, `sample_deadlines_missed` |
@@ -340,7 +339,7 @@ by direction.
 | `CONFIG_CHUNK` | `0x4A` | BLE only: `flags` u8 (same as CONFIG), `total_json_bytes` u16 LE, `offset` u16 LE, then a raw UTF-8 JSON slice. The header is 6 bytes; slices are at most 128 bytes and frames never exceed negotiated `payload_max`. A UTF-8 character may cross frames, so assemble bytes before decoding JSON. Require contiguous offsets from zero until `offset + slice_bytes = total_json_bytes`, with identical flags and total length on each chunk. There is no terminal frame; abandon an incomplete answer and make a fresh GET_CONFIG request |
 | `ERROR` | `0x7F` | `op` u8, `code` u8, `detail` utf8 |
 
-The status JSON remains bounded to 480 bytes. The actual formatter retains every key at 478 bytes with the widest representable values, including `sd_state`, `dc=65535`, `dr=255`, `nt=65535`, `clk`/`rtc` at their u8 limit, `ls` at its u32 limit, and the clamped `utc_ms`, `clk_age_s` and `miss` (473 for LZ4), checked by `pixi run logger-status-test`, which also requires 2 bytes of headroom. STATUS is full, a new key must replace one. In addition to the existing counters, `part` is the number of retained `.partial` files found by the startup/list scan, while `qf` and `qb` are the total file count and total bytes currently under `/output/quarantine/` after startup quarantine completes. `qf` and `qb` include files preserved by earlier boots, not only files moved during the current boot; both saturate at their unsigned integer limits rather than wrapping.
+The status JSON remains bounded to 480 bytes. The actual formatter retains every key at 459 bytes with the widest representable values, including `sd_state`, `dc=65535`, `dr=255`, `nt=65535`, `clk`/`rtc` at their u8 limit, `ls` at its u32 limit, and the clamped `utc_ms`, `clk_age_s` and `miss` (454 for LZ4), checked by `pixi run logger-status-test`, which also requires 2 bytes of headroom. A new key may use at most the 19 bytes that `int_s` left. In addition to the existing counters, `part` is the number of retained `.partial` files found by the startup/list scan, while `qf` and `qb` are the total file count and total bytes currently under `/output/quarantine/` after startup quarantine completes. `qf` and `qb` include files preserved by earlier boots, not only files moved during the current boot; both saturate at their unsigned integer limits rather than wrapping.
 
 `ERROR.op` echoes the **first byte of the request** as received, even when that byte is not a known opcode (code 11); an empty write is reported as `op=0x01 code=1 detail="empty"`. `OPENED.name` is the requested name in full; the device does not shorten it (names are 9 to 384 bytes, so on an MTU-517 link every `OPENED` fits one PDU, another reason the phone must negotiate 517). A `FILE` entry whose name would not fit `payload_max − 5` aborts LIST with error 7 (`detail="mtu"`) and is logged on serial as `BLE LIST SKIP`. An archive exceeding the u32 count capacity aborts LIST with error 7 (`detail="count"`). Filesystem enumeration failures (including an SD read failure after earlier entries) abort LIST with error 8. Neither case produces `LIST_END`. Clients commit a replacement listing only after a valid `LIST_END`; preceding `FILE` entries alone are an incomplete snapshot. The device clears its `new_files` hint only after a complete scan and accepted `LIST_END` delivery. `READ_END.next_offset` always equals `offset + bytes actually delivered in CHUNK frames`; a phone that received fewer bytes has lost a notification and must treat the **window** as failed, never trust `next_offset` over its own count, and a failed window is retried with a new `READ` from the phone's own offset, not an aborted sync. Measured 2026-09-17: an Android phone's Bluetooth stack dropped runs of 16 to 18 consecutive notifications at the start of a window while the board's Wi-Fi was active (the same windows reached a Mac intact), so clients should keep reading until that request's `READ_END` before re-issuing, and are advised to use ≤ 4 KiB windows over BLE (16 KiB over LAN).
 
@@ -348,9 +347,9 @@ Error codes: 1 malformed request · 2 invalid name · 3 not a finalized file (a 
 
 Rules:
 
-- **Names** are the same relative paths the serial `PARQUET FILE name=` line prints: `thing=…/year=…/month=…/day=…/data_HHMM_<boot>_<first>-<last>-<n>.parquet`, `thing=…/unsynced/boot=…/…`, `flash-conflict/thing=…/…` (a flash fallback file whose name the card held with other bytes, see the flash fallback note below), or `legacy-parquet/…`. Since #5, `codec-test` copies live under `/sd/bench/boot=…/` outside the archive root and are never listed. Older cards may still list `benchmarks/boot=…/…`. Same character whitelist as `safe_name()` in the firmware: `[0-9a-z._=/-]`, no `..`, no `//`, ends in `.parquet`. A name is 9 to 384 bytes and never starts with `/` ([`safe_parquet_name`](../../firmware/common/src/sync_codec.h)). The one other name is the STAC sidecar `<stem>.json` of a dated Parquet, see the sidecar rule below. `OPEN` answers `ERROR` 2 `detail="length"` for an empty name or one of 400 bytes or more, and `ERROR` 2 `detail="charset"` for any other name that fails the rule ([`ArchiveSession::open`](../../firmware/common/connectivity/src/archive_sync.cpp)). `LIST` checks a legacy name before it adds the 15 byte `legacy-parquet/` prefix, so a listed legacy name can reach 399 bytes. `OPEN` checks the full name, so it refuses a listed name over 384 bytes with `ERROR` 2 ([`ListVisitor` and `resolve_path`](../../firmware/common/logger/src/os_logger.cpp)).
+- **Names** are the same relative paths the serial `PARQUET FILE name=` line prints: `thing=…/year=…/month=…/day=…/data_HHMM.parquet` or `…/data_HHMM_02.parquet` up to `_99`, and `flash-conflict/thing=…/…` (a flash fallback file whose name the card held with other bytes, see the flash fallback note below). A file on the card with any other name is ignored. It is not listed, and `OPEN` answers `ERROR` 2 for it. Since #5, `codec-test` copies live under `/sd/bench/boot=…/` outside the archive root and are never listed. Same character whitelist as `safe_name()` in the firmware: `[0-9a-z._=/-]`, no `..`, no `//`, ends in `.parquet`. A name is 9 to 384 bytes and never starts with `/` ([`safe_parquet_name`](../../firmware/common/src/sync_codec.h)). The one other name is the STAC sidecar `<stem>.json` of a dated Parquet, see the sidecar rule below. `OPEN` answers `ERROR` 2 `detail="length"` for an empty name or one of 400 bytes or more, and `ERROR` 2 `detail="charset"` for any other name that fails the rule ([`ArchiveSession::open`](../../firmware/common/connectivity/src/archive_sync.cpp)).
 - **`OPEN`** runs the finalized-file check (magic `PAR1` head and tail, footer length sane, size 12 to 1,048,576 bytes) and returns the CRC-32 (IEEE, same as the serial `crc32=` field) of the whole file. The device remembers the CRC it computed when it finalized the file, keyed by path, size and modification time, so `OPEN` of a recent file skips the full read. A cache miss (an older file, a reboot, a remount) reads the whole file once. Either way the value is the same. At most one logical file is open per connection; a new `OPEN` implicitly closes that connection's previous one without affecting other connections. Handles start at 1 and are invalid after disconnect. A path that does not exist is `ERROR` 3. A file the device cannot open for another reason, such as a full descriptor table, is `ERROR` 4. Both carry the requested name as `detail`. A file larger than 1,048,576 bytes fails the finalized check, so `OPEN` answers `ERROR` 3 for it ([`check_file`](../../firmware/common/logger/src/os_logger.cpp), [`parquet_complete`](../../firmware/common/src/sync_codec.h)). `LIST` and `LIST_SINCE` check only the name and that the size fits u32, not this cap, so such a file is still listed on every sync.
-- **STAC sidecar** (#142, #143). The board writes a STAC File Item `<stem>.json` next to each dated Parquet `<stem>.parquet` when the board enables the STAC columns. `LIST` and `LIST_SINCE` send its `FILE` frame right after the frame of its Parquet, and `LIST_END` and `LIST_SINCE_END` count both frames. Its name is the dated Parquet name `thing=…/year=YYYY/month=MM/day=DD/data_HHMM_<32 hex boot>_<first>-<last>-<n>.parquet` with `.json` in place of `.parquet` ([`safe_sidecar_name`](../../firmware/common/src/sync_codec.h)). No other `.json` is ever listed or opened. That excludes a `.json.partial`, any json under `unsynced/`, `flash-conflict/`, `quarantine/`, `legacy-parquet/` or `bench/`, and a json whose Parquet is not beside it. `OPEN` of any other `.json` name answers `ERROR` 2 `detail="charset"`. `OPEN` of a sidecar name checks that its Parquet exists as a regular file on the card or the flash volume, that the json is 2 to 435,024 bytes (the largest Item the writer can produce, `stac::kMaxItemBytes`), and that its first byte is `{` and its last byte `}`. A missing Parquet, a missing sidecar or a failed check answers `ERROR` 3 with the name as `detail`. `OPENED.crc32` is the CRC-32 of the whole json, computed on every `OPEN` (the finalize CRC cache holds Parquet files only). The sidecar is looked up like its Parquet, card first, then flash. Copy back moves the Parquet before its sidecar, so for a short time the Parquet is on the card and the json on flash, and both are listed and served. A json on the card whose Parquet is only on flash is never listed. A Parquet without a sidecar (a board without STAC columns, or a sidecar write that failed) is listed alone. The serial `PARQUET FILE` lines and the `PARQUET SCAN files=` count still cover Parquet files only, and the serial `BLE OPEN` line of a sidecar always says `crc=miss` ([`ListVisitor::emit_sidecar`, `check_sidecar`](../../firmware/common/logger/src/os_logger.cpp), [`list_merge::sidecar`](../../firmware/common/logger/src/os_logger_list_merge.h)).
+- **STAC sidecar** (#142, #143). The board writes a STAC File Item `<stem>.json` next to each dated Parquet `<stem>.parquet` when the board enables the STAC columns. `LIST` and `LIST_SINCE` send its `FILE` frame right after the frame of its Parquet, and `LIST_END` and `LIST_SINCE_END` count both frames. Its name is the Parquet name with `.json` in place of `.parquet` ([`safe_sidecar_name`](../../firmware/common/src/sync_codec.h)). No other `.json` is ever listed or opened. That excludes a `.json.partial`, any json under `flash-conflict/`, `quarantine/` or `bench/`, and a json whose Parquet is not beside it. `OPEN` of any other `.json` name answers `ERROR` 2 `detail="charset"`. `OPEN` of a sidecar name checks that its Parquet exists as a regular file on the card or the flash volume, that the json is 2 to 435,024 bytes (the largest Item the writer can produce, `stac::kMaxItemBytes`), and that its first byte is `{` and its last byte `}`. A missing Parquet, a missing sidecar or a failed check answers `ERROR` 3 with the name as `detail`. `OPENED.crc32` is the CRC-32 of the whole json, computed on every `OPEN` (the finalize CRC cache holds Parquet files only). The sidecar is looked up like its Parquet, card first, then flash. Copy back moves the Parquet before its sidecar, so for a short time the Parquet is on the card and the json on flash, and both are listed and served. A json on the card whose Parquet is only on flash is never listed. A Parquet without a sidecar (a board without STAC columns, or a sidecar write that failed) is listed alone. The serial `PARQUET FILE` lines and the `PARQUET SCAN files=` count still cover Parquet files only, and the serial `BLE OPEN` line of a sidecar always says `crc=miss` ([`ListVisitor::emit_sidecar`, `check_sidecar`](../../firmware/common/logger/src/os_logger.cpp), [`list_merge::sidecar`](../../firmware/common/logger/src/os_logger_list_merge.h)).
 - **Flash fallback** ([0004](decisions/0004-flash-fallback-archive.md)). A name keeps the same relative path on the card and on flash. `LIST` shows a flash file the card does not hold, and `OPEN` and `READ` look on the card first, then on flash. Copy back can free a flash file between a `LIST` and a later `OPEN` or `READ`. When the card is still Ready the name is found there with the same bytes. When neither root holds it, `OPEN` answers `ERROR` 3 (`detail` is the name, a missing path reads as not finalized), and a `READ` whose stream must reopen after a remount answers `ERROR` 5. The phone then lists again and opens the name it finds, which is on the card. A phone that already holds the file under that name has nothing to fetch. When the card already holds a name with other bytes, the board keeps both and renames the flash file to `flash-conflict/<name>` (#212). `LIST` then names it with that prefix, first on flash and after its copy on the card, so the phone fetches it as one more file. Its rows may overlap the file of the plain name, so the phone keeps both and never merges or replaces either.
 - **CRC-32 check values.** Device (ROM table routine) and host tools agree on these, and a phone CRC implementation must too. Empty input is `00000000`. ASCII `123456789` is `cbf43926`. ASCII `The quick brown fox jumps over the lazy dog` is `414fa339`. The 1 MiB fixture whose byte `i` is `((i*31+7) & 0xff) ^ ((i>>12) & 0xff)` is `391e95d7`. Chunk boundaries never change the result.
 - **`READ`** is clipped to `max_read` and to end-of-file. Chunks are delivered in offset order; `next_offset` tells the phone where to continue. Offsets are absolute, so a phone can resume after a disconnect by `OPEN` + `READ` from where it stopped, provided `size` and `crc32` in the new `OPENED` frame match the earlier one (the file is immutable, so they must). After a storage remount the card may have been edited or swapped, so the first `READ` on each open handle runs the finalized check again. The same `size` and `crc32` keep the handle and the read proceeds. Only a proven change drops the handle. That is a different size or CRC from a completed check, or a file that is missing or no longer finalized on a card that mounted again. That `READ` answers `ERROR` 5 (bad handle), as does every later `READ` or `CLOSE` on it. The phone fails that file for the current run and a fresh `LIST` and `OPEN` decide what to fetch next. While the card has not mounted again, or when the check hits an I/O error or a short read, or the descriptor table is full, `READ` answers `READ_END` status 4 with no `CHUNK`. The handle stays valid and the check runs on the next `READ`. `CLOSE` on a handle still waiting for its check answers `CLOSED`.
@@ -625,7 +624,7 @@ malformed credential cannot be echoed into the diagnostic ring.
 
 **Built (#144).** [Decision record 0006](decisions/0006-upload-to-any-object-storage.md)
 fixed it on 2026-12-17. The target model follows the stac-opensensor profile
-[Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/7af9be2e69a3a546d3012a272567a488331c6ceb/PROFILE.md#upload-targets)
+[Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/a2d9d4267afa41b8eb1f6498c1799d0b839344d2/PROFILE.md#upload-targets)
 at commit `7af9be2e`. Every board builds with `CONFIG_OS_UPLOAD_ENABLE`, takes
 the `up.` keys below and answers `GET_CONFIG` pages 8 to 12. Nothing uploads
 until the owner commits a target and sets `up.on=1`. A build without the
@@ -637,8 +636,8 @@ precedent).
 
 A Thing uploads its own finalized files straight from the device over Wi-Fi
 to one object store the owner picks, as soon as each file is ready. Only
-dated `year=/month=/day=` files and their File Items upload. Files under
-`unsynced/`, `flash-conflict/` or `legacy-parquet/` never do
+`data_HHMM` files and their File Items upload, and never one of the slot in
+use. Files with another name or under `flash-conflict/` never do
 (`os_upload_policy`). The phone only configures it. Upload never replaces
 local sync, and it never deletes, renames or rewrites a file on the card, the
 flash volume or the phone.
@@ -787,7 +786,7 @@ a credential belongs to one provider.
 
 The device builds each request URL and the Collection `storage:schemes`
 entry from the same fields, as the profile's
-[Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/7af9be2e69a3a546d3012a272567a488331c6ceb/PROFILE.md#upload-targets)
+[Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/a2d9d4267afa41b8eb1f6498c1799d0b839344d2/PROFILE.md#upload-targets)
 table asks. `<e>` is `up.endpoint`, `<scheme>` and `<host>` its parts.
 
 | Target | Request URL | `partition:glob` starts | `storage:schemes.upload` |
@@ -1029,7 +1028,7 @@ object lands, so a commit that changes only those keeps the ledger.
 - A commit that moves the target to another destination starts that
   destination's ledger. Every dated file of this Thing on the card then
   uploads again, oldest first, and the first Thing Collection there goes up
-  after that backfill. Files in `unsynced/` and files of another Thing stay
+  after that backfill. Files of another Thing stay
   local, as on any destination. The backfill puts follow the target's
   create only policy like every other put, so with `up.create_only=off`, or
   a generic Backblaze target in `auto`, they carry no write precondition and
@@ -1044,7 +1043,7 @@ object lands, so a commit that changes only those keeps the ledger.
   earlier build wrote, stay on the card unread.
 - After a firmware update the Thing Collection names the board template of
   the running firmware, which writes the latest file. The profile
-  ([Writers](https://github.com/walkthru-earth/stac-opensensor/blob/7af9be2e69a3a546d3012a272567a488331c6ceb/PROFILE.md#writers))
+  ([Writers](https://github.com/walkthru-earth/stac-opensensor/blob/a2d9d4267afa41b8eb1f6498c1799d0b839344d2/PROFILE.md#writers))
   takes the template link from the file with the latest `end_datetime`.
   Each Parquet keeps its own footer `template.href`, so files from an older
   template still name it. Until the first file of the running firmware is
@@ -1078,13 +1077,13 @@ sdkconfig.
 | Namespace | Keys at their largest | Entries |
 | --- | --- | --- |
 | `oscfg` | `cfg` 829 B, `owner` 433 B, `setup` 20 B | 48 |
-| `parquet` | `thing` 37 B string, `codec` u8, `boots` 260 B | 16 |
+| `parquet` | `thing` 37 B string, `codec` u8, `boots` 260 B, which this firmware leaves unread, `slots` 192 B, the used names, `named` u8 (#145) | 25 |
 | `osflash` | `formatted` u8, `copies` u32 | 3 |
 | `osdump` | `reported` 37 B | 5 |
 | `ospanel` | `ui` 13 B, e-paper boards only | 4 |
 | `nimble_bond` | `CONFIG_BT_NIMBLE_MAX_BONDS=3`, so `our_sec` and `peer_sec` 88 B each per bond, 12 `cccd_sec` of 16 B, 3 `csfc_sec`, `local_irk`, 3 `rpa_rec` | 88 |
 | `phy` | `cal_version`, `cal_mac` 6 B, `cal_data` 1904 B | 67 |
-| **Firmware model** | | **231** |
+| **Firmware model** | | **240** |
 
 Each board also holds entries that this firmware does not write and that
 nothing may erase, because NVS is never erased during a migration. The
@@ -1109,23 +1108,29 @@ chunk header, in case NVS splits it across two pages.
 | An `s3` slot set, key id and secret of 128 B each | 12 |
 | A `sourcecoop` slot set, the 40 B key | 4 |
 | `ext`, the uploaded extent summary of 57 B, version 2 with its ledger id (#144) | 4 |
-| A committed target and its extent, 1 + 25 + 19 + 4 | 49 |
-| During a commit, both `cfg` copies, two slot sets and `ext`, 1 + 2 × 25 + 2 × 19 + 4 | 93 |
+| `put`, the remembered PUT of 24 B, only while a PUT has no answer yet (#145) | 3 |
+| A committed target, its extent and `put`, 1 + 25 + 19 + 4 + 3 | 52 |
+| During a commit, both `cfg` copies, two slot sets, `ext` and `put`, 1 + 2 × 25 + 2 × 19 + 4 + 3 | 96 |
 
-The storage worker writes both the commit and `ext`, so an `ext` rewrite
-never lands inside a commit. The worst moment is a commit in flight while an
+The storage worker writes the commit, `ext`, `put` and `parquet/slots`, one at a
+time, so no rewrite of the other three lands inside a commit. The worst moment is a commit in flight while an
 `oscfg` rewrite (28 entries) and a PHY recalibration (63 entries) land at the
 same time. That is 91 more.
 
 | Board | Model plus legacy | With a target | During a commit | Commit, `oscfg` rewrite and PHY recalibration | Free of 504 |
 | --- | --- | --- | --- | --- | --- |
-| CoreS3 | 231 + 57 = 288 | 337 | 381 | 472 | 32 |
-| Waveshare ePaper-3.97 | 231 + 48 = 279 | 328 | 372 | 463 | 41 |
-| Waveshare V2 | 231 + 34 = 265 | 314 | 358 | 449 | 55 |
-| CrowPanel | 231 + 1 = 232 | 281 | 325 | 416 | 88 |
+| CoreS3 | 240 + 57 = 297 | 349 | 393 | 484 | 20 |
+| Waveshare ePaper-3.97 | 240 + 48 = 288 | 340 | 384 | 475 | 29 |
+| Waveshare V2 | 240 + 34 = 274 | 326 | 370 | 461 | 43 |
+| CrowPanel | 240 + 1 = 241 | 293 | 337 | 428 | 76 |
 
-So the fullest board, the CoreS3, keeps at least 32 entries free in the
-worst case, and 167 with a committed target in normal use. That fit is why
+So the fullest board, the CoreS3, keeps 20 entries free in the
+worst case, and 155 with a committed target in normal use. This is arithmetic, no
+board was measured. A blob needs its entries in one page, so NVS can refuse a
+write a little before the last free entry. `slots` and `put` are packed to 6 and
+1 data entries for this reason, one byte more in either costs an entry. A full
+NVS makes the file take a random number, see
+[0007](decisions/0007-predictable-names-and-day-index.md). That fit is also why
 `up.endpoint` and `up.prefix` stop at 128 bytes, `up.source_url` at 96
 bytes (the `owner.url` limit) and `up.az.sas` at 512 bytes. A container SAS
 with a stored access policy is about 120 bytes, and one with `sp`, `st` and
@@ -1149,7 +1154,7 @@ erased, before a commit, during it with every field at its widest, and
 after it.
 
 The CA stays out of NVS because a 4096 byte CA in two slots would add about
-262 entries, more than the 171 the CoreS3 has free with a target. A session token for `s3` is
+262 entries, more than the 155 the CoreS3 has free with a target. A session token for `s3` is
 not offered for the same reason and because it cannot last (see
 [0006](decisions/0006-upload-to-any-object-storage.md#options-not-taken)).
 
@@ -1195,7 +1200,7 @@ Page 8 for each kind, with example values.
 
 ```json
 {"up":{"state":"uploading","collection":"ok","err":null,"code":"","http":201,"retry_s":null,
- "queued":12,"done":40,"kib":610,"last_ok":1797465600,"last_err":null,
+ "queued":12,"done":40,"taken":0,"kib":610,"last_ok":1797465600,"last_err":null,
  "test":{"state":"done","result":"ok","create_only":"honoured","overwrite":"ok",
  "err":null,"code":"","http":200,"at":1797465000}}}
 ```
@@ -1208,8 +1213,9 @@ Page 8 for each kind, with example values.
 | `code` | the provider error code of that error, at most 40 bytes of `[A-Za-z0-9.]`, such as `AccessDenied` or `InvalidIdentityToken`, empty when none |
 | `http` | the HTTP status of the last response, null before any |
 | `retry_s` | whole seconds to the next attempt while `state` is `backoff`, at most 3600, else null |
-| `queued` | Parquet files and File Items still to upload, counted by the last complete archive walk, null before the first walk of the boot. A u32 that saturates |
-| `done` | objects put or found already there since boot, a u32 that saturates |
+| `queued` | Parquet files and File Items still to upload, files of the slot in use included, counted by the last complete archive walk, null before the first walk of the boot. A u32 that saturates |
+| `done` | objects put since boot, or found there from our own lost retry, a u32 that saturates |
+| `taken` | files on the card whose name holds other bytes in the store, so they were not uploaded. Counted by the last complete archive walk like `queued`, so it is still there after a restart. Null before the first walk of the boot, a u32 that saturates |
 | `kib` | KiB put since boot, a u32 that saturates |
 | `last_ok` / `last_err` | Unix seconds of the last success and the last error since boot, null when none |
 | `test` | the last [test target](#test-target) result since boot |
@@ -1236,9 +1242,19 @@ Error classes. *Stop* means the uploader waits for a new commit (a changed
 | `offline`, `clock` | only in `test.err`, the test found no network or no trusted UTC | |
 
 A 412, or an Azure 409 `BlobAlreadyExists`, on a create only PUT means the
-object is already there. The device records it as uploaded, never as an
-error. Source.coop `ExpiredToken` refreshes the credentials and is not an
-error either.
+store already has that name. The device tells two cases apart
+([record 0007](decisions/0007-predictable-names-and-day-index.md)).
+
+- **Our own retry.** The device remembers the last PUT whose answer was lost,
+  by name, size, CRC-32 and destination. When all four match, the object counts
+  in `done`.
+- **Taken.** Any other 412. The file counts in `taken` and never in `done`,
+  `last_err` is set, the log says `PARQUET ERROR operation=upload reason=taken`,
+  and the upload goes on with the next file. The file stays on the card and its
+  Item is not uploaded. When `taken` is above 0 the app warns the owner.
+
+`err` stays null in both cases and nothing backs off. Source.coop
+`ExpiredToken` refreshes the credentials and is not an error either.
 
 STATUS `nt` bit 6 `upload_stopped` (#144) is raised while `state` is
 `stopped`, so a phone that reads only STATUS can tell the owner to fix the
@@ -1256,8 +1272,8 @@ on the card.
 The header goes on each Parquet, File Item and create probe PUT. The
 Collection, its README.md and AGENTS.md are always plain overwrites, uploaded
 together each time the device writes the Collection. With `off`, or a store
-that ignores the header, a retry rewrites the same bytes under the same key,
-which is harmless because archive names are unique.
+that ignores the header, a retry rewrites the same bytes under the same key.
+A name used twice would replace the first object with no error there.
 
 ### Test target
 
@@ -1518,16 +1534,17 @@ The answer is `FILE` frames, exactly as `LIST` sends them, then
 
 The first 15 bytes have the `LIST_END` layout. `flags` bit 0 `full` means the
 cursor did not match this mount and the board walked everything plain `LIST`
-walks. Bit 1 `unsynced_full` means the board walked the whole unsynced tree of
-this Thing because it could not place the cursor boot. Other bits are 0.
+walks. Other bits are 0. `boot` and `seq` placed files without a UTC time. No
+board writes such files now, so an answer holds a zero `boot` and the highest
+`seq`, and the board does not read them from a request.
 
 Golden request
-`10d4c3b2a1db25350100112233445566778899aabbccddeeff0700000000000000` is epoch
-`0xa1b2c3d4`, day 20260315, boot `00112233445566778899aabbccddeeff`, seq 7.
+`10d4c3b2a1db25350100000000000000000000000000000000ffffffffffffffff` is epoch
+`0xa1b2c3d4`, day 20260315, a zero `boot` and the highest `seq`.
 Golden end
-`4e020000000000e80300000a00000002d4c3b2a1dc25350100112233445566778899aabbccddeeff2a00000000000000`
-is 2 files, no partials, `sd_kib` 1000, `sd_used_kib` 10, `unsynced_full`,
-then the next cursor with day 20260316 and seq 42.
+`4e020000000000e80300000a00000000d4c3b2a1dc25350100000000000000000000000000000000ffffffffffffffff`
+is 2 files, no partials, `sd_kib` 1000, `sd_used_kib` 10, no flag, then the
+next cursor with day 20260316.
 
 **The cursor is opaque.** The phone stores the 32 cursor bytes as they came
 and sends them back unchanged. It never builds or edits one, except the
@@ -1552,18 +1569,7 @@ all-zero cursor, which asks for a full listing and returns a first cursor.
   no floor. A floor before 2020 counts as no floor. A file the board writes
   into an older day folder, after a clock that moved back, is still found
   this way, as long as the board has not rebooted since.
-- Unsynced files. Each boot that writes into `thing=<id>/unsynced/` first
-  appends its boot id to a ring of the last 16 such boots in NVS (namespace
-  `parquet`, key `boots`). The board walks the cursor boot folder, keeping
-  only names whose first sequence is at least the cursor `seq`, then every
-  newer boot in the ring. A seq of `UINT64_MAX` means that boot was fully
-  listed. A cursor boot the ring no longer holds, a ring that NVS cannot
-  read or write, or a boot whose append failed gives `unsynced_full`. A boot id
-  of all `0xff` in the next cursor means the board could not vouch for the
-  ring, so the next request walks the whole unsynced tree again. An NVS
-  failure never stops a file from being written.
-- Files of other Things, `legacy-parquet/` and `benchmarks/` appear only in a
-  `full` listing.
+- Files of other Things and `flash-conflict/` appear only in a `full` listing.
 
 **Errors**, all with op `0x10`.
 
@@ -1584,27 +1590,13 @@ STATUS `part` count, which follows the last full walk.
 
 **Known limits and the audit.** The lowest dated day this boot wrote is kept in
 RAM only, so the board writes nothing to NVS per listing. A clock moved back
-across a reboot can put a file in a day folder below the next floor. A boot
-whose ring append fails makes an empty marker folder
-`thing=<id>/unsynced/ringless=<boot>` before its first unsynced file. Every
-incremental walk reads the entries of `unsynced/` once and lists each marked
-boot that is not in the ring in full, so a later boot still finds it. The
-phone drops the names it already holds. The logger removes the marker, best
-effort, when a later ring append in the same boot succeeds. Otherwise it stays
-until the serial archive reset, `parquet erase-archive <pin>`. A file on the
-internal flash root gets no marker, because copy back never moves an empty
-folder. The board answers `full` while flash holds it, and its copy moves the
-mount epoch. More than 4
-such markers widen the
-walk to the whole unsynced tree and set `unsynced_full`. A boot that could not
-make its marker either, after both NVS and the card failed, can still be
-missed. The phone therefore runs a periodic audit, a plain `LIST` or a
-`LIST_SINCE` with the all-zero cursor, for example once a day or every tenth
+across a reboot can put a file in a day folder below the next floor. The phone
+therefore runs a periodic audit, a plain `LIST` or a `LIST_SINCE` with the all-zero cursor, for example once a day or every tenth
 sync, and merges its result the same way.
 
 The STATUS JSON stays at most 480 bytes. Since `ls` was added, `utc_ms` is
 clamped to 13 digits and `clk_age_s` and `miss` to the u32 range, values a
-valid 2020 to 2100 clock never reaches. The widest STATUS is 478 bytes, as in
+valid 2020 to 2100 clock never reaches. The widest STATUS is 459 bytes, as in
 [the response frames](#control-write-and-response-notify).
 
 ### GET_DESCRIPTOR
@@ -1976,7 +1968,7 @@ sequenceDiagram
     end
 ```
 
-Local archive identity is `(thing, relative name)`; the file is immutable so `bytes` and `crc32` act as a consistency check, and a mismatch is an error to surface, not a version to merge. Store each file at `<archive root>/<thing uuid from info>/<relative name verbatim>`. Thing files therefore land at `…/<uuid>/thing=<uuid>/year=…`. The repetition is intentional, `benchmarks/…` and `legacy-parquet/…` names carry no Thing of their own, and two devices must never collide. Below the Thing directory the tree is a drop-in mirror of the SD card and of `tools/export_parquet.py` output.
+Local archive identity is `(thing, relative name)`; the file is immutable so `bytes` and `crc32` act as a consistency check, and a mismatch is an error to surface, not a version to merge. Store each file at `<archive root>/<thing uuid from info>/<relative name verbatim>`. Thing files therefore land at `…/<uuid>/thing=<uuid>/year=…`. The repetition is intentional, two devices must never collide. `data_1300` of one day and `data_1300` of the next are two files, so always key by the full name. Below the Thing directory the tree is a drop-in mirror of the SD card and of `tools/export_parquet.py` output.
 
 ## Concurrent collection validation
 

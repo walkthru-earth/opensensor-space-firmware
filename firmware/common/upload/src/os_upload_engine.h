@@ -24,6 +24,7 @@
 #include "os_upload_ledger.h"
 #include "os_upload_policy.h"
 #include "os_upload_request.h"
+#include "os_upload_sent.h"
 #include "os_upload_sigv4.h"
 #include "os_upload_status.h"
 #include "os_upload_sts.h"
@@ -84,6 +85,8 @@ struct PlanReply {
   // Parquet files and File Items still pending in the last complete walk,
   // kQueuedUnknown before the first one.
   std::uint32_t queued = kQueuedUnknown;
+  // Names the ledger holds as `taken`, unknown before the first walk (0007).
+  std::uint32_t taken = kQueuedUnknown;
   // The walk has more days to look at. With no `next` the engine asks again
   // on the next step instead of going idle.
   bool more = false;
@@ -122,9 +125,10 @@ public:
   // The next own Thing object, oldest first, from the card and the flash
   // fallback root. Parquet before its sidecar, never the Collection.
   // `ledger` is the destination's ledger_id, whose ledger files say what is
-  // already up.
+  // already up. Files of the slot `utc_s` falls in wait.
   [[nodiscard]] virtual std::expected<PlanReply, StorageError>
-  plan(std::string_view own_thing, std::uint32_t ledger) = 0;
+  plan(std::string_view own_thing, std::uint32_t ledger,
+       std::int64_t utc_s) = 0;
   // Up to `out.size()` bytes of a planned file from `offset`.
   [[nodiscard]] virtual std::expected<std::size_t, StorageError>
   read(const PlannedObject &object, std::uint64_t offset,
@@ -138,6 +142,13 @@ public:
   // stay valid until the next call on the port.
   [[nodiscard]] virtual std::expected<std::span<const char>, RenderError>
   render(ObjectKind kind, const CollectionContext &context) = 0;
+  // Reads NVS `osup/put` of this Thing into `out`. False when there is none, or
+  // a damaged one, which can only make a 412 of our own read as `taken`.
+  [[nodiscard]] virtual std::expected<bool, StorageError>
+  load_put(std::string_view own_thing, SentPut &out) = 0;
+  // Writes `put` to NVS `osup/put`, or erases it when null.
+  [[nodiscard]] virtual std::expected<void, StorageError>
+  save_put(const SentPut *put) = 0;
 
 protected:
   ~StoragePort() = default;
@@ -265,7 +276,7 @@ struct StepResult {
   bool attempted = false;
   ObjectKind kind = ObjectKind::Parquet;
   std::uint64_t bytes = 0;
-  // Created, Exists or Failed for the object above.
+  // Created, Exists, Taken or Failed for the object above.
   Verdict verdict = Verdict::Failed;
   ErrClass err = ErrClass::None;
   int http = 0;
@@ -307,6 +318,8 @@ private:
     Verdict verdict = Verdict::Failed;
     ErrClass err = ErrClass::None;
     std::uint32_t crc = 0;
+    // Failed, but the whole body went out and the store may hold it.
+    bool maybe_stored = false;
     std::string_view etag{};
     std::optional<ItemExtent> extent{};
   };
@@ -315,7 +328,9 @@ private:
   void wipe_secrets();
   [[nodiscard]] CollectionState collection_state(const Environment &env) const;
   [[nodiscard]] State gate(const Environment &env);
-  StepResult run(const Environment &env);
+  // Puts the next planned file. nullopt when no file is left to put, then
+  // step() calls run_collection(), after the frame of run() is gone (#145).
+  std::optional<StepResult> run(const Environment &env);
   StepResult run_collection(const Environment &env);
   void run_test(const Environment &env);
   [[nodiscard]] std::optional<ErrClass> resolve(std::int64_t utc_s);
@@ -326,6 +341,12 @@ private:
                 std::uint64_t bytes, std::int64_t utc_s);
   PutResult put_once(ObjectKind kind, std::string_view key, BodySource &body,
                      std::uint64_t bytes, std::int64_t utc_s);
+  // The remembered PUT (0007). remember() replaces it, and with `save` it also
+  // goes to NVS. forget_put() drops both.
+  [[nodiscard]] std::expected<void, StorageError> restore_put();
+  void remember(const PlannedObject &object, std::uint32_t crc, bool save);
+  void forget_put();
+  void clear_backoff();
   void succeed(std::uint64_t bytes, std::int64_t utc_s);
   void fail(ErrClass err, std::uint64_t mono_ms, std::int64_t utc_s);
 
@@ -359,12 +380,23 @@ private:
   std::uint64_t bytes_put_ = 0;
   Status status_{};
 
+  SentPut sent_{};
+  // sent_ holds a PUT.
+  bool sent_known_ = false;
+  // NVS `osup/put` was read, holds something, holds sent_.
+  bool sent_loaded_ = false;
+  bool sent_stored_ = false;
+  bool sent_current_ = false;
+
   // source.coop STS credentials.
   Credentials creds_{};
   PutRequest request_{};
   std::array<char, kMaxObjectKey> key_{};
   std::array<char, kMaxEtag> etag_{};
   std::array<char, kResponseMax> response_{};
+  // The STS request with the API key in it. Here and not on the stack, the
+  // TLS handshake below it is the deepest path of the task.
+  std::array<char, kStsBodyMax> sts_body_{};
   std::array<std::uint8_t, kChunkBytes> chunk_{};
 };
 

@@ -23,6 +23,7 @@ SOURCES = (
     "os_upload_ledger.cpp",
     "os_upload_extent.cpp",
     "os_upload_status.cpp",
+    "os_upload_sent.cpp",
     "os_upload_engine.cpp",
     "os_upload_planner.cpp",
     "os_upload_config.cpp",
@@ -163,7 +164,101 @@ MUTATIONS = (
      "        if (b_.sources[i] == Source::Card && same(b_.candidates[i].name))",
      "        if (b_.sources[i] == Source::Card && same(b_.candidates[i].name) && false)"),
     ("count recorded files as queued", "os_upload_planner.cpp",
-     "        pending += ledger.contains(c.name) ? 0 : 1;", "        pending += 1;"),
+     "if (!kind || c.bytes == 0 || ledger.contains(c.name))", "if (!kind || c.bytes == 0)"),
+    # Names the store already has, and the slot in use (record 0007).
+    ("every 412 is our own", "os_upload_engine.cpp",
+     "ours = sent_known_ && sent_.matches(", "ours = true || sent_.matches("),
+    ("a 412 ignores the remembered name", "os_upload_sent.h",
+     "return view() == object && bytes",
+     "return (view() == object || bytes == object_bytes) && bytes"),
+    ("a 412 ignores the remembered CRC", "os_upload_sent.h",
+     " && crc32 == object_crc32 &&", " && (crc32 | object_crc32) != 0 &&"),
+    ("a new target keeps the remembered PUT", "os_upload_engine.cpp",
+     "  if (sent_known_ && sent_.ledger != ledger_)\n    forget_put();\n", ""),
+    ("any failed PUT is remembered", "os_upload_engine.cpp",
+     "    result.maybe_stored = response.error().body_sent;", "    result.maybe_stored = true;"),
+    ("no lost answer is remembered", "os_upload_engine.cpp",
+     "    result.maybe_stored = response.error().body_sent;", "    result.maybe_stored = false;"),
+    ("a refused PUT is remembered", "os_upload_engine.cpp",
+     "                        response->status >= 500 &&\n", ""),
+    ("a throttled PUT is remembered", "os_upload_engine.cpp",
+     "                        response->status >= 500 &&\n                        verdict.err != ErrClass::Throttled;",
+     "                        response->status >= 500;"),
+    ("bytes that changed are remembered", "os_upload_engine.cpp",
+     "  if (put_result.maybe_stored && as_hashed)", "  if (put_result.maybe_stored)"),
+    ("a lost answer stays in RAM alone", "os_upload_engine.cpp",
+     "  if (put_result.maybe_stored && as_hashed)\n    remember(object, put_result.crc, true);",
+     "  if (put_result.maybe_stored && as_hashed)\n    remember(object, put_result.crc, false);"),
+    ("a failed ledger write stays in RAM alone", "os_upload_engine.cpp",
+     "    if (created)\n      remember(object, put_result.crc, true);\n", ""),
+    ("a restart never reads osup/put", "os_upload_engine.cpp",
+     "    sent_known_ = sent_stored_ = sent_current_ = *loaded;", "    sent_stored_ = *loaded;"),
+    ("osup/put stays after its ledger line", "os_upload_engine.cpp",
+     "  if (sent_known_ && sent_.view() == object.view())\n    forget_put();\n", ""),
+    ("the same lost answer writes NVS each time", "os_upload_engine.cpp",
+     "sent_known_ && !sent_current_ && storage_", "sent_known_ && storage_"),
+    ("unreadable NVS counts as no remembered PUT", "os_upload_engine.cpp",
+     "    if (!loaded)\n      return std::unexpected(loaded.error());\n    sent_loaded_ = true;",
+     "    if (!loaded)\n      return {};\n    sent_loaded_ = true;"),
+    ("a taken file counts in done", "os_upload_engine.cpp",
+     "    clear_backoff();\n    status_.last_err = env.utc_s;", "    succeed(0, env.utc_s);\n    status_.last_err = env.utc_s;"),
+    ("a taken file leaves no error time", "os_upload_engine.cpp",
+     "    clear_backoff();\n    status_.last_err = env.utc_s;", "    clear_backoff();"),
+    ("a taken Item has an extent", "os_upload_engine.cpp",
+     "      .extent = taken ? std::nullopt : put_result.extent,", "      .extent = put_result.extent,"),
+    ("the Item of a taken Parquet goes up", "os_upload_policy.cpp",
+     "(!ledger.contains(stem_parquet) || ledger.taken(stem_parquet))", "!ledger.contains(stem_parquet)"),
+    ("the Item of a taken Parquet is queued", "os_upload_planner.cpp",
+     "      if (ledger.taken(parquet))\n        continue;\n", ""),
+    ("an Item without its Parquet waits", "os_upload_planner.cpp",
+     "      if (!ledger.contains(parquet) &&\n", "      if (false && !ledger.contains(parquet) &&\n"),
+    ("an Item of an empty Parquet waits", "os_upload_planner.cpp",
+     "return other.bytes != 0 && other.name == parquet;", "return other.name == parquet;"),
+    ("a taken Parquet leaves its Item in queued", "os_upload_planner.cpp",
+     "      ++gone;\n", "      static_cast<void>(gone);\n"),
+    ("a restart forgets the taken count", "os_upload_planner.cpp",
+     "      taken_ = census_taken_;\n", "      taken_ = 0;\n"),
+    ("upload a file of the slot in use", "os_upload_policy.cpp",
+     "    if (slot_in_use(a->time, in.utc_s))\n      continue;\n", ""),
+    ("only slots before this one go up", "os_upload_policy.cpp",
+     "file.hour * 60 + file.minute == slot;", "file.hour * 60 + file.minute >= slot;"),
+    ("a file that waited is forgotten", "os_upload_planner.cpp",
+     "    cursor_ = held_day_;\n", "    cursor_ = UINT32_MAX;\n"),
+    ("a waiting file is not queued", "os_upload_planner.cpp",
+     "    queued_ = held_;\n", "    queued_ = 0;\n"),
+    ("midnight forgets the day before", "os_upload_planner.cpp",
+     "      held_day_ = std::min(held_day_, d.order());", "      held_day_ = d.order();"),
+    ("a cached Collection", "os_upload_policy.h",
+     '? std::string_view("no-cache")', '? std::string_view("")'),
+    ("Cache-Control without a signature", "os_upload_request.cpp",
+     '    sign("cache-control", cache);\n', '    add("cache-control", cache);\n'),
+    ("a store etag reads as taken", "os_upload_ledger.cpp",
+     "etag == kEtagExists || etag == kEtagTaken ?", "etag == kEtagExists ?"),
+    ("a damaged osup/put is trusted", "os_upload_sent.cpp",
+     "      sync::get_u32(data.data() + kSealAt) !=\n          seal(data.first(kSealAt), own_thing))", "      false)"),
+    ("osup/put of another Thing is trusted", "os_upload_sent.cpp",
+     "  for (const char c : thing) {", "  for (const char c : thing.substr(0, 0)) {"),
+    ("osup/put with a packed name that is none", "os_upload_sent.cpp",
+     "  if (!again || again->object != object)", "  if (!again)"),
+    ("a remembered PUT forgets Parquet or Item", "os_upload_sent.cpp",
+     "*kind == ObjectKind::Sidecar ? 1 : 0;", "0;"),
+    ("a remembered size past 4 GiB is cut", "os_upload_sent.cpp",
+     "!packed || put.bytes > UINT32_MAX", "!packed"),
+    ("the census counts a day of taken files twice", "os_upload_planner.cpp",
+     "    if (d.order() >= census_taken_from_) {", "    if (true) {"),
+    ("a walk that goes back counts waiting files twice", "os_upload_planner.cpp",
+     "    held_ = 0;\n  }\n  // A census still", "  }\n  // A census still"),
+    ("a walk that goes back skips the first day that waits", "os_upload_planner.cpp",
+     "    cursor_ = std::min(d.order(), held_day_);", "    cursor_ = d.order();"),
+    ("a new target keeps the old taken count", "os_upload_engine.cpp",
+     "    status_.taken = kQueuedUnknown;\n", ""),
+    # The STS request buffer lives in the Engine (#145).
+    ("the API key stays in the STS buffer", "os_upload_engine.cpp",
+     "                                  response_);\n  text::secure_zero(sts_body_);", "                                  response_);"),
+    ("park() leaves the STS request in memory", "os_upload_engine.cpp",
+     "  text::secure_zero(response_);\n  text::secure_zero(sts_body_);\n}", "  text::secure_zero(response_);\n}"),
+    ("the Collection goes while files wait for a put", "os_upload_engine.cpp",
+     "  if (const auto put_file = run(env))\n    return *put_file;", "  if (const auto put_file = run(env); put_file && put_file->attempted)\n    return *put_file;"),
     # #281 review.
     ("a day ledger of 64 KiB", "os_upload_planner.h",
      "inline constexpr std::size_t kDayLedgerBytes = kMaxDayFiles * kLedgerLineMax;",
@@ -430,6 +525,31 @@ GLUE_APPEND_SIZE = re.compile(
 GLUE_APPEND_READ_ERROR = re.compile(
     r"const int last = ok \? std::fgetc\(file\) : EOF;\s*(?://[^\n]*\n\s*)*"
     r"if \(last == EOF\)\s*ok = false;")
+# The device side of the remembered PUT and the slot in use (record 0007).
+GLUE_NAMES = (
+    ("firmware/common/upload/src/os_upload_engine.cpp", re.compile(
+        r"\A(?:(?!run_collection\()[\s\S])*"
+        r"if \(const auto put_file = run\(env\)\)\s*return \*put_file;\s*return run_collection\(env\);\n\}"
+        r"(?:(?!run_collection\()[\s\S])*\nStepResult Engine::run_collection\("
+        r"(?:(?!run_collection\()[\s\S])*\Z"),
+     "only step() calls run_collection(), after the stack frame of run() is gone"),
+    ("firmware/common/upload/src/os_upload_device.cpp", re.compile(
+        r"bool body_sent = false;(?:(?!body_sent = true)[\s\S])*"
+        r"while \(offset < request\.body_bytes\) \{(?:(?!body_sent = true)[\s\S])*"
+        r"\n  \}\n  //[^\n]*\n  body_sent = true;\n\n  if \(const auto fetched"),
+     "send() must say the body went out only after its last byte"),
+    ("firmware/common/logger/src/os_logger_upload.cpp", re.compile(
+        r"if \(j\.kind == Kind::LoadPut\) \{\s*j\.loaded = load_put\(start_config\.thing, \*j\.load\);\s*return;\s*\}\s*"
+        r"if \(j\.kind == Kind::SavePut\) \{\s*j\.saved = save_put\(j\.save\);\s*return;\s*\}\s*"
+        r"(?://[^\n]*\n\s*)*if \(!storage_ready\)"),
+     "osup/put must not wait for the card, whose loss is what it is for"),
+    ("firmware/common/logger/src/os_logger_upload.cpp", re.compile(
+        r'if \(j\.entry->taken\(\)\)\s*oslog\.printf\("PARQUET ERROR operation=upload reason=taken '),
+     "a taken file must leave its error line"),
+    ("firmware/common/logger/src/os_logger_upload.cpp", re.compile(
+        r"p->plan\(archive, start_config\.thing, j\.ledger, j\.utc_s,"),
+     "the plan must know the clock, or a file of the slot in use goes up"),
+)
 # A seek that can grow a FatFs file, in any C or C++ file under
 # firmware/common or a board tree firmware/esp-idf-*. vfs_fat_lseek adds the
 # offset to the size or position and hands f_lseek an unsigned result, and
@@ -780,6 +900,9 @@ def check_glue(root: Path) -> None:
         raise SystemExit(f"FAIL {upload}: append() must check ftell() > 0 before seeking with SEEK_SET (#297)")
     if len(GLUE_APPEND_READ_ERROR.findall(upload_text)) != 1:
         raise SystemExit(f"FAIL {upload}: append() must fail on a read error of the last byte (#297)")
+    for name, pattern, why in GLUE_NAMES:
+        if len(pattern.findall((root / name).read_text(encoding="utf-8"))) != 1:
+            raise SystemExit(f"FAIL {name}: {why} (record 0007)")
     check_task_glue(root)
     check_relative_seeks(root)
 
@@ -789,6 +912,7 @@ GLUE_SOURCES = ("firmware/common/logger/src/os_logger_upload_config.cpp",
                 "firmware/common/logger/src/os_logger_upload.cpp",
                 "firmware/common/logger/src/os_logger.cpp",
                 "firmware/common/upload/src/os_upload_task.cpp",
+                "firmware/common/upload/src/os_upload_engine.cpp",
                 "firmware/common/upload/src/os_upload_device.cpp",
                 "firmware/common/upload/src/os_upload_device.h")
 # Each glue guard is load bearing, check_glue fails without it (#285, #297).
@@ -797,6 +921,9 @@ GLUE_MUTATIONS = (
      "os_logger.cpp", "    upload_port::service_task();\n", ""),
     ("a config change never reaches the lifecycle",
      "os_logger_upload_config.cpp", "  up::task_settings({", "  static_cast<void>(up::Settings{"),
+    ("run() calls run_collection() on its own frame",
+     "os_upload_engine.cpp", "      return StepResult{.state = State::Uploading};\n    }\n    return std::nullopt;\n",
+     "      return StepResult{.state = State::Uploading};\n    }\n    return run_collection(env);\n"),
     ("a failed xTaskCreate counts as started",
      "os_upload_task.cpp", "core) != pdPASS) {", "core) == pdFAIL + 7) {"),
     ("the handle outlives the task",
@@ -843,6 +970,16 @@ GLUE_MUTATIONS = (
      "os_logger_upload.cpp", "if (ok && size > 0) {", "if (ok) {"),
     ("append() treats EOF on the last byte as a clean end",
      "os_logger_upload.cpp", "if (last == EOF)\n      ok = false;\n", ""),
+    ("the transport never says the body went out",
+     "os_upload_device.cpp", "  body_sent = true;\n", ""),
+    ("the transport says so before the body",
+     "os_upload_device.cpp", "  std::uint64_t offset = 0;\n", "  body_sent = true;\n  std::uint64_t offset = 0;\n"),
+    ("osup/put waits for the card",
+     "os_logger_upload.cpp", "  if (j.kind == Kind::SavePut) {", "  if (storage_ready && j.kind == Kind::SavePut) {"),
+    ("a taken file leaves no log line",
+     "os_logger_upload.cpp", "PARQUET ERROR operation=upload reason=taken", "UPLOAD taken"),
+    ("the worker plans without the clock",
+     "os_logger_upload.cpp", "j.ledger, j.utc_s,", "j.ledger, 0,"),
     # Leaves the append() size pattern intact, so only the seek scan sees it.
     ("append() seeks back with a cast negative SEEK_END",
      "os_logger_upload.cpp", "ok = ok && std::fseek(file, 0, SEEK_END) == 0;",
@@ -894,8 +1031,8 @@ def build(root: Path, tests: Path, upload: Path, executable: Path, sanitize: boo
     subprocess.run(command, check=True)
 
 
-def mutation_proofs(root: Path, directory: Path, slugs: list[str]) -> None:
-    """Each guard in MUTATIONS is load bearing, the tests fail without it."""
+def mutation_proofs(root: Path, directory: Path, slugs: list[str], mutations: tuple) -> None:
+    """Each guard in `mutations` is load bearing, the tests fail without it."""
     upload = root / "firmware/common/upload/src"
     # Objects once, with -O1 because every mutant runs them. A .cpp mutant
     # rebuilds only its own file, a header mutant every file that includes it.
@@ -903,6 +1040,19 @@ def mutation_proofs(root: Path, directory: Path, slugs: list[str]) -> None:
     objects.mkdir()
     units = {"test_upload.cpp": root / "tools/test_upload.cpp",
              **{source: upload / source for source in SOURCES}}
+
+    # Most of a mutant's build is the standard library, so it is parsed once.
+    # The build above goes without this header and proves the includes.
+    standard = directory / "standard.h"
+    names = sorted({name for path in [*upload.iterdir(), units["test_upload.cpp"]]
+                    if path.suffix in {".h", ".cpp"}
+                    for name in re.findall(r"^#include <([a-z_]+)>$", path.read_text(encoding="utf-8"), re.M)})
+    standard.write_text("".join(f"#include <{name}>\n" for name in names), encoding="utf-8")
+    precompiled = directory / "standard.pch"
+
+    def precompile() -> None:
+        subprocess.run([*compile_flags(root), "-fpch-instantiate-templates",
+                        "-c", "-x", "c++-header", str(standard), "-o", str(precompiled)], check=True)
 
     includes: dict[str, set[str]] = {}
 
@@ -933,7 +1083,8 @@ def mutation_proofs(root: Path, directory: Path, slugs: list[str]) -> None:
         for unit in changed:
             source = mutant / ("tools" if unit == "test_upload.cpp" else "firmware/common/upload/src") / unit
             linked[unit] = mutant / f"{unit}.o"
-            subprocess.run([*compile_flags(root), "-c", str(source), "-o", str(linked[unit])], check=True)
+            subprocess.run([*compile_flags(root), "-include-pch", str(precompiled),
+                            "-c", str(source), "-o", str(linked[unit])], check=True)
         subprocess.run(["clang++", *map(str, linked.values()), "-o", str(executable)], check=True)
         result = subprocess.run([str(executable), *slugs], capture_output=True, text=True)
         if result.returncode == 0:
@@ -942,10 +1093,10 @@ def mutation_proofs(root: Path, directory: Path, slugs: list[str]) -> None:
         return failed[-1][-90:] if failed else "abort"
 
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
-        for done in [pool.submit(compile_unit, *unit) for unit in units.items()]:
+        for done in [pool.submit(precompile), *(pool.submit(compile_unit, *unit) for unit in units.items())]:
             done.result()
-        futures = [pool.submit(prove, index, *mutation) for index, mutation in enumerate(MUTATIONS)]
-        for (name, *_), future in zip(MUTATIONS, futures):
+        futures = [pool.submit(prove, index, *mutation) for index, mutation in enumerate(mutations)]
+        for (name, *_), future in zip(mutations, futures):
             print(f"upload mutation caught: {name} ({future.result()})")
 
 
@@ -953,10 +1104,22 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sanitize", action="store_true")
     parser.add_argument("--skip-mutations", action="store_true")
+    parser.add_argument("--half", type=int, choices=(1, 2),
+                        help="only this half of the mutations, the gate runs both as two tasks. "
+                             "The checks without a mutant are in half 1")
     args = parser.parse_args()
+    if args.half and args.skip_mutations:
+        parser.error("--half selects mutations, --skip-mutations runs none")
+    # Every second one, so both halves get their share of the slow headers.
+    mutations = tuple(MUTATIONS[args.half - 1::2] if args.half else MUTATIONS)
     root = Path(__file__).resolve().parent.parent
     upload = root / "firmware/common/upload/src"
     slugs = footer_slugs(root)
+    if args.half == 2:
+        with tempfile.TemporaryDirectory(prefix="os-upload-") as directory:
+            mutation_proofs(root, Path(directory), slugs, mutations)
+        print(f"upload mutations, half 2, {len(mutations)} of {len(MUTATIONS)} caught")
+        return
     check_header_guard(root)
     check_no_url(root)
     check_glob_fits_stac(root)
@@ -969,11 +1132,11 @@ def main() -> None:
         subprocess.run([str(executable), *slugs], check=True)
         if not args.skip_mutations:
             glue_mutation_proofs(root, Path(directory))
-            mutation_proofs(root, Path(directory), slugs)
+            mutation_proofs(root, Path(directory), slugs, mutations)
     print("upload SigV4 vectors, STS body and parser, policy, admission, order, "
           "targets, requests, ledger, status, extent, planner and engine passed, dev keys for "
           f"{len(slugs)} footer slugs"
-          + ("" if args.skip_mutations else f", {len(MUTATIONS)} mutations and "
+          + ("" if args.skip_mutations else f", {len(mutations)} of {len(MUTATIONS)} mutations and "
                                            f"{len(GLUE_MUTATIONS)} glue mutations caught"))
 
 

@@ -56,15 +56,19 @@ template <std::size_t N> std::pair<Names, std::size_t> copy_all(Names names) {
   return {copied, walks};
 }
 
+const std::string kDay = "thing=t/year=2026/month=11/day=21/";
+
 const Names kMixed = {
-    "thing=t/year=2026/month=11/day=21/b-2-2.json",
-    "quarantine/thing=t/a-1.partial",
-    "thing=t/year=2026/month=11/day=20/a-1-1.parquet",
-    "flash-conflict/thing=t/year=2026/month=11/day=19/c-3-3.parquet",
-    "thing=t/year=2026/month=11/day=21/b-2-2.parquet",
-    "thing=t/year=2026/month=11/day=20/a-1-1.json",
-    "quarantine/thing=t/z-9.partial",
-    "thing=t/year=2026/month=11/day=22/d-4-4.parquet",
+    "thing=t/year=2026/month=11/day=21/data_1200_02.json",
+    "quarantine/thing=t/d/"
+    "data_1200-0123456789abcdef0123456789abcdef-00000001.partial",
+    "thing=t/year=2026/month=11/day=20/data_1215.parquet",
+    "flash-conflict/thing=t/year=2026/month=11/day=19/data_1230.parquet",
+    "thing=t/year=2026/month=11/day=21/data_1200_02.parquet",
+    "thing=t/year=2026/month=11/day=20/data_1215.json",
+    "quarantine/thing=t/d/"
+    "data_1200-0123456789abcdef0123456789abcdef-00000009.partial",
+    "thing=t/year=2026/month=11/day=22/data_1245.parquet",
 };
 
 void test_empty() {
@@ -86,12 +90,13 @@ void test_keeps_copy_order() {
 
 void test_parquet_before_sidecar() {
   cc::List<2> list;
-  list.offer("x/a.json");
-  list.offer("x/b.parquet");
-  list.offer("quarantine/a.partial");
-  assert(std::string{list.front()} == "x/b.parquet");
+  list.offer((kDay + "data_1200.json").c_str());
+  list.offer((kDay + "data_1215.parquet").c_str());
+  list.offer("quarantine/d/"
+             "data_1200-0123456789abcdef0123456789abcdef-00000001.partial");
+  assert(std::string{list.front()} == kDay + "data_1215.parquet");
   list.pop_front();
-  assert(std::string{list.front()} == "x/a.json");
+  assert(std::string{list.front()} == kDay + "data_1200.json");
 }
 
 void test_full_list_keeps_the_first() {
@@ -108,23 +113,23 @@ void test_full_list_keeps_the_first() {
 
 void test_would_keep() {
   cc::List<2> list;
-  assert(list.would_keep("a.parquet"));
+  assert(list.would_keep((kDay + "data_1200.parquet").c_str()));
   assert(!list.would_keep(nullptr));
-  list.offer("b.parquet");
-  list.offer("c.parquet");
+  list.offer((kDay + "data_1215.parquet").c_str());
+  list.offer((kDay + "data_1230.parquet").c_str());
   // Full: only a name before the last entry is kept.
-  assert(list.would_keep("a.parquet"));
-  assert(!list.would_keep("d.parquet"));
-  assert(!list.would_keep("a.json"));
-  assert(!list.offer("d.parquet"));
+  assert(list.would_keep((kDay + "data_1200.parquet").c_str()));
+  assert(!list.would_keep((kDay + "data_1245.parquet").c_str()));
+  assert(!list.would_keep((kDay + "data_1200.json").c_str()));
+  assert(!list.offer((kDay + "data_1245.parquet").c_str()));
   assert(list.size() == 2);
   // A list being taken from takes no new names until it is cleared.
   list.pop_front();
-  assert(!list.would_keep("a.parquet"));
-  assert(!list.offer("a.parquet"));
+  assert(!list.would_keep((kDay + "data_1200.parquet").c_str()));
+  assert(!list.offer((kDay + "data_1200.parquet").c_str()));
   list.clear();
   assert(list.empty());
-  assert(list.offer("a.parquet"));
+  assert(list.offer((kDay + "data_1200.parquet").c_str()));
 }
 
 void test_name_bounds() {
@@ -147,11 +152,13 @@ void test_same_order_as_a_walk_per_step() {
   for (int at = 0; at < 50; ++at) {
     const std::string stem =
         "thing=t/year=2026/month=11/day=" + std::to_string(10 + at % 17) +
-        "/f-" + std::to_string(at * 7919 % 1000);
+        "/data_" + std::to_string(10 + at % 14) +
+        std::to_string(15 * (1 + at % 3));
     names.push_back(stem + ".parquet");
     names.push_back(stem + ".json");
     if (at % 9 == 0)
-      names.push_back("quarantine/" + stem + ".partial");
+      names.push_back("quarantine/" + stem +
+                      "-0123456789abcdef0123456789abcdef-00000001.partial");
   }
   const auto [copied, walks] = copy_all<4>(names);
   assert(copied == walk_order(names));

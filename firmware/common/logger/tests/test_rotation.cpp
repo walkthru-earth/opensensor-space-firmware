@@ -8,15 +8,11 @@
 
 int main() {
   using namespace oslogger;
-  assert(same_rotation_window(2, true, 1, 2, true, 1));
-  assert(!same_rotation_window(3, true, 1, 2, true, 1));
-  assert(!same_rotation_window(2, true, 2, 2, true, 1));
-  assert(!same_rotation_window(1, true, 0, 0, false, 0));
-  // Unsynced rows now rotate by monotonic window too.
-  assert(same_rotation_window(0, false, 7, 0, false, 7));
-  assert(!same_rotation_window(0, false, 8, 0, false, 7));
-  assert(rotation_window(899, 900) == 0 && rotation_window(900, 900) == 1);
-  assert(rotation_window(12345, 0) == 0);
+  assert(same_rotation_window(2, 1, 2, 1));
+  assert(!same_rotation_window(3, 1, 2, 1));
+  assert(!same_rotation_window(2, 2, 2, 1));
+  assert(rotation_window(899) == 0 && rotation_window(900) == 1);
+  assert(rotation_window(86399) == 95);
   assert(finalize_after_group(true, 1, 8));
   assert(finalize_after_group(false, 8, 8));
   for (std::size_t groups = 0; groups < 8; ++groups)
@@ -57,8 +53,9 @@ int main() {
   assert(intake(true, Outcome::FreeFailed));
 
   // Repeated small refreshes of an already external clock retain one window
-  // even when a two-second backward correction lets a 91st/361st row fit.
-  for (const std::int64_t interval : {900, 3600}) {
+  // even when a two-second backward correction lets a 91st row fit.
+  {
+    constexpr std::int64_t interval = cadence::kRotationSeconds;
     std::int32_t epoch = 1;
     std::size_t groups = 0, buffered = 0, finalized = 0;
     constexpr auto group_rows = 90U;
@@ -70,7 +67,7 @@ int main() {
                                                    opensensor::utc::Host,
                                                    correction * 1000000000LL);
       const auto window = (mono_seconds + correction) / interval;
-      assert(same_rotation_window(epoch, true, window, 1, true, 0));
+      assert(same_rotation_window(epoch, window, 1, 0));
       if (++buffered == group_rows) {
         ++groups;
         buffered = 0;
@@ -78,23 +75,22 @@ int main() {
       }
     }
     assert(finalized == 0 && buffered == 1);
-    assert(!same_rotation_window(epoch, true, 1, 1, true, 0));
+    assert(!same_rotation_window(epoch, 1, 1, 0));
   }
 
-  // A 24 hour unsynced run at 10 s cadence fills RAM batches and row groups
-  // like dated rows. No file is closed after six rows; each closes on its
-  // monotonic window or the row-group bound.
-  for (const std::int64_t interval : {600, 900, 1800, 3600}) {
-    const std::size_t group_rows =
-        static_cast<std::size_t>(interval / 10 < 90 ? interval / 10 : 90);
+  // A 24 hour run at 10 s cadence. No file is closed after six rows; each
+  // closes on its slot or the row-group bound.
+  {
+    constexpr std::int64_t interval = cadence::kRotationSeconds;
+    const std::size_t group_rows = cadence::rows_per_group(10000);
     std::size_t groups = 0, buffered = 0, file_rows = 0, files = 0;
     std::size_t smallest = SIZE_MAX;
     std::int64_t open_window = -1;
     for (std::int64_t mono_seconds = 0; mono_seconds < 86400;
          mono_seconds += 10) {
-      const auto window = rotation_window(mono_seconds, interval);
+      const auto window = rotation_window(mono_seconds);
       if (open_window >= 0 &&
-          !same_rotation_window(0, false, window, 0, false, open_window)) {
+          !same_rotation_window(1, window, 1, open_window)) {
         groups += buffered != 0;
         buffered = 0;
         smallest = file_rows < smallest ? file_rows : smallest;

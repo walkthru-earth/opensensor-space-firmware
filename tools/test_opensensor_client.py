@@ -52,9 +52,10 @@ REASON = header_numbers("", (ROOT / "firmware/common/connectivity/src/disconnect
 
 TOKEN = bytes(range(100, 132))
 THING = "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f0"
-STEM = f"thing={THING}/year=2026/month=12/day=22/data_1300_{'0f' * 16}_1-90-0"
+STEM = f"thing={THING}/year=2026/month=12/day=22/data_1300"
 PARQUET = b"PAR1" + bytes(i * 31 & 0xFF for i in range(40_000)) + b"PAR1"
-LEGACY = "legacy-parquet/old.parquet"
+# A file with no Item beside it.
+BARE = f"thing={THING}/year=2026/month=12/day=22/data_1245_02.parquet"
 PM25 = "http://vocab.nerc.ac.uk/collection/P07/current/YUDG9DXK/"
 CO2 = "http://vocab.nerc.ac.uk/standard_name/mole_fraction_of_carbon_dioxide_in_air/"
 TEMPLATES = {path.parent.name: path.read_bytes()
@@ -76,7 +77,7 @@ class FakeBoard:
                      "max_read": 16384, "a_newer_field": {"x": 1}}
         self.live = {"seq": 7, "pms": 4, "pm25": 12, "rh": None, "a_newer_key": 5}
         self.status = {"up_s": 90, "buf": 0, "utc_ms": None, "a_newer_key": [1]}
-        self.files = {f"{STEM}.parquet": PARQUET, f"{STEM}.json": item(PARQUET), LEGACY: PARQUET[:4] + b"x" * 9 + b"PAR1"}
+        self.files = {f"{STEM}.parquet": PARQUET, f"{STEM}.json": item(PARQUET), BARE: PARQUET[:4] + b"x" * 9 + b"PAR1"}
         self.refuse = None          # (error code, detail, reason) instead of HELLO
         self.answers = {}           # op -> frames sent instead of the real answer
         self.chunk = 1017
@@ -397,21 +398,26 @@ async def lists_and_fetches():
         saved = await board.fetch(listing.files[0])
         assert saved.data == PARQUET and saved.sha256 == hashlib.sha256(PARQUET).hexdigest() and saved.sha256_checked
         assert saved.crc32 == binascii.crc32(PARQUET) and fake.opened is None
-        legacy = await board.fetch(LEGACY)
-        assert not legacy.sha256_checked
-        assert (await board.fetch(LEGACY, sha256=legacy.sha256.upper())).sha256_checked
+        bare = await board.fetch(BARE)
+        assert not bare.sha256_checked
+        assert (await board.fetch(BARE, sha256=bare.sha256.upper())).sha256_checked
         assert (await board.fetch(f"{STEM}.json")).data == fake.files[f"{STEM}.json"]
         del fake.files[f"{STEM}.json"]
         assert not (await board.fetch(f"{STEM}.parquet")).sha256_checked
-        both = await asyncio.gather(board.fetch(LEGACY), board.fetch(f"{STEM}.parquet"), board.status())
+        both = await asyncio.gather(board.fetch(BARE), board.fetch(f"{STEM}.parquet"), board.status())
         assert both[1].data == PARQUET
+        # Only a data_HHMM name of a 15 minute slot has an Item to ask for (0007).
+        for tail in ("data_1310", "data_1359_02", "data_1300_01", "data_1300_0123456789abcdef0123456789abcdef_0-89-0"):
+            name = STEM.removesuffix("data_1300") + tail
+            fake.files |= {f"{name}.parquet": PARQUET, f"{name}.json": item(PARQUET)}
+            assert not (await board.fetch(f"{name}.parquet")).sha256_checked, tail
         with raises(osc.DeviceError, "not-finalized"):
             await board.fetch("missing.parquet")
         for name in ("../x.parquet", "/x.parquet", "a//b.parquet", "a/./b.parquet", "A.parquet", "x.txt", "", "a\n.parquet"):
             with raises(ValueError):
                 await board.fetch(name)
         with raises(ValueError):
-            await board.fetch(LEGACY, sha256="12")
+            await board.fetch(BARE, sha256="12")
         assert board.connected and fake.sessions == 1
     assert {request[0] for request in fake.requests} <= client.READ_ONLY_OPS
 
@@ -421,15 +427,15 @@ async def survives_short_reads():
     for chunk, short, window in ((1, 0, 700), (1017, 100, 16384), (333, 5000, 16384), (1017, 0, 10 ** 9), (1017, 0, None)):
         async with FakeBoard(chunk=chunk, short=short) as fake:
             fake.info["max_read"] = window
-            fake.files = {LEGACY: PARQUET if window != 700 else PARQUET[:2000] + b"PAR1"}
+            fake.files = {BARE: PARQUET if window != 700 else PARQUET[:2000] + b"PAR1"}
             async with fake.client() as board:
-                assert (await board.fetch(LEGACY)).data == fake.files[LEGACY]
+                assert (await board.fetch(BARE)).data == fake.files[BARE]
     async with FakeBoard() as fake, fake.client() as board:
         handle = struct.pack("<HIB", 1, 0, 0)
         fake.answers[OP["Read"]] = [fake.pack("ReadEnd", handle)]
         with raises(osc.BadFrameError, "empty READ window"):
             async with asyncio.timeout(1):
-                await board.fetch(LEGACY)
+                await board.fetch(BARE, sha256="0" * 64)
 
 
 @case
@@ -453,15 +459,15 @@ async def refuses_damaged_files():
             assert (await board.status()).uptime_s
     async with FakeBoard() as fake, fake.client() as board:
         with raises(osc.IntegrityError, "SHA-256"):
-            await board.fetch(LEGACY, sha256="0" * 64)
-    for name, size in ((LEGACY, wire.MAX_PARQUET_BYTES + 1), (LEGACY, 0xFFFFFFFF), (LEGACY, 11), (f"{STEM}.json", wire.MAX_SIDECAR_BYTES + 1), (f"{STEM}.json", 1)):
+            await board.fetch(BARE, sha256="0" * 64)
+    for name, size in ((BARE, wire.MAX_PARQUET_BYTES + 1), (BARE, 0xFFFFFFFF), (BARE, 11), (f"{STEM}.json", wire.MAX_SIDECAR_BYTES + 1), (f"{STEM}.json", 1)):
         async with FakeBoard(declare=size) as fake, fake.client() as board:
             with raises(osc.IntegrityError, "declares"):
-                await board.fetch(name)
+                await board.fetch(name, sha256="0" * 64)
             assert [r[0] for r in fake.requests] == [OP["Open"], OP["Close"]] and board.connected
     async with FakeBoard(read_status=ERR["OpenFailed"]) as fake, fake.client() as board:
         with raises(osc.DeviceError, "open-failed"):
-            await board.fetch(LEGACY)
+            await board.fetch(BARE)
         assert fake.opened is None and board.connected
 
 
@@ -552,7 +558,7 @@ async def removes_the_token_from_board_text():
                 for detail in (echo.encode(), TOKEN):
                     fake.answers[OP["Open"]] = [fake.error(OP["Open"], "Storage", detail[:900])]
                     try:
-                        await board.fetch(LEGACY)
+                        await board.fetch(BARE)
                     except osc.DeviceError as error:
                         clean(error)
                         clean(error.detail)
@@ -612,9 +618,9 @@ async def limits_a_whole_transfer():
         # Waiting for another request of the same session costs nothing.
         async with FakeBoard() as fake, fake.client(min_speed=1e6) as board:
             async with board._lock:
-                task = asyncio.create_task(board.fetch(LEGACY))
+                task = asyncio.create_task(board.fetch(BARE))
                 await asyncio.sleep(0.4)
-            assert (await task).data == fake.files[LEGACY]
+            assert (await task).data == fake.files[BARE]
     for speed in (0, -1, float("nan")):
         with raises(ValueError, "min_speed"):
             osc.Board("h", TOKEN, min_speed=speed)
@@ -656,11 +662,9 @@ async def runs_every_block_of_the_guide():
                 if saved[3] is not None:
                     os.environ["HOME"] = saved[3]
         assert fake.drop_after is None and fake.sessions == 5, "the copy must resume once"
-    # A new board has no finished file. An older one may still serve only files
-    # from before its first clock (decision record 0005).
-    undated = f"thing={THING}/unsynced/boot={'0f' * 16}/data_unsynced_{'0f' * 16}_1-90-0.parquet"
+    # A new board has no finished file.
     copy = next(source for source in blocks if "Partial" in source).replace("192.168.1.42", "127.0.0.1")
-    for files in ({}, {LEGACY: PARQUET}, {undated: PARQUET}):
+    for files in ({},):
         async with FakeBoard(files=files) as fake:
             with tempfile.TemporaryDirectory() as folder:
                 (Path(folder) / "lan-token.txt").write_text(TOKEN.hex())
@@ -717,15 +721,16 @@ async def ends_the_session_on_broken_frames():
             ("List", [pack("File", b"\0\0\0\0../x.parquet")], "unsafe"), ("List", [pack("File", b"\0\0\0\0a.parquet")] * 2, "twice")):
         async with FakeBoard(answers={OP[op]: frames}) as fake, fake.client() as board:
             with raises(osc.BadFrameError, needle):
-                await (board.list() if op == "List" else board.fetch(LEGACY))
+                # With a SHA-256 there is no Item to ask for first, so the handle is 1.
+                await (board.list() if op == "List" else board.fetch(BARE, sha256="0" * 64))
             assert not board.connected
 
 
 @case
 async def bounds_every_wait():
     with limits(FIRST_FRAME_S=0.15, OPEN_FIRST_FRAME_S=0.15, LIVE_WAIT_S=0.15):
-        for op, call in (("Status", lambda b: b.status()), ("List", lambda b: b.list()), ("Open", lambda b: b.fetch(LEGACY)),
-                         ("Read", lambda b: b.fetch(LEGACY)), ("GetDescriptor", lambda b: b.template())):
+        for op, call in (("Status", lambda b: b.status()), ("List", lambda b: b.list()), ("Open", lambda b: b.fetch(BARE)),
+                         ("Read", lambda b: b.fetch(BARE)), ("GetDescriptor", lambda b: b.template())):
             async with FakeBoard(silent={OP[op]}) as fake, fake.client() as board:
                 await first_status(board)
                 async with asyncio.timeout(1):
@@ -738,8 +743,8 @@ async def bounds_every_wait():
                     await board.live()
     with limits(REQUEST_S=0.2, LIST_S=0.2):  # a trickle never passes a frame bound, only the whole one
         async with FakeBoard(trickle=0.05, chunk=1) as fake:
-            for call in (lambda b: b.fetch(LEGACY), lambda b: b.list()):
-                fake.files = {f"f{i}.parquet": PARQUET for i in range(20)} | {LEGACY: fake.files[LEGACY]}
+            for call in (lambda b: b.fetch(BARE), lambda b: b.list()):
+                fake.files = {f"f{i}.parquet": PARQUET for i in range(20)} | {BARE: fake.files[BARE]}
                 async with fake.client() as board, asyncio.timeout(1.5):
                     with raises(osc.ReplyTimeoutError):
                         await call(board)
@@ -789,7 +794,7 @@ async def respects_other_clients():
 async def closes_cleanly():
     async with FakeBoard() as fake:
         async with fake.client() as board:
-            await board.fetch(LEGACY)
+            await board.fetch(BARE)
             tasks = asyncio.all_tasks()
         await asyncio.sleep(0.1)
         assert fake.ends == ["closed"], fake.ends
@@ -947,6 +952,8 @@ MUTANTS = [
     ("ends_the_session_on_broken_frames", "client.py", "if name in files or", "if"),
     ("lists_and_fetches", "client.py", "async with self._file_lock:", "if True:"),
     ("lists_and_fetches", "client.py", "if sha256 is None and _DATED", "if False and _DATED"),
+    ("lists_and_fetches", "client.py", "(?:00|15|30|45)(?:_", "[0-5][0-9](?:_"),
+    ("lists_and_fetches", "client.py", "(?:_(?:0[2-9]|[1-9][0-9]))?\\.parquet", "(?:_[0-9a-z_-]+)?\\.parquet"),
     ("refuses_damaged_files", "client.py", "if not low <= size <= high:", "if False:"),
     ("refuses_damaged_files", "client.py", "if binascii.crc32(data) != crc32", "if False"),
     ("refuses_damaged_files", "client.py", "if sha256 is not None and digest != sha256.lower() else None", "if False else None"),

@@ -57,7 +57,7 @@ MAX_WAITING_FRAMES = 64
 
 _NAME = re.compile(r"[0-9a-z._=/-]{1,399}")
 _DATED = re.compile(r"thing=[0-9a-z._=-]+/year=[0-9]{4}/month=[0-9]{2}/day=[0-9]{2}/"
-                    r"data_[0-9]{4}_[0-9a-f]{32}_[0-9]+-[0-9]+-[0-9]+\.parquet")
+                    r"data_(?:[01][0-9]|2[0-3])(?:00|15|30|45)(?:_(?:0[2-9]|[1-9][0-9]))?\.parquet")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 
 

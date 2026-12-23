@@ -398,7 +398,7 @@ int main(int argc, char **argv) {
   static char json[oslogger::footer::kMaxJsonBytes + 1];
   static char geo[oslogger::footer::kMaxGeoJsonBytes + 1];
   const auto metadata = oslogger::footer::metadata(
-      footerfixture::build(json, 900, 1, compressed),
+      footerfixture::build(json, 1, compressed),
       footerfixture::geo(geo, writer, geometry), true);
   if (result.ok)
     result = writer.finish(metadata.entries.data(), metadata.count, kFirmware,

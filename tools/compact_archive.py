@@ -4,7 +4,7 @@
 Reads a dated Hive tree of board files, the layout the storage worker writes
 and the phone or laptop archive keeps,
 
-    <root>/thing=<uuid>/year=YYYY/month=MM/day=DD/data_HHMM_<boot>_<a>-<b>-<n>.parquet
+    <root>/thing=<uuid>/year=YYYY/month=MM/day=DD/data_HHMM[_NN].parquet
 
 with DuckDB `read_parquet` and explicit `hive_types`, and writes one file per
 board and month (or day) under a separate output prefix,
@@ -19,9 +19,9 @@ host field id 1001, outside the device range 1 to 128 (`kColumnCeiling`) and far
 from the ids Iceberg reserves near 2^31. The `geo` key is GeoParquet 2.0 with
 the union of the source boxes, and `opensensor_compaction` records the sources.
 
-Nothing under the input root is written. Unsynced files, files without field
-ids (legacy, DR 0002 item 1) and files that do not parse are listed as skipped
-with a reason. A Thing id in the footer that differs from the path, a row
+Nothing under the input root is written. Files with another
+name or folder, files without field ids and files that do not parse are listed
+as skipped with a reason. A Thing id in the footer that differs from the path, a row
 whose UTC date differs from its path date, a column name that maps to two
 field ids within a board and a duplicate (device, boot, sequence) key each
 stop the run. Before a file is published the tool checks row counts, a
@@ -74,8 +74,8 @@ ROW_KEY = ("device_id", "boot_id_hi", "boot_id_lo", "sequence")
 ROW_GROUP_SIZE = 122_880
 DATED = re.compile(
     r"(?:^|/)thing=(?P<thing>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
-    r"/year=(?P<year>\d{4})/month=(?P<month>\d{2})/day=(?P<day>\d{2})"
-    r"/data_\d{4}_[0-9a-f]{32}_\d+-\d+-\d+\.parquet$"
+    r"/year=(?P<year>[0-9]{4})/month=(?P<month>[0-9]{2})/day=(?P<day>[0-9]{2})"
+    r"/data_(?:[01][0-9]|2[0-3])(?:00|15|30|45)(?:_(?:0[2-9]|[1-9][0-9]))?\.parquet$"
 )
 
 
@@ -166,7 +166,7 @@ def inspect(path: Path, rel: str, match: re.Match) -> Source | str:
     for item in parquet.schema_arrow:
         raw = (item.metadata or {}).get(b"PARQUET:field_id")
         if raw is None:
-            return "no field ids (legacy, DR 0002 item 1)"
+            return "no field ids"
         ids[item.name] = int(raw)
     kv = meta.metadata or {}
     if b"opensensor" not in kv:
@@ -196,12 +196,11 @@ def discover(root: Path) -> tuple[list[Source], list[dict]]:
     skipped: list[dict] = []
     for path in sorted(root.rglob("*.parquet")):
         rel = path.relative_to(root).as_posix()
-        if "/unsynced/" in f"/{rel}":
-            skipped.append({"path": rel, "reason": "unsynced, no UTC date yet"})
-            continue
-        match = DATED.search(rel)
+        # unsynced/ holds rows without a UTC date, also when a folder below it
+        # looks like a day (decision record 0007).
+        match = None if "unsynced" in Path(rel).parts else DATED.search(rel)
         if not match:
-            skipped.append({"path": rel, "reason": "not a dated Thing path"})
+            skipped.append({"path": rel, "reason": "not a data_HHMM file in a Thing day folder"})
             continue
         found = inspect(path, rel, match)
         if isinstance(found, str):

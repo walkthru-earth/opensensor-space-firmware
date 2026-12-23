@@ -4,7 +4,9 @@
 // file or network access, so every rule is a host test.
 //
 // Rules
-//   1. Only finalized dated archive files, oldest first, one at a time.
+//   1. Only finalized dated archive files, oldest first, the files of a slot
+//      in number order, one at a time, and never while the slot is the one in
+//      use (decision record 0007).
 //   2. Nothing runs until UTC is trusted (host or network time). Wi-Fi
 //      association alone never counts as a clock.
 //   3. Errors back off exponentially.
@@ -14,8 +16,8 @@
 //   6. Five object kinds only (#144). A finalized dated Parquet, its STAC
 //      File Item sidecar "<stem>.json", and the caller's own Thing
 //      Collection "thing=<id>/collection.json" with its README.md and
-//      AGENTS.md. The sidecar goes only after its Parquet is in the ledger,
-//      and the Collection goes last.
+//      AGENTS.md. The sidecar goes only after the ledger says its Parquet is
+//      in the store with our bytes, and the Collection goes last.
 //   7. Only the caller's own Thing uploads. A card moved in from another
 //      Thing keeps its files on the card and the phone archive.
 
@@ -131,6 +133,16 @@ enum class ObjectKind : std::uint8_t {
          kind == ObjectKind::CreateProbe;
 }
 
+// The Cache-Control of a file the device writes again and again, empty for
+// every other object (0007). Without it Google Cloud Storage lets a cache keep
+// a public object for an hour.
+[[nodiscard]] constexpr std::string_view cache_control_of(ObjectKind kind) {
+  return kind == ObjectKind::Collection || kind == ObjectKind::Readme ||
+                 kind == ObjectKind::Agents
+             ? std::string_view("no-cache")
+             : std::string_view{};
+}
+
 enum class [[nodiscard]] NameError : std::uint8_t {
   // Not a finalized dated Parquet, its sidecar or a Thing Collection.
   NotAdmitted,
@@ -142,10 +154,9 @@ enum class [[nodiscard]] NameError : std::uint8_t {
 
 // Admits an SD relative archive name for upload. A Parquet must pass
 // finalized_dated. "<stem>.json" passes exactly when "<stem>.parquet" passes
-// finalized_dated, so a sidecar follows its Parquet. For every name the
-// logger writes this is also the BLE and LAN sidecar rule,
-// sync::sidecar_parquet_name, which further wants a 32 hex boot id and a NUL
-// terminated name. "thing=<own_thing>/collection.json" passes only for the
+// finalized_dated, so a sidecar follows its Parquet. This is also the BLE and
+// LAN sidecar rule, sync::sidecar_parquet_name.
+// "thing=<own_thing>/collection.json" passes only for the
 // caller's own Thing, and so do "thing=<own_thing>/README.md" and
 // "thing=<own_thing>/AGENTS.md". Everything else, including traversal,
 // absolute paths, double slashes and any upper case, is refused. Parquet and
@@ -193,7 +204,8 @@ object_key(const Destination &dest, std::string_view root,
 // The same character rules as sync::safe_parquet_name, for a string_view.
 [[nodiscard]] bool safe_archive_name(std::string_view name);
 
-// Date and minute of a finalized dated archive file.
+// The day and slot of a finalized dated archive file. Files of one slot tie,
+// and their names then sort in number order, because '.' comes before '_'.
 struct FileTime {
   std::uint16_t year;
   std::uint8_t month;
@@ -209,14 +221,21 @@ struct FileTime {
   }
 };
 
-// Parses "thing=<id>/year=YYYY/month=MM/day=DD/data_HHMM_<boot>_<a>-<b>-<c>
-// .parquet". Partials, unsynced, quarantine, bench and any other name give
-// nullopt, so they are never uploaded.
+// Parses "thing=<id>/year=YYYY/month=MM/day=DD/data_HHMM.parquet" or
+// "data_HHMM_NN.parquet" (data_file_name.h). Partials, quarantine, bench and
+// any other name give nullopt, so they are never uploaded.
 [[nodiscard]] std::optional<FileTime> finalized_dated(std::string_view name);
+
+// True when `file` is of the slot `utc_s` falls in. A slot the clock has not
+// reached yet, from a clock that was ahead, is not in use.
+[[nodiscard]] bool slot_in_use(const FileTime &file, std::int64_t utc_s);
 
 class LedgerView {
 public:
+  // The object needs no PUT any more, whatever the store answered.
   [[nodiscard]] virtual bool contains(std::string_view name) const = 0;
+  // The store holds other bytes under this name (0007).
+  [[nodiscard]] virtual bool taken(std::string_view name) const = 0;
 
 protected:
   ~LedgerView() = default;
@@ -224,8 +243,7 @@ protected:
 
 // Picks the oldest eligible file from an archive listing, one offer at a
 // time, in O(1) memory. The ledger is asked only about a better candidate.
-// Files in the same minute tie break by name, so counter 10 sorts before 9.
-// Order inside one minute does not matter for oldest first.
+// Files of one slot tie break by name, which is number order.
 class NextFile {
 public:
   explicit NextFile(const LedgerView &ledger) : ledger_(ledger) {}
@@ -257,6 +275,8 @@ struct PlanInputs {
   // changed on SD, cleared after the Collection put. The Collection is
   // rewritten, so the ledger never records it.
   bool collection_due = false;
+  // The clock. Files of the slot it is in wait.
+  std::int64_t utc_s = 0;
 };
 
 struct NextObject {
@@ -273,6 +293,8 @@ struct NextObject {
 // A Parquet is pending until the ledger records it. Its sidecar is pending
 // only once the ledger records the Parquet and not yet the sidecar, so a
 // sidecar never goes before its Parquet, a torn ledger tail included. The
+// sidecar of a `taken` Parquet would describe other bytes, so it never goes.
+// Files of the slot in use are skipped, they are not pending yet. The
 // Collection is returned only when `collection_due` is set and no Parquet or
 // sidecar in the list is pending. Names admit_object refuses, empty files,
 // README.md and AGENTS.md (they go with the Collection) and every file of

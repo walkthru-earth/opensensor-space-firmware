@@ -103,7 +103,7 @@ void test_first_boot_writes_a_v4_id() {
   FakeStore store;
   auto text = fresh_text();
   const auto loaded = ti::load_or_create(store, text, fill_pattern);
-  assert(loaded);
+  assert(loaded && *loaded == ti::Origin::Created);
   assert(std::string{text.data()} == "f0f1f2f3-f4f5-46f7-b8f9-fafbfcfdfeff");
   assert(ti::valid(text.data()));
   assert(store.sets == 1 && store.commits == 1);
@@ -115,7 +115,8 @@ void test_stored_id_is_read_and_never_written() {
   FakeStore store;
   store.stored = kGood;
   auto text = fresh_text();
-  assert(ti::load_or_create(store, text, fill_pattern));
+  const auto loaded = ti::load_or_create(store, text, fill_pattern);
+  assert(loaded && *loaded == ti::Origin::Stored);
   assert(std::string{text.data()} == kGood);
   assert(store.sets == 0 && store.commits == 0);
   assert(store.closes == 1);

@@ -12,7 +12,9 @@ initialization and each board's schema/provenance remain in its own trial.
   31, 2026-10-26, the old `station` key stays unread) and its `codec`
   u8 key (Parquet codec value, 0 or 7). A missing or unreadable `codec` boots
   LZ4_RAW and logs why. It is never erased, and only a codec command rewrites
-  it. Radio initialization belongs to OSConnectivity; retain its shared
+  it. The `slots` blob beside them is the record of used file names (record 0007).
+  Never erase it and never reuse the key. The old `boots` key stays unread.
+  Radio initialization belongs to OSConnectivity; retain its shared
   identity and protocol contract.
 - Only the worker accesses the filesystem after startup. Acquisition and RTC
   callbacks run only on the main task through begin/poll; a host clock command
@@ -28,6 +30,14 @@ initialization and each board's schema/provenance remain in its own trial.
   eight-row-group writer bound (`kMaxRowGroups`) and fsync after each row group.
   Cadence rules stay pure in `os_logger_cadence.h`; `.partial` files are preserved/quarantined rather
   than repaired or deleted. Do not imply power-cut durability from normal resets.
+- File names come only from `os_logger_slot_names.h` and are read only through
+  `data_name::parse`. `NameFiles::publish` in `os_logger_name_files.h` is the only
+  code that renames a finished data file. It saves the name record first and
+  renames second. Keep file name decisions in that header, where the host test runs
+  them, and not in `os_logger.cpp`. Never add a
+  second name form, never take a number from a store answer, and never rename
+  or delete a file whose name does not parse. Boot quarantine takes only an
+  `own_partial()`.
 - Task priorities: board task `kBoardTaskPriority` (2) < `parquet-sd` worker
   (`Config::worker_priority`, 3) < `os-lan` (4). The worker stack stays in
   internal RAM because it writes NVS. `poll()` prints `DIAG tasks` stack

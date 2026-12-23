@@ -5,7 +5,7 @@ Run with ``pixi run analyze-discharge-test``.
 The fixture is generated here with PyArrow in the archive layout of
 docs/shared/telemetry-pipeline.md, so no binary is committed. It covers a
 synced boot with mixed timestamp encodings, nulls and NaN in the battery
-columns and one long gap, unsynced reboot loop boots with small files, a
+columns and one long gap, reboot loop boots without UTC with small files, a
 pre schema v5 file without the new battery columns, a quarantine file, a
 torn file and board logs with several boots. It also covers a clean single
 boot run with a recharge boot after it, which must have no findings, the
@@ -95,9 +95,8 @@ def state_for(mv: int) -> int:
 
 def build_run(root: Path) -> None:
     dated = root / "output" / THING / "year=2026" / "month=10" / "day=20"
-    boot_a = hex_boot(BOOT_A)
     # Pre v5 file of an earlier boot, no soc, crate or state columns.
-    write(dated / f"data_0000_{hex_boot(BOOT_D)}_1-60-0.parquet",
+    write(dated / "data_2345.parquet",
           rows(BOOT_D, 1, 60, utc_start=T0 - 700_000_000, mv_start=4180, state=state_for, v5=False),
           timestamp=False)
     first = rows(BOOT_A, 1, 90, utc_start=T0, mv_start=3440, state=state_for)
@@ -105,13 +104,12 @@ def build_run(root: Path) -> None:
     first["battery_soc_raw_percent"][6] = float("nan")
     first["battery_charge_rate_percent_per_h"][7] = None
     first["battery_health_state"][8] = None  # absent battery, never on a v5 board but must not crash
-    write(dated / f"data_0000_{boot_a}_1-90-0.parquet", first)
+    write(dated / "data_0000.parquet", first)
     second = rows(BOOT_A, 91, 90, utc_start=T0 + 900_000_000, mv_start=3350, state=state_for, gap_after=40)
-    write(dated / f"data_0015_{boot_a}_91-180-0.parquet", second, timestamp=False)
-    # Reboot loop near cutoff, unsynced and small.
-    for boot, count in ((BOOT_B, 5), (BOOT_C, 3)):
-        name = hex_boot(boot)
-        write(root / "output" / THING / "unsynced" / f"boot={name}" / f"data_unsynced_{name}_1-{count}-0.parquet",
+    write(dated / "data_0015.parquet", second, timestamp=False)
+    # Reboot loop near cutoff, small and without UTC.
+    for number, boot, count in ((2, BOOT_B, 5), (3, BOOT_C, 3)):
+        write(dated / f"data_0015_{number:02d}.parquet",
               rows(boot, 1, count, utc_start=None, mv_start=3300, state=state_for))
     quarantine = root / "output" / "quarantine" / THING / "year=2026" / "q.parquet"
     write(quarantine, rows(BOOT_A, 181, 2, utc_start=T0, mv_start=3300, state=state_for))
@@ -124,7 +122,7 @@ ESP-ROM:esp32s3-20210327
 rst:0x1 (POWERON),boot:0x8 (SPI_FAST_FLASH_BOOT)
 12.001 PARQUET BEGIN schema=waveshare-v5 columns=62 boot={a} thing=x codec=lz4 crc32_check=ok
 POWER STATE state=ok mv=3600
-PARQUET READY name=data_0000_{a}_1-90-0.parquet rows=90 row_groups=1 first=1 last=90
+PARQUET READY name=data_0000.parquet rows=90 row_groups=1 first=1 last=90
 POWER STATE state=low mv=3500
 POWER STATE state=critical mv=3350 action=finalize
 PARQUET FLUSH reason=power-critical result=closed attempt=1 files=1
@@ -136,12 +134,12 @@ PARQUET SCAN files=4 retained_partials=0
 POWER STATE state=critical mv=3310 action=finalize
 PARQUET FLUSH reason=power-critical result=busy-retry storage=absent attempt=1 files=0 retry_ms=1000
 PARQUET FLUSH reason=power-critical result=closed attempt=2 files=1
-PARQUET READY name=data_unsynced_{b}_1-5-0.parquet rows=5 row_groups=1 first=1 last=5
+PARQUET READY name=data_0015_02.parquet rows=5 row_groups=1 first=1 last=5
 ESP-ROM:esp32s3-20210327
 PARQUET BEGIN schema=waveshare-v5 boot={c} thing=x
 POWER STATE state=critical mv=3290 action=finalize
 PARQUET FLUSH reason=power-critical result=closed attempt=1 files=1
-PARQUET READY name=data_unsynced_{c}_1-3-0.parquet rows=3 row_groups=1 first=1 last=3
+PARQUET READY name=data_0015_03.parquet rows=3 row_groups=1 first=1 last=3
 POWER STATE state=low mv=3430
 POWER STATE state=critical mv=3290 action=finalize
 PARQUET FLUSH reason=power-critical result=closed attempt=1 files=1
@@ -230,14 +228,14 @@ POLLS = (
     """\
 PARQUET BEGIN schema=waveshare-v5 boot={e} thing=x
 POWER STATE state=ok mv=3600
-PARQUET READY name=data_0000_{e}_1-12-0.parquet rows=12 row_groups=1 first=1 last=12
+PARQUET READY name=data_0000.parquet rows=12 row_groups=1 first=1 last=12
 POWER STATE state=low mv=3500
 """,
     # Poll 2, the same boot again, BEGIN still in the ring.
     """\
 PARQUET BEGIN schema=waveshare-v5 boot={e} thing=x
 POWER STATE state=ok mv=3600
-PARQUET READY name=data_0000_{e}_1-12-0.parquet rows=12 row_groups=1 first=1 last=12
+PARQUET READY name=data_0000.parquet rows=12 row_groups=1 first=1 last=12
 POWER STATE state=low mv=3500
 POWER STATE state=critical mv=3350 action=finalize
 PARQUET FLUSH reason=power-critical result=closed attempt=1 files=1
@@ -246,11 +244,11 @@ PARQUET FLUSH reason=power-critical result=closed attempt=1 files=1
     """\
 POWER STATE state=critical mv=3350 action=finalize
 PARQUET FLUSH reason=power-critical result=closed attempt=1 files=1
-PARQUET READY name=data_0100_{e}_13-20-0.parquet rows=8 row_groups=1 first=13 last=20
+PARQUET READY name=data_0100.parquet rows=8 row_groups=1 first=13 last=20
 ESP-ROM:esp32s3-20210327
 PARQUET BEGIN schema=waveshare-v5 boot={f} thing=x
 POWER STATE state=external_power_likely mv=4250
-PARQUET READY name=data_0500_{f}_1-9-0.parquet rows=9 row_groups=1 first=1 last=9
+PARQUET READY name=data_0500.parquet rows=9 row_groups=1 first=1 last=9
 """,
 )
 
@@ -395,7 +393,7 @@ def test_clean_single_boot(work: Path) -> None:
     # Critical from mv 3350, row 271, to the last row 302, 31 steps of 10 s.
     # The recharge boot on USB, its first file short as always.
     later = t + 4 * 3_600_000_000
-    write(dated / f"data_9999_{hex_boot(boot_f)}_1-20-0.parquet",
+    write(dated / "data_1200.parquet",
           rows(boot_f, 1, 20, utc_start=later, mv_start=4300, state=lambda _: 1))
     summary = ad.summarize_rows(ad.read_run(root), small_rows=30, gap_s=30.0)
     require(summary["small_files"] == 3 and summary["loop_small_files"] == 0, f"{summary['boots']}")
@@ -418,7 +416,7 @@ def test_loop_boots(work: Path) -> None:
     """Which boots count as reboot loop boots on the Parquet side."""
     root = work / "loop"
     dated = root / "output" / THING / "year=2026" / "month=10" / "day=22"
-    early, crit, synced, unsynced = (0x10, 0x10), (0x11, 0x11), (0x12, 0x12), (0x13, 0x13)
+    early, crit, synced, no_utc = (0x10, 0x10), (0x11, 0x11), (0x12, 0x12), (0x13, 0x13)
     # A watchdog reset at Low before Critical, small but not a loop boot.
     write(dated / "early.parquet", rows(early, 1, 10, utc_start=T0, mv_start=3460, state=state_for))
     # The boot that went critical starts at Critical. Its short first file and
@@ -427,12 +425,12 @@ def test_loop_boots(work: Path) -> None:
     write(dated / "crit-2.parquet", rows(crit, 26, 10, utc_start=T0 + 350_000_000, mv_start=3325, state=state_for))
     # Two loop boots, one with host time right after the cut, one without.
     write(dated / "synced.parquet", rows(synced, 1, 4, utc_start=T0 + 450_000_000, mv_start=3300, state=state_for))
-    write(root / "output" / THING / "unsynced" / "u.parquet",
-          rows(unsynced, 1, 3, utc_start=None, mv_start=3290, state=state_for))
+    write(root / "output" / THING / "u.parquet",
+          rows(no_utc, 1, 3, utc_start=None, mv_start=3290, state=state_for))
     summary = ad.summarize_rows(ad.read_run(root), small_rows=30, gap_s=30.0)
     loop = {b["boot"]: b["loop"] for b in summary["boots"]}
     require(loop == {hex_boot(early): False, hex_boot(crit): False, hex_boot(synced): True,
-                     hex_boot(unsynced): True}, f"{loop}")
+                     hex_boot(no_utc): True}, f"{loop}")
     require(summary["small_files"] == 5 and summary["loop_small_files"] == 2, f"{summary['boots']}")
     # The next boot follows within the step, the segment still ends at its boot.
     require(summary["states"]["critical_to_last_row_s"] == 340.0, f"{summary['states']}")
@@ -507,7 +505,7 @@ def test_absent_battery(work: Path) -> None:
     root = work / "old"
     columns = rows(BOOT_D, 1, 40, utc_start=T0, mv_start=4000, state=state_for, v5=False)
     del columns["battery_mv"]
-    write(root / "data_0000_x_1-40-0.parquet", columns)
+    write(root / "data_0000.parquet", columns)
     run = ad.read_run(root)
     summary = ad.summarize_rows(run, small_rows=30, gap_s=30.0)
     require(summary["absent_in_every_file"] == list(ad.BATTERY_COLUMNS), f"{summary['absent_in_every_file']}")
@@ -521,11 +519,11 @@ def test_absent_battery(work: Path) -> None:
     table = ad.table(summary, None, [])
     require("no values" in table, table)
 
-    # No identity columns, the boot comes from the path.
-    bare = work / "bare" / "unsynced" / "boot=feed"
+    # No identity columns, so the boot is unknown.
+    bare = work / "bare"
     write(bare / "data.parquet", {"battery_mv": [3700, None]})
     record, file_rows = ad.read_file(bare / "data.parquet")
-    require(record["boot"] == "feed" and record["unplaced_rows"] == 2, f"{record}")
+    require(record["boot"] == "unknown" and record["unplaced_rows"] == 2, f"{record}")
     require([r["battery_mv"] for r in file_rows] == [3700, None], f"{file_rows}")
 
 

@@ -6,11 +6,14 @@
 // stage until nvs_commit and are dropped by nvs_close. Tests inject open, read,
 // write and commit failures. This proves the logic and the error mapping, not
 // flash wear, power loss or the real NVS page format.
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <map>
 #include <string>
 #include <utility>
+#include <vector>
 
 using esp_err_t = int;
 using nvs_handle_t = unsigned;
@@ -19,14 +22,16 @@ constexpr esp_err_t ESP_FAIL = -1;
 constexpr esp_err_t ESP_ERR_NVS_NOT_FOUND = 0x1102;
 constexpr esp_err_t ESP_ERR_NVS_TYPE_MISMATCH = 0x1103;
 constexpr esp_err_t ESP_ERR_NVS_READ_ONLY = 0x1107;
+constexpr esp_err_t ESP_ERR_NVS_INVALID_LENGTH = 0x110c;
 constexpr unsigned NVS_READONLY = 0;
 constexpr unsigned NVS_READWRITE = 1;
 
 namespace fake_nvs {
-enum class Type : std::uint8_t { U8, U32, Str };
+enum class Type : std::uint8_t { U8, U32, Str, Blob };
 struct Entry {
   Type type;
   std::uint32_t number;
+  std::vector<std::uint8_t> bytes{};
 };
 using Key = std::pair<std::string, std::string>; // namespace, key
 struct State {
@@ -110,6 +115,41 @@ inline esp_err_t nvs_set_u8(nvs_handle_t, const char *key, std::uint8_t value) {
     return ESP_FAIL;
   s.pending[{s.open_namespace, key}] =
       fake_nvs::Entry{.type = fake_nvs::Type::U8, .number = value};
+  return ESP_OK;
+}
+
+inline esp_err_t nvs_get_blob(nvs_handle_t, const char *key, void *out,
+                              std::size_t *length) {
+  auto &s = fake_nvs::state;
+  if (!s.opened)
+    return ESP_FAIL;
+  if (s.fail_get != ESP_OK)
+    return s.fail_get;
+  const auto stored = s.committed.find({s.open_namespace, key});
+  if (stored == s.committed.end() ||
+      stored->second.type != fake_nvs::Type::Blob)
+    return ESP_ERR_NVS_NOT_FOUND;
+  const auto &bytes = stored->second.bytes;
+  if (*length < bytes.size())
+    return ESP_ERR_NVS_INVALID_LENGTH;
+  *length = bytes.size();
+  std::copy(bytes.begin(), bytes.end(), static_cast<std::uint8_t *>(out));
+  return ESP_OK;
+}
+
+inline esp_err_t nvs_set_blob(nvs_handle_t, const char *key, const void *value,
+                              std::size_t length) {
+  auto &s = fake_nvs::state;
+  ++s.sets;
+  if (s.opened && s.read_only)
+    return ESP_ERR_NVS_READ_ONLY;
+  if (!s.opened || s.fail_set)
+    return ESP_FAIL;
+  const auto *bytes = static_cast<const std::uint8_t *>(value);
+  s.pending[{s.open_namespace, key}] =
+      fake_nvs::Entry{.type = fake_nvs::Type::Blob,
+                      .number = 0,
+                      .bytes = {bytes, bytes + length}};
   return ESP_OK;
 }
 

@@ -50,13 +50,43 @@ def check_wiring(source: str) -> None:
         "create makes the folder below the file's root":
             r"\"%s/%s\", target\.root, partition\);",
         "create names the partial below the file's root":
-            r"\"%s/%s-%lu\.partial\", target\.root,",
-        "finalize names the Parquet below the file's root":
-            r"\"%s/%s-%lld-%lu\.parquet\", target\.root,",
+            r"\"%s/%s\.partial\", target\.root,",
+        # The name of a file (record 0007). os_logger_name_files.h decides and
+        # has its own test with mutations, logger-slot-names-test. These lines
+        # hand it the real card, flash, NVS and Thing id.
+        "the names see the root of the file and both volumes (#145)":
+            r"const bool on_card = target\.root != flash_root; "
+            r"return \{port, writer_state->names, slot_names::kNvsStore, "
+            r"slot_names::roots_for\(on_card, on_card \? target\.root : kDirectory, "
+            r"card_listable\(\), flash_root, flash_ready\), writer_state->name_path\};",
+        "a new file takes the name of open_name (#145)":
+            r"name_files\(port, target\)\.open_name\(thing_text, partition, target\.slot\); "
+            r"if \(name\) target\.name = \*name; "
+            r"else if \(name\.error\(\) == slot_names::NameError::Storage\) return false; "
+            r"named = slot_names::write_stem\(target\.stem, partition, target\.slot, target\.name\);",
+        "publish finishes every file but a codec-test copy (#145)":
+            r"const auto done = target\.benchmark "
+            r"\? files\.rename_finished\(target\.partial, target\.stem, ready\) "
+            r": files\.publish\(target\.partial, target\.stem, target\.slot, target\.name, ready\);",
+        "a full slot is no write failure, a storage error is one (#145)":
+            r"if \(!done && done\.error\(\) != Rename\) \{ const bool full = done\.error\(\) == UsedUp; "
+            r"if \(sha\) sha->abort\(\); close_failed\([^;]*\); return full; \} ok = done\.has_value\(\);",
+        "the boot reads the record with the origin of the Thing id (#145)":
+            r"const auto names = writer_state->names\.begin\(slot_names::kNvsStore, thing_text, \*identity\);",
+        "boot quarantine leaves a partial of another name in place (#145)":
+            r"if \(!opensensor::logger::detail::find_own_partials\(io, root, move, foreign, too_deep, unreadable\)\)",
+        "LIST emits only what entry_of calls a file (#145)":
+            r"const auto entry = list_merge::entry_of\(name\); "
+            r"if \(S_ISREG\(info\.st_mode\) && entry == list_merge::Entry::File\) \{",
+        "the flash LIST too (#145)":
+            r"if \(S_ISREG\(info\.st_mode\) && list_merge::entry_of\(name\) == list_merge::Entry::File\) \{",
+        "OPEN knows slot names only (#145)":
+            r"if \(!opensensor::sync::archive_parquet_name\(name\) && "
+            r"!opensensor::sync::safe_sidecar_name\(name\)\) return false;",
         "the sidecar is written beside the file, below its root":
             r"const std::string_view root\{target\.root\};",
         "a failed file is quarantined below its own root":
-            r"quarantine_one\(target\.root, relative, \"same-boot\"\)",
+            r"quarantine_one\(target\.root, target\.partial \+ std::strlen\(target\.root\) \+ 1, \"same-boot\"\)",
         "the card governor never sees a flash write":
             r"if \(commit_to_flash\(\)\) return flash_commit\(count, finalize, written\);",
         "a flash commit names the flash root for a new file":
@@ -156,11 +186,12 @@ def check_wiring(source: str) -> None:
         "the radio LIST walks list STAC sidecars (#143)":
             r"ArchiveList archive_list\{&archive_since, true\};",
         "the serial list and the startup scan stay Parquet only":
-            r"bool list_all\(FileEmitter emit, void \*context, unsigned &partials\) "
+            r"bool list_all\(FileEmitter emit, void \*context, unsigned &partials, "
+            r"std::uint32_t &ignored\) "
             r"\{ ArchiveList list;",
         "a sidecar follows its Parquet in LIST":
-            r"return emit\(context, exported, static_cast<std::uint32_t>\(info\.st_size\)\) "
-            r"&& \(!sidecars \|\| emit_sidecar\(exported\)\);",
+            r"return emit\(context, name, static_cast<std::uint32_t>\(info\.st_size\)\) "
+            r"&& \(!sidecars \|\| emit_sidecar\(name\)\);",
         "a sidecar is looked up where OPEN finds it":
             r"list_merge::sidecar\(probe, card_listable\(\) \? kDirectory : nullptr, "
             r"flash_ready \? flash_root : nullptr, json, flash_phase\);",
@@ -170,15 +201,52 @@ def check_wiring(source: str) -> None:
             r"return check_archive_file\(path, file, check\);",
         "a sidecar needs its Parquet on a root that pairs with it":
             r"!list_merge::sidecar_pairs\(sidecar_on_flash, parquet_on_flash\)\) return false;",
+        "copy back leaves a file with another name in flash and counts it":
+            r"if \(!kind\) \{ \+\+others; return true; \} \+\+files;",
+        "copy back says how many files with other names stay":
+            r"static_cast<unsigned long>\(drain\.moved\), "
+            r"static_cast<unsigned long>\(others\)\);",
         "a crosslink suspect is logged and held once per file":
             r"PARQUET RECOVERY crosslink-suspect file=%s action=none\\n\", relative\); "
             r"if \(!drain\.held\.add\(hash\)\)",
     }
     for what, pattern in rules.items():
         assert len(re.findall(pattern, code)) == 1, f"storage worker wiring: {what}"
+    # Only NameFiles renames a data file, so none is finished before its name is
+    # saved.
+    assert not re.search(r"\brename\(target\.partial", code), "the worker renames a data file itself"
     # The copier never borrows the STAC writer's hash state.
     stac_uses = re.findall(r"stac_state->sha\b", code)
     assert len(stac_uses) == 2, f"stac_state->sha uses {len(stac_uses)}"
+
+
+# One broken variant per line that hands the names their parts. Each must fail
+# check_wiring.
+WIRING_MUTATIONS = (
+    ("a lost record is a new Thing", "thing_text, *identity);", "thing_text, thing_id::Origin::Created);"),
+    ("the rename goes around the record", "files.publish(target.partial, target.stem, target.slot,",
+     "files.rename_finished(target.partial, target.stem,"),
+    ("a second rename before publish", "    auto files = name_files(port, target);",
+     "    auto files = name_files(port, target);\n    ::rename(target.partial, ready);"),
+    ("the drawn name is dropped", "      target.name = *name;", "      (void)name;"),
+    ("boot quarantine takes every partial", "find_own_partials(", "find_partials("),
+    ("LIST shows old names", "entry == list_merge::Entry::File) {", "entry != list_merge::Entry::Partial) {"),
+    ("a flash that is not ready is asked", "flash_root, flash_ready),", "flash_root, true),"),
+    ("a card file counts as a flash file", "const bool on_card = target.root != flash_root;",
+     "const bool on_card = target.root == flash_root;"),
+    ("copy back does not count other names", "        ++others;\n", ""),
+    ("copy back prints no other names", "static_cast<unsigned long>(others)", "0UL"),
+)
+
+
+def wiring_proofs(source: str) -> None:
+    for what, old, new in WIRING_MUTATIONS:
+        assert source.count(old) == 1, f"wiring mutation '{what}' text is there {source.count(old)} times"
+        try:
+            check_wiring(source.replace(old, new))
+        except AssertionError:
+            continue
+        raise SystemExit(f"wiring mutation '{what}' was not caught")
 
 
 def main() -> None:
@@ -189,8 +257,10 @@ def main() -> None:
     common = root / "firmware/common"
     logger = common / "logger"
     # Copy back has its own translation unit since #215, the rules read both.
-    check_wiring("\n".join((logger / "src" / name).read_text() for name in
-                           ("os_logger.cpp", "os_logger_copy_back.cpp")))
+    worker = "\n".join((logger / "src" / name).read_text() for name in
+                       ("os_logger.cpp", "os_logger_copy_back.cpp"))
+    check_wiring(worker)
+    wiring_proofs(worker)
     with tempfile.TemporaryDirectory(prefix="os-flash-fallback-") as directory:
         for name, (source, read_only, extra) in TESTS.items():
             for header in read_only:

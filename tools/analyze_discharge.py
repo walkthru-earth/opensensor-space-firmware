@@ -13,8 +13,7 @@ Columns plotted, Waveshare schema v5 (`telemetry_fields.inc`)
     battery_health_state                0 unknown, 1 external_power_likely,
                                         2 ok, 3 low, 4 critical, 5 settling
 
-Time is `event_time_utc_us`. Rows without UTC (an `unsynced/boot=` file from
-a boot that never got host time) cannot be placed on the run's time axis,
+Time is `event_time_utc_us`. Rows without UTC cannot be placed on the run's time axis,
 so they are counted as unplaced and still count toward the per boot file
 table. Files written before schema v5 lack the last four columns. They are
 read anyway, the missing columns stay null and the summary lists them.
@@ -127,14 +126,6 @@ def boot_text(hi, lo) -> str | None:
     return f"{int(hi) & MASK64:016x}{int(lo) & MASK64:016x}"
 
 
-def boot_from_path(path: Path) -> str:
-    for part in path.parts:
-        if part.startswith("boot="):
-            return part[5:]
-    match = re.search(r"_([0-9a-f]{32})_", path.name)
-    return match.group(1) if match else "unknown"
-
-
 def read_file(path: Path) -> tuple[dict, list[dict]]:
     """One file to (file record, rows). Absent or null values are None."""
     import pyarrow as pa
@@ -159,10 +150,10 @@ def read_file(path: Path) -> tuple[dict, list[dict]]:
             value = row[name]
             if isinstance(value, float) and not math.isfinite(value):
                 row[name] = None
-        row["boot"] = boot_text(row.pop("boot_id_hi"), row.pop("boot_id_lo")) or boot_from_path(path)
+        row["boot"] = boot_text(row.pop("boot_id_hi"), row.pop("boot_id_lo")) or "unknown"
         row["utc_us"] = row.pop("event_time_utc_us")
         rows.append(row)
-    boots = sorted({row["boot"] for row in rows}) or [boot_from_path(path)]
+    boots = sorted({row["boot"] for row in rows}) or ["unknown"]
     record = {
         "path": str(path),
         "rows": count,

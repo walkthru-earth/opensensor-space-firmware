@@ -11,7 +11,6 @@ namespace oslogger {
 // Pure snapshot/formatter shared by the runtime and host boundary tests.
 struct StatusSnapshot {
   std::uint32_t uptime_seconds = 0;
-  std::uint32_t interval_seconds = 0;
   std::uint32_t buffered = 0;
   std::uint32_t finalized = 0;
   std::uint32_t dropped = 0;

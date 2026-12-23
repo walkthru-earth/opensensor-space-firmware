@@ -1,5 +1,7 @@
 #include "os_stac_item.h"
 
+#include "data_file_name.h"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -18,8 +20,6 @@ const char *item_error_name(ItemError error) {
     return "not-dated";
   case ItemError::NoThing:
     return "no-thing";
-  case ItemError::BadRotation:
-    return "bad-rotation";
   case ItemError::NoRows:
     return "no-rows";
   case ItemError::NullTime:
@@ -32,6 +32,10 @@ const char *item_error_name(ItemError error) {
     return "fixed-many-cells";
   case ItemError::WrongWindow:
     return "wrong-window";
+  case ItemError::NoBootId:
+    return "no-boot-id";
+  case ItemError::NoSequence:
+    return "no-sequence";
   case ItemError::TimeRange:
     return "time-range";
   case ItemError::TooManyRows:
@@ -120,11 +124,6 @@ ItemError json_error(json::Error error) {
   return ItemError::JsonStructure;
 }
 
-bool digits(std::string_view text, std::size_t count) {
-  if (text.size() != count)
-    return false;
-  return std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; });
-}
 bool lower_hex(std::string_view text, std::size_t count) {
   if (text.size() != count)
     return false;
@@ -132,47 +131,31 @@ bool lower_hex(std::string_view text, std::size_t count) {
     return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
   });
 }
-// [0-9]+ followed by `end`, which is consumed.
-bool number_then(std::string_view &text, char end) {
-  std::size_t i = 0;
-  while (i < text.size() && text[i] >= '0' && text[i] <= '9')
-    ++i;
-  if (i == 0 || i == text.size() || text[i] != end)
-    return false;
-  text.remove_prefix(i + 1);
-  return true;
+// data_HHMM_NN, the longest file name without its extension.
+constexpr std::size_t kMaxStem = 12;
+
+// The file name without ".parquet", NotDated when it is not a data file name.
+std::expected<std::string_view, ItemError> file_stem(std::string_view name) {
+  constexpr std::string_view kSuffix = ".parquet";
+  if (!name.ends_with(kSuffix))
+    return std::unexpected(ItemError::NotDated);
+  const auto stem = name.substr(0, name.size() - kSuffix.size());
+  if (!data_name::parse(stem))
+    return std::unexpected(ItemError::NotDated);
+  return stem;
 }
 
-// canonical.mjs ROTATIONS. Each divides 3600, so a window never crosses an
-// hour or a day.
-bool rotation_allowed(std::uint32_t seconds) {
-  return seconds == 600 || seconds == 900 || seconds == 1800 || seconds == 3600;
-}
-
-// canonical.mjs windowOf and hhmmOf. The id starts data_HHMM_, and HHMM must
-// be the UTC hour and minute that start the rotation window of `start_us`.
-// seconds is Math.floor(us / 1e6). The window keeps the truncating % of
-// JavaScript. A window outside the range of a JavaScript Date has no HHMM.
-bool window_matches(std::string_view id, std::int64_t start_us,
-                    std::uint32_t rotation) {
-  constexpr std::int64_t kMicros = 1'000'000;
-  constexpr std::int64_t kDay = 86'400;
-  constexpr std::int64_t kDateLimit = 8'640'000'000'000; // seconds
-  std::int64_t seconds = start_us / kMicros;
-  if (start_us % kMicros < 0)
-    --seconds;
-  const std::int64_t window =
-      seconds - seconds % static_cast<std::int64_t>(rotation);
-  if (window > kDateLimit || window < -kDateLimit)
+// canonical.mjs windowOf and hhmmOf. HHMM must be the UTC hour and minute
+// that start the slot of `start_us`. A time before 1970 has no slot of its
+// own in JavaScript, where % truncates, and TimeRange refuses it right after.
+bool slot_matches(std::string_view stem, std::int64_t start_us) {
+  const auto name = data_name::parse(stem);
+  if (!name)
     return false;
-  const std::int64_t of_day = ((window % kDay) + kDay) % kDay;
-  const auto hour = of_day / 3600;
-  const auto minute = of_day % 3600 / 60;
-  const char hhmm[4] = {static_cast<char>('0' + hour / 10),
-                        static_cast<char>('0' + hour % 10),
-                        static_cast<char>('0' + minute / 10),
-                        static_cast<char>('0' + minute % 10)};
-  return id.size() >= 9 && id.substr(5, 4) == std::string_view(hhmm, 4);
+  if (start_us < 0)
+    return true;
+  const std::int64_t minute = start_us / 60'000'000 % 1440;
+  return name->minute == minute - minute % data_name::kSlotMinutes;
 }
 
 // Days since 1970-01-01 to a proleptic Gregorian date, Howard Hinnant's
@@ -266,21 +249,20 @@ std::expected<std::size_t, ItemError> rfc3339(std::span<char, kTimeBytes> out,
   return used;
 }
 
-std::expected<std::string_view, ItemError> item_id(std::string_view name) {
-  constexpr std::string_view kPrefix = "data_";
-  constexpr std::string_view kSuffix = ".parquet";
-  if (!name.starts_with(kPrefix) || !name.ends_with(kSuffix))
+std::expected<ItemId, ItemError> item_id(std::string_view stem,
+                                         std::int64_t start_us) {
+  if (!data_name::parse(stem))
     return std::unexpected(ItemError::NotDated);
-  const auto id = name.substr(0, name.size() - kSuffix.size());
-  auto rest = id.substr(kPrefix.size());
-  // HHMM_ then 32 lowercase hex digits and _.
-  if (rest.size() < 4 + 1 + 32 + 1 || !digits(rest.substr(0, 4), 4) ||
-      rest[4] != '_' || !lower_hex(rest.substr(5, 32), 32) || rest[37] != '_')
-    return std::unexpected(ItemError::NotDated);
-  rest.remove_prefix(38);
-  if (!number_then(rest, '-') || !number_then(rest, '-') || rest.empty() ||
-      !digits(rest, rest.size()))
-    return std::unexpected(ItemError::NotDated);
+  std::array<char, kTimeBytes> time{};
+  if (const auto length = rfc3339(time, start_us); !length)
+    return std::unexpected(length.error());
+  constexpr std::size_t kDate = std::string_view{"YYYY-MM-DD"}.size();
+  ItemId id;
+  static_assert(sizeof(id.text) == kDate + 1 + kMaxStem);
+  auto end = std::copy_n(time.begin(), kDate, id.text.begin());
+  *end++ = '_';
+  end = std::ranges::copy(stem, end).out;
+  id.size = static_cast<std::size_t>(end - id.text.begin());
   return id;
 }
 
@@ -288,7 +270,8 @@ std::expected<void, ItemError> Accumulator::configure(const Layout &layout) {
   configured_ = false;
   if (layout.field_count == 0 || layout.columns.size() > kMaxColumns ||
       layout.time_field >= layout.field_count ||
-      layout.cell_field >= layout.field_count)
+      layout.cell_field >= layout.field_count ||
+      layout.sequence_field >= layout.field_count)
     return std::unexpected(ItemError::BadLayout);
   if (std::ranges::any_of(layout.columns, [&layout](const StatColumn &column) {
         return column.field >= layout.field_count ||
@@ -307,7 +290,10 @@ void Accumulator::reset() {
   rows_ = 0;
   start_us_ = 0;
   end_us_ = 0;
+  first_sequence_ = 0;
+  last_sequence_ = 0;
   null_time_ = false;
+  null_sequence_ = false;
   overflow_ = false;
   bad_row_ = !configured_;
 }
@@ -330,6 +316,13 @@ void Accumulator::add_row(std::span<const std::int64_t> data,
     const auto time = data[layout_.time_field];
     start_us_ = rows_ == 1 ? time : std::min(start_us_, time);
     end_us_ = rows_ == 1 ? time : std::max(end_us_, time);
+  }
+  if (valid[layout_.sequence_field] == 0) {
+    null_sequence_ = true;
+  } else {
+    const auto number = data[layout_.sequence_field];
+    first_sequence_ = rows_ == 1 ? number : std::min(first_sequence_, number);
+    last_sequence_ = rows_ == 1 ? number : std::max(last_sequence_, number);
   }
   if (valid[layout_.cell_field] != 0) {
     const auto cell = static_cast<location::Cell>(data[layout_.cell_field]);
@@ -358,13 +351,11 @@ ItemBuilder::prepare(Accumulator &accumulator, const ItemFile &file,
     return std::unexpected(ItemError::BadLayout);
   if (accumulator.overflow_)
     return std::unexpected(ItemError::TooManyRows);
-  const auto id = item_id(file.name);
-  if (!id)
-    return std::unexpected(id.error());
+  const auto stem = file_stem(file.name);
+  if (!stem)
+    return std::unexpected(stem.error());
   if (file.thing.empty())
     return std::unexpected(ItemError::NoThing);
-  if (!rotation_allowed(file.rotation_interval_s))
-    return std::unexpected(ItemError::BadRotation);
   if (accumulator.rows_ == 0)
     return std::unexpected(ItemError::NoRows);
   if (accumulator.null_time_)
@@ -391,13 +382,20 @@ ItemBuilder::prepare(Accumulator &accumulator, const ItemFile &file,
   }
   if (file.mobility == Mobility::Fixed && distinct.size() > 1)
     return std::unexpected(ItemError::FixedManyCells);
-  // HHMM names the window that holds the earliest row, so data_1300_ may
-  // start at 13:07 but data_1315_ may not. Checked before the time range,
-  // as canonical.mjs does.
-  if (!window_matches(*id, accumulator.start_us_, file.rotation_interval_s))
+  // HHMM names the slot that holds the earliest row, so data_1300 may start
+  // at 13:07 but data_1315 may not. Checked before the time range, as
+  // canonical.mjs does.
+  if (!slot_matches(*stem, accumulator.start_us_))
     return std::unexpected(ItemError::WrongWindow);
+  if (!lower_hex(file.boot, 32))
+    return std::unexpected(ItemError::NoBootId);
+  if (accumulator.null_sequence_)
+    return std::unexpected(ItemError::NoSequence);
   if (accumulator.start_us_ < 0 || accumulator.end_us_ >= kMaxTimeUs)
     return std::unexpected(ItemError::TimeRange);
+  const auto id = item_id(*stem, accumulator.start_us_);
+  if (!id)
+    return std::unexpected(id.error());
 
   const auto geometry = location::cells_to_multipolygon(
       distinct, buffers.points, buffers.rings, buffers.polygons);
@@ -405,7 +403,7 @@ ItemBuilder::prepare(Accumulator &accumulator, const ItemFile &file,
     return std::unexpected(geometry.error() == location::Error::OutOfMemory
                                ? ItemError::GeometryMemory
                                : ItemError::Geometry);
-  Item item{.id = *id, .geometry = *geometry, .bbox = {}};
+  Item item{.id = *id, .stem = *stem, .geometry = *geometry, .bbox = {}};
   constexpr double kInf = std::numeric_limits<double>::infinity();
   item.bbox = {kInf, kInf, -kInf, -kInf};
   for (const auto &point : geometry->points) {
@@ -441,14 +439,12 @@ ItemBuilder::write(const Item &item, const Accumulator &accumulator,
     checksum[4 + 2 * i] = kHex[file.sha256[i] >> 4];
     checksum[5 + 2 * i] = kHex[file.sha256[i] & 0x0f];
   }
-  // "./" + id + ".parquet"
-  std::array<char, 2 + 256 + 8> href{};
-  if (item.id.size() > 256)
-    return std::unexpected(ItemError::NotDated);
+  // "./" + stem + ".parquet". prepare() checked the stem.
+  std::array<char, 2 + kMaxStem + 8> href{};
   std::size_t href_length = 0;
   for (const char c : std::string_view{"./"})
     href[href_length++] = c;
-  for (const char c : item.id)
+  for (const char c : item.stem)
     href[href_length++] = c;
   for (const char c : std::string_view{".parquet"})
     href[href_length++] = c;
@@ -466,7 +462,7 @@ ItemBuilder::write(const Item &item, const Accumulator &accumulator,
   json.string_value(kOpensensorExtension);
   json.string_value(kProfileSchema);
   json.close_array();
-  json.text("id", item.id);
+  json.text("id", item.id.view());
   json.text("collection", file.thing);
 
   json.open("geometry");
@@ -494,6 +490,12 @@ ItemBuilder::write(const Item &item, const Accumulator &accumulator,
   json.text("opensensor:mobility", mobility_name(file.mobility));
   json.real("opensensor:sample_interval_s",
             static_cast<double>(file.sample_interval_ms) / 1000.0);
+  json.text("opensensor:boot_id", file.boot);
+  json.open_array("opensensor:sequence_range");
+  json.signed_value(accumulator.first_sequence_);
+  json.signed_value(accumulator.last_sequence_);
+  json.close_array();
+  json.number("opensensor:file_counter", file.file_counter);
   if (fixed)
     json.text("grid:code", {grid.data(), 3 + location::kCellTextBytes - 1});
   json.real("anon:size", kAnonSize);

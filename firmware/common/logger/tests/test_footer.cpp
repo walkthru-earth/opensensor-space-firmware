@@ -72,7 +72,7 @@ oslogger::Config base_config() {
 constexpr const char *kBoot = "0123456789abcdef0123456789abcdef";
 constexpr oslogger::footer::Ids kIds{
     .device = "d", .thing = "s", .boot = kBoot, .mobility = "fixed"};
-constexpr oslogger::footer::File kFile{.rotation_seconds = 900,
+constexpr oslogger::footer::File kFile{.counter = 0,
                                        .row_groups = 1,
                                        .compression = "LZ4_RAW",
                                        .benchmark = false};
@@ -99,21 +99,22 @@ void footer_bytes() {
       R"("sha256":"0000000000000000000000000000000000000000000000000000000000000002"},)"
       R"("acquisition":{"sample_interval_ms":10000,"time_semantics":"time",)"
       R"("config_id":"config-id","config":"{}","calibration_id":"unknown"},)"
-      R"("file":{"rotation_interval_s":900,"row_groups":1,"row_group_rows_max":90,)"
+      R"("file":{"rotation_interval_s":900,"counter":0,"row_groups":1,)"
+      R"("row_group_rows_max":90,)"
       R"("compression":"LZ4_RAW","purpose":"telemetry"}})";
   check(length.has_value() && *length == kFrozen.size());
   check(std::string_view(json) == kFrozen);
 
-  // A codec comparison file at the one hour cap.
+  // A codec comparison file with the largest counter.
   check(footer::build(json, config, kIds,
-                      {.rotation_seconds = footer::kMaxRotationSeconds,
+                      {.counter = 4294967295U,
                        .row_groups = 4,
                        .compression = "UNCOMPRESSED",
                        .benchmark = true})
             .has_value());
   const std::string_view benchmark(json);
   check(benchmark.ends_with(
-      R"("file":{"rotation_interval_s":3600,"row_groups":4,)"
+      R"("file":{"rotation_interval_s":900,"counter":4294967295,"row_groups":4,)"
       R"("row_group_rows_max":90,"compression":"UNCOMPRESSED",)"
       R"("purpose":"codec-comparison-duplicate-rows"}})"));
 
@@ -246,16 +247,9 @@ void footer_bytes() {
             .has_value());
   check(std::string_view(json).find(R"("mobility":"moving"})") !=
         std::string_view::npos);
-  fails(config, {.rotation_seconds = 900, .row_groups = 1, .compression = ""},
+  fails(config, {.counter = 0, .row_groups = 1, .compression = ""},
         footer::Error::Missing);
-  fails(config, {.rotation_seconds = 0, .row_groups = 1, .compression = "x"},
-        footer::Error::Range);
-  fails(config,
-        {.rotation_seconds = footer::kMaxRotationSeconds + 1,
-         .row_groups = 1,
-         .compression = "x"},
-        footer::Error::Range);
-  fails(config, {.rotation_seconds = 900, .row_groups = 0, .compression = "x"},
+  fails(config, {.counter = 0, .row_groups = 0, .compression = "x"},
         footer::Error::Range);
   // Both digests must match ^[0-9a-f]{64}$.
   for (const char *oslogger::Config::*member :
@@ -284,12 +278,6 @@ void footer_bytes() {
   check(!overflow.has_value() && overflow.error() == footer::Error::Overflow);
   static_assert(footer::error_name(footer::Error::Overflow) ==
                 std::string_view("footer-overflow"));
-
-  // The old rule was rotation / 10, capped at 90 rows.
-  for (const std::uint32_t rotation : {600U, 900U, 1800U, 3600U}) {
-    const std::size_t old_rows = rotation / 10 < 90 ? rotation / 10 : 90;
-    check(cadence::rows_per_group(rotation, 10000) == old_rows);
-  }
 }
 
 // The `geo` JSON, byte for byte, with and without a bbox.
@@ -360,12 +348,12 @@ void cadence_bounds() {
     check(cadence::valid_sample_interval(ms));
   for (const std::uint32_t ms : {0U, 999U, 7000U, 45000U, 600000U})
     check(!cadence::valid_sample_interval(ms));
-  check(cadence::rows_per_group(600, 1000) == 90);
-  check(cadence::rows_per_group(600, 300000) == 2);
-  check(cadence::rows_per_group(900, 30000) == 30);
-  check(cadence::rows_per_group(3600, 30000) == 90);
-  check(cadence::rows_per_group(0, 10000) == 1);
-  check(cadence::rows_per_group(900, 0) == 1);
+  static_assert(cadence::kRotationSeconds == 900);
+  check(cadence::rows_per_group(1000) == 90);
+  check(cadence::rows_per_group(10000) == 90);
+  check(cadence::rows_per_group(30000) == 30);
+  check(cadence::rows_per_group(300000) == 3);
+  check(cadence::rows_per_group(0) == 1);
 }
 
 // The deadline step poll() runs, driven with a 30 s period as a non 10 s
@@ -480,7 +468,7 @@ void soil_board(const char *path) {
   config.column_count = std::size(kSoilFields);
   config.schema_name = "soil-fixture-v1";
   config.board = "fixture-soil-board";
-  config.sample_interval_ms = 30000;
+  config.sample_interval_ms = 5000;
   config.deployment_id = "fixture-plot-7";
   config.calibration_id = "soil-cal-2026-10";
   config.ble_name_prefix = "SL-";
@@ -489,12 +477,10 @@ void soil_board(const char *path) {
   for (std::size_t i = 0; i < config.column_count; ++i)
     check(std::strncmp(config.fields[i].name, "pm", 2) != 0);
 
-  // One 3600 s window at 30 s holds 120 rows, written as 90 + 30.
-  constexpr std::uint32_t kRotation = 3600;
-  const auto group_rows =
-      cadence::rows_per_group(kRotation, config.sample_interval_ms);
+  // 170 rows of one window at 5 s, written as 90 + 80.
+  const auto group_rows = cadence::rows_per_group(config.sample_interval_ms);
   check(group_rows == cadence::kMaxBatchRows);
-  constexpr std::size_t kRows = 120;
+  constexpr std::size_t kRows = 170;
   static std::array<SoilRow, cadence::kMaxBatchRows> batch{};
   std::array<telemetry::Column, std::size(kSoilFields)> columns{};
   const auto stride = sizeof(SoilRow);
@@ -552,7 +538,7 @@ void soil_board(const char *path) {
                        .thing = "00000000-0000-4000-8000-000000000000",
                        .boot = kBoot,
                        .mobility = "fixed"},
-                      {.rotation_seconds = kRotation,
+                      {.counter = 7,
                        .row_groups = writer.row_groups(),
                        .compression = "UNCOMPRESSED",
                        .benchmark = false})

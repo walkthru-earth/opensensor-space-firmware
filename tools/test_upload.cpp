@@ -26,6 +26,8 @@
 #include "../firmware/common/upload/src/os_upload_target.h"
 #include "../firmware/common/upload/src/os_upload_text.h"
 
+#include <os_crc32.h>
+
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -33,6 +35,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -40,6 +43,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace opensensor::upload;
@@ -614,16 +618,28 @@ void test_sts() {
 constexpr std::string_view kRoot = "opensensor-space";
 // A destination's ledger id for the tests that drive the planner alone.
 constexpr std::uint32_t kLedger = 0x5eed0001;
+// 2026-10-27T09:05:07Z, inside the STS credential lifetime above. The slot in
+// use is 09:00.
+constexpr std::int64_t kNow = 1793091907;
 constexpr std::string_view kThing =
     "thing=8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10";
-std::string dated(int day, int hhmm, int attempt = 0) {
+// "data_HHMM.parquet", or "data_HHMM_NN.parquet" from number 2 on.
+std::string dated(int day, int hhmm, int number = 1) {
   char buf[256];
-  std::snprintf(buf, sizeof buf,
-                "%.*s/year=2026/month=10/day=%02d/"
-                "data_%04d_0123456789abcdef0123456789abcdef_0-59-%d.parquet",
-                static_cast<int>(kThing.size()), kThing.data(), day, hhmm,
-                attempt);
+  char further[8] = "";
+  if (number > 1)
+    std::snprintf(further, sizeof further, "_%02d", number);
+  std::snprintf(
+      buf, sizeof buf, "%.*s/year=2026/month=10/day=%02d/data_%04d%s.parquet",
+      static_cast<int>(kThing.size()), kThing.data(), day, hhmm, further);
   return buf;
+}
+
+// The n-th file name of a day, slot after slot and then the next number.
+std::string nth(int day, std::size_t n) {
+  const int minute = static_cast<int>(n % 96) * 15;
+  return dated(day, minute / 60 * 100 + minute % 60,
+               static_cast<int>(n / 96) + 1);
 }
 
 struct SetLedger : LedgerView {
@@ -636,13 +652,14 @@ struct SetLedger : LedgerView {
         return true;
     return false;
   }
+  bool taken(std::string_view) const override { return false; }
 };
 
 void test_policy() {
   const Destination dev{
       .tree = Tree::Dev, .board = "m5stack-cores3", .prod_prefix = ""};
   std::array<char, kMaxObjectKey> key{};
-  const std::string name = dated(27, 905);
+  const std::string name = dated(27, 845);
   auto n = object_key(dev, kRoot, name, key);
   CHECK(n.has_value());
   const std::string_view k(key.data(), *n);
@@ -730,22 +747,29 @@ void test_policy() {
   // Only finalized dated files are eligible.
   CHECK(finalized_dated(name).has_value());
   const auto t = *finalized_dated(name);
-  CHECK(t.year == 2026 && t.month == 10 && t.day == 27 && t.hour == 9 &&
-        t.minute == 5);
+  CHECK(t.year == 2026 && t.month == 10 && t.day == 27 && t.hour == 8 &&
+        t.minute == 45);
   for (const std::string &reject : {
            std::string(kThing) +
                "/unsynced/boot=ab/data_unsynced_ab_0-3-0.parquet",
            std::string(kThing) + "/year=2026/month=10/day=27/"
-                                 "data_0905_ab_42-3-ab-00000007.partial",
+                                 "data_0845.partial",
            std::string("quarantine/") + name,
            std::string("bench/") + name,
            replace(name, ".parquet", ".parquet.tmp"),
-           replace(name, "data_0905", "data_2460"),
+           replace(name, "data_0845", "data_2460"),
+           replace(name, "data_0845", "data_0846"),
+           replace(name, "data_0845", "data_0845_01"),
+           replace(name, "data_0845", "data_0845_2"),
+           replace(name, "data_0845", "data_0845_100"),
+           replace(name, "data_0845", "data_845"),
+           // The names before record 0007 are no data files any more.
+           replace(name, "data_0845",
+                   "data_0845_0123456789abcdef0123456789abcdef_0-59-0"),
            replace(name, "month=10", "month=13"),
-           replace(name, "_0123", "_XYZ"),
            replace(name, "year=2026/", "year=2026//"),
            replace(name, "year=2026", "year=../.."),
-           replace(name, "-0.parquet", "-0.x.parquet"),
+           replace(name, ".parquet", ".x.parquet"),
            "/" + name,
        })
     CHECK(!finalized_dated(reject));
@@ -756,16 +780,17 @@ void test_policy() {
   SetLedger ledger;
   ledger.names = {dated(26, 2300)};
   NextFile next(ledger);
-  next.offer(dated(27, 905), 10);
+  next.offer(dated(27, 845), 10);
   next.offer(dated(26, 2300), 10);
-  next.offer(dated(27, 100, 1), 10);
-  next.offer(dated(27, 100, 0), 10);
+  next.offer(dated(27, 100, 10), 10);
+  next.offer(dated(27, 100, 2), 10);
+  next.offer(dated(27, 100), 10);
   next.offer(std::string(kThing) + "/unsynced/boot=ab/data_unsynced_ab_0-3-0."
                                    "parquet",
              10);
   next.offer(dated(28, 0), 0);
   CHECK(next.found());
-  CHECK(next.name() == dated(27, 100, 0));
+  CHECK(next.name() == dated(27, 100));
   const int asked = ledger.asked;
   next.offer(dated(28, 0), 10);
   CHECK(ledger.asked == asked);
@@ -879,7 +904,7 @@ void test_policy() {
 }
 
 void test_ledger() {
-  const std::string name = dated(27, 905);
+  const std::string name = dated(27, 845);
   CHECK(sanitize_etag("\"9b2cf535f27731c974343645a3985328\"") ==
         "9b2cf535f27731c974343645a3985328");
   CHECK(sanitize_etag("W/\"abc-2\"") == "abc-2");
@@ -887,6 +912,9 @@ void test_ledger() {
   CHECK(sanitize_etag("\"a b\"") == "-");
   CHECK(sanitize_etag("a\nb") == "-");
   CHECK(sanitize_etag(std::string(65, 'a')) == "-");
+  // Our own two words never come from a store.
+  CHECK(reply_etag("\"taken\"") == "-" && reply_etag("exists") == "-");
+  CHECK(reply_etag("\"abc-2\"") == "abc-2");
 
   std::array<char, kLedgerLineMax> line{};
   const auto n = format_ledger_line(
@@ -897,9 +925,9 @@ void test_ledger() {
   CHECK(text.starts_with(name + " 123456 cbf43926 abc-2 "));
   CHECK(text.back() == '\n');
   // The line CRC is CRC-32/ISO-HDLC over the text before its own space (#17).
-  // Python zlib.crc32 over those bytes gives 12820f13, as main de2df4e wrote.
+  // Python zlib.crc32 over those bytes gives 815becd2.
   // The round trip below cannot catch a wrong CRC that both sides share.
-  CHECK(text == name + " 123456 cbf43926 abc-2 12820f13\n");
+  CHECK(text == name + " 123456 cbf43926 abc-2 815becd2\n");
   const auto e = parse_ledger_line(std::string_view(text).substr(0, *n - 1));
   CHECK(e && e->name == name && e->bytes == 123456 && e->crc32 == 0xcbf43926 &&
         e->etag == "abc-2");
@@ -934,7 +962,7 @@ void test_ledger() {
   std::string file;
   for (int i = 0; i < 5; ++i) {
     const auto m = format_ledger_line(
-        {.name = dated(27, i), .bytes = 1, .crc32 = 2, .etag = "-"}, line);
+        {.name = nth(27, i), .bytes = 1, .crc32 = 2, .etag = "-"}, line);
     CHECK(m.has_value());
     file.append(line.data(), *m);
   }
@@ -942,17 +970,17 @@ void test_ledger() {
   file += std::string(kLedgerLineMax + 50, 'x') + "\n";
   file += "\n";
   const auto torn = format_ledger_line(
-      {.name = dated(27, 9), .bytes = 1, .crc32 = 2, .etag = "-"}, line);
+      {.name = nth(27, 9), .bytes = 1, .crc32 = 2, .etag = "-"}, line);
   CHECK(torn.has_value());
   file.append(line.data(), *torn - 5);
   for (std::size_t chunk = 1; chunk <= file.size(); chunk += 7) {
-    for (const std::string &want : {dated(27, 3), dated(27, 9), dated(27, 7)}) {
+    for (const std::string &want : {nth(27, 3), nth(27, 9), nth(27, 7)}) {
       LedgerScan scan(want);
       for (std::size_t at = 0; at < file.size(); at += chunk)
         scan.feed(std::span<const char>(file.data() + at,
                                         std::min(chunk, file.size() - at)));
       scan.finish();
-      CHECK(scan.found() == (want == dated(27, 3)));
+      CHECK(scan.found() == (want == nth(27, 3)));
       CHECK(scan.good_lines() == 5);
       CHECK(scan.bad_lines() == 3);
       CHECK(scan.torn_tail());
@@ -988,7 +1016,7 @@ std::string collection_of(std::string_view id) {
 // #144. A sidecar only beside a finalized dated Parquet stem, the Collection
 // only for the caller's own Thing, and nothing else.
 void test_admission() {
-  const std::string parquet = dated(27, 905);
+  const std::string parquet = dated(27, 845);
   const std::string sidecar = sidecar_of(parquet);
   const std::string own = collection_of(kThingId);
   CHECK(admit_object(parquet, kThingId) == ObjectKind::Parquet);
@@ -1037,14 +1065,14 @@ void test_admission() {
            unsynced,
            sidecar + ".partial",
            replace(sidecar, ".json", ".json.tmp"),
-           replace(sidecar, "-0.json", "-0.parquet.json"),
-           replace(sidecar, "data_0905", "data_2460"),
+           replace(sidecar, ".json", ".parquet.json"),
+           replace(sidecar, "data_0845", "data_2460"),
            replace(sidecar, "month=10", "month=13"),
-           // A boot id finalized_dated refuses, so its sidecar goes too.
-           replace(sidecar, "_0123456789abcdef0123456789abcdef_",
-                   "_0123456789abcdef0123456789abcdef0_"),
-           replace(sidecar, "_0123456789abcdef0123456789abcdef_", "__"),
-           replace(sidecar, "_0123456789abcdef0123456789abcdef_", "_AB_"),
+           // A name finalized_dated refuses, so its sidecar goes too.
+           replace(sidecar, "data_0845", "data_0850"),
+           replace(sidecar, "data_0845", "data_0845_01"),
+           replace(sidecar, "data_0845",
+                   "data_0845_0123456789abcdef0123456789abcdef_0-59-0"),
            std::string("quarantine/") + sidecar,
            std::string("bench/") + sidecar,
            std::string(kThing) + "/year=2026/month=10/day=27/x.json",
@@ -1077,17 +1105,13 @@ void test_admission() {
     CHECK(!admit_object(reject, kThingId));
     CHECK(!sidecar_parquet(reject, out));
   }
-  // A sidecar is admitted exactly when its Parquet is. finalized_dated takes
-  // a boot id of 1 to 32 hex, so a short id Parquet and its sidecar both
-  // pass, though sync::sidecar_parquet_name wants all 32.
+  // A further file of the slot and its sidecar.
   {
-    const std::string short_parquet =
-        replace(parquet, "_0123456789abcdef0123456789abcdef_", "_ab_");
-    const std::string short_sidecar = sidecar_of(short_parquet);
-    CHECK(admit_object(short_parquet, kThingId) == ObjectKind::Parquet);
-    CHECK(admit_object(short_sidecar, kThingId) == ObjectKind::Sidecar);
-    const auto m = sidecar_parquet(short_sidecar, out);
-    CHECK(m && std::string_view(out.data(), *m) == short_parquet);
+    const std::string further = dated(27, 845, 2);
+    CHECK(admit_object(further, kThingId) == ObjectKind::Parquet);
+    CHECK(admit_object(sidecar_of(further), kThingId) == ObjectKind::Sidecar);
+    const auto m = sidecar_parquet(sidecar_of(further), out);
+    CHECK(m && std::string_view(out.data(), *m) == further);
   }
   // An embedded NUL never matches.
   const std::string with_nul = own + std::string(1, '\0');
@@ -1154,7 +1178,7 @@ void test_board_slugs(int argc, char **argv) {
   CHECK(argc >= 3);
   bool cores3 = false;
   bool waveshare = false;
-  const std::string sidecar = sidecar_of(dated(27, 905));
+  const std::string sidecar = sidecar_of(dated(27, 845));
   for (int i = 1; i < argc; ++i) {
     const std::string slug = argv[i];
     cores3 |= slug == "m5stack-cores3";
@@ -1166,7 +1190,7 @@ void test_board_slugs(int argc, char **argv) {
         "/thing=" + std::string(kThingId) + "/";
     std::array<char, kMaxObjectKey> key{};
     for (const std::string &name :
-         {dated(27, 905), sidecar, collection_of(kThingId)}) {
+         {dated(27, 845), sidecar, collection_of(kThingId)}) {
       const auto n = object_key(dev, kRoot, name, key);
       CHECK(n.has_value());
       const std::string_view k(key.data(), *n);
@@ -1536,7 +1560,7 @@ void test_globs_and_hrefs() {
     return g ? std::string(g->scheme) + "://" + std::string(out.data(), g->size)
              : std::string();
   };
-  // The forms of stac-opensensor canonical.mjs targetOf at dbcc4a41.
+  // The forms of stac-opensensor canonical.mjs targetOf at a2d9d426.
   CHECK(glob(kCoopTarget, dev) == "s3://walkthru-earth/opensensor-space/dev/"
                                   "opensensor-space-firmware/cores3");
   CHECK(glob(kAwsTarget, dev) ==
@@ -1643,7 +1667,7 @@ void test_globs_and_hrefs() {
   CHECK(storage_platform(resolved(kAwsTarget), tiny).error() ==
         TargetError::Overflow);
 
-  // Every storage:schemes member, as the dbcc4a41 collection_cases.json
+  // Every storage:schemes member, as the a2d9d426 collection_cases.json
   // "s3 aws", "s3 generic with region", "s3 generic bucket host",
   // "sourcecoop with prefix", "azure with prefix" and "s3 gcs" entries.
   const auto fields = [&](const Target &t, std::string_view region) {
@@ -2024,6 +2048,17 @@ struct FakeLedger final : LedgerView {
     scan.finish();
     return scan.found();
   }
+  bool taken(std::string_view name) const override {
+    std::string_view rest = text;
+    for (auto end = rest.find('\n'); end != std::string_view::npos;
+         end = rest.find('\n')) {
+      const auto entry = parse_ledger_line(rest.substr(0, end));
+      if (entry && entry->name == name)
+        return entry->taken();
+      rest.remove_prefix(end + 1);
+    }
+    return false;
+  }
   bool append(const LedgerEntry &entry) {
     if (!text.empty() && text.back() != '\n')
       text += '\n';
@@ -2043,16 +2078,14 @@ constexpr std::string_view kApiKey = "<sck-key>";
 // signer. The first one also matches the independent review of #129.
 std::string_view expected_signature(std::string_view tail,
                                     std::string_view date) {
-  constexpr std::string_view kName =
-      "_0123456789abcdef0123456789abcdef_0-59-0.parquet";
-  const std::string day26 = "/day%3D26/data_2300" + std::string(kName);
-  const std::string day27 = "/day%3D27/data_0905" + std::string(kName);
+  constexpr std::string_view day26 = "/day%3D26/data_2300.parquet";
+  constexpr std::string_view day27 = "/day%3D27/data_0845.parquet";
   if (tail == day26 && date == "20261027T090507Z")
-    return "69dd2231b35cbcc137c57d10eeb9d27bc673b3552adebd8e404a44108bb0caee";
+    return "a7106f3d5d45e6c1bd756f5dcd745b627ec283f650924f1a4c53c3402a808981";
   if (tail == day27 && date == "20261027T090507Z")
-    return "55fb4093e202d73dfb0d2debed58c56db3ce126bde73c44b4f085551ea5cb66b";
+    return "7848b0bd8fd502a7d7a527eec6275c846751c23d6b87b824846592909a088113";
   if (tail == day27 && date == "20261027T090607Z")
-    return "06f7197886ad05c3d38b22998cf5a761f074f398e0378137c165b56ebf45949a";
+    return "979b1dd99938b616fe9602c07c24199faf009795b8cde272f60d73ec160dcc88";
   return {};
 }
 
@@ -2075,12 +2108,13 @@ struct FakeCloud final : Transport {
   // Answers the next PUTs with put_status, then behaves again.
   int put_status_times = -1;
   std::optional<TransportError> fail_transport{};
-  std::vector<std::string> seen; // every path and header value sent
+  std::function<void()> on_sts{}; // runs while the STS request is open
+  std::vector<std::string> seen;  // every path and header value sent
 
-  std::expected<HttpResponse, TransportError>
+  std::expected<HttpResponse, TransportFailure>
   send(const HttpRequest &r, std::span<char> out) override {
     if (fail_transport)
-      return std::unexpected(*fail_transport);
+      return std::unexpected(TransportFailure{*fail_transport});
     seen.emplace_back(r.path);
     for (const Header &h : r.headers) {
       seen.emplace_back(h.name);
@@ -2093,7 +2127,7 @@ struct FakeCloud final : Transport {
     while (body.size() < r.body_bytes) {
       const auto got = r.body->read(body.size(), buf);
       if (!got || *got == 0)
-        return std::unexpected(TransportError::Body);
+        return std::unexpected(TransportFailure{TransportError::Body});
       body.append(reinterpret_cast<const char *>(buf.data()), *got);
     }
     HttpResponse resp;
@@ -2110,6 +2144,15 @@ struct FakeCloud final : Transport {
       CHECK(body.find("WebIdentityToken=%3Csck-key%3E") != std::string::npos);
       CHECK(body.find("RoleArn=arn%3Aaws%3Aiam%3A%3Aexample--board%3Arole%"
                       "2FFullAccess") != std::string::npos);
+      if (on_sts) {
+        on_sts();
+        // The request reads the engine's own buffer, so this is what is left.
+        for (std::size_t at = 0; at < r.body_bytes; at += buf.size()) {
+          const auto got = r.body->read(at, buf);
+          CHECK(got && std::ranges::all_of(std::span(buf).first(*got),
+                                           [](auto b) { return b == 0; }));
+        }
+      }
       return reply(sts_status, sts_body);
     }
     ++put_calls;
@@ -2194,8 +2237,16 @@ struct RecordingCloud final : Transport {
   bool deny_overwrite = false;
   int put_status = 0;
   std::string put_body;
+  // The next request fails, before its body or after all of it. The store
+  // keeps the object only when `stores` is set.
+  std::optional<TransportFailure> fail_next{};
+  // The next request reads this much of the body and then breaks.
+  std::optional<std::size_t> cut_next{};
+  // The store takes the next object and a gateway answers this instead.
+  int gateway_next = 0;
+  bool stores = true;
 
-  std::expected<HttpResponse, TransportError>
+  std::expected<HttpResponse, TransportFailure>
   send(const HttpRequest &r, std::span<char> out) override {
     Sent x{.method = std::string(r.method),
            .scheme = r.scheme,
@@ -2207,10 +2258,16 @@ struct RecordingCloud final : Transport {
     for (const Header &h : r.headers)
       x.headers.emplace_back(h.name, h.value);
     std::array<std::uint8_t, 11> buf{};
+    if (fail_next && !fail_next->body_sent)
+      return std::unexpected(*std::exchange(fail_next, std::nullopt));
     while (x.body.size() < r.body_bytes) {
+      if (cut_next && x.body.size() >= *cut_next) {
+        cut_next.reset();
+        return std::unexpected(TransportFailure{TransportError::Io});
+      }
       const auto got = r.body->read(x.body.size(), buf);
       if (!got || *got == 0)
-        return std::unexpected(TransportError::Body);
+        return std::unexpected(TransportFailure{TransportError::Body});
       x.body.append(reinterpret_cast<const char *>(buf.data()), *got);
     }
     sent.push_back(x);
@@ -2228,6 +2285,13 @@ struct RecordingCloud final : Transport {
     if (conditional && header_status != 0)
       return reply(header_status, header_body);
     const std::string where = x.host + x.path;
+    if (fail_next || gateway_next != 0) {
+      if (stores)
+        objects.try_emplace(where, x.body);
+      if (fail_next)
+        return std::unexpected(*std::exchange(fail_next, std::nullopt));
+      return reply(std::exchange(gateway_next, 0), "");
+    }
     if (objects.contains(where)) {
       if (conditional && !ignore_header)
         return reply(exists_status, exists_body);
@@ -2248,6 +2312,8 @@ struct MemFs final : ArchiveFs {
   bool fail_list = false;
   // The ledger id of the last plan, which ledger_of reads.
   std::uint32_t ledger = kLedger;
+  // NVS osup/put.
+  std::optional<std::vector<std::uint8_t>> sent_put{};
 
   std::expected<void, StorageError>
   list(Source source, std::string_view relative, EntrySink &sink) override {
@@ -2302,13 +2368,18 @@ struct FakeStorage final : StoragePort {
   std::vector<char> ledger = std::vector<char>(kDayLedgerBytes);
   std::vector<std::string_view> recorded =
       std::vector<std::string_view>(kMaxDayFiles);
+  std::vector<std::uint8_t> taken = std::vector<std::uint8_t>(kMaxDayFiles);
   Planner planner{{.candidates = candidates,
                    .sources = sources,
                    .names = names,
                    .ledger = ledger,
-                   .recorded = recorded}};
+                   .recorded = recorded,
+                   .taken = taken}};
   bool ready = true;
   bool fail_record = false;
+  bool fail_load = false;
+  bool fail_save = false;
+  int saves = 0;
   std::optional<RenderError> render_error{};
   std::string collection = "{\"type\":\"Collection\",\"id\":\"x\"}";
   std::string readme = "# Thing\n";
@@ -2321,13 +2392,14 @@ struct FakeStorage final : StoragePort {
   std::vector<std::uint32_t> plans_for;
   CensusSink *sink = nullptr;
 
-  std::expected<PlanReply, StorageError>
-  plan(std::string_view own_thing, std::uint32_t ledger_id) override {
+  std::expected<PlanReply, StorageError> plan(std::string_view own_thing,
+                                              std::uint32_t ledger_id,
+                                              std::int64_t utc_s) override {
     if (!ready)
       return std::unexpected(StorageError::NotReady);
     fs.ledger = ledger_id;
     plans_for.push_back(ledger_id);
-    return planner.plan(fs, own_thing, ledger_id, sink);
+    return planner.plan(fs, own_thing, ledger_id, utc_s, sink);
   }
   std::expected<std::size_t, StorageError>
   read(const PlannedObject &object, std::uint64_t offset,
@@ -2367,7 +2439,7 @@ struct FakeStorage final : StoragePort {
     entry_names.emplace_back(entry.name);
     entries.push_back(entry);
     entries.back().name = entry_names.back();
-    planner.recorded();
+    planner.recorded(entry.name, entry.taken());
     return {};
   }
   std::expected<std::span<const char>, RenderError>
@@ -2383,6 +2455,65 @@ struct FakeStorage final : StoragePort {
                                : kind == ObjectKind::Readme   ? readme
                                                               : agents;
     return std::span<const char>(bytes.data(), bytes.size());
+  }
+  // NVS osup/put lives in MemFs, so it survives a new FakeStorage. It needs
+  // no card, so `ready` does not count.
+  std::expected<bool, StorageError> load_put(std::string_view own_thing,
+                                             SentPut &out) override {
+    if (fail_load)
+      return std::unexpected(StorageError::Io);
+    return fs.sent_put &&
+           decode_sent_put(*fs.sent_put, own_thing, out).has_value();
+  }
+  std::expected<void, StorageError> save_put(const SentPut *put) override {
+    ++saves;
+    if (fail_save)
+      return std::unexpected(StorageError::Io);
+    fs.sent_put.reset();
+    if (put) {
+      std::array<std::uint8_t, kSentPutBytes> blob{};
+      CHECK(encode_sent_put(*put, blob));
+      fs.sent_put.emplace(blob.begin(), blob.end());
+    }
+    return {};
+  }
+};
+
+// Gives other bytes from the n-th read on, a file that changed after the hash.
+struct ChangingStorage final : StoragePort {
+  explicit ChangingStorage(MemFs &fs) : inner(fs), entries(inner.entries) {}
+  FakeStorage inner;
+  std::vector<LedgerEntry> &entries;
+  int change_from_read = 0;
+
+  std::expected<PlanReply, StorageError> plan(std::string_view thing,
+                                              std::uint32_t ledger,
+                                              std::int64_t utc_s) override {
+    return inner.plan(thing, ledger, utc_s);
+  }
+  std::expected<std::size_t, StorageError>
+  read(const PlannedObject &object, std::uint64_t offset,
+       std::span<std::uint8_t> out) override {
+    const auto got = inner.read(object, offset, out);
+    if (got && *got > 0 && change_from_read > 0 &&
+        inner.reads >= change_from_read)
+      out[0] ^= 1;
+    return got;
+  }
+  std::expected<void, StorageError> record(const LedgerEntry &entry,
+                                           std::uint32_t ledger) override {
+    return inner.record(entry, ledger);
+  }
+  std::expected<std::span<const char>, RenderError>
+  render(ObjectKind kind, const CollectionContext &context) override {
+    return inner.render(kind, context);
+  }
+  std::expected<bool, StorageError> load_put(std::string_view own_thing,
+                                             SentPut &out) override {
+    return inner.load_put(own_thing, out);
+  }
+  std::expected<void, StorageError> save_put(const SentPut *put) override {
+    return inner.save_put(put);
   }
 };
 
@@ -2447,9 +2578,6 @@ const EngineConfig kRootConfig{.thing = kThingId,
                                .boot_id = kBootId,
                                .firmware = "opensensor-space-firmware-0.3"};
 
-// 2026-10-27T09:05:07Z, inside the STS credential lifetime above.
-constexpr std::int64_t kNow = 1793091907;
-
 Environment running(std::uint64_t mono_ms = 1000, std::int64_t utc = kNow) {
   return {.network_up = true,
           .clock = ClockSource::Network,
@@ -2461,13 +2589,12 @@ Environment running(std::uint64_t mono_ms = 1000, std::int64_t utc = kNow) {
 }
 
 void sample_archive(MemFs &fs) {
-  fs.card[dated(27, 905)] = std::string(3000, 'b');
+  fs.card[dated(27, 845)] = std::string(3000, 'b');
   fs.card[dated(26, 2300)] = std::string(2500, 'a');
   fs.card[std::string(kThing) + "/unsynced/boot=ab/data_unsynced_ab_0-3-0."
                                 "parquet"] = "u";
   fs.card[std::string(kThing) +
-          "/year=2026/month=10/day=27/data_1000_ab_1-2-ab-00000001.partial"] =
-      "p";
+          "/year=2026/month=10/day=27/data_0900.partial"] = "p";
 }
 
 // Steps until a request for an object went out or the engine settles. The
@@ -2511,8 +2638,7 @@ void test_engine_happy_and_rerun() {
     CHECK(e.status().state == State::Uploading);
     CHECK(cloud.sts_calls == 1 && cloud.put_calls == 1);
     // Oldest first.
-    CHECK(cloud.objects.begin()->first.ends_with(
-        "day%3D26/data_2300_0123456789abcdef0123456789abcdef_0-59-0.parquet"));
+    CHECK(cloud.objects.begin()->first.ends_with("day%3D26/data_2300.parquet"));
     CHECK(cloud.objects.begin()->second == std::string(2500, 'a'));
     r = put_step(e, running(2000, kNow + 60));
     CHECK(r.verdict == Verdict::Created);
@@ -2580,10 +2706,13 @@ void test_engine_happy_and_rerun() {
     CHECK(s.find("sck") == std::string::npos);
 }
 
-void test_engine_lost_ledger_records_412() {
+// A 412 without a remembered PUT. The store has the name and the board cannot
+// say whose bytes it holds, so the file is `taken` and never in `done` (0007).
+void test_engine_lost_ledger_is_taken() {
   RefSha256 hash;
   MemFs fs;
   sample_archive(fs);
+  const auto before = fs.card;
   FakeCloud cloud;
   FakeTarget target;
   {
@@ -2591,36 +2720,56 @@ void test_engine_lost_ledger_records_412() {
     Engine a(kDevConfig, target, hash, cloud, storage);
     CHECK(put_step(a, running()).verdict == Verdict::Created);
   }
-  // The ledger is gone. The server says 412 and the ledger learns it.
   fs.ledgers.clear();
   {
     FakeStorage storage(fs);
     storage.render_error = RenderError::NoFile;
     Engine b(kDevConfig, target, hash, cloud, storage);
+    CHECK(b.status().taken == kQueuedUnknown);
     const auto r = put_step(b, running());
-    CHECK(r.verdict == Verdict::Exists && r.err == ErrClass::None);
-    CHECK(b.status().done == 1 && b.status().err == ErrClass::None);
-    // kib counts bytes put, and a 412 put none (#281 nit 3).
-    CHECK(b.status().kib == 0);
+    CHECK(r.verdict == Verdict::Taken && r.err == ErrClass::None &&
+          r.state == State::Uploading);
+    CHECK(b.status().done == 0 && b.status().kib == 0 &&
+          b.status().last_ok == 0 && b.status().last_err == kNow);
+    CHECK(b.status().err == ErrClass::None && b.status().taken == 1);
     const std::string day26 = fs.ledger_of(dated(26, 2300));
     CHECK(day26.find(dated(26, 2300) + " 2500 ") == 0);
-    CHECK(day26.find(" - ") != std::string::npos);
-    CHECK(put_step(b, running(2000)).verdict == Verdict::Created);
+    CHECK(day26.find(" taken ") != std::string::npos);
+    // The upload goes on with the next file, with no backoff.
+    CHECK(put_step(b, running(1000)).verdict == Verdict::Created);
+    CHECK(b.status().done == 1 && b.status().taken == 1);
     CHECK(put_step(b, running(3000)).state == State::Idle);
+    CHECK(b.status().queued == 0 && b.status().taken == 1);
   }
-  // A failed append backs off with io, and the retry is a 412.
-  fs.ledgers.clear();
+  // Still counted after a restart, and the file never goes again.
   {
+    const int puts = cloud.put_calls;
     FakeStorage storage(fs);
-    storage.fail_record = true;
+    storage.render_error = RenderError::NoFile;
     Engine c(kDevConfig, target, hash, cloud, storage);
-    const auto r = put_step(c, running());
-    CHECK(r.state == State::Backoff && r.err == ErrClass::Io);
-    CHECK(c.status().err == ErrClass::Io && c.status().retry_s == 30);
-    storage.fail_record = false;
-    CHECK(c.step(running(2000)).state == State::Backoff);
-    CHECK(put_step(c, running(1000 + 30000)).verdict == Verdict::Exists);
+    CHECK(put_step(c, running()).state == State::Idle);
+    CHECK(c.status().taken == 1 && c.status().queued == 0 &&
+          c.status().done == 0 && cloud.put_calls == puts);
+    // A new commit of the same target keeps the count of its ledger.
+    ++target.gen;
+    CHECK(put_step(c, running(2000)).state == State::Idle);
+    CHECK(c.status().taken == 1);
+    // Another destination has its own count. Page 11 says null, never the
+    // count of the old one, until the census of the new one ends.
+    target.t.product = "other-product";
+    ++target.gen;
+    auto r = c.step(running(4000));
+    CHECK(r.state == State::Uploading && !r.attempted);
+    CHECK(c.status().taken == kQueuedUnknown);
+    while (c.status().taken == kQueuedUnknown) {
+      CHECK(!r.attempted);
+      r = c.step(running(4000));
+    }
+    CHECK(c.status().taken == 0);
+    target.t.product = kCoopTarget.product;
+    ++target.gen;
   }
+  CHECK(fs.card == before);
   // A torn last line is fenced off by the next append.
   fs.ledgers.clear();
   {
@@ -2632,10 +2781,10 @@ void test_engine_lost_ledger_records_412() {
         std::string(kThing) + "/year=2026/month=10/day=26/data_23";
     FakeStorage storage(fs);
     Engine d(kDevConfig, target, hash, cloud, storage);
-    CHECK(put_step(d, running()).verdict == Verdict::Exists);
+    CHECK(put_step(d, running()).verdict == Verdict::Taken);
     FakeLedger check;
     check.text = fs.ledger_of(dated(26, 2300));
-    CHECK(check.contains(dated(26, 2300)));
+    CHECK(check.contains(dated(26, 2300)) && check.taken(dated(26, 2300)));
   }
 }
 
@@ -2703,6 +2852,19 @@ void test_engine_gates() {
 
 void test_engine_stops_and_retry() {
   RefSha256 hash;
+  {
+    // park() wipes the STS request with the API key in it. The device parks an
+    // engine only after its task stopped, which can be inside the request.
+    MemFs fs;
+    sample_archive(fs);
+    FakeCloud cloud;
+    FakeTarget target;
+    FakeStorage storage(fs);
+    Engine e(kDevConfig, target, hash, cloud, storage);
+    cloud.on_sts = [&] { e.park(); };
+    (void)put_step(e, running());
+    CHECK(cloud.sts_calls == 1);
+  }
   {
     // A revoked key, STS says InvalidIdentityToken.
     MemFs fs;
@@ -2802,7 +2964,7 @@ void test_engine_unread_rejection() {
   struct CutBody final : Transport {
     FakeCloud inner;
     bool cut_sts = false;
-    std::expected<HttpResponse, TransportError>
+    std::expected<HttpResponse, TransportFailure>
     send(const HttpRequest &r, std::span<char> out) override {
       if (r.method == "POST" && !cut_sts)
         return inner.send(r, out);
@@ -2924,7 +3086,7 @@ void test_engine_config_guard() {
 const std::string kFirstObject =
     "dev/opensensor-space-firmware/cores3/"
     "thing%3D8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10/year%3D2026/month%3D10/"
-    "day%3D26/data_2300_0123456789abcdef0123456789abcdef_0-59-0.parquet";
+    "day%3D26/data_2300.parquet";
 
 // Static keys, no STS and no token. Each Authorization is pinned by the
 // separate Python SigV4 that reproduces expected_signature() above.
@@ -2945,21 +3107,21 @@ void test_engine_static_keys() {
        "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261027/"
        "eu-central-1/s3/aws4_request, SignedHeaders=content-type;host;"
        "if-none-match;x-amz-content-sha256;x-amz-date, Signature="
-       "8bfd4eded529da43ada7c691c66c5ae357de75a295ee677ed7fea2f081dd69c2",
+       "ae2d5cd0a1ff4704c7552119ca32ca7e280f87a207378e96c8b9b13add2bbf3e",
        "if-none-match"},
       {kMinioTarget, Scheme::Http, "192.168.1.20", 9000,
        "/opensensor/" + kFirstObject,
        "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261027/us-east-1/"
        "s3/aws4_request, SignedHeaders=content-type;host;if-none-match;"
        "x-amz-content-sha256;x-amz-date, Signature="
-       "486d91667c050b399c5d69dcbb7c3263d2a03bf9161d7941107115d26759e7d1",
+       "6e3dad4de007c3c1b42d031c8e69be66a20af138a463dbe38a2c16fc587f408b",
        "if-none-match"},
       {kGcsTarget, Scheme::Https, "storage.googleapis.com", 0,
        "/opensensor-gcs/air/" + kFirstObject,
        "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261027/auto/s3/"
        "aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;"
        "x-amz-date;x-goog-if-generation-match, Signature="
-       "95228c1358dc9c9c8d6307d398ae70e49db9fe6148d0f0f2a8e6868b45851c77",
+       "84e29da956f0cf62ce0fe6971aff55466b4e75906d01e889d655b5548917ca32",
        "x-goog-if-generation-match"},
   };
   for (const Case &c : cases) {
@@ -2982,11 +3144,11 @@ void test_engine_static_keys() {
       CHECK(!put.header("x-amz-security-token"));
       CHECK(put.body == std::string(2500, 'a'));
     }
-    // A lost ledger learns the upload from the store's 412.
+    // A lost ledger cannot tell whose bytes the store holds.
     fs.ledgers.clear();
     FakeStorage storage(fs);
     Engine again(kDevConfig, target, hash, cloud, storage);
-    CHECK(put_step(again, running()).verdict == Verdict::Exists);
+    CHECK(put_step(again, running()).verdict == Verdict::Taken);
     CHECK(cloud.sent.size() == 2);
   }
   {
@@ -3061,7 +3223,7 @@ void test_engine_azure() {
   {
     FakeStorage storage(fs);
     Engine again(kDevConfig, target, hash, cloud, storage);
-    CHECK(put_step(again, running()).verdict == Verdict::Exists);
+    CHECK(put_step(again, running()).verdict == Verdict::Taken);
     CHECK(fs.ledger_of(dated(26, 2300)).find(dated(26, 2300) + " 2500 ") == 0);
   }
   // A refused SAS stops until the phone sends a new one.
@@ -3164,7 +3326,7 @@ void test_engine_items_and_collection() {
   // Nothing new, no new Collection. A new file brings all three again.
   CHECK(put_step(e, running(5000)).state == State::Idle);
   CHECK(cloud.sent.size() == 5);
-  const std::string p2 = dated(27, 905);
+  const std::string p2 = dated(27, 845);
   fs.card[p2] = std::string(10, 'c');
   storage.planner.changed(p2, 1);
   CHECK(e.step(running(6000)).attempted);
@@ -3346,15 +3508,691 @@ void test_engine_power_loss() {
     for (int i = 0; i < 50 && e.status().state != State::Idle; ++i)
       (void)e.step(running(1000 + i));
     CHECK(e.status().state == State::Idle);
-    // One create of each object. A lost line comes back as a 412.
+    // One create of each object. A lost line comes back as a 412, and the
+    // remembered PUT in NVS says it is ours.
     CHECK(cloud.objects.size() == 5);
     CHECK(count_puts(cloud, ".parquet") == (record_lost ? 2 : 1));
-    CHECK(count_puts(cloud, "0-59-0.json") == 1);
+    CHECK(count_puts(cloud, "data_2300.json") == 1);
     FakeLedger check;
     check.text = fs.ledger_of(p1);
     CHECK(check.contains(p1) && check.contains(s1));
     // The Parquet line is first, the sidecar never goes before it.
     CHECK(check.text.find(p1) < check.text.find(s1));
+    CHECK((check.text.find(" exists ") != std::string::npos) == record_lost);
+    CHECK(!check.taken(p1) && e.status().taken == 0);
+    CHECK(e.status().done == (record_lost ? 5U : 4U));
+    CHECK(!fs.sent_put);
+  }
+}
+
+void test_sent_put_format() {
+  // One NVS data entry, see "NVS budget" in ble-sync-protocol.md.
+  static_assert(kSentPutBytes <= 32);
+  SentPut put;
+  const std::string name = dated(27, 845, 12);
+  CHECK(put.set(name, 0x01020304U, 0xcbf43926, 0x5eed0001));
+  std::array<std::uint8_t, kSentPutBytes> blob{};
+  CHECK(encode_sent_put(put, blob));
+  // Little endian, whatever the host is. The object is 0, 26, 10, 27, 35, 12.
+  constexpr std::array<std::uint8_t, 20> head = {
+      'O',  'S',  'P',  '1',  0x01, 0x00, 0xed, 0x5e, 0x26, 0x39,
+      0xf4, 0xcb, 0x04, 0x03, 0x02, 0x01, 0x8c, 0xd1, 0x56, 0x0d};
+  CHECK(std::ranges::equal(std::span(blob).first(head.size()), head));
+  SentPut back;
+  CHECK(decode_sent_put(blob, kThingId, back));
+  CHECK(back.matches(name, put.bytes, 0xcbf43926, 0x5eed0001));
+  CHECK(!back.matches(dated(27, 845), put.bytes, put.crc32, put.ledger));
+  CHECK(!back.matches(name, put.bytes + 1, put.crc32, put.ledger));
+  CHECK(!back.matches(name, put.bytes, put.crc32 + 1, put.ledger));
+  CHECK(!back.matches(name, put.bytes, put.crc32, put.ledger + 1));
+  // Another Thing, one flipped bit or a cut anywhere is damaged.
+  CHECK(!decode_sent_put(blob, kOtherThingId, back));
+  const auto data = std::span<const std::uint8_t>(blob);
+  for (std::size_t i = 0; i < blob.size(); ++i) {
+    auto bad = blob;
+    bad[i] ^= 0x10;
+    CHECK(!decode_sent_put(bad, kThingId, back));
+    CHECK(!decode_sent_put(data.first(i), kThingId, back));
+  }
+  std::array<std::uint8_t, kSentPutBytes + 1> longer{};
+  std::ranges::copy(blob, longer.begin());
+  CHECK(!decode_sent_put(longer, kThingId, back));
+  // Every name of a data file comes back as it was, and no two are one value.
+  std::set<std::vector<std::uint8_t>> seen;
+  std::size_t names = 0;
+  const auto round = [&](const std::string &object) {
+    CHECK(put.set(object, UINT32_MAX, 2, 3) && encode_sent_put(put, blob));
+    CHECK(decode_sent_put(blob, kThingId, back) && back.view() == object);
+    seen.emplace(blob.begin(), blob.end());
+    ++names;
+  };
+  for (int slot = 0; slot < 96; ++slot)
+    for (int number = 1; number <= 99; ++number) {
+      const std::string parquet =
+          dated(27, slot / 4 * 100 + slot % 4 * 15, number);
+      round(parquet);
+      round(sidecar_of(parquet));
+    }
+  for (const char *day :
+       {"year=2024/month=01/day=01", "year=2024/month=12/day=31",
+        "year=2099/month=12/day=31"})
+    round(replace(dated(27, 0), "year=2026/month=10/day=27", day));
+  CHECK(seen.size() == names);
+  // A value no name packs to is refused, also with a good CRC.
+  const auto sealed = [&](std::uint32_t object) {
+    auto bytes = std::vector<std::uint8_t>(blob.begin(), blob.end() - 4);
+    for (std::size_t i = 0; i < 4; ++i)
+      bytes[16 + i] = static_cast<std::uint8_t>(object >> (8 * i));
+    auto all = bytes;
+    for (const char c : std::string_view(kThingId))
+      all.push_back(static_cast<std::uint8_t>(c));
+    const std::uint32_t sum = opensensor::crc::crc32(all);
+    for (std::size_t i = 0; i < 4; ++i)
+      bytes.push_back(static_cast<std::uint8_t>(sum >> (8 * i)));
+    return decode_sent_put(bytes, kThingId, back).has_value();
+  };
+  constexpr std::uint32_t kGood = 0x0d56d18c;
+  CHECK(sealed(kGood));
+  CHECK(!sealed(kGood | 1U << 31));       // the bit above the object
+  CHECK(!sealed(kGood & ~0x7fU));         // number 0
+  CHECK(!sealed((kGood & ~0x7fU) | 100)); // number 100
+  CHECK(!sealed(kGood | 0x7fU << 7));     // slot 127 of the day
+  CHECK(!sealed(kGood & ~(0x0fU << 19))); // month 0
+  // What does not fit is never saved. The copy in RAM still answers.
+  CHECK(put.set(name, std::uint64_t{UINT32_MAX} + 1, 2, 3));
+  CHECK(!encode_sent_put(put, blob));
+  for (const std::string &other :
+       {std::string(kThing) + "/collection.json",
+        replace(name, "year=2026", "year=2128"), std::string("a.parquet")}) {
+    CHECK(put.set(other, 1, 2, 3));
+    CHECK(!encode_sent_put(put, blob));
+  }
+  CHECK(!put.set(std::string(kMaxArchiveName + 1, 'a'), 1, 2, 3));
+}
+
+// Time past every backoff these tests reach.
+constexpr std::uint64_t kHour = 3600000;
+
+// The store may hold our bytes, so the 412 of the retry is our own. A failed
+// connect in between changes nothing, and a restart keeps it through NVS.
+void test_engine_remembered_put() {
+  RefSha256 hash;
+  const std::string p1 = dated(26, 2300);
+  enum class Loss { Answer, Gateway, Ledger };
+  for (const Loss loss : {Loss::Answer, Loss::Gateway, Loss::Ledger}) {
+    for (const bool restart : {false, true}) {
+      for (const bool moved : {false, true}) {
+        MemFs fs;
+        fs.card[p1] = std::string(100, 'a');
+        RecordingCloud cloud;
+        FakeTarget target = static_target(kAwsTarget);
+        std::optional<FakeStorage> storage(std::in_place, fs);
+        storage->render_error = RenderError::NoFile;
+        std::optional<Engine> e(std::in_place, kRootConfig, target, hash, cloud,
+                                *storage);
+        const auto again = [&] {
+          if (!restart)
+            return;
+          e.reset();
+          storage.emplace(fs);
+          storage->render_error = RenderError::NoFile;
+          e.emplace(kRootConfig, target, hash, cloud, *storage);
+        };
+        if (loss == Loss::Answer)
+          cloud.fail_next = TransportFailure{TransportError::Timeout, true};
+        if (loss == Loss::Gateway)
+          cloud.gateway_next = 502;
+        storage->fail_record = loss == Loss::Ledger;
+        auto r = put_step(*e, running());
+        CHECK(r.state == State::Backoff && cloud.objects.size() == 1);
+        CHECK(fs.sent_put.has_value() && e->status().done == 0);
+        storage->fail_record = false;
+        again();
+        // Not one byte went out here, so the old PUT stays remembered.
+        cloud.fail_next = TransportFailure{TransportError::Connect, false};
+        r = put_step(*e, running(kHour));
+        CHECK(r.state == State::Backoff && r.err == ErrClass::Connect);
+        CHECK(fs.sent_put.has_value());
+        again();
+        if (moved) {
+          // Another prefix whose store holds the name with other bytes.
+          target.t.prefix = "other";
+          ++target.gen;
+          const std::string old = cloud.objects.begin()->first;
+          cloud.objects[replace(old, "/air/", "/other/")] = "x";
+        }
+        r = put_step(*e, running(2 * kHour));
+        CHECK(r.verdict == (moved ? Verdict::Taken : Verdict::Exists));
+        CHECK(e->status().done == (moved ? 0 : 1));
+        CHECK(e->status().taken == (moved ? 1 : 0));
+        CHECK(fs.ledger_of(p1).find(moved ? " taken " : " exists ") !=
+              std::string::npos);
+        // Its line is in the ledger, or the target changed.
+        CHECK(!fs.sent_put);
+      }
+    }
+  }
+  // Without NVS the copy in RAM still answers, and a restart loses it. That
+  // gives a false `taken`, never a false `exists`.
+  for (const bool restart : {false, true}) {
+    MemFs fs;
+    fs.card[p1] = std::string(100, 'a');
+    RecordingCloud cloud;
+    FakeTarget target = static_target(kAwsTarget);
+    FakeStorage storage(fs);
+    storage.fail_save = true;
+    Engine e(kRootConfig, target, hash, cloud, storage);
+    cloud.fail_next = TransportFailure{TransportError::Io, true};
+    CHECK(put_step(e, running()).state == State::Backoff && !fs.sent_put);
+    FakeStorage fresh(fs);
+    Engine next(kRootConfig, target, hash, cloud, fresh);
+    CHECK(put_step(restart ? next : e, running(kHour)).verdict ==
+          (restart ? Verdict::Taken : Verdict::Exists));
+  }
+  // A target change clears it at the first step, so a change back does not
+  // bring it back.
+  {
+    MemFs fs;
+    fs.card[p1] = std::string(100, 'a');
+    RecordingCloud cloud;
+    FakeTarget target = static_target(kAwsTarget);
+    FakeStorage storage(fs);
+    Engine e(kRootConfig, target, hash, cloud, storage);
+    cloud.fail_next = TransportFailure{TransportError::Io, true};
+    CHECK(put_step(e, running()).state == State::Backoff && fs.sent_put);
+    const auto prefix = target.t.prefix;
+    target.t.prefix = "other";
+    ++target.gen;
+    cloud.fail_next = TransportFailure{TransportError::Dns, false};
+    CHECK(put_step(e, running(2000)).err == ErrClass::Dns && !fs.sent_put);
+    target.t.prefix = prefix;
+    ++target.gen;
+    CHECK(put_step(e, running(3000)).verdict == Verdict::Taken);
+  }
+  // NVS that cannot be read waits, it does not guess `taken`. A damaged entry
+  // counts as none.
+  {
+    MemFs fs;
+    fs.card[p1] = std::string(100, 'a');
+    RecordingCloud cloud;
+    FakeTarget target = static_target(kAwsTarget);
+    FakeStorage storage(fs);
+    storage.fail_load = true;
+    Engine e(kRootConfig, target, hash, cloud, storage);
+    CHECK(put_step(e, running()).err == ErrClass::Io && cloud.sent.empty());
+    storage.fail_load = false;
+    fs.sent_put = std::vector<std::uint8_t>(40, 7);
+    CHECK(put_step(e, running(kHour)).verdict == Verdict::Created);
+  }
+  // A clean upload never writes NVS.
+  {
+    MemFs fs;
+    fs.card[p1] = std::string(100, 'a');
+    RecordingCloud cloud;
+    FakeTarget target = static_target(kAwsTarget);
+    FakeStorage storage(fs);
+    Engine e(kRootConfig, target, hash, cloud, storage);
+    CHECK(put_step(e, running()).verdict == Verdict::Created);
+    CHECK(storage.saves == 0);
+    // The same lost answer again and again writes it once.
+    const std::string p2 = dated(27, 100);
+    fs.card[p2] = std::string(90, 'b');
+    storage.planner.changed(p2, 1);
+    for (std::uint64_t i = 1; i < 5; ++i) {
+      cloud.fail_next = TransportFailure{TransportError::Timeout, true};
+      CHECK(put_step(e, running(i * kHour)).err == ErrClass::Timeout);
+    }
+    CHECK(storage.saves == 1);
+  }
+}
+
+// The store cannot hold our bytes after any of these, so its 412 means other
+// bytes. The file is never in `done`.
+void test_engine_not_remembered() {
+  RefSha256 hash;
+  const std::string p1 = dated(26, 2300);
+  const std::string where = "opensensor-test.s3.eu-central-1.amazonaws.com/air/"
+                            "thing%3D8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10/"
+                            "year%3D2026/month%3D10/day%3D26/data_2300.parquet";
+  using Fault = void (*)(RecordingCloud &);
+  const Fault faults[] = {
+      [](RecordingCloud &c) { c.fail_next = {TransportError::Dns, false}; },
+      [](RecordingCloud &c) { c.fail_next = {TransportError::Connect, false}; },
+      [](RecordingCloud &c) { c.fail_next = {TransportError::Tls, false}; },
+      [](RecordingCloud &c) { c.fail_next = {TransportError::Busy, false}; },
+      [](RecordingCloud &c) { c.fail_next = {TransportError::Timeout, false}; },
+      [](RecordingCloud &c) { c.cut_next = 50; },
+      [](RecordingCloud &c) { c.put_status = 403; },
+      [](RecordingCloud &c) { c.put_status = 307; },
+      [](RecordingCloud &c) { c.put_status = 408; },
+      [](RecordingCloud &c) {
+        c.put_status = 503;
+        c.put_body = "<Error><Code>SlowDown</Code></Error>";
+      },
+  };
+  for (const Fault fault : faults) {
+    MemFs fs;
+    fs.card[p1] = std::string(100, 'a');
+    RecordingCloud cloud;
+    FakeTarget target = static_target(kAwsTarget);
+    FakeStorage storage(fs);
+    Engine e(kRootConfig, target, hash, cloud, storage);
+    fault(cloud);
+    CHECK(put_step(e, running()).verdict == Verdict::Failed);
+    CHECK(!fs.sent_put && cloud.objects.empty());
+    cloud.put_status = 0;
+    cloud.objects[where] = "other";
+    e.request_retry();
+    CHECK(put_step(e, running(kHour)).verdict == Verdict::Taken);
+    CHECK(e.status().done == 0 && e.status().taken == 1);
+    CHECK(cloud.objects[where] == "other");
+  }
+  // A 2xx for bytes other than the hashed ones, a file that changed between
+  // the two reads.
+  MemFs fs;
+  fs.card[p1] = std::string(100, 'a');
+  RecordingCloud cloud;
+  FakeTarget target = static_target(kAwsTarget);
+  ChangingStorage storage(fs);
+  Engine e(kRootConfig, target, hash, cloud, storage);
+  storage.change_from_read = 2;
+  CHECK(put_step(e, running()).err == ErrClass::Io);
+  CHECK(!fs.sent_put && storage.entries.empty());
+  storage.change_from_read = 0;
+  CHECK(put_step(e, running(kHour)).verdict == Verdict::Taken);
+  // The same with the answer lost.
+  fs.ledgers.clear();
+  cloud.objects.clear();
+  ChangingStorage lost(fs);
+  Engine f(kRootConfig, target, hash, cloud, lost);
+  lost.change_from_read = 2;
+  cloud.fail_next = {TransportError::Timeout, true};
+  CHECK(put_step(f, running()).err == ErrClass::Timeout && !fs.sent_put);
+}
+
+// One PUT is remembered. A newer one replaces it, and the object of the older
+// one can then only be `taken`. Other bytes under the remembered name are
+// `taken` too.
+void test_engine_remembered_replaced() {
+  RefSha256 hash;
+  MemFs fs;
+  const std::string p1 = dated(26, 2300);
+  const std::string p0 = dated(26, 1000);
+  fs.card[p1] = std::string(100, 'a');
+  RecordingCloud cloud;
+  FakeTarget target = static_target(kAwsTarget);
+  FakeStorage storage(fs);
+  Engine e(kRootConfig, target, hash, cloud, storage);
+  cloud.fail_next = {TransportError::Timeout, true};
+  CHECK(put_step(e, running()).state == State::Backoff);
+  // An older file comes back to the card and goes first.
+  fs.card[p0] = std::string(50, 'z');
+  storage.planner.changed(p0, 1);
+  // Its own answer is lost as well, so it takes the place of the first.
+  cloud.fail_next = {TransportError::Timeout, true};
+  CHECK(put_step(e, running(kHour)).state == State::Backoff);
+  CHECK(put_step(e, running(2 * kHour)).verdict == Verdict::Exists);
+  CHECK(put_step(e, running(3 * kHour)).verdict == Verdict::Taken);
+  CHECK(e.status().done == 1 && e.status().taken == 1 && !fs.sent_put);
+
+  // The same name and size, one byte apart.
+  MemFs other;
+  other.card[p1] = std::string(100, 'a');
+  RecordingCloud store;
+  FakeStorage worker(other);
+  Engine f(kRootConfig, target, hash, store, worker);
+  store.fail_next = {TransportError::Timeout, true};
+  CHECK(put_step(f, running()).state == State::Backoff);
+  other.card[p1].back() = 'b';
+  CHECK(put_step(f, running(kHour)).verdict == Verdict::Taken);
+}
+
+// The Item goes after a Parquet that is sent or exists, never after a taken
+// one. Then it is not queued, not in the Collection and the upload ends.
+void test_engine_taken_item() {
+  RefSha256 hash;
+  const std::string p1 = dated(26, 2300);
+  const std::string s1 = sidecar_of(p1);
+  const std::string p2 = dated(27, 845);
+  const std::string s2 = sidecar_of(p2);
+  const auto fill = [&](MemFs &fs) {
+    fs.card[p1] = std::string(100, 'a');
+    fs.card[s1] = item_json("2026-10-26T23:00:00Z", "2026-10-26T23:14:50Z");
+    fs.card[p2] = std::string(100, 'b');
+    fs.card[s2] = item_json("2026-10-27T08:45:00Z", "2026-10-27T08:59:50Z");
+  };
+  const auto finish = [](Engine &e, std::uint64_t from) {
+    std::vector<StepResult> done;
+    for (std::uint64_t i = 0; i < 60; ++i) {
+      const auto r = e.step(running(from + i));
+      if (r.attempted)
+        done.push_back(r);
+      if (r.state == State::Idle)
+        break;
+    }
+    CHECK(e.status().state == State::Idle);
+    return done;
+  };
+  const std::string root = "opensensor-test.s3.eu-central-1.amazonaws.com/air/";
+  // The Parquet of another board is in the store.
+  {
+    MemFs fs;
+    fill(fs);
+    const auto card = fs.card;
+    RecordingCloud cloud;
+    cloud.objects[root + encoded(p1)] = "other";
+    FakeTarget target = static_target(kAwsTarget);
+    FakeStorage storage(fs);
+    Engine e(kRootConfig, target, hash, cloud, storage);
+    const auto steps = finish(e, 1000);
+    CHECK(steps.size() == 4);
+    CHECK(steps[0].verdict == Verdict::Taken);
+    CHECK(steps[1].kind == ObjectKind::Parquet &&
+          steps[2].kind == ObjectKind::Sidecar &&
+          steps[3].kind == ObjectKind::Collection);
+    CHECK(!cloud.objects.contains(root + encoded(s1)));
+    CHECK(cloud.objects.contains(root + encoded(s2)));
+    CHECK(cloud.objects[root + encoded(p1)] == "other");
+    // Only the Item of the second file has an extent in the ledger.
+    CHECK(std::ranges::count_if(storage.entries, [](const LedgerEntry &x) {
+            return x.extent.has_value();
+          }) == 1);
+    CHECK(e.status().queued == 0 && e.status().taken == 1 &&
+          e.status().done == 5);
+    CHECK(fs.card == card);
+    // A restart counts the same, from the census on, and sends nothing.
+    const auto sent = cloud.sent.size();
+    FakeStorage fresh(fs);
+    auto census = fresh.planner.plan(fs, kThingId, fs.ledger, kNow);
+    while (census && census->queued == kQueuedUnknown) {
+      CHECK(census->taken == kQueuedUnknown);
+      census = fresh.planner.plan(fs, kThingId, fs.ledger, kNow);
+    }
+    CHECK(census && census->queued == 0 && census->taken == 1);
+    fresh.render_error = RenderError::NoFile;
+    Engine next(kRootConfig, target, hash, cloud, fresh);
+    CHECK(finish(next, 1000).empty() && cloud.sent.size() == sent);
+    CHECK(next.status().queued == 0 && next.status().taken == 1);
+  }
+  // `queued` drops both at once, and nothing else is pending.
+  {
+    MemFs fs;
+    fill(fs);
+    fs.card.erase(p2);
+    fs.card.erase(s2);
+    RecordingCloud cloud;
+    cloud.objects[root + encoded(p1)] = "other";
+    FakeTarget target = static_target(kAwsTarget);
+    FakeStorage storage(fs);
+    Engine e(kRootConfig, target, hash, cloud, storage);
+    CHECK(put_step(e, running()).verdict == Verdict::Taken);
+    CHECK(storage.planner.queued() == 0 && storage.planner.taken() == 1);
+    // Nothing new of ours is in the store, so no Collection of a taken file.
+    CHECK(storage.entries.size() == 1);
+  }
+  // `exists` lets the Item go.
+  {
+    MemFs fs;
+    fill(fs);
+    RecordingCloud cloud;
+    FakeTarget target = static_target(kAwsTarget);
+    FakeStorage storage(fs);
+    Engine e(kRootConfig, target, hash, cloud, storage);
+    cloud.fail_next = {TransportError::Timeout, true};
+    CHECK(put_step(e, running()).state == State::Backoff);
+    const auto steps = finish(e, kHour);
+    CHECK(steps[0].verdict == Verdict::Exists);
+    CHECK(steps[1].kind == ObjectKind::Sidecar &&
+          steps[1].verdict == Verdict::Created);
+    CHECK(e.status().taken == 0 && e.status().done == 7);
+  }
+  // An Item name the store holds with other bytes is taken as well, without
+  // its extent.
+  {
+    MemFs fs;
+    fill(fs);
+    RecordingCloud cloud;
+    cloud.objects[root + encoded(s1)] = "other";
+    FakeTarget target = static_target(kAwsTarget);
+    FakeStorage storage(fs);
+    Engine e(kRootConfig, target, hash, cloud, storage);
+    CHECK(put_step(e, running()).verdict == Verdict::Created);
+    CHECK(put_step(e, running()).verdict == Verdict::Taken);
+    CHECK(!storage.entries.back().extent && e.status().taken == 1);
+  }
+}
+
+// A file waits while its slot is the one in use, and goes once it is over.
+void test_engine_slot_in_use() {
+  // Midnight, the first and the last second of a slot.
+  const auto at = [](const std::string &name) {
+    return *finalized_dated(name);
+  };
+  constexpr std::int64_t kSlot = 1793091600; // 2026-10-27T09:00:00Z
+  CHECK(slot_in_use(at(dated(27, 900)), kSlot));
+  CHECK(slot_in_use(at(dated(27, 900, 7)), kSlot + 899));
+  CHECK(!slot_in_use(at(dated(27, 900)), kSlot - 1));
+  CHECK(!slot_in_use(at(dated(27, 900)), kSlot + 900));
+  CHECK(!slot_in_use(at(dated(26, 900)), kSlot));
+  CHECK(slot_in_use(at(dated(27, 0)), kSlot - 9 * 3600));
+  CHECK(!slot_in_use(at(dated(27, 0)), 0));
+
+  RefSha256 hash;
+  MemFs fs;
+  const std::string done = dated(27, 845);
+  const std::string first = dated(27, 900);
+  const std::string second = dated(27, 900, 2);
+  const std::string tenth = dated(27, 900, 10);
+  // Written while the clock was a day ahead.
+  const std::string future = dated(28, 1200);
+  fs.card[tenth] = std::string(13, 'j');
+  fs.card[first] = std::string(11, 'f');
+  fs.card[sidecar_of(first)] = "{}";
+  fs.card[second] = std::string(12, 's');
+  fs.card[done] = std::string(10, 'd');
+  fs.card[future] = std::string(14, 'u');
+  // Items whose Parquet is gone or empty. Nothing offers them, so they do not
+  // wait either.
+  fs.card[sidecar_of(dated(27, 900, 3))] = "{}";
+  fs.card[dated(27, 900, 4)] = "";
+  fs.card[sidecar_of(dated(27, 900, 4))] = "{}";
+  RecordingCloud cloud;
+  FakeTarget target = static_target(kAwsTarget);
+  FakeStorage storage(fs);
+  storage.render_error = RenderError::NoFile;
+  Engine e(kRootConfig, target, hash, cloud, storage);
+  CHECK(put_step(e, running()).bytes == 10);
+  CHECK(put_step(e, running(2000)).bytes == 14);
+  // The four of the slot wait, and page 11 says so while the task is idle.
+  for (std::uint64_t i = 0; i < 5; ++i) {
+    const auto r = put_step(e, running(3000 + i, kSlot + 899));
+    CHECK(r.state == State::Idle && !r.attempted);
+    CHECK(e.status().queued == 4 && e.status().state == State::Idle);
+  }
+  CHECK(cloud.sent.size() == 2);
+  // The slot is over. Number order, 2 before 10.
+  const std::array<std::uint64_t, 4> order = {11, 2, 12, 13};
+  for (std::size_t i = 0; i < order.size(); ++i) {
+    CHECK(put_step(e, running(4000 + i, kSlot + 900)).bytes == order[i]);
+    CHECK(e.status().queued == order.size() - 1 - i);
+  }
+  CHECK(put_step(e, running(5000, kSlot + 900)).state == State::Idle);
+  CHECK(e.status().queued == 0 && e.status().done == 6);
+
+  // Midnight between two passes of one walk. Neither day is lost.
+  MemFs night;
+  const std::string late = dated(26, 2345);
+  const std::string early = dated(27, 0);
+  night.card[late] = "l";
+  night.card[early] = "ee";
+  FakeStorage worker(night);
+  Planner &p = worker.planner;
+  constexpr std::int64_t kMidnight = kSlot - 9 * 3600;
+  auto r = p.plan(night, kThingId, kLedger, kMidnight - 1);
+  while (r && r->queued == kQueuedUnknown)
+    r = p.plan(night, kThingId, kLedger, kMidnight - 1);
+  r = p.plan(night, kThingId, kLedger, kMidnight - 1);
+  CHECK(r && !r->next && r->more);
+  r = p.plan(night, kThingId, kLedger, kMidnight);
+  CHECK(r && !r->next && r->more);
+  r = p.plan(night, kThingId, kLedger, kMidnight);
+  CHECK(r && !r->next && !r->more && r->queued == 2);
+  r = p.plan(night, kThingId, kLedger, kMidnight);
+  CHECK(r && r->next && r->next->view() == late);
+
+  // A file of an earlier day comes while the walk is past the day whose files
+  // wait. The walk goes back and passes that day twice, and counts it once.
+  MemFs back;
+  back.card[early] = "ee";
+  back.card[dated(28, 0)] = "f";
+  FakeStorage again(back);
+  Planner &q = again.planner;
+  const auto step = [&] {
+    auto x = q.plan(back, kThingId, kLedger, kMidnight);
+    CHECK(x.has_value());
+    return *x;
+  };
+  while (step().queued == kQueuedUnknown) {
+  }
+  // The day of the slot in use is walked, then the later file is offered.
+  auto s = step();
+  CHECK(!s.next && s.more);
+  s = step();
+  CHECK(s.next && s.next->view() == dated(28, 0));
+  const auto put = [&](const std::string &name) {
+    CHECK(again.record({.name = name, .bytes = 1, .etag = "-"}, kLedger));
+  };
+  put(dated(28, 0));
+  back.card[late] = "l";
+  q.changed(late, 1);
+  s = step();
+  CHECK(s.next && s.next->view() == late);
+  put(late);
+  do
+    s = step();
+  while (s.more);
+  CHECK(!s.next && s.queued == 1);
+
+  // Two days wait, one on each side of midnight, and a new file of the second
+  // day sends the walk back. It starts at the first day, so nothing counts
+  // twice and the file of the slot that is over goes now (#328).
+  FakeStorage both(night);
+  Planner &w = both.planner;
+  std::int64_t now = kMidnight - 1;
+  const auto walk = [&] {
+    auto x = w.plan(night, kThingId, kLedger, now);
+    CHECK(x.has_value());
+    return *x;
+  };
+  while (walk().queued == kQueuedUnknown) {
+  }
+  s = walk(); // the day before midnight
+  CHECK(!s.next && s.more);
+  now = kMidnight;
+  s = walk(); // and the day after it
+  CHECK(!s.next && s.more);
+  night.card[dated(27, 0, 2)] = "n";
+  w.changed(dated(27, 0, 2), 1);
+  s = walk();
+  CHECK(s.next && s.next->view() == late);
+  CHECK(both.record({.name = late, .bytes = 1, .etag = "-"}, kLedger));
+  do
+    s = walk();
+  while (s.more);
+  CHECK(!s.next && s.queued == 2);
+}
+
+// The census goes back when a file of an earlier day is finalized while it
+// walks. A day it passes twice counts its taken files once (0007).
+void test_census_goes_back() {
+  MemFs fs;
+  const std::string first = dated(26, 1000);
+  const std::string second = dated(27, 1000);
+  fs.card[first] = "a";
+  fs.card[second] = "b";
+  FakeStorage storage(fs);
+  for (const std::string &name : {first, second})
+    CHECK(storage.record({.name = name, .bytes = 1, .etag = kEtagTaken},
+                         kLedger));
+  Planner &p = storage.planner;
+  p.reset();
+  auto r = p.plan(fs, kThingId, kLedger, kNow);
+  CHECK(r && r->more && r->taken == kQueuedUnknown);
+  fs.card[dated(26, 1100)] = "c";
+  p.changed(dated(26, 1100), 1);
+  int steps = 1;
+  while (r && r->queued == kQueuedUnknown) {
+    CHECK(r->taken == kQueuedUnknown);
+    r = p.plan(fs, kThingId, kLedger, kNow);
+    ++steps;
+  }
+  // Day 26, day 26 again, day 27, the end.
+  CHECK(steps == 4 && r && r->taken == 2);
+}
+
+// Files with other names are in no plan, no count and no request, and stay
+// byte for byte (0007).
+void test_engine_other_names() {
+  RefSha256 hash;
+  MemFs fs;
+  const std::string day = std::string(kThing) + "/year=2026/month=10/day=26/";
+  const std::string old =
+      day + "data_2300_0123456789abcdef0123456789abcdef_0-59-0";
+  for (const std::string &name :
+       {old + ".parquet", old + ".json", day + "data_2305.parquet",
+        day + "data_2300_01.parquet", day + "data_unsynced_ab_0-3-0.parquet",
+        day + "notes.json",
+        std::string(kThing) + "/unsynced/boot=ab/data_unsynced_ab_0-3-0."
+                              "parquet"})
+    fs.card[name] = "owner bytes " + name;
+  fs.flash = fs.card;
+  const auto card = fs.card;
+  RecordingCloud cloud;
+  FakeTarget target = static_target(kAwsTarget);
+  FakeStorage storage(fs);
+  storage.render_error = RenderError::NoFile;
+  Engine e(kRootConfig, target, hash, cloud, storage);
+  CHECK(put_step(e, running()).state == State::Idle);
+  CHECK(e.status().queued == 0 && e.status().taken == 0);
+  CHECK(cloud.sent.empty() && storage.reads == 0 && fs.ledgers.empty());
+  CHECK(fs.card == card && fs.flash == card);
+}
+
+// The files the device writes again carry Cache-Control, signed on S3.
+void test_engine_cache_control() {
+  RefSha256 hash;
+  for (const Target &t : {kAwsTarget, kGcsTarget, kAzureTarget}) {
+    MemFs fs;
+    fs.card[dated(26, 2300)] = std::string(100, 'a');
+    fs.card[sidecar_of(dated(26, 2300))] =
+        item_json("2026-10-26T23:00:00Z", "2026-10-26T23:14:50Z");
+    RecordingCloud cloud;
+    FakeTarget target = static_target(t);
+    if (t.kind == TargetKind::AzureSas) {
+      target.key_id.clear();
+      target.secret.clear();
+      target.sas = std::string(kSas);
+    }
+    FakeStorage storage(fs);
+    Engine e(kRootConfig, target, hash, cloud, storage);
+    for (int i = 0; i < 50 && e.status().state != State::Idle; ++i)
+      (void)e.step(running(1000 + i));
+    CHECK(cloud.sent.size() == 5);
+    const bool azure = t.kind == TargetKind::AzureSas;
+    const std::string_view own =
+        azure ? "x-ms-blob-cache-control" : "cache-control";
+    const std::string_view other =
+        azure ? "cache-control" : "x-ms-blob-cache-control";
+    for (std::size_t i = 0; i < cloud.sent.size(); ++i) {
+      const auto &sent = cloud.sent[i];
+      CHECK(sent.header(own) ==
+            (i < 2 ? std::nullopt : std::optional<std::string>("no-cache")));
+      CHECK(!sent.header(other));
+      if (!azure)
+        CHECK(sent.header("authorization")
+                  ->contains("SignedHeaders=cache-control;content-type;") ==
+              (i >= 2));
+    }
   }
 }
 
@@ -3364,7 +4202,7 @@ void test_engine_flash_source() {
   RefSha256 hash;
   MemFs fs;
   const std::string p1 = dated(26, 2300);
-  const std::string p2 = dated(27, 905);
+  const std::string p2 = dated(27, 845);
   fs.flash[p1] = std::string(100, 'f');
   fs.flash[p2] = std::string(20, 'f');
   fs.card[p2] = std::string(20, 'c');
@@ -3390,9 +4228,16 @@ void test_engine_flash_source() {
     std::string name;
     explicit Mover(FakeStorage &s, std::string n)
         : inner(s), name(std::move(n)) {}
-    std::expected<PlanReply, StorageError> plan(std::string_view t,
-                                                std::uint32_t l) override {
-      return inner.plan(t, l);
+    std::expected<PlanReply, StorageError>
+    plan(std::string_view t, std::uint32_t l, std::int64_t utc) override {
+      return inner.plan(t, l, utc);
+    }
+    std::expected<bool, StorageError> load_put(std::string_view own_thing,
+                                               SentPut &out) override {
+      return inner.load_put(own_thing, out);
+    }
+    std::expected<void, StorageError> save_put(const SentPut *put) override {
+      return inner.save_put(put);
     }
     std::expected<std::size_t, StorageError>
     read(const PlannedObject &o, std::uint64_t off,
@@ -3572,7 +4417,8 @@ void test_status() {
   CHECK(std::string_view(out.data(), *n) ==
         "{\"up\":{\"state\":\"off\",\"collection\":\"no_target\",\"err\":null,"
         "\"code\":\"\",\"http\":null,\"retry_s\":null,\"queued\":null,"
-        "\"done\":0,\"kib\":0,\"last_ok\":null,\"last_err\":null,\"test\":{"
+        "\"done\":0,\"taken\":null,\"kib\":0,\"last_ok\":null,\"last_err\":"
+        "null,\"test\":{"
         "\"state\":\"idle\",\"result\":\"untested\",\"create_only\":"
         "\"untested\",\"overwrite\":\"untested\",\"err\":null,\"code\":\"\","
         "\"http\":null,\"at\":null}}}");
@@ -3582,6 +4428,7 @@ void test_status() {
   s.http = 201;
   s.queued = 12;
   s.done = 40;
+  s.taken = 2;
   s.kib = 610;
   s.last_ok = 1797465600;
   s.test = {.state = TestState::Done,
@@ -3595,7 +4442,8 @@ void test_status() {
         std::string_view(out.data(), *n) ==
             "{\"up\":{\"state\":\"uploading\",\"collection\":\"ok\","
             "\"err\":null,\"code\":\"\",\"http\":201,\"retry_s\":null,"
-            "\"queued\":12,\"done\":40,\"kib\":610,\"last_ok\":1797465600,"
+            "\"queued\":12,\"done\":40,\"taken\":2,\"kib\":610,\"last_ok\":"
+            "1797465600,"
             "\"last_err\":null,\"test\":{\"state\":\"done\",\"result\":"
             "\"ok\",\"create_only\":\"honoured\",\"overwrite\":\"ok\","
             "\"err\":null,\"code\":\"\",\"http\":200,\"at\":1797465000}}}");
@@ -3609,6 +4457,7 @@ void test_status() {
   w.retry_s = 3600;
   w.queued = UINT32_MAX - 1;
   w.done = UINT32_MAX;
+  w.taken = UINT32_MAX - 1;
   w.kib = UINT32_MAX;
   w.last_ok = 4102444799;
   w.last_err = 4102444799;
@@ -3621,7 +4470,7 @@ void test_status() {
             .at = 4102444799};
   w.test.code.set(std::string(40, 'B'));
   n = format_status_json(w, out);
-  CHECK(n.has_value() && *n <= kStatusJsonMax);
+  CHECK(n && *n == 467);
   w.state = State::Backoff;
   CHECK(format_status_json(w, out).has_value());
   // A code outside [A-Za-z0-9.] or over 40 bytes is dropped.
@@ -3815,15 +4664,17 @@ void test_planner() {
   std::vector<char> names(kDayNameBytes);
   std::vector<char> ledger(kDayLedgerBytes);
   std::vector<std::string_view> rec(kMaxDayFiles);
+  std::vector<std::uint8_t> taken(kMaxDayFiles);
   Planner p({.candidates = c,
              .sources = s,
              .names = names,
              .ledger = ledger,
-             .recorded = rec});
+             .recorded = rec,
+             .taken = taken});
   // Nothing at all. The census ends at once with 0.
-  auto r = p.plan(fs, kThingId, kLedger);
+  auto r = p.plan(fs, kThingId, kLedger, kNow);
   CHECK(r && !r->next && r->more && r->queued == 0);
-  r = p.plan(fs, kThingId, kLedger);
+  r = p.plan(fs, kThingId, kLedger, kNow);
   CHECK(r && !r->next && !r->more && r->queued == 0);
   // Days across a year boundary, on both roots.
   const std::string a =
@@ -3838,16 +4689,16 @@ void test_planner() {
   CHECK(p.queued() == kQueuedUnknown);
   int census_steps = 0;
   do {
-    r = p.plan(fs, kThingId, kLedger);
+    r = p.plan(fs, kThingId, kLedger, kNow);
     CHECK(r && !r->next);
     ++census_steps;
   } while (r->queued == kQueuedUnknown);
   // Days 2026-10-26 (a partial only), 2026-12-31 and 2027-01-01, then the end.
   CHECK(census_steps == 4 && r->queued == 3);
   const auto walk = [&](MemFs &f) {
-    auto x = p.plan(f, kThingId, kLedger);
+    auto x = p.plan(f, kThingId, kLedger, kNow);
     while (x && !x->next && x->more)
-      x = p.plan(f, kThingId, kLedger);
+      x = p.plan(f, kThingId, kLedger, kNow);
     return x;
   };
   r = walk(fs);
@@ -3861,13 +4712,13 @@ void test_planner() {
   const auto n = ledger_day_path(kLedger, a, path);
   CHECK(n.has_value());
   fs.ledgers[std::string(path.data(), *n)] = day.text;
-  p.recorded();
-  p.recorded();
+  p.recorded(a, false);
+  p.recorded(sidecar_of(a), false);
   CHECK(p.queued() == 1);
   // A new census skips what the ledger holds.
   p.reset();
   do
-    r = p.plan(fs, kThingId, kLedger);
+    r = p.plan(fs, kThingId, kLedger, kNow);
   while (r && r->queued == kQueuedUnknown);
   CHECK(r && r->queued == 1);
   r = walk(fs);
@@ -3878,7 +4729,7 @@ void test_planner() {
   fs.card[late] = "l";
   p.changed(late, 1);
   CHECK(p.queued() == 2);
-  r = p.plan(fs, kThingId, kLedger);
+  r = p.plan(fs, kThingId, kLedger, kNow);
   CHECK(r && r->next && r->next->view() == late);
   // A copy back does not count again.
   p.changed(late, 0);
@@ -3895,25 +4746,25 @@ void test_planner() {
   p.reset();
   bool failed = false;
   for (int i = 0; i < 10 && !failed; ++i)
-    failed = !p.plan(fs, kThingId, kLedger).has_value();
+    failed = !p.plan(fs, kThingId, kLedger, kNow).has_value();
   CHECK(failed);
   fs.ledgers.clear();
   MemFs full;
   for (std::size_t i = 0; i <= kMaxDayFiles; ++i)
-    full.card[dated(26, static_cast<int>(i % 24) * 100 +
-                            static_cast<int>(i / 24))] = "z";
+    full.card[nth(26, i)] = "z";
   p.reset();
   failed = false;
   for (int i = 0; i < 10 && !failed; ++i)
-    failed = !p.plan(full, kThingId, kLedger).has_value();
+    failed = !p.plan(full, kThingId, kLedger, kNow).has_value();
   CHECK(failed);
   // A listing error and a card that is not ready pass through.
   fs.fail_list = true;
-  CHECK(!p.plan(fs, kThingId, kLedger));
+  CHECK(!p.plan(fs, kThingId, kLedger, kNow));
 }
 
-// A 600 s rotation day, every Parquet and File Item recorded with a 32 byte
-// ETag and an extent, reads whole and the walk moves to the next day (#281).
+// A day of 192 files, two in each slot, every Parquet and File Item recorded
+// with a 32 byte ETag and an extent, reads whole and the walk moves to the next
+// day (#281).
 void test_planner_full_day() {
   MemFs fs;
   std::vector<Candidate> c(kMaxDayFiles);
@@ -3921,24 +4772,27 @@ void test_planner_full_day() {
   std::vector<char> names(kDayNameBytes);
   std::vector<char> ledger(kDayLedgerBytes);
   std::vector<std::string_view> rec(kMaxDayFiles);
+  std::vector<std::uint8_t> taken(kMaxDayFiles);
   Planner p({.candidates = c,
              .sources = s,
              .names = names,
              .ledger = ledger,
-             .recorded = rec});
+             .recorded = rec,
+             .taken = taken});
   FakeLedger day;
   std::string first;
-  for (int hour = 0; hour < 24; ++hour) {
-    for (int minute = 0; minute < 60; minute += 10) {
-      const std::string parquet = dated(26, hour * 100 + minute);
+  for (int slot = 0; slot < 96; ++slot) {
+    for (int number = 0; number < 2; ++number) {
+      const std::string parquet =
+          nth(26, static_cast<std::size_t>(number * 96 + slot));
       if (first.empty())
         first = parquet;
       fs.card[parquet] = "z";
       fs.card[sidecar_of(parquet)] = "{}";
       const std::int64_t start =
-          1793059200LL * 1000000 + (hour * 3600 + minute * 60) * 1000000LL;
+          1792972800LL * 1000000 + slot * 900 * 1000000LL;
       const ItemExtent extent{.start_us = start,
-                              .end_us = start + 599990000LL,
+                              .end_us = start + 899990000LL,
                               .bbox = {31.233452377733891, 30.044420149943215,
                                        31.260706443227021, 30.066131788316102}};
       CHECK(day.append({.name = parquet,
@@ -3960,9 +4814,9 @@ void test_planner_full_day() {
   const std::string next = dated(27, 0);
   fs.card[next] = "n";
   p.reset();
-  auto r = p.plan(fs, kThingId, kLedger);
+  auto r = p.plan(fs, kThingId, kLedger, kNow);
   while (r && !r->next && r->more)
-    r = p.plan(fs, kThingId, kLedger);
+    r = p.plan(fs, kThingId, kLedger, kNow);
   CHECK(r && r->next && r->next->view() == next && r->queued == 1);
 
   // The census hands every extent of the destination's ledger to the sink,
@@ -3977,29 +4831,28 @@ void test_planner_full_day() {
     void end() override { ++ends; }
   } sink;
   p.reset();
-  r = p.plan(fs, kThingId, kLedger, &sink);
+  r = p.plan(fs, kThingId, kLedger, kNow, &sink);
   while (r && !r->next && r->more)
-    r = p.plan(fs, kThingId, kLedger, &sink);
-  CHECK(sink.begins == 1 && sink.ends == 1 && sink.extents == 144);
-  r = p.plan(fs, kThingId, kLedger + 1, &sink);
+    r = p.plan(fs, kThingId, kLedger, kNow, &sink);
+  CHECK(sink.begins == 1 && sink.ends == 1 && sink.extents == 192);
+  r = p.plan(fs, kThingId, kLedger + 1, kNow, &sink);
   while (r && !r->next && r->more)
-    r = p.plan(fs, kThingId, kLedger + 1, &sink);
+    r = p.plan(fs, kThingId, kLedger + 1, kNow, &sink);
   CHECK(sink.begins == 2 && sink.ends == 2 && sink.extents == 0);
-  CHECK(r && r->next && r->next->view() == first && r->queued == 289);
+  CHECK(r && r->next && r->next->view() == first && r->queued == 385);
 
   // A full day in the middle of a copy back. The flash copies of card names
   // are dropped before the room check, so the day still plans (#281 nit 4).
   MemFs both;
   for (std::size_t i = 0; i < kMaxDayFiles; ++i) {
-    const std::string name =
-        dated(26, static_cast<int>(i % 24) * 100 + static_cast<int>(i / 24));
+    const std::string name = nth(26, i);
     both.card[name] = "z";
     both.flash[name] = "z";
   }
   p.reset();
-  auto b = p.plan(both, kThingId, kLedger);
+  auto b = p.plan(both, kThingId, kLedger, kNow);
   while (b && !b->next && b->more)
-    b = p.plan(both, kThingId, kLedger);
+    b = p.plan(both, kThingId, kLedger, kNow);
   CHECK(b && b->next && b->next->source == Source::Card &&
         b->queued == kMaxDayFiles);
 }
@@ -4027,7 +4880,7 @@ ObjectKind kind_of(std::string_view name, std::string_view collection) {
 
 void test_plan() {
   const std::string p1 = dated(26, 2300);
-  const std::string p2 = dated(27, 905);
+  const std::string p2 = dated(27, 845);
   const std::string s1 = sidecar_of(p1);
   const std::string s2 = sidecar_of(p2);
   const std::string col = collection_of(kThingId);
@@ -4141,22 +4994,6 @@ void test_plan() {
     const auto theirs = plan.next();
     CHECK(theirs && theirs->name.find(kOtherThingId) != std::string_view::npos);
   }
-  // A short boot id pair goes like any other, Parquet then sidecar.
-  {
-    const std::string sp =
-        replace(p1, "_0123456789abcdef0123456789abcdef_", "_ab_");
-    const std::string ss = sidecar_of(sp);
-    PlanCase plan{
-        .files = {{.name = ss, .bytes = 1}, {.name = sp, .bytes = 1}}};
-    auto o = plan.next();
-    CHECK(o && o->name == sp);
-    plan.record(*o);
-    o = plan.next();
-    CHECK(o && o->name == ss && o->kind == ObjectKind::Sidecar);
-    plan.record(*o);
-    CHECK(!plan.next());
-  }
-
   // Torn tail. A power cut stopped the Parquet line before its newline. On
   // reload LedgerScan drops it, so the Parquet goes again (a 412 records it)
   // and its sidecar still waits.
@@ -4796,6 +5633,8 @@ void test_engine_park() {
   };
   CHECK(put_step(c, running()).verdict == Verdict::Created);
   CHECK(c.has_credentials() && coop_holds(coop.sc_key));
+  // The stored key stays while upload is on, the STS request with it does not.
+  CHECK(!coop_holds("WebIdentityToken"));
   c.park();
   CHECK(!c.has_credentials() && !coop_holds(coop.sc_key));
   // Nor in the request or the response buffer.
@@ -5854,7 +6693,16 @@ int main(int argc, char **argv) {
   test_planner();
   test_planner_full_day();
   test_engine_happy_and_rerun();
-  test_engine_lost_ledger_records_412();
+  test_engine_lost_ledger_is_taken();
+  test_sent_put_format();
+  test_census_goes_back();
+  test_engine_remembered_put();
+  test_engine_not_remembered();
+  test_engine_remembered_replaced();
+  test_engine_taken_item();
+  test_engine_slot_in_use();
+  test_engine_other_names();
+  test_engine_cache_control();
   test_engine_gates();
   test_engine_stops_and_retry();
   test_engine_unread_rejection();

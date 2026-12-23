@@ -245,7 +245,7 @@ precondition_for(const ResolvedTarget &target, ObjectKind kind) {
 
 // The partition:glob location of the Thing Collection builder, the scheme
 // and the text between "<scheme>://" and "/thing=<id>/", as stac-opensensor
-// canonical.mjs targetOf writes it at dbcc4a41. s3 with the bucket for Aws
+// canonical.mjs targetOf writes it at a2d9d426. s3 with the bucket for Aws
 // and Generic, gs with the bucket for Gcs, s3 with the account for
 // SourceCoop (its key root starts with the product) and az with the
 // container for AzureSas. The key root and the tree folder follow
@@ -286,7 +286,7 @@ storage_platform(const ResolvedTarget &target, std::span<char> out);
 
 // Every member of the Collection storage:schemes upload entry, as the
 // contract table "Endpoint, style and platform" and canonical.mjs targetOf
-// at dbcc4a41 write it. Empty members are left out. Gcs has none, so every
+// at a2d9d426 write it. Empty members are left out. Gcs has none, so every
 // member is empty. `region` is up.s3.region as stored, written only for a
 // Generic target that has one, while Aws writes the region it signs with
 // and SourceCoop us-west-2. `platform` is a view into the caller's buffer.

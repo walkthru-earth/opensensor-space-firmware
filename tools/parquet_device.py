@@ -37,9 +37,9 @@ MAX_LINE_BYTES = 1024 * 1024
 MAX_FILE_BYTES = 32 * 1024 * 1024
 SAFE_COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_=.-]*\Z")
 # The one other archive name, "<stem>.json" of a dated Parquet. Mirrors
-# dated_parquet_shape and kMin/kMaxSidecarBytes in firmware/common/src/sync_codec.h.
+# data_name::parse and kMin/kMaxSidecarBytes in firmware/common/src/sync_codec.h.
 DATED_PARQUET = re.compile(r"thing=[0-9a-z._=-]+/year=[0-9]{4}/month=[0-9]{2}/day=[0-9]{2}/"
-                           r"data_[0-9]{4}_[0-9a-f]{32}_[0-9]+-[0-9]+-[0-9]+\.parquet\Z")
+                           r"data_(?:[01][0-9]|2[0-3])(?:00|15|30|45)(?:_(?:0[2-9]|[1-9][0-9]))?\.parquet\Z")
 MIN_SIDECAR_BYTES, MAX_SIDECAR_BYTES = 2, 435024
 BEGIN = re.compile(r"PARQUET DATA BEGIN name=(\S+) bytes=(\d+)\Z")
 DATA = re.compile(r"PARQUET DATA offset=(\d+) hex=([0-9a-fA-F]+)\Z")
@@ -56,7 +56,7 @@ def positive_seconds(value: str) -> float:
 
 
 def safe_name(name: str) -> str:
-    """Allow flat legacy names or bounded relative Hive paths beneath /output."""
+    """Allow bounded relative Hive paths beneath /output."""
     parts = name.split("/")
     if (
         len(name) > 384
@@ -81,7 +81,7 @@ def sidecar_parquet(name: str) -> str:
     parquet = name.removesuffix(".json") + ".parquet"
     if not is_sidecar(name) or not DATED_PARQUET.fullmatch(parquet):
         raise ValueError("expected the .json sidecar of a dated Parquet, "
-                         "thing=<id>/year=YYYY/month=MM/day=DD/data_HHMM_<boot>_<first>-<last>-<n>.json")
+                         "thing=<id>/year=YYYY/month=MM/day=DD/data_HHMM[_NN].json")
     return safe_name(parquet)
 
 
@@ -329,9 +329,11 @@ def validate_sidecar(payload: bytes, parquet: Path) -> dict:
     if not isinstance(asset, dict):
         raise SidecarError("sidecar has no data asset")
     # file:checksum is a multihash, 0x12 for SHA-256 and 0x20 for 32 bytes.
+    # The Item id adds the UTC day of the folder to the file name.
+    day = "-".join(part.split("=")[-1] for part in parquet.parts[-4:-1])
     for key, found, wanted in (
             ("type", item.get("type"), "Feature"),
-            ("id", item.get("id"), parquet.stem),
+            ("id", item.get("id"), f"{day}_{parquet.stem}"),
             ("collection", item.get("collection"), parquet.parents[3].name.removeprefix("thing=")),
             ("href", asset.get("href"), f"./{parquet.name}"),
             ("file:size", asset.get("file:size"), len(data)),
@@ -412,9 +414,8 @@ def command(port, args, pin_source=device_pin) -> int:
     text = " ".join(args.text.split())
     if text not in {"parquet status", "parquet schema", "parquet list", "parquet flush", "parquet mem",
                     *PIN_COMMANDS,
-                    "parquet interval 600", "parquet interval 900", "parquet interval 1800",
-                    "parquet interval 3600", "parquet codec none", "parquet codec lz4", "parquet codec-test"}:
-        raise ValueError("supported commands: parquet status/schema/list/flush/mem/interval 600|900|1800|3600/"
+                    "parquet codec none", "parquet codec lz4", "parquet codec-test"}:
+        raise ValueError("supported commands: parquet status/schema/list/flush/mem/"
                          "codec none/codec lz4/codec-test/erase-archive/factory-reset; use fetch for get. "
                          "erase-archive and factory-reset read the PIN from OS_DEVICE_PIN or a prompt")
     sentinel = PIN_COMMANDS.get(text)
@@ -578,7 +579,7 @@ def build_parser() -> argparse.ArgumentParser:
             if action == "command":
                 sub.add_argument("text", help="quoted firmware command")
             else:
-                sub.add_argument("name", help="relative Hive path or legacy flat filename reported by the device")
+                sub.add_argument("name", help="relative Hive path reported by the device")
                 sub.add_argument("--out", type=Path, required=True, help="destination root; relative Hive directories are preserved")
     inspect = subs.add_parser("inspect")
     inspect.add_argument("path", type=Path)

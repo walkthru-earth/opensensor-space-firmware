@@ -1,7 +1,8 @@
 # 0007 Predictable file names
 
-**Accepted by the owner on 2026-12-22. Not built.** Boards still write names
-with a boot id.
+**Accepted by the owner on 2026-12-22 and built.** No bench test is done yet, so
+no row of [the bench list](#bench-tests-before-it-ships) is proven. A board on an
+older image still writes names with a boot id.
 
 ## The naming rule
 
@@ -14,7 +15,8 @@ with a boot id.
 1. `HHMM` is the UTC start of a slot of **15 minutes, on every board**.
 2. A further file of a slot gets `_02`, then `_03`, up to `_99`.
 3. When the board cannot prove which numbers are used, it takes a **random free
-   number from 10 to 89**, such as `data_1300_47`.
+   number from 10 to 89**, such as `data_1300_47`. After a lost record that is one
+   number from 10 to 59 for all older slots.
 4. A file is uploaded once, and never while its slot is the one in use.
 5. Boot id, row range and file counter are in the Item and the footer.
 
@@ -24,7 +26,8 @@ with a boot id.
 
 **This is the only name form**, in the spec, the firmware, the app and the tools
 (owner, 2026-12-22). Any other name, `unsynced/` too, is ignored. It is not
-listed, served, uploaded or charted, and **no code renames or deletes it**. The
+listed, served, uploaded or charted, and **no code renames or deletes it**,
+but for the full wipe the owner asks for with `parquet erase-archive <pin>`. The
 lead moves such files by hand, before a board is updated, since a phone cannot
 fetch them after. An open file is `data_1300.partial`.
 
@@ -45,56 +48,102 @@ reader rule. The page keeps its file name so links still work.
 ## The record of used names
 
 The owner can swap the card, so it cannot tell which names are used. The board
-keeps one NVS blob of about 250 bytes in the namespace `parquet`, bound to the
+keeps one NVS blob of 192 bytes in the namespace `parquet`, bound to the
 Thing id. It holds up to 8 **runs** of used slots, up to 32 **counts** of slots
-with more than one file, and a **floor**, the newest slot whose count was dropped.
+with more than one file, and a **floor**, the newest slot whose count was dropped,
+with the **highest number** ever dropped. After a loss it also holds the **lost
+slot** and a **base number**. A second key, `named`, one NVS entry, says that the
+board has had a record.
 
 | The slot is | Name |
 | --- | --- |
 | In the counts | The next number |
 | In no run | `data_HHMM` |
 | In a run, after the floor | `_02` |
-| In a run, not after the floor | A random free number from 10 to 89, which then counts on |
-| Any, but the record cannot be saved | A random free number from 10 to 89, and a `PARQUET ERROR` line |
+| In a run, not after the floor | One above the highest dropped number, which then counts on |
+| Any slot up to the lost slot, after a lost record | The same rows, but the first name has the base number and not 1 |
+| Any, but the record cannot be saved | A random free number from 10 to 89 above the one it could not save, and a `PARQUET ERROR` line |
 
 - If the card or the flash already has that slot name **with any extension**,
-  take the next free number, or draw again.
+  take the next free number, or draw again. Only an error of the root the file
+  goes to stops it. If the **other** root cannot answer, the board prints
+  `PARQUET ERROR operation=name-check` and the file takes a random number, so a
+  bad internal flash never stops the card.
 - To close a file, **save the record first and rename the `.partial` second**. A
   cut between the two skips a number and never repeats one.
 - When the counts are full, drop the smallest, the oldest slot first and never
   the slot in use. When the runs are full, join the two nearest.
-- **A missing or damaged record** becomes one run with a floor at the later of
-  now and the newest file on the card and in flash. Old slots then get random
-  numbers and new slots plain names. ESP-IDF 6.1.1 says `ESP_ERR_NVS_NOT_FOUND`
-  for a damaged entry too, so missing means damaged, unless the Thing id was made
-  in this same boot. The first boot after the update takes this path.
+- **Never had a record.** The first boot after the update finds an old Thing id and
+  neither key. No file has a name of this form then, so the record starts empty,
+  as on a new Thing, and **every name is known from the first file on**.
+- **Lost the record.** Any other board without a good record lost it. It draws one
+  random **base number from 10 to 59**. The lost slot is the later of now and the
+  newest file on the card and in flash. Slots up to it start at the base number,
+  such as `data_1300_17`, and count on from there. Later slots get plain names. The
+  board then knows every name it gave since the loss, so none of those repeats.
+- **Why a second key alone is no proof.** ESP-IDF 6.1.1 answers
+  `ESP_ERR_NVS_NOT_FOUND` for a damaged entry too, and it takes a page with a
+  damaged header for a free one (`Page::load`, `PageManager::load`). Such a page can
+  hold both keys. So the board also looks for a file with a slot name, and one is
+  enough to call it a loss. Any other read error is a loss too. The record is saved
+  first and `named` second, and a save without `named` counts as failed.
+- **While a folder cannot be read** no new record is made and every number is
+  random. The board keeps those names in RAM and puts them in the new record. A
+  restart before that forgets them.
 - **No number left up to 99.** The closed file keeps `.partial` and **moves to
   quarantine at once**, as `close_failed` does today, so the next file of the slot
   can open. It prints `PARQUET ERROR operation=name reason=slot-full` and adds one
-  to the error count. Its rows stay on the card and are never uploaded. A slot has 90 samples, so one pass through it cannot need
-  more than 90 files.
+  to the error count. Its rows stay on the card and are never uploaded.
+  While it is open it is `data_HHMM_full.partial`. A slot has 90 samples, so one
+  pass through it cannot need more than 90 files.
 
 **Why 10 to 89.** A slot seldom has ten files, so a random number in practice only
-meets another random one. A start at 89 still leaves ten numbers.
+meets another random one. A start at 89 still leaves ten numbers. The base number
+ends at 59, because it serves every old slot and not one file.
 
-**Accepted limits.** In these three cases a name can be used twice.
+**Accepted limits.** A board whose record was never lost and always saved repeats
+no name. **That includes an updated board.** Only a name from before a loss, or a
+random one, can come twice, and only when its file is on another card.
 
-- **Lost record, random number.** The record is lost or not saved twice for one
-  slot, the first file is on another card, and the draw hits, 1 in 80.
-- **Lost record, plain name.** The record is damaged, the clock was ahead before,
-  and the file from that time is on another card.
-- **Intact record, old day twice.** The clock goes back over the same used slots
-  twice, they are not after the floor both times, more than 32 slots got a number
-  so the first random one was dropped from the counts, and the card was swapped
-  between. Each such slot then has a 1 in 80 chance.
+- **Lost record, base number.** An old slot has files from before the loss, and
+  the base number hits one of theirs. A slot seldom has ten files, so in practice
+  this needs two losses or a random name. Two losses hit 1 time in 50.
+- **Failed saves.** The record is not saved twice for one slot, and the draw hits,
+  1 in 80.
+- **Lost record, plain name.** The clock was ahead before the loss, and the file
+  from that time is on another card.
+- **Lost page.** One damaged NVS page held both keys, the Thing id was on another
+  page, and neither the card nor the flash holds a file with a slot name. The board
+  then starts as after an update.
 
-**A [model](https://github.com/walkthru-earth/opensensor-space-firmware/blob/23f25f64447fe8cf1b28835f3abe747ca5394b82/docs/shared/decisions/0007-slot-name-model.py), not a measurement**, with the random number in place of its boot
+**The real header in the host test**, with fault rates far above a real board.
+
+| The board starts as | Files | Names used twice |
+| --- | ---: | ---: |
+| New Thing | 898,055 | 0 |
+| Updated board | 898,055 | 0 |
+| Lost its record once, after ten days | 736,063 | 0 |
+| Loses its record at random | 448,242 | 13, all from before a loss |
+| Updated board, and a folder cannot be read at first | 452,562 | 0 |
+| Lost its record once, and a folder cannot be read at first | 740,954 | 0 |
+
+One old day passed twice on two cards also repeats no name, on all three. An
+earlier build drew a random number for each old slot after a loss and took every
+updated board for one. That repeated 258 names in 57,900 files.
+
+**The first [model](https://github.com/walkthru-earth/opensensor-space-firmware/blob/23f25f64447fe8cf1b28835f3abe747ca5394b82/docs/shared/decisions/0007-slot-name-model.py), not a measurement**, with the random number in place of its boot
 name and made-up fault rates set high. In 4.5 million files no name was used
 twice and 1,247 were random. With faults ten times as frequent 931 were used
 twice. A smaller record gave 58,599 random numbers, which a quick look misses. No
 slot ran out of numbers.
 
-**Cost.** About 96 saves a day of about 10 of the 630 NVS entries, one or two
+**Size.** The first build had 32 counts in 252 bytes, 10 NVS entries. A CoreS3 has
+few free entries ([NVS budget](../ble-sync-protocol.md#nvs-budget)), so the same
+32 counts are packed in 192 bytes, 8 entries, and `named` takes 1. When the counts
+are full, about every 32 further names in old slots raise the highest number by one,
+and a slot ends at 99. So fewer counts would use up old slots sooner.
+
+**Cost.** About 96 saves a day of 8 of the 630 NVS entries, one or two
 erases a day for each page, by arithmetic.
 
 ## When the store already has the name
@@ -126,7 +175,7 @@ hides a lost file. The build tells two cases apart. Azure 409
 
 A 412 is our own retry only when the store may hold the bytes we sent. The
 board remembers one PUT, as object name, size, CRC-32 and `ledger_id()`. A 412
-must match all four.
+must match all four. In NVS the name is packed to 4 bytes and the entry to 24.
 
 - **Remembered**, when the whole body was written and then no answer came, or a
   5xx that is not throttling, or a 2xx whose ledger line is not written yet.
@@ -156,7 +205,9 @@ No case below loses a finished file.
 | --- | --- |
 | Restart in a slot | The open `.partial` goes to quarantine with its rows, as today. New rows get the plain name when the slot has no finished file, else the next number |
 | FLUSH, or a location, mobility, deployment or codec change | The open file is finished, the next number follows |
-| Clock set back | A used slot gets the next number, or a random one when it is not after the floor |
+| First boot after the update | Plain names from the first file on, old names are ignored |
+| Lost record | Old slots start at the base number, later slots get plain names |
+| Clock set back | A used slot gets the next number, or one above the highest dropped number when it is not after the floor |
 | Clock far ahead, then fixed | The wrong slots are a run of their own and upload at once. Real slots get plain names. `updated` stays ahead |
 | Card swap, flash fallback and copy back ([0004](0004-flash-fallback-archive.md)) | All share the record in NVS, so the next file goes on with `_02`. An old card uploads late under its own names |
 | Rows held before the first UTC ([0005](0005-record-only-with-time-and-setup.md)) | Named by their own slot |
@@ -199,8 +250,9 @@ Every branch for another name, slot length or Item form goes. Do not add one.
 | File | Change |
 | --- | --- |
 | `logger/src/os_logger_slot_names.h`, new | The record, the naming rule and the name parser, host testable |
+| `logger/src/os_logger_name_files.h`, `os_logger_name_store.h`, new | From a slot to the renamed file, and the NVS calls. Both run in the host test |
 | `logger/src/os_logger.cpp` | `create_file`, `finalize_file`, `write_sidecar`, NVS load and save, `slot-full`, [one slot length](#one-slot-length) |
-| `logger/src/os_logger_directory.h` | `crosslink_pair` takes a same stem pair, and `data_HHMM.partial` with a random number of that slot, for a cut after a failed save. Boot quarantine still takes every `.partial` |
+| `logger/src/os_logger_directory.h` | `crosslink_pair` takes a same stem pair, and `data_HHMM.partial` with a random number of that slot, for a cut after a failed save. Boot quarantine takes only a `.partial` this firmware can have written, since no code renames a file with another name |
 | `os_logger_list_since.h`, `os_logger_flash_copy.h`, `src/sync_codec.h` | The one form. The `unsynced/` branches go. Flash copy skips other names and keeps them in flash |
 | `os_logger_footer.h`, `os_logger_upload_render.cpp`, `stac/src/` | `file.counter`, the text of AGENTS.md, Item `id` with the date, the three fields, one `parent` |
 | `upload/src/os_upload_policy.*`, `os_upload_planner.*`, `os_upload_ledger.*`, `os_upload_engine.cpp`, `os_upload_status.*` | No upload while the slot is in use, number order, the remembered PUT, `exists`, `taken` and its count, no Item for a `taken` Parquet |
@@ -234,11 +286,15 @@ every board is flashed again.
 ### Host tests the firmware PR must have
 
 - Each row of [Each case](#each-case) that a host test can reach, and a random run
-  like the model on the real header. No name twice while the record is intact, with
-  **"Intact record, old day twice"** left out by name.
+  like the model on the real header. No name twice while the record is intact. It
+  starts from a new Thing, an updated board and a board that lost its record.
 - A cut before the save, between save and rename, and after the rename.
-- A missing record with an old and a new Thing id, a failed save, and a slot with
-  no number left, which keeps every row and prints the error.
+- A new Thing, the first boot after the update, a lost record with and without
+  `named`, a failed save, and a slot with no number left, which keeps every row and
+  prints the error.
+- **An I/O error of the flash while the card is fine.** Each row goes to the card
+  under a final name and an error line shows.
+- **Save before rename**, on the code the board runs, with a mutation for each guard.
 - **After a full slot the next file of that slot opens**, since the closed one is
   already in quarantine, and its rows are kept too.
 - A lost answer, then a failed connect, then a 412 for the same bytes, gives
@@ -260,7 +316,7 @@ the tests the independent reviewer asked for.
 | --- | --- | --- |
 | 1 R | NVS full, and a day with Wi-Fi, BLE and upload, on every board. Time each save | No missed sample, free entries do not keep falling, a failed save gives a random number |
 | 2 R | Cut power before the save, between save and rename, after the rename, and between Parquet and Item | No name twice, finished files intact, the cut file in quarantine |
-| 3 R | Delete only the name record and swap the card in the same slot. Also damage it | Old slots get random numbers, one line says so, every row is in the store |
+| 3 R | Delete only the name record and swap the card in the same slot. Also damage it | Old slots start at the base number, one line says so, every row is in the store |
 | 4 R | Lose an upload reply, with and without a restart. Also reset during the PUT | No error in the first two, at most one false `taken` after the reset, the file is in the store |
 | 5 R | Set the clock ahead, close a file, correct the clock. Also set it back | The file uploads at once, no name twice, real slots get plain names |
 | 6 R | Fall back to flash in a slot, copy back to another card, put in an older card | Every file uploads once under its own name |
@@ -270,7 +326,7 @@ the tests the independent reviewer asked for.
 | 10 | Upload to each supported provider. Only CoreS3 with source.coop has evidence today | A repeated PUT and `Cache-Control` work as `upload-providers.md` says |
 | 11 | Restart the CrowPanel with several files in one slot | The charts come back |
 | 12 | Sync two days with the same `data_1300` over BLE and LAN | Every file once, in the right day |
-| 13 | Update a board and an app that still hold files with old names | They are not listed or uploaded, and none is changed or gone |
+| 13 | Update a board and an app that still hold files with old names | They are not listed or uploaded, and none is changed or gone. The log says `state=none`, then `state=first`, and the first file has a plain name |
 | 14 | Each board for 48 hours, with free memory, stacks and image size | Every `_NN` and missing `sequence` is explained, all limits hold |
 
 ## What would reopen this

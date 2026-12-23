@@ -6,7 +6,7 @@ tools/compactor_fixture.cpp writes dated Hive trees with exactly the firmware
 writer and two board field tables (CoreS3 bringup, CrowPanel logger), one
 boot per Thing, in UTC rotation windows. The test compacts a tree that
 crosses a month boundary, with a located and an unlocated board, a
-STORE_UNCOMPRESSED Thing, an unsynced file and a file without field ids, by
+STORE_UNCOMPRESSED Thing, a file with another name and a file without field ids, by
 month and by day. It checks row counts, content, field ids, logical types,
 codecs, sort order and provenance, that sources stay byte for byte, that a
 rerun and an existing output are refused, and that verify catches a changed
@@ -48,15 +48,20 @@ THINGS = [
     ("6875c9dc-b5ba-4461-9154-ea2770be9879", "cores3", "lz4", "4e1530a2ddf7f63740bbb9562a209228",
      dt.datetime(2026, 10, 31, 23, 7, 30, tzinfo=dt.UTC), 6, 900, "883e6640b9fffff"),
     ("6875c9dc-b5ba-4461-9154-ea2770be987a", "cores3", "none", "4e1530a2ddf7f63740bbb9562a20922a",
-     dt.datetime(2026, 10, 31, 22, 0, 0, tzinfo=dt.UTC), 3, 3600, "883e6640b1fffff"),
+     dt.datetime(2026, 10, 31, 23, 15, 0, tzinfo=dt.UTC), 5, 900, "883e6640b1fffff"),
     ("7875c9dc-b5ba-4461-9154-ea2770be9879", "crowpanel", "lz4", "5e1530a2ddf7f63740bbb9562a209228",
-     dt.datetime(2026, 10, 31, 23, 0, 0, tzinfo=dt.UTC), 4, 1800, "none"),
+     dt.datetime(2026, 10, 31, 23, 0, 0, tzinfo=dt.UTC), 6, 900, "none"),
 ]
 
 
 def require(condition: bool, description: str) -> None:
     if not condition:
         raise AssertionError(description)
+
+
+# The last two hold a digit that is not ASCII.
+OFF_SLOT = ("data_2301.parquet", "data_2310_02.parquet", "data_2359.parquet",
+            "data_2\u066300.parquet", "data_2300_1\u0662.parquet")
 
 
 def compile_fixture(inc: Path, exe: Path, sanitize: bool) -> None:
@@ -94,14 +99,20 @@ def build_tree(work: Path, fixtures: dict[str, Path]) -> tuple[Path, int]:
         info = json.loads(run.stdout)
         require(info["files"] == files, f"fixture {thing} file count")
         rows += info["rows"]
-    # A boot without UTC parks rows under unsynced/, which the compactor leaves.
+    # A file with another name is left alone.
     first = sorted((raw / f"thing={THINGS[0][0]}").rglob("*.parquet"))[0]
-    unsynced = raw / f"thing={THINGS[0][0]}" / "unsynced" / f"boot={THINGS[0][3]}" / first.name
-    unsynced.parent.mkdir(parents=True)
-    shutil.copyfile(first, unsynced)
+    shutil.copyfile(first, first.with_name(f"{first.stem}_{THINGS[0][3]}_0-1-0.parquet"))
+    # So is one that is no slot name.
+    for name in OFF_SLOT:
+        shutil.copyfile(first, first.with_name(name))
+    # unsynced/ is ignored, also with a Thing day folder and a slot name in it.
+    for parent in (raw / "unsynced", raw / "unsynced/boot=ab"):
+        unsynced = parent / first.relative_to(raw)
+        unsynced.parent.mkdir(parents=True)
+        shutil.copyfile(first, unsynced)
     # A file from a writer without field ids, at a dated Thing path.
-    legacy = first.parent / f"data_2359_{'0' * 32}_0-1-0.parquet"
-    pq.write_table(pa.table({"sequence": pa.array([1, 2], pa.int32())}), legacy)
+    without_ids = first.parent / "data_2345_99.parquet"
+    pq.write_table(pa.table({"sequence": pa.array([1, 2], pa.int32())}), without_ids)
     return raw, rows
 
 
@@ -159,7 +170,8 @@ def check_compact(raw: Path, rows: int, work: Path) -> None:
     require(tree_digest(raw) == before, "sources unchanged after a month run")
     require(report["totals"]["rows"] == rows, f"month rows {report['totals']['rows']} != {rows}")
     reasons = sorted(item["reason"] for item in report["skipped"])
-    require(reasons == ["no field ids (legacy, DR 0002 item 1)", "unsynced, no UTC date yet"], f"skip reasons {reasons}")
+    require(reasons == ["no field ids"] + ["not a data_HHMM file in a Thing day folder"] * (3 + len(OFF_SLOT)),
+            f"skip reasons {reasons}")
     dirs = sorted(Path(o["path"]).parent.as_posix() for o in report["outputs"])
     require(dirs == [
         "board=elecrow-crowpanel-epaper-42/year=2026/month=10", "board=elecrow-crowpanel-epaper-42/year=2026/month=11",
@@ -215,7 +227,7 @@ def check_refusals(raw: Path, work: Path) -> None:
         return tree
 
     thing = THINGS[0][0]
-    source = sorted((raw / f"thing={thing}" / "year=2026").rglob("data_*_0-*.parquet"))[0]
+    source = sorted((raw / f"thing={thing}" / "year=2026").rglob("data_2300.parquet"))[0]
     rel = source.relative_to(raw / f"thing={thing}")
 
     tree = fresh("bad-thing")
@@ -226,7 +238,7 @@ def check_refusals(raw: Path, work: Path) -> None:
     require(not published(work / "o-thing"), "nothing published for a Thing mismatch")
 
     tree = fresh("bad-duplicate")
-    copy = (tree / f"thing={thing}" / rel).with_name(source.name.replace("-0.parquet", "-1.parquet"))
+    copy = (tree / f"thing={thing}" / rel).with_name("data_2300_02.parquet")
     shutil.copyfile(source, copy)
     expect_error("duplicate rows", lambda: ca.compact(tree, work / "o-dup"), "keys repeat")
     require(not published(work / "o-dup"), "nothing published for duplicate rows")

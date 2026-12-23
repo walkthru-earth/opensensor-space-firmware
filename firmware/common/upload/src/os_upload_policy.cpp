@@ -3,6 +3,7 @@
 #include "os_upload_target.h"
 #include "os_upload_text.h"
 
+#include <data_file_name.h>
 #include <sync_codec.h>
 
 #include <algorithm>
@@ -208,27 +209,29 @@ std::optional<FileTime> finalized_dated(std::string_view name) {
   if (!take(rest, "/day="))
     return std::nullopt;
   const std::int64_t day = take_digits(rest, 2);
-  if (!take(rest, "/data_"))
+  if (!take(rest, "/") || year < 2020 || year > 2099 || month < 1 ||
+      month > 12 || day < 1 || day > 31)
     return std::nullopt;
-  const std::int64_t hour = take_digits(rest, 2);
-  const std::int64_t minute = take_digits(rest, 2);
-  if (!take(rest, "_"))
-    return std::nullopt;
-  if (year < 2020 || year > 2099 || month < 1 || month > 12 || day < 1 ||
-      day > 31 || hour < 0 || hour > 23 || minute < 0 || minute > 59)
-    return std::nullopt;
-  if (!take_until(rest, '_', 32, text::is_lower_hex))
-    return std::nullopt;
-  // <first>-<last>-<attempt>.parquet, decimal counters.
-  if (!take_until(rest, '-', 10, text::is_digit) ||
-      !take_until(rest, '-', 10, text::is_digit) ||
-      !take_until(rest, '.', 10, text::is_digit) || rest != "parquet")
+  // safe_archive_name checked the suffix.
+  rest.remove_suffix(sync::kParquetSuffix.size());
+  const auto file = data_name::parse(rest);
+  if (!file)
     return std::nullopt;
   return FileTime{.year = static_cast<std::uint16_t>(year),
                   .month = static_cast<std::uint8_t>(month),
                   .day = static_cast<std::uint8_t>(day),
-                  .hour = static_cast<std::uint8_t>(hour),
-                  .minute = static_cast<std::uint8_t>(minute)};
+                  .hour = static_cast<std::uint8_t>(file->minute / 60),
+                  .minute = static_cast<std::uint8_t>(file->minute % 60)};
+}
+
+bool slot_in_use(const FileTime &file, std::int64_t utc_s) {
+  if (utc_s <= 0)
+    return false;
+  const text::Civil today = text::civil_from_days(utc_s / 86400);
+  const std::int64_t slot =
+      utc_s % 86400 / data_name::kSlotSeconds * data_name::kSlotMinutes;
+  return file.year == today.year && file.month == today.month &&
+         file.day == today.day && file.hour * 60 + file.minute == slot;
 }
 
 std::expected<std::size_t, NameError> sidecar_parquet(std::string_view sidecar,
@@ -349,6 +352,8 @@ std::optional<NextObject> plan_next(const LedgerView &ledger,
         kind == ObjectKind::Sidecar
             ? std::string_view(stem.data(), a->stem_size)
             : c.name;
+    if (slot_in_use(a->time, in.utc_s))
+      continue;
     const std::uint32_t order = a->time.order();
     // Same file, same key. Only one of the pair can be pending at a time.
     if (best && !before(order, stem_parquet, key))
@@ -356,7 +361,8 @@ std::optional<NextObject> plan_next(const LedgerView &ledger,
     // The ledger is asked only about a better candidate.
     if (ledger.contains(c.name))
       continue;
-    if (kind == ObjectKind::Sidecar && !ledger.contains(stem_parquet))
+    if (kind == ObjectKind::Sidecar &&
+        (!ledger.contains(stem_parquet) || ledger.taken(stem_parquet)))
       continue;
     best = NextObject{.name = c.name,
                       .bytes = c.bytes,

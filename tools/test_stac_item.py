@@ -5,7 +5,7 @@ semantics tables, and proves six things.
 
 1. The vendored stac-opensensor fixtures are the bytes of their pinned commit
    (tools/fixtures/stac/SHA256SUMS and its README), and cases.json came from
-   canonical.mjs at 732983f0.
+   canonical.mjs at a2d9d426.
 2. The board statistics table equals the measurement columns of the board's
    published template, with the same opensensor:valid_when gates.
 3. round2, rfc3339 and the Item id match canonical.mjs, and every board error
@@ -13,9 +13,9 @@ semantics tables, and proves six things.
 4. The Item for each fixture file equals the example under the canonical.mjs
    `differences` rules, with the same key order, and each case in cases.json
    gives the Item or the no Item reason canonical.mjs gave.
-5. Every Item the board builds validates against profile.json at 732983f0
+5. Every Item the board builds validates against profile.json at a2d9d426
    (tools/fixtures/stac/json-schema) and the OpenSensor extension schema.json
-   (tools/stac_opensensor/v0.1.0, the same bytes at 732983f0). The core
+   (tools/stac_opensensor/v0.1.0, the same bytes at a2d9d426). The core
    STAC and the table, file, grid and anonymized-location schemas are remote
    and not vendored. stac-opensensor CI validates the two examples against
    them, and point 4 proves the board Items equal those examples.
@@ -54,29 +54,29 @@ SCHEMAS = ROOT / "tools/stac_opensensor/v0.1.0"
 # profile.json of the pinned builders. The board template and footer gates
 # keep their own copy in SCHEMAS.
 PROFILE = FIXTURES / "json-schema/profile.json"
-CANONICAL_SHA256 = "d79d0d34dd6040ab56abad8decd8dcecc6157f6c8547cca177d9b841f190acc5"
+CANONICAL_SHA256 = "b473dfbe1ae4d364205ace78da50d039abc785880485803807e57bf6440f9688"
 COMMON = ROOT / "firmware/common"
 # The stac-opensensor fixture file of each board, keyed by its board.json alias
 # (#141). The app directory and the template slug come from the registry.
 BOARDS = {
     "cores3": {
         "rows": "fixtures/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/"
-                "data_1300_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_2881-2970-0.rows.json",
+                "2026-10-24_data_1300.rows.json",
         "example": "examples/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=2026/month=10/day=24/"
-                   "data_1300_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_2881-2970-0.json",
+                   "data_1300.json",
     },
     # The values of these rows are synthetic, not measurements (#292).
     "waveshare": {
         "rows": "fixtures/thing=7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46/"
-                "data_0815_5e9d0c7b31a84f62b8d47a10c3e6f295_412-487-0.rows.json",
+                "2026-10-24_data_0815.rows.json",
         "example": "examples/thing=7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46/year=2026/month=10/day=24/"
-                   "data_0815_5e9d0c7b31a84f62b8d47a10c3e6f295_412-487-0.json",
+                   "data_0815.json",
     },
     "crowpanel": {
         "rows": "fixtures/thing=b4d9e2a7-5c31-4f08-9e6a-1a7c3f2d8e54/"
-                "data_0900_c81d4e2f9a3b47d6b0e5f1a2c7d93e48_1-90-0.rows.json",
+                "2026-11-14_data_0900.rows.json",
         "example": "examples/thing=b4d9e2a7-5c31-4f08-9e6a-1a7c3f2d8e54/year=2026/month=11/day=14/"
-                   "data_0900_c81d4e2f9a3b47d6b0e5f1a2c7d93e48_1-90-0.json",
+                   "data_0900.json",
     },
     # stac-opensensor has no ePaper-3.97 example yet. The board writes the same
     # SEN63C measurement columns and valid_when gates as the CrowPanel, which
@@ -84,9 +84,9 @@ BOARDS = {
     # TODO: switch to its own fixture once stac-opensensor publishes one.
     "epaper397": {
         "rows": "fixtures/thing=b4d9e2a7-5c31-4f08-9e6a-1a7c3f2d8e54/"
-                "data_0900_c81d4e2f9a3b47d6b0e5f1a2c7d93e48_1-90-0.rows.json",
+                "2026-11-14_data_0900.rows.json",
         "example": "examples/thing=b4d9e2a7-5c31-4f08-9e6a-1a7c3f2d8e54/year=2026/month=11/day=14/"
-                   "data_0900_c81d4e2f9a3b47d6b0e5f1a2c7d93e48_1-90-0.json",
+                   "data_0900.json",
     },
 }
 
@@ -113,14 +113,15 @@ def registry_proofs() -> None:
 
 # canonical.mjs buildItem reasons and the board's ItemError names.
 REASONS = {
-    "not a dated data_HHMM_ file": "not-dated",
+    "not a dated data_HHMM file": "not-dated",
     "no Thing id or mobility in the footer": "no-thing",
-    "the rotation interval is not 600, 900, 1800 or 3600": "bad-rotation",
     "no rows": "no-rows",
     "a row has no UTC time": "null-time",
     "no located row": "not-located",
     "a cell is not resolution 8": "not-resolution-8",
     "a fixed Thing file holds more than one cell": "fixed-many-cells",
+    "no boot id in the footer": "no-boot-id",
+    "a row has no sequence": "no-sequence",
 }
 # The one reason that names a value, the HHMM the file name should carry.
 WINDOW_REASON = re.compile(
@@ -291,8 +292,10 @@ def apply(data: dict, ops: list[dict]) -> dict:
             data["file"][op["key"]] = op["value"]
         elif kind == "thing":
             data["footer"]["thing"][op["key"]] = op["value"]
-        elif kind == "rotation":
-            data["footer"]["file"]["rotation_interval_s"] = op["value"]
+        elif kind == "boot":
+            data["footer"]["firmware"]["boot_id"] = op["value"]
+        elif kind == "counter":
+            data["footer"]["file"]["counter"] = op["value"]
         elif kind == "truncate":
             for name in data["rows"]:
                 data["rows"][name] = data["rows"][name][: op["rows"]]
@@ -322,7 +325,8 @@ def input_text(data: dict) -> str:
         f"thing {thing['id'] or '-'}",
         f"mobility {thing['mobility']}",
         f"interval_ms {data['footer']['acquisition']['sample_interval_ms']}",
-        f"rotation_s {data['footer']['file']['rotation_interval_s']}",
+        f"boot {data['footer']['firmware']['boot_id'] or '-'}",
+        f"counter {data['footer']['file']['counter']}",
     ]
     for name, values in data["rows"].items():
         lines.append(" ".join(["col", name, *map(value_text, values)]))
@@ -339,8 +343,8 @@ def run_item(executable: Path, directory: Path, data: dict) -> str:
 def numbers_text(cases: dict) -> str:
     lines = [f"round2 {a} {b}" for a, b in cases["round2"]]
     lines += [f"rfc3339 {us} {text}" for us, text in cases["rfc3339"]]
-    lines += [f"id x{name.encode().hex()} {'-' if ident is None else 'x' + ident.encode().hex()}"
-              for name, ident in cases["item_ids"]]
+    lines += [f"id {us} x{name.encode().hex()} {'-' if ident is None else 'x' + ident.encode().hex()}"
+              for name, us, ident in cases["item_ids"]]
     return "\n".join(lines) + "\n"
 
 
@@ -450,10 +454,17 @@ MUTATIONS = [
      "const double shifted = scaled + 0.5;", "const double shifted = scaled;", "cores3"),
     ("allow two cells for a fixed Thing", "stac/src/os_stac_item.cpp",
      "distinct.size() > 1", "distinct.size() > 2", "cores3"),
-    ("allow any rotation", "stac/src/os_stac_item.cpp",
-     "if (!rotation_allowed(file.rotation_interval_s))", "if (false)", "cores3"),
-    ("name the window from the last row", "stac/src/os_stac_item.cpp",
-     "window_matches(*id, accumulator.start_us_,", "window_matches(*id, accumulator.end_us_,", "cores3"),
+    ("name the slot from the last row", "stac/src/os_stac_item.cpp",
+     "slot_matches(*stem, accumulator.start_us_)", "slot_matches(*stem, accumulator.end_us_)", "cores3"),
+    ("take any boot id", "stac/src/os_stac_item.cpp",
+     "if (!lower_hex(file.boot, 32))", "if (false)", "cores3"),
+    ("ignore a row with no sequence", "stac/src/os_stac_item.cpp",
+     "if (accumulator.null_sequence_)", "if (false)", "cores3"),
+    ("give the range of the first and last row", "stac/src/os_stac_item.cpp",
+     "last_sequence_ = rows_ == 1 ? number : std::max(last_sequence_, number);", "last_sequence_ = number;",
+     "cores3"),
+    ("leave the date out of the id", "stac/src/os_stac_item.cpp",
+     'json.text("id", item.id.view());', 'json.text("id", item.stem);', "waveshare"),
     ("keep trailing zeros of the fraction", "stac/src/os_stac_item.cpp",
      "while (out[used - 1] == '0')", "while (false)", "cores3"),
     ("keep the Collection as the Item parent", "stac/src/os_stac_item.cpp",
@@ -515,14 +526,16 @@ SIDECAR_NAMES = re.compile(
     r"partial_length =\s*std::snprintf\(partial, sizeof\(partial\), \"%s\.partial\", path\);")
 # finalize_file() order. The digest begins before the one read, an error path
 # aborts it, and it finishes only after the Parquet rename.
-# The Item checks the rotation and HHMM window against the value the footer
-# carries. "parquet interval" finishes the open file before it changes it.
-SIDECAR_ROTATION = ".rotation_interval_s = rotation_seconds.load(),"
-FOOTER_ROTATION = "{.rotation_seconds = rotation_seconds.load(),"
+# The Item carries the boot id and the file counter the footer carries.
+SIDECAR_IDENTITY = ".boot = boot_text,\n      .file_counter = target.attempt,"
+FOOTER_COUNTER = "{.counter = target.attempt,"
 FINALIZE_ORDER = (
     "if (const auto begun = stac_state->sha.begin(); begun)",
     "ok = finalized_file(target.partial, size, crc, sha) &&",
-    "ok = ::access(ready, F_OK) != 0 && ::rename(target.partial, ready) == 0;",
+    # Both rename to a free name only, test_name_files.cpp proves it.
+    "files.rename_finished(target.partial, target.stem, ready)",
+    "files.publish(target.partial, target.stem, target.slot,",
+    "ok = done.has_value();",
     "if (sha)\n      sha->abort();\n    close_failed(target, \"finalize\"",
     "PARQUET READY name=",
     "if (sha) {\n      if (const auto finished = sha->finish(); finished)",
@@ -557,11 +570,11 @@ def check_logger_sidecar(source: str) -> None:
             "write_sidecar() must open only its partial with O_CREAT | O_EXCL")
     require(len(SIDECAR_NO_REPLACE.findall(sidecar)) == 1 and sidecar.count("::rename(") == 1,
             "write_sidecar() must refuse an existing .json right before its one rename")
-    require(sidecar.count(SIDECAR_ROTATION) == 1,
-            "write_sidecar() must pass the rotation the footer recorded")
+    require(sidecar.count(SIDECAR_IDENTITY) == 1,
+            "write_sidecar() must pass the boot id and counter the footer recorded")
     finalize = logger_body(source, "\nbool finalize_file(OutputFile &target)")
-    require(finalize.count(FOOTER_ROTATION) == 1,
-            "finalize_file() must write the same rotation to the footer")
+    require(finalize.count(FOOTER_COUNTER) == 1,
+            "finalize_file() must write the same counter to the footer")
     at = 0
     for step in FINALIZE_ORDER:
         found = finalize.find(step, at)
@@ -596,7 +609,7 @@ LOGGER_MUTANTS = [
      "ok = finalized_file(target.partial, size, crc, nullptr) &&"),
     ("abort removed", "if (sha)\n      sha->abort();\n    close_failed(target, \"finalize\"",
      "close_failed(target, \"finalize\""),
-    ("rotation not passed to the Item", ".rotation_interval_s = rotation_seconds.load(),", ""),
+    ("counter not passed to the Item", ".file_counter = target.attempt,", ""),
 ]
 
 
@@ -631,7 +644,7 @@ def main() -> None:
     registry_proofs()
     logger_sidecar_proofs()
     cases = json.loads((FIXTURES / "cases.json").read_text())
-    require(cases["canonical_sha256"] == CANONICAL_SHA256, "cases.json is not from canonical.mjs at 732983f0")
+    require(cases["canonical_sha256"] == CANONICAL_SHA256, "cases.json is not from canonical.mjs at a2d9d426")
     require(cases["h3_js"] == "4.5.0", "cases.json is not from h3-js 4.5.0")
     comparator_proofs(json.loads((FIXTURES / BOARDS["cores3"]["example"]).read_text()))
     validators = schema_validators()

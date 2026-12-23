@@ -136,11 +136,12 @@ void log_change(Context &c, const Status &before, const Status &after) {
   std::array<char, 128> line{};
   std::snprintf(
       line.data(), line.size(),
-      "UPLOAD state=%.*s err=%.*s http=%d queued=%ld done=%lu",
+      "UPLOAD state=%.*s err=%.*s http=%d queued=%ld done=%lu taken=%ld",
       static_cast<int>(state.size()), state.data(),
       static_cast<int>(err.size()), err.data(), after.http,
       after.queued == kQueuedUnknown ? -1L : static_cast<long>(after.queued),
-      static_cast<unsigned long>(after.done));
+      static_cast<unsigned long>(after.done),
+      after.taken == kQueuedUnknown ? -1L : static_cast<long>(after.taken));
   p.log(line.data(), p.context);
 }
 

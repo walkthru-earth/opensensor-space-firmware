@@ -21,15 +21,14 @@ glue is `firmware/common/logger/src/os_logger_upload.*` and
   signature. The API key is only ever sent in the STS POST body, never in a
   URL, header or log line. A SAS is only ever the PUT query.
 - Pure modules (`sigv4`, `sts`, `policy`, `target`, `request`, `ledger`,
-  `extent`, `status`, `engine`, `planner`, `config`, `lifecycle`, `text`, `http`) have no IO, heap,
+  `sent`, `extent`, `status`, `engine`, `planner`, `config`, `lifecycle`, `text`, `http`) have no IO, heap,
   clocks or board names. `os_upload_device.*` (a PSA SHA-256 and an
   esp_http_client transport with the cert bundle) and `os_upload_task.*`
   are the only ESP-IDF code.
-- File names will become `data_HHMM`, then `data_HHMM_02`, one 15 minute slot each,
-  uploaded when the slot is no longer in use. Record
-  [0007](../../../docs/shared/decisions/0007-predictable-names-and-day-index.md)
-  has the rule. It is accepted and not built. It will be the only name form, and an
-  Item will upload only after its Parquet is `sent` or `exists`.
+- Only `data_HHMM[_NN]` names upload (record
+  [0007](../../../docs/shared/decisions/0007-predictable-names-and-day-index.md)),
+  by day, slot and number, and never one whose slot is in use (`slot_in_use`).
+  A file of a later slot goes at once, its clock was ahead when it was written.
 
 ## Targets (`os_upload_target.*`)
 
@@ -65,7 +64,7 @@ glue is `firmware/common/logger/src/os_logger_upload.*` and
   `static_assert`s. The STAC Collection builder's `kMaxPrefixBytes` must
   stay at least `kMaxGlobLocation`, `tools/test_upload.py` checks it.
 - `glob_location`, `storage_scheme_type` and `storage_platform` match
-  stac-opensensor `targetOf` at dbcc4a41, unchanged since 7af9be2. The glob is `s3://<bucket>`,
+  stac-opensensor `targetOf` at a2d9d426, unchanged since 7af9be2. The glob is `s3://<bucket>`,
   `gs://<bucket>`, `s3://<account>/<product>` for source.coop or
   `az://<container>`, then the prefix and tree folder.
 - `validate_sas` holds the SAS rules. 1 to 512 bytes of
@@ -92,8 +91,10 @@ glue is `firmware/common/logger/src/os_logger_upload.*` and
   overwrite. Auto sends nothing to Backblaze B2, which refused the header.
 - Azure is Put Blob with `x-ms-blob-type: BlockBlob`, `x-ms-version` pinned
   in `kAzureVersion`, the SAS as the query and 201, 409 BlobAlreadyExists
-  and 412 as the replies that book the object. It sends no `Content-MD5` or
+  and 412 as the replies that the store has the name. It sends no `Content-MD5` or
   `x-ms-content-crc64`, which would cost a second read of the file.
+- `cache_control_of` puts `Cache-Control: no-cache` on the Collection, README.md
+  and AGENTS.md only, on Azure as `x-ms-blob-cache-control`. S3 kinds sign it.
 
 ## Policy, keys and ledger
 
@@ -134,6 +135,10 @@ glue is `firmware/common/logger/src/os_logger_upload.*` and
   both are internal RAM. `ScratchLease` allows one request at a time and wipes host, path, query, header and body buffers on every exit.
   The STS body holds the key, so never read or log the scratch outside a
   lease.
+- The STS request body is `Engine::sts_body_`, in the same PSRAM block, and is
+  wiped right after the request. `step()` calls `run_collection()` only after
+  `run()` returned, so the frame of `run()` is not under the TLS handshake. Both
+  keep the `os-upload` stack low (#145), do not move either back.
 - The transport refuses a header that fails `text::header_safe()` (a token
   name and a printable ASCII value, never CR, LF or another control byte)
   before `esp_http_client_set_header`, so no value can split the request.
@@ -152,6 +157,8 @@ port and GCS, all computed by a separate Python SigV4 that reproduces the
 first ones. `tools/test_upload.py` also breaks each guard in `MUTATIONS`
 (http refusal, fixed hosts, a token on s3, create only per kind, the SAS
 rules, the contract limits and others) and requires the tests to fail.
+The gate has two tasks for it, `upload-test` with half of the mutations and
+`upload-mutations-test` with the other half. Run both.
 The logger glue is not built on the host, so `check_glue` reads its guards
 from the source and `GLUE_MUTATIONS` breaks each one and requires
 `check_glue` to fail.
@@ -174,8 +181,19 @@ from the source and `GLUE_MUTATIONS` breaks each one and requires
   fold, or a record that cannot be read, leaves the line unwritten, so the
   file is put again (a 412) and folded again. README.md, AGENTS.md and then the Thing
   Collection that links them go last in a batch, once something new was
-  recorded, and are never recorded. A 412 or Azure 409 `BlobAlreadyExists` is recorded as
-  uploaded, so a power cut between a put and its record never puts twice.
+  recorded, and are never recorded. A 412 or Azure 409 `BlobAlreadyExists` is `Exists`, so
+  uploaded, only when `SentPut` matches its name, size, CRC-32 and ledger id.
+  Any other one is `Taken`. That goes to the ledger with the etag `taken` and
+  no extent, sets `last_err`, never counts in `done` and never backs off. The
+  Item of a taken Parquet is never planned.
+- `SentPut` (`os_upload_sent.*`) is the one PUT whose object may be in the store
+  without a ledger line. It is set after the whole body was sent
+  (`TransportFailure::body_sent`) and no answer came, after a 5xx that is not
+  throttling, or when the ledger write failed. Never set it for a failure
+  before the end of the body or for a 3xx or 4xx, that would hide a lost file
+  as `exists`. NVS `osup/put` keeps it over a restart, in 24 bytes, because a
+  larger entry costs more of the little NVS a CoreS3 has free. It is cleared when the
+  ledger line of its name is written and when the ledger id changes.
 - The engine copies the target into its own `StoredTarget` when
   `generation()` or `reloads()` changes and wipes secrets on change, forget
   and destruction. `reloads()` moves each time the config side checks the
@@ -194,12 +212,12 @@ from the source and `GLUE_MUTATIONS` breaks each one and requires
   found on both from the card, the origin. Another Thing's folder is never
   walked.
 - The first walk after a reset (boot, card mount) is a census that fills
-  page 11 `queued`, then the upload walk starts at the oldest pending day.
+  page 11 `queued` and `taken`, then the upload walk starts at the oldest pending day.
   `changed()` lowers the cursor when a file is finalized or copied back.
 - A day holds at most `kMaxDayFiles` files and `kDayNameBytes` of names, and
   its ledger file at most `kDayLedgerBytes`, one `kLedgerLineMax` line per
-  admitted file (about 316 KiB of the planner's PSRAM block), so a 600 s
-  rotation day with every extent always reads. A larger day is `io`, never a
+  admitted file (about 316 KiB of the planner's PSRAM block), so a 900 s
+  rotation day with many restarts and every extent always reads. A larger day is `io`, never a
   partial plan.
 
 ## Upload task (`os_upload_task.*`)
@@ -242,7 +260,8 @@ from the source and `GLUE_MUTATIONS` breaks each one and requires
   PSRAM block.
 - The task owns the TLS socket and never opens a file. The logger glue turns
   each `StoragePort` call into a job in a single slot that the storage
-  worker runs in its idle step, never during a LIST or a copy back, and the
+  worker runs in its idle step, never during a LIST or a copy back. The two
+  `osup/put` jobs do not wait for a card. The
   task waits for it with a 10 s timeout. A job still pending at the timeout
   is withdrawn and answers `io`.
 - `task_status()` is the page 11 getter, a copy under a spinlock, any task.
@@ -293,7 +312,7 @@ from the source and `GLUE_MUTATIONS` breaks each one and requires
   LAN, serial or an unauthenticated BLE link erases the stored `key_id` and
   `secret` in the same commit and leaves the target incomplete (lead
   decision 2026-12-17). Authenticated BLE keeps them.
-- NVS namespace `osup`. `cfg` (magic `OSUP`, version 1, at most 689 B with a
+- NVS namespace `osup`. `put` is the remembered PUT, see Engine. `cfg` (magic `OSUP`, version 1, at most 689 B with a
   CRC-32) is the commit point and names one of two slot keys per secret and
   one of two CA files `/flash/osup/ca_<a|b>.pem`. Boot erases what `cfg` does
   not name and every `.tmp`. A damaged `cfg` erases nothing and reports

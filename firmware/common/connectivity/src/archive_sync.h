@@ -35,9 +35,10 @@ enum class ListStatus : std::uint8_t { More, Complete, Failed, Stopped };
 
 // LIST_SINCE cursor (docs/shared/ble-sync-protocol.md "LIST_SINCE"). The
 // request carries it after the opcode and LIST_SINCE_END returns the next one.
-// day is YYYYMMDD UTC, 0 for no floor. boot is the 16 raw bytes of the 32 hex
-// boot id in text order, all zero for no unsynced position. seq is the lowest
-// first sequence of that boot still to list. mount_epoch 0 never matches.
+// day is YYYYMMDD UTC, 0 for no floor. boot and seq placed
+// files without a UTC time, which no board writes any more. A reply holds a
+// zero boot and the highest seq, and a request's are not read. mount_epoch 0
+// never matches.
 struct ListCursor {
   std::uint32_t mount_epoch = 0;
   std::uint32_t day = 0;
@@ -48,9 +49,8 @@ inline constexpr std::size_t kListCursorBytes = 4 + 4 + 16 + 8;
 inline constexpr std::size_t kListSinceRequestBytes = 1 + kListCursorBytes;
 inline constexpr std::size_t kListSinceEndBytes = 15 + 1 + kListCursorBytes;
 static_assert(kListSinceRequestBytes == 33 && kListSinceEndBytes == 48);
-// LIST_SINCE_END flags.
+// LIST_SINCE_END flags. The other bits are 0.
 inline constexpr std::uint8_t kListSinceFull = 1U << 0;
-inline constexpr std::uint8_t kListSinceUnsyncedFull = 1U << 1;
 
 // A real UTC calendar day from 2020-01-01 to 2100-12-31.
 constexpr bool valid_list_day(std::uint32_t day) {

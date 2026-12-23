@@ -12,7 +12,7 @@
 // Run with Node from the repo root, against a stac-opensensor checkout at the
 // pinned commit with its npm dependencies installed.
 //   node tools/fixtures/stac/generate_collection_cases.mjs <stac-opensensor>/scripts/canonical.mjs tools/fixtures/stac > tools/fixtures/stac/collection_cases.json
-// It refuses any canonical.mjs other than the one at commit 732983f0.
+// It refuses any canonical.mjs other than the one at commit a2d9d426.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -22,27 +22,27 @@ const [canonicalPath, root] = process.argv.slice(2);
 if (!canonicalPath || !root)
   throw new Error("usage: generate_collection_cases.mjs <canonical.mjs> <fixture dir>");
 const CANONICAL_SHA256 =
-  "d79d0d34dd6040ab56abad8decd8dcecc6157f6c8547cca177d9b841f190acc5";
+  "b473dfbe1ae4d364205ace78da50d039abc785880485803807e57bf6440f9688";
 const actual = createHash("sha256").update(readFileSync(canonicalPath)).digest("hex");
 if (actual !== CANONICAL_SHA256)
-  throw new Error(`canonical.mjs is ${actual}, not the 732983f0 bytes`);
+  throw new Error(`canonical.mjs is ${actual}, not the a2d9d426 bytes`);
 const canonical = await import(pathToFileURL(resolve(canonicalPath)).href);
 
 const read = (path) => JSON.parse(readFileSync(join(root, path), "utf8"));
 const BASES = {
   cores3: {
     thing: "3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13",
-    item: "year=2026/month=10/day=24/data_1300_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_2881-2970-0",
+    item: "year=2026/month=10/day=24/data_1300",
     template: "templates/m5stack-cores3/336d7e6c887e32ec5f6c8daf707883a3da584868dae01a9ce310f8745fe50309.json",
   },
   waveshare: {
     thing: "7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46",
-    item: "year=2026/month=10/day=24/data_0815_5e9d0c7b31a84f62b8d47a10c3e6f295_412-487-0",
+    item: "year=2026/month=10/day=24/data_0815",
     template: "templates/waveshare-esp32-s3-sim7670g/b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8.json",
   },
   crowpanel: {
     thing: "b4d9e2a7-5c31-4f08-9e6a-1a7c3f2d8e54",
-    item: "year=2026/month=11/day=14/data_0900_c81d4e2f9a3b47d6b0e5f1a2c7d93e48_1-90-0",
+    item: "year=2026/month=11/day=14/data_0900",
     template: "templates/elecrow-crowpanel-epaper-42/c0d0e077186369e6bb68ec598748a538f3d781012cb101ff1d73423ebdd19243.json",
   },
 };
@@ -51,7 +51,7 @@ const BASES = {
 const fileOf = (item, rotation) => {
   const start = canonical.microsOf(item.properties.start_datetime);
   return {
-    name: item.id,
+    name: item.assets.data.href.replace(/^\.\/|\.parquet$/g, ""),
     window_us: canonical.windowOf(start, rotation).getTime() * 1000,
     start_us: start,
     end_us: canonical.microsOf(item.properties.end_datetime),
@@ -60,7 +60,9 @@ const fileOf = (item, rotation) => {
 };
 const load = (base) => {
   const { thing, item, template } = BASES[base];
-  const itemPath = `${item.split("/").pop()}.rows.json`;
+  // "year=2026/month=10/day=24/data_1300" is "2026-10-24_data_1300.rows.json".
+  const [year, month, day, name] = item.replace(/year=|month=|day=/g, "").split("/");
+  const itemPath = `${year}-${month}-${day}_${name}.rows.json`;
   const fixture = read(`fixtures/thing=${thing}/${itemPath}`);
   const footer = read(fixture.footer);
   return {
@@ -153,9 +155,9 @@ const CASES = [
     const base = c.files[0];
     const y2025 = Date.UTC(2025, 11, 31, 23, 45) * 1000;
     const y2027 = Date.UTC(2027, 0, 1, 0, 0) * 1000;
-    c.files.push({ ...base, name: "data_2345_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_1-90-0", window_us: y2025,
+    c.files.push({ ...base, name: "data_2345", window_us: y2025,
       start_us: y2025 + 412305, end_us: y2025 + 899000000 });
-    c.files.push({ ...base, name: "data_0000_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_91-95-0", window_us: y2027,
+    c.files.push({ ...base, name: "data_0000", window_us: y2027,
       start_us: y2027 + 5000000, end_us: y2027 + 45000000 });
   }],
   ["owner primary", "cores3", (c) => {
@@ -183,9 +185,9 @@ const CASES = [
   // 13:00:00Z sorts after 13:00:00.5Z as text but comes first as an instant.
   ["instants not text", "cores3", (c) => {
     const second = Math.floor(c.files[0].start_us / 1e6) * 1e6;
-    c.files.push({ ...c.files[0], name: "data_1300_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_2971-2971-0",
+    c.files.push({ ...c.files[0], name: "data_1300_02",
       ...at(second + 500000), end_us: second + 500000, bbox: [-0.2, 5.59, -0.19, 5.6] });
-    c.files.push({ ...c.files[0], name: "data_1300_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_2972-2972-0",
+    c.files.push({ ...c.files[0], name: "data_1300_03",
       ...at(second), end_us: second, bbox: [-0.18, 5.61, -0.17, 5.62] });
   }],
   // A moving Thing south and west of 0, 0, with later files.
@@ -193,10 +195,10 @@ const CASES = [
     const base = c.files[0];
     c.files = [
       { ...base, bbox: [-70.66, -33.46, -70.6, -33.42] },
-      { ...base, name: "data_0830_5e9d0c7b31a84f62b8d47a10c3e6f295_488-577-0",
+      { ...base, name: "data_0830",
         ...at(base.start_us + 900000000), end_us: base.end_us + 900000000,
         bbox: [-70.7, -33.5, -70.65, -33.44] },
-      { ...base, name: "data_0830_5e9d0c7b31a84f62b8d47a10c3e6f295_578-580-0",
+      { ...base, name: "data_0830_02",
         ...at(base.start_us + 901000000), end_us: base.end_us + 899000000,
         bbox: [-70.61, -33.41, 0.1 + 0.2, 1e-7] },
     ];
@@ -205,9 +207,9 @@ const CASES = [
   ["name breaks the tie", "crowpanel", (c) => {
     const base = c.files[0];
     c.files = [
-      { ...base, name: "data_0900_c81d4e2f9a3b47d6b0e5f1a2c7d93e48_91-180-0" },
+      { ...base, name: "data_0900_02" },
       base,
-      { ...base, name: "data_0900_c81d4e2f9a3b47d6b0e5f1a2c7d93e48_1-90-1" },
+      { ...base, name: "data_0900_03" },
     ];
   }],
   // A template with its own scales and primary. The owner scale wins over

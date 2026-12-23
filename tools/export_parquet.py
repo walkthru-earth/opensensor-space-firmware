@@ -1,7 +1,6 @@
 """Export all currently listed finalized files without resetting or flushing.
 
 Use an artifacts/ directory OUTSIDE firmware build/; compilation can clean build/.
-Legacy names are exposed only by firmware supporting the legacy-parquet prefix.
 """
 import argparse
 import datetime as dt
@@ -70,7 +69,7 @@ def main():
             if not missing:
                 break
             for name in missing:
-                relative = name if name.startswith("legacy-parquet/") else "output/" + name
+                relative = "output/" + name
                 existing = args.out / relative
                 if existing.is_file() and not existing.is_symlink() and existing.stat().st_size == listed[name]:
                     # Resume: a previous interrupted run already published this file.

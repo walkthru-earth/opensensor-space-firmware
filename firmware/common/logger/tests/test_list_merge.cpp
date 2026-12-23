@@ -19,7 +19,6 @@ static_assert(&opensensor::logger::flash_copy::kPathBytes ==
               &opensensor::logger::paths::kPathBytes);
 
 constexpr const char *kCard = "/sd/output";
-constexpr const char *kLegacy = "/sd/parquet";
 constexpr const char *kName =
     "thing=t1/year=2026/month=11/day=21/a-1-2.parquet";
 
@@ -75,28 +74,6 @@ void unique() {
   // A directory under the name on the card is not the file.
   probe.entries[on_card(kName)] = S_IFDIR;
   assert(lm::flash_name(probe, kCard, kName) == FlashName::Emit);
-}
-
-// The legacy root is its own namespace. A file of the same name there does
-// not hide the flash file, only the card root is probed. A flash name under
-// the legacy prefix is never listed, since OPEN routes that prefix to the
-// legacy root.
-void legacy_untouched() {
-  Probe probe;
-  probe.entries[std::string(kLegacy) + "/" + kName] = S_IFREG;
-  assert(lm::flash_name(probe, kCard, kName) == FlashName::Emit);
-  assert(probe.probed == std::vector<std::string>{on_card(kName)});
-
-  Probe legacy;
-  const std::string prefixed = std::string(lm::kLegacyPrefix) + "a.parquet";
-  assert(lm::flash_name(legacy, kCard, prefixed.c_str()) ==
-         FlashName::NotListed);
-  assert(lm::flash_name(legacy, nullptr, prefixed.c_str()) ==
-         FlashName::NotListed);
-  assert(legacy.probed.empty());
-  // A name that only starts like the prefix is an ordinary name.
-  assert(lm::flash_name(legacy, kCard, "legacy-parquet.parquet") ==
-         FlashName::Emit);
 }
 
 // No card root means nothing to compare with, so every flash name is listed.
@@ -223,10 +200,30 @@ void sidecar_lookup() {
   assert(broken.probed.size() == 1);
 }
 
+// LIST names a file only by its slot name. Any other is counted (record 0007).
+static void entries() {
+  using lm::Entry;
+  const std::string day =
+      "thing=0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f0/year=2026/month=10/day=24/";
+  const auto entry = [&](const char *name) {
+    return lm::entry_of((day + name).c_str());
+  };
+  assert(entry("data_1300.parquet") == Entry::File);
+  assert(entry("data_1300_02.parquet") == Entry::File);
+  assert(entry("data_1300_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_1-2-0.parquet") ==
+         Entry::Other);
+  assert(entry("data_1310.parquet") == Entry::Other);
+  assert(entry("notes.parquet") == Entry::Other);
+  assert(entry("data_1300.partial") == Entry::Partial);
+  assert(entry("data_1300.json.partial") == Entry::Partial);
+  assert(entry("data_1300.json") == Entry::Skip);
+  assert(entry("notes.txt") == Entry::Skip);
+}
+
 int main() {
+  entries();
   duplicate();
   unique();
-  legacy_untouched();
   card_unusable();
   bad_names();
   since_rule();

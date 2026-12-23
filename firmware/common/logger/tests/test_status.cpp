@@ -23,10 +23,10 @@ int main() {
       std::numeric_limits<std::size_t>::max(), 517));
   oslogger::StatusSnapshot view;
   const auto maximum = std::numeric_limits<std::uint32_t>::max();
-  view.uptime_seconds = view.interval_seconds = view.buffered = view.finalized =
-      view.dropped = view.errors = view.total_kib = view.used_kib =
-          view.heap_free = view.partials = view.quarantined = view.open_rows =
-              view.open_groups = view.mount_epoch = maximum;
+  view.uptime_seconds = view.buffered = view.finalized = view.dropped =
+      view.errors = view.total_kib = view.used_kib = view.heap_free =
+          view.partials = view.quarantined = view.open_rows = view.open_groups =
+              view.mount_epoch = maximum;
   view.disconnects = std::numeric_limits<std::uint16_t>::max();
   view.notices = std::numeric_limits<std::uint16_t>::max();
   view.last_disconnect = std::numeric_limits<std::uint8_t>::max();

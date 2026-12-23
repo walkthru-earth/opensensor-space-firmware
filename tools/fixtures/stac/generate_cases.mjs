@@ -7,7 +7,7 @@
 // Run with Node from the repo root, against a stac-opensensor checkout at the
 // pinned commit with its npm dependencies installed (h3-js 4.5.0).
 //   node tools/fixtures/stac/generate_cases.mjs <stac-opensensor>/scripts/canonical.mjs tools/fixtures/stac > tools/fixtures/stac/cases.json
-// It refuses any canonical.mjs other than the one at commit 732983f0.
+// It refuses any canonical.mjs other than the one at commit a2d9d426.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -17,10 +17,10 @@ const [canonicalPath, root] = process.argv.slice(2);
 if (!canonicalPath || !root)
   throw new Error("usage: generate_cases.mjs <canonical.mjs> <fixture dir>");
 const CANONICAL_SHA256 =
-  "d79d0d34dd6040ab56abad8decd8dcecc6157f6c8547cca177d9b841f190acc5";
+  "b473dfbe1ae4d364205ace78da50d039abc785880485803807e57bf6440f9688";
 const actual = createHash("sha256").update(readFileSync(canonicalPath)).digest("hex");
 if (actual !== CANONICAL_SHA256)
-  throw new Error(`canonical.mjs is ${actual}, not the 732983f0 bytes`);
+  throw new Error(`canonical.mjs is ${actual}, not the a2d9d426 bytes`);
 const canonical = await import(pathToFileURL(resolve(canonicalPath)).href);
 const h3 = await import(
   pathToFileURL(join(resolve(canonicalPath), "../../node_modules/h3-js/dist/h3-js.es.js")).href
@@ -34,15 +34,15 @@ if (h3Version !== "4.5.0") throw new Error(`h3-js ${h3Version}, not 4.5.0`);
 const read = (path) => JSON.parse(readFileSync(join(root, path), "utf8"));
 const BASES = {
   cores3: {
-    rows: "fixtures/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/data_1300_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_2881-2970-0.rows.json",
+    rows: "fixtures/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/2026-10-24_data_1300.rows.json",
     template: "templates/m5stack-cores3/336d7e6c887e32ec5f6c8daf707883a3da584868dae01a9ce310f8745fe50309.json",
   },
   waveshare: {
-    rows: "fixtures/thing=7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46/data_0815_5e9d0c7b31a84f62b8d47a10c3e6f295_412-487-0.rows.json",
+    rows: "fixtures/thing=7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46/2026-10-24_data_0815.rows.json",
     template: "templates/waveshare-esp32-s3-sim7670g/b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8.json",
   },
   crowpanel: {
-    rows: "fixtures/thing=b4d9e2a7-5c31-4f08-9e6a-1a7c3f2d8e54/data_0900_c81d4e2f9a3b47d6b0e5f1a2c7d93e48_1-90-0.rows.json",
+    rows: "fixtures/thing=b4d9e2a7-5c31-4f08-9e6a-1a7c3f2d8e54/2026-11-14_data_0900.rows.json",
     template: "templates/elecrow-crowpanel-epaper-42/c0d0e077186369e6bb68ec598748a538f3d781012cb101ff1d73423ebdd19243.json",
   },
 };
@@ -68,8 +68,10 @@ const apply = (input, ops) => {
       input.file[op.key] = op.value;
     } else if (op.op === "thing") {
       input.footer.thing[op.key] = op.value;
-    } else if (op.op === "rotation") {
-      input.footer.file.rotation_interval_s = op.value;
+    } else if (op.op === "boot") {
+      input.footer.firmware.boot_id = op.value;
+    } else if (op.op === "counter") {
+      input.footer.file.counter = op.value;
     } else if (op.op === "truncate") {
       for (const name of Object.keys(input.rows))
         input.rows[name] = input.rows[name].slice(0, op.rows);
@@ -104,8 +106,8 @@ const CASES = [
     { op: "set", column: "h3_cell_id", rows: [44], value: home },
   ]],
   ["cores3-two-cells", "cores3", [{ op: "set", column: "h3_cell_id", rows: [10], value: ring[0] }]],
-  ["cores3-bad-name", "cores3", [{ op: "file", key: "name", value: "data_1300_0F3A9C2E5B7D41E8A6C3F0B2D9E4A713_2881-2970-0.parquet" }]],
-  ["cores3-benchmark-name", "cores3", [{ op: "file", key: "name", value: "bench_1300_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_2881-2970-0.parquet" }]],
+  ["cores3-bad-name", "cores3", [{ op: "file", key: "name", value: "data_1300_01.parquet" }]],
+  ["cores3-benchmark-name", "cores3", [{ op: "file", key: "name", value: "bench_1300.parquet" }]],
   ["cores3-no-thing", "cores3", [{ op: "thing", key: "id", value: "" }]],
   ["cores3-no-rows", "cores3", [{ op: "truncate", rows: 0 }]],
   ["cores3-one-row", "cores3", [{ op: "truncate", rows: 1 }]],
@@ -124,7 +126,7 @@ const CASES = [
   ["cores3-negative-readings", "cores3", [
     ...setEach("ambient_temperature_c", spread([-1.005, -2.675, -0.125, -40.5, 0.004999, -0.005], n.cores3)),
   ]],
-  // 13:00:00.1234 and 13:14:59.999999, both in the data_1300_ window.
+  // 13:00:00.1234 and 13:14:59.999999, both in the data_1300 slot.
   ["cores3-fraction-times", "cores3", [
     { op: "set", column: "event_time_utc_us", rows: [0], value: 1792846800123400 },
     { op: "set", column: "event_time_utc_us", rows: [89], value: 1792847699999999 },
@@ -134,10 +136,19 @@ const CASES = [
     { op: "set", column: "event_time_utc_us", rows: [0], value: 1792846799999999 },
   ]],
   ["cores3-later-window-name", "cores3", [
-    { op: "file", key: "name", value: "data_1315_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_2881-2970-0.parquet" },
+    { op: "file", key: "name", value: "data_1315.parquet" },
   ]],
-  ["cores3-rotation-3600", "cores3", [{ op: "rotation", value: 3600 }]],
-  ["cores3-rotation-300", "cores3", [{ op: "rotation", value: 300 }]],
+  ["cores3-further-file", "cores3", [
+    { op: "file", key: "name", value: "data_1300_02.parquet" },
+    { op: "counter", value: 4294967295 },
+  ]],
+  ["cores3-bad-boot", "cores3", [{ op: "boot", value: "0F3A9C2E5B7D41E8A6C3F0B2D9E4A713" }]],
+  ["cores3-null-sequence", "cores3", [{ op: "set", column: "sequence", rows: [5], value: null }]],
+  // The smallest and the greatest sequence, not the first and the last row.
+  ["cores3-sequence-order", "cores3", [
+    { op: "set", column: "sequence", rows: [40], value: 1 },
+    { op: "set", column: "sequence", rows: [41], value: 9000000000 },
+  ]],
   ["cores3-moving", "cores3", [{ op: "thing", key: "mobility", value: "moving" }]],
   // Six cells around a missing centre make one polygon with a hole.
   ["waveshare-ring-hole", "waveshare", [...setEach("h3_cell_id", spread(ring, n.waveshare))]],
@@ -217,48 +228,25 @@ const rfcInputs = [
 for (let i = 0; i < 1000; ++i) rfcInputs.push(Number(next() % BigInt(LIMIT)));
 const rfc3339 = rfcInputs.map((us) => [us, canonical.rfc3339(us)]);
 
-const hex32 = "0f3a9c2e5b7d41e8a6c3f0b2d9e4a713";
+const DAY_END = Date.UTC(2026, 9, 25) * 1000 - 1;
 const idNames = [
-  `data_1300_${hex32}_2881-2970-0.parquet`,
-  `data_0000_${hex32}_0-0-0.parquet`,
-  `data_9999_${hex32}_18446744073709551615-1-123.parquet`,
-  `data_1300_${hex32.toUpperCase()}_2881-2970-0.parquet`,
-  `data_1300_${hex32.slice(1)}_2881-2970-0.parquet`,
-  `data_1300_${hex32}0_2881-2970-0.parquet`,
-  `data_130_${hex32}_2881-2970-0.parquet`,
-  `data_13000_${hex32}_2881-2970-0.parquet`,
-  `data_1300_${hex32}_2881-2970.parquet`,
-  `data_1300_${hex32}_2881-2970-0-1.parquet`,
-  `data_1300_${hex32}_-2970-0.parquet`,
-  `data_1300_${hex32}_2881--0.parquet`,
-  `data_1300_${hex32}_2881-2970-.parquet`,
-  `data_1300_${hex32}_2881-2970-0a.parquet`,
-  `data_1300_${hex32}_2881-2970-0.parquet.partial`,
-  `data_1300_${hex32}_2881-2970-0.json`,
-  `data_1300_${hex32}_2881-2970-0.parquet\n`,
-  `xdata_1300_${hex32}_2881-2970-0.parquet`,
-  `bench_1300_${hex32}_2881-2970-0.parquet`,
-  `data_13a0_${hex32}_2881-2970-0.parquet`,
-  `data-1300_${hex32}_2881-2970-0.parquet`,
-  `data_1300-${hex32}_2881-2970-0.parquet`,
-  `data_1300_${hex32}-2881-2970-0.parquet`,
-  `data_1300_${hex32}_2881_2970_0.parquet`,
-  `data_1300_${hex32}_+2881-2970-0.parquet`,
-  `data_1300_${hex32.slice(0, 31)}g_2881-2970-0.parquet`,
-  `data_1300_${hex32}_2881-2970-0.Parquet`,
-  `data_١300_${hex32}_2881-2970-0.parquet`,
-  ".parquet",
-  "",
-  "data_.parquet",
+  "data_0000", "data_1300", "data_1315", "data_1330", "data_1345", "data_2345",
+  "data_1300_02", "data_1300_09", "data_1300_10", "data_1300_99",
+  "data_1300_00", "data_1300_01", "data_1300_1", "data_1300_100", "data_1300_",
+  "data_1300_0a", "data_1300-02", "data_1300_+2", "data_1301", "data_1310",
+  "data_1360", "data_2400", "data_9900", "data_130", "data_13000", "data_13a0",
+  "Data_1300", "data-1300", "xdata_1300", "bench_1300", "data_\u0661300",
+  "data_1300.parquet", "data_1300\n", "data_", "data", "",
+  "data_1300_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_2881-2970-0",
 ];
-// The name pattern of canonical.mjs buildItem, copied as is.
-const ITEM_ID = /^(data_[0-9]{4}_[0-9a-f]{32}_[0-9]+-[0-9]+-[0-9]+)\.parquet$/;
-const itemIds = idNames.map((name) => [name, ITEM_ID.exec(name)?.[1] ?? null]);
+const SLOT = new RegExp(`^${canonical.FILE_NAME}$`);
+const itemIds = idNames.flatMap((name) =>
+  [1792846800000000, DAY_END].map((us) => [name, us, SLOT.test(name) ? canonical.itemIdOf(name, canonical.windowOf(us, 900)) : null]));
 
 // One entry per line, so a regenerated file diffs by case.
 const list = (entries) => `[\n${entries.map((e) => JSON.stringify(e)).join(",\n")}\n]`;
 process.stdout.write(`{
-"source": ${JSON.stringify("stac-opensensor 732983f0f65a3cb23614c0c589c1886455d420cb scripts/canonical.mjs")},
+"source": ${JSON.stringify("stac-opensensor a2d9d4267afa41b8eb1f6498c1799d0b839344d2 scripts/canonical.mjs")},
 "canonical_sha256": ${JSON.stringify(CANONICAL_SHA256)},
 "h3_js": ${JSON.stringify(h3Version)},
 "cases": ${list(cases)},

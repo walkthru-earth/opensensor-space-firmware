@@ -105,6 +105,7 @@ common_sources=(
   firmware/common/upload/src/os_upload_policy.cpp
   firmware/common/upload/src/os_upload_target.cpp
   firmware/common/upload/src/os_upload_request.cpp
+  firmware/common/upload/src/os_upload_sent.cpp
   firmware/common/upload/src/os_upload_ledger.cpp
   firmware/common/upload/src/os_upload_extent.cpp
   firmware/common/upload/src/os_upload_status.cpp

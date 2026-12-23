@@ -6,7 +6,7 @@ entries, `opensensor` then `geo`. A file without one, such as the soil fixture,
 carries only `opensensor`.
 
 `opensensor` is compact UTF-8 JSON valid against the pinned stac-opensensor
-json-schema/footer.json v0.1.0 (commit 732983f0f65a3cb23614c0c589c1886455d420cb)
+json-schema/footer.json v0.1.0 (commit a2d9d4267afa41b8eb1f6498c1799d0b839344d2)
 in tools/stac_opensensor/v0.1.0. The
 schema sets no additionalProperties, so problems() also holds every object to
 the schema's members in the schema's order, with at least the members of the
@@ -39,7 +39,7 @@ import parquet_footer
 PINNED = Path(__file__).resolve().parent / "stac_opensensor"
 SCHEMA = PINNED / "v0.1.0/footer.json"
 EXAMPLE = PINNED / "footers/m5stack-cores3.json"
-SPEC = "https://github.com/walkthru-earth/stac-opensensor (732983f0f65a3cb23614c0c589c1886455d420cb)"
+SPEC = "https://github.com/walkthru-earth/stac-opensensor (a2d9d4267afa41b8eb1f6498c1799d0b839344d2)"
 KEY = "opensensor"
 GEO_KEY = "geo"
 GEO_SCHEMA = PINNED.parent / "geoparquet/v2.0.0/schema.json"
@@ -360,7 +360,7 @@ def board_digests(firmware: Path) -> tuple[str, str]:
 
 
 def check_document(document: dict, dictionary: dict, templates: str, *, compressed: bool,
-                   rotation: int, row_groups: int) -> None:
+                   row_groups: int) -> None:
     """The values a board writes, against its compiled dictionary. `templates`
     is the board folder under docs/shared/templates."""
     require(document["firmware"]["version"] == dictionary["firmware"], "firmware.version")
@@ -384,7 +384,7 @@ def check_document(document: dict, dictionary: dict, templates: str, *, compress
     require(document["acquisition"]["time_semantics"] != "", "time semantics")
     require(json.loads(document["acquisition"]["config"])["sample_interval_ms"] == 10000,
             "acquisition.config is the configuration JSON as a string")
-    require(document["file"] == {"rotation_interval_s": rotation, "row_groups": row_groups,
+    require(document["file"] == {"rotation_interval_s": 900, "counter": 0, "row_groups": row_groups,
                                  "row_group_rows_max": 90,
                                  "compression": "LZ4_RAW" if compressed else "UNCOMPRESSED",
                                  "purpose": "telemetry"}, "file group")
@@ -392,7 +392,7 @@ def check_document(document: dict, dictionary: dict, templates: str, *, compress
 
 def check_board(executable: Path, firmware: Path, dictionary: dict, templates: str) -> str:
     """The fixture's `footer` mode prints what the firmware builds for a full
-    one hour LZ4 file. Validate it, prove each mutation fails and return it."""
+    LZ4 file. Validate it, prove each mutation fails and return it."""
     import subprocess
 
     dict_sha, desc = board_digests(firmware)
@@ -401,7 +401,7 @@ def check_board(executable: Path, firmware: Path, dictionary: dict, templates: s
     text = subprocess.check_output([str(executable), "footer"], text=True)
     found = kv_problems({KEY: text, GEO_KEY: GEO_NO_BBOX}, dict_sha=dict_sha, desc=desc)
     require(not found, "board footer: " + "; ".join(found))
-    check_document(json.loads(text), dictionary, templates, compressed=True, rotation=3600, row_groups=4)
+    check_document(json.loads(text), dictionary, templates, compressed=True, row_groups=1)
     # template.href names the file #86 publishes, whose SHA-256 is desc.
     import hashlib
 

@@ -15,7 +15,7 @@
 
 // The STAC File Item a board writes next to each finalized dated Parquet file
 // (#142). It follows the canonical form of the stac-opensensor profile at
-// commit dbcc4a41 (PROFILE.md "Canonical File Item" and scripts/canonical.mjs
+// commit a2d9d426 (PROFILE.md "Canonical File Item" and scripts/canonical.mjs
 // buildItem). The host gate stac-item-test proves the output equal to that
 // script's examples under its `differences` rules.
 //
@@ -231,15 +231,16 @@ constexpr bool stat_columns_valid(const std::array<StatColumn, N> &columns,
 // Why a file gets no Item or no sidecar. Error only, no success value.
 enum class [[nodiscard]] ItemError : std::uint8_t {
   // The profile's no Item cases (canonical.mjs buildItem), in its order.
-  NotDated,       // the name is not data_HHMM_<boot>_<first>-<last>-<n>
+  NotDated,       // the name is not data_HHMM or data_HHMM_NN
   NoThing,        // no Thing id
-  BadRotation,    // the rotation is not 600, 900, 1800 or 3600 seconds
   NoRows,         // the file has no rows
   NullTime,       // a row has no UTC time
   NotLocated,     // no row has a cell, a null or zero cell is unlocated
   NotResolution8, // a cell is invalid or not resolution 8
   FixedManyCells, // a fixed Thing file holds more than one cell
-  WrongWindow,    // HHMM is not the window of the earliest row
+  WrongWindow,    // HHMM is not the slot of the earliest row
+  NoBootId,       // the boot id is not 32 lowercase hex digits
+  NoSequence,     // a row has no sequence
   // Board side failures.
   TimeRange,      // a UTC time is outside 1970 to 2099, see rfc3339()
   TooManyRows,    // more than kMaxRows rows
@@ -255,7 +256,7 @@ enum class [[nodiscard]] ItemError : std::uint8_t {
 // True for the cases where the profile says the file has no Item. The
 // logger reports them as skipped, not as failures.
 [[nodiscard]] constexpr bool no_item(ItemError error) {
-  return error <= ItemError::WrongWindow;
+  return error <= ItemError::NoSequence;
 }
 
 enum class Mobility : std::uint8_t { Fixed, Moving };
@@ -277,8 +278,9 @@ class Accumulator {
 public:
   struct Layout {
     std::span<const StatColumn> columns;
-    std::size_t time_field = 0; // event_time_utc_us, INT64
-    std::size_t cell_field = 0; // h3_cell_id, INT64
+    std::size_t time_field = 0;     // event_time_utc_us, INT64
+    std::size_t cell_field = 0;     // h3_cell_id, INT64
+    std::size_t sequence_field = 0; // sequence, INT64
     std::size_t field_count = 0;
   };
   // Checks the layout once. Every index must be under field_count.
@@ -308,7 +310,10 @@ private:
   std::size_t rows_ = 0;
   std::int64_t start_us_ = 0;
   std::int64_t end_us_ = 0;
+  std::int64_t first_sequence_ = 0; // the smallest
+  std::int64_t last_sequence_ = 0;  // the greatest
   bool null_time_ = false;
+  bool null_sequence_ = false;
   bool overflow_ = false;
   bool bad_row_ = false;
 };
@@ -321,7 +326,8 @@ struct ItemFile {
   std::string_view thing; // footer thing.id
   Mobility mobility = Mobility::Fixed;
   std::uint32_t sample_interval_ms = 0;
-  std::uint32_t rotation_interval_s = 0; // footer file.rotation_interval_s
+  std::string_view boot;          // footer firmware.boot_id
+  std::uint32_t file_counter = 0; // footer file.counter
 };
 
 // Caller buffers for the outline, sized by kGeometryCapacity to hold any
@@ -332,10 +338,20 @@ struct GeometryBuffers {
   std::span<location::Polygon> polygons;
 };
 
+// The Item id, "YYYY-MM-DD_data_HHMM" or "YYYY-MM-DD_data_HHMM_NN". A file
+// name comes back every day and an id is unique in the Collection, so the id
+// starts with the UTC date of the slot.
+struct ItemId {
+  std::array<char, 23> text{};
+  std::size_t size = 0;
+  [[nodiscard]] std::string_view view() const { return {text.data(), size}; }
+};
+
 // A checked Item, ready to stream. Views stay valid while the accumulator,
 // the file name and the geometry buffers do.
 struct Item {
-  std::string_view id;
+  ItemId id;
+  std::string_view stem; // the file name without .parquet
   location::MultiPolygon geometry;
   std::array<double, 4> bbox{};
 };
@@ -376,10 +392,9 @@ inline constexpr std::size_t kTimeBytes = 28;
 inline constexpr std::int64_t kMaxTimeUs = 4102444800000000; // 2100-01-01
 [[nodiscard]] std::expected<std::size_t, ItemError>
 rfc3339(std::span<char, kTimeBytes> out, std::int64_t us);
-// The Item id, the name without ".parquet", when it matches
-// ^(data_[0-9]{4}_[0-9a-f]{32}_[0-9]+-[0-9]+-[0-9]+)\.parquet$.
-// The view points into name, so name must outlive it.
-[[nodiscard]] std::expected<std::string_view, ItemError>
-item_id(std::string_view name);
+// The Item id of a file name without its extension, with the UTC date of
+// `start_us`, the earliest row. canonical.mjs itemIdOf.
+[[nodiscard]] std::expected<ItemId, ItemError> item_id(std::string_view stem,
+                                                       std::int64_t start_us);
 
 } // namespace opensensor::stac

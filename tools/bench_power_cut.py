@@ -124,15 +124,13 @@ class Boot:
 
 
 def ready_stem(name: str) -> str:
-    """`<stem>-<last>-<attempt>.parquet` back to the GROUP `file=` stem."""
-    base = name[: -len(".parquet")] if name.endswith(".parquet") else name
-    return base.rsplit("-", 2)[0]
+    """`<stem>.parquet` back to the GROUP `file=` stem."""
+    return name.removesuffix(".parquet")
 
 
 def partial_stem(source: str) -> str:
-    """`<stem>-<attempt>.partial` back to the stem."""
-    base = source[: -len(".partial")] if source.endswith(".partial") else source
-    return base.rsplit("-", 1)[0]
+    """`<stem>.partial` back to the stem."""
+    return source.removesuffix(".partial")
 
 
 def collect(events: Iterable[dict]) -> list[Boot]:
@@ -150,6 +148,7 @@ def collect(events: Iterable[dict]) -> list[Boot]:
     # was missed, the error is counted under the previous boot.
     boots: list[Boot] = []
     current: Boot | None = None
+    ready_stems: set[str] = set()
 
     def start(opened_by: str) -> Boot:
         boot = Boot("unknown", opened_by=opened_by)
@@ -182,7 +181,12 @@ def collect(events: Iterable[dict]) -> list[Boot]:
             current.groups.setdefault(event.get("file", "?"), []).append((event["first"], event["last"]))
         elif kind == "READY" and isinstance(event.get("first"), int):
             current.ready[event.get("name", "?")] = (event["first"], event["last"])
+            ready_stems.add(ready_stem(event.get("name", "?")))
         elif kind == "QUARANTINE":
+            # A file that was cut off never used its number, so the next file
+            # of the slot takes the same name. Only a stem that was READY
+            # before this line is a fault.
+            event["after_ready"] = partial_stem(str(event.get("source", ""))) in ready_stems
             current.quarantined.append(event)
         elif kind == "RECOVERY":
             current.recovery.append(event)
@@ -215,13 +219,12 @@ def account(events: Iterable[dict]) -> dict:
             if name in all_ready:
                 duplicates.append(name)
             all_ready[name] = boot.boot
-    ready_stems = {ready_stem(name) for name in all_ready}
     for boot in boots:
-        finalized_stems = {ready_stem(name) for name in boot.ready}
         finalized = span(boot.ready.values())
         grouped = span(r for ranges in boot.groups.values() for r in ranges)
-        open_stems = sorted(stem for stem in boot.groups if stem not in finalized_stems)
-        in_partial = span(r for stem in open_stems for r in boot.groups[stem])
+        # By row and not by name, since a name can change at the close.
+        in_partial = grouped - finalized
+        open_stems = sorted(stem for stem, ranges in boot.groups.items() if span(ranges) - finalized)
         ram_lost = boot.rows_seen - grouped - finalized
         seen = boot.rows_seen | grouped | finalized
         log_gaps = set(range(min(seen), max(seen) + 1)) - seen if seen else set()
@@ -242,7 +245,7 @@ def account(events: Iterable[dict]) -> dict:
             "recovery_quarantined": recovered,
             "quarantined": [e.get("source") for e in boot.quarantined],
             "quarantined_after_ready": [e.get("source") for e in boot.quarantined
-                                        if partial_stem(str(e.get("source", ""))) in ready_stems],
+                                        if e["after_ready"]],
             "crosslink_suspects": boot.crosslinks,
             "partial": boot.partial[-1] if boot.partial else None,
             "scan": boot.scan[-1] if boot.scan else None,
