@@ -1,7 +1,7 @@
 # Waveshare V2 native ESP-IDF / PMS5003T logger
 
 The current source is pure **ESP-IDF 6.1.1**, firmware identity
-**`idf-waveshare-parquet-v2.41`**, with **50-column** schema
+**`idf-waveshare-parquet-v2.42`**, with **50-column** schema
 `waveshare-sim7670g-telemetry-v8` and dictionary `waveshare-sim7670g-telemetry-v11`.
 The PMS5003T is the main sensor and has the plain names, such as `pm25_ug_m3`.
 The optional SEN63C and SPS30 (#292) have the prefix `sen6x_` and `sps30_`. The

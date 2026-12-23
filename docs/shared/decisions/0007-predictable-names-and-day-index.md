@@ -234,6 +234,8 @@ last. `collection.json`, README.md and AGENTS.md get `Cache-Control: no-cache`,
 on Azure `x-ms-blob-cache-control`. Without it Google Cloud Storage lets caches
 keep a public object for
 [one hour](https://docs.cloud.google.com/storage/docs/metadata#cache-control).
+Since 2026-12-23 a Parquet and its Item get `max-age=31536000, immutable`, but only
+when the create only header goes out with them and never on source.coop.
 
 ## Review by an outside developer
 

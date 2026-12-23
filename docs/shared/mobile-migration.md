@@ -9,6 +9,32 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Upload checksum and cache headers (yharby/upload-integrity, #144)
+
+**All four boards. No app change.** Firmware moves to
+`idf-cores3-parquet-v6.48`, `idf-waveshare-parquet-v2.42`,
+`idf-crowpanel-parquet-v0.18` and `idf-epaper397-parquet-v0.18`. No column,
+field id, LIVE key, STATUS key, config key, decimals, dictionary, digest,
+schema string, template, footer key, opcode, log line or frame layout changes.
+`proto` stays 3. There is no new setting.
+
+**What changed.**
+
+- Each upload PUT carries `Content-MD5`, but not to source.coop or Backblaze B2.
+- A Parquet and its Item carry `Cache-Control: max-age=31536000, immutable` when
+  the create only header goes out, but not to source.coop. Its request is the
+  same as before.
+- On page 11, `BadDigest`, `XAmzContentSHA256Mismatch` and Azure `Md5Mismatch`
+  are `err` `io` with `backoff`. Before, they were `rejected` with `stopped`.
+- In a test, a digest error leaves `create_only` as it was. Before, a 400 of any
+  kind read as `rejected`.
+
+**Why.** AWS refuses a PUT without a checksum header into a bucket with a default
+Object Lock retention. Finished files never change, so a cache may keep them.
+
+**What the app must do.** Accept the new firmware strings. An app that words
+`io` can add that the store may have received damaged data, `code` tells which.
+
 ## Lean columns (yharby/lean-columns-build, decision 0008)
 
 **All four boards. The app must change with it.** Firmware moves to

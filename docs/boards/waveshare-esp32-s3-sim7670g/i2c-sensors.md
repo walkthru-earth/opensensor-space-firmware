@@ -212,7 +212,7 @@ gap and `late_ms` is below 200. A status of 4 means valid and 0 means missing.
    grep -E 'firmware=|OS GAUGE bus_ready|OS SEN6X|OS SPS30|PARQUET HOLD|DIAG heap' $A/step1.log
    ```
 
-   - Expected lines. `firmware=idf-waveshare-parquet-v2.41`,
+   - Expected lines. `firmware=idf-waveshare-parquet-v2.42`,
      `OS GAUGE bus_ready=1`, one `OS SEN6X absent`, one `OS SPS30 absent` and
      `PARQUET HOLD state=ready rows=8640 row_bytes=252`.
    - Pass when all lines are there, `health` and `battery_mv` look as before,

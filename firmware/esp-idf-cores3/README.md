@@ -1,7 +1,7 @@
 # CoreS3 native ESP-IDF logger
 
 The current source is a pure **ESP-IDF 6.1.1** application, firmware identity
-**`idf-cores3-parquet-v6.47`**, with a **38-column** CoreS3 schema
+**`idf-cores3-parquet-v6.48`**, with a **38-column** CoreS3 schema
 `cores3-telemetry-v7` and dictionary `cores3-telemetry-v10`. A row holds the
 time, the place, what the sensors measured and why a value is missing. Facts of
 the file, the boot and the board are in the footer. The columns, their ids and
