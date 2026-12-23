@@ -57,6 +57,38 @@ def check_wiring(source: str) -> None:
             r"return target_root == kDirectory \|\| card_listable\(\) \? kDirectory : nullptr;",
         "a lost name record looks at the root of the new file (#145)":
             r"restore_name_record\(target\.root, target\.slot\);",
+        # The use of os_logger_slot_names.h (record 0007). The header has its
+        # own test, a wrong line here would still repeat a name.
+        "a file is renamed only after its name was saved (#145)":
+            r"if \(ok && !target\.benchmark\) if \(const auto named = finish_name\(target\); !named\) \{"
+            r"(?:(?!::rename\().)*return named\.error\(\) == slot_names::NameError::UsedUp; \} "
+            r"if \(ok\) \{ const int length = std::snprintf\(ready, sizeof\(ready\), "
+            r"\"%s/%s\.parquet\", target\.root, target\.stem\);"
+            r"(?:(?!finish_name).)*::rename\(target\.partial, ready\) == 0;",
+        "only a Thing id made in this boot has no record yet (#145)":
+            r"writer_state->names\.begin\(slot_store, thing_text, "
+            r"\*identity == thing_id::Origin::Created\);",
+        "boot quarantine leaves a partial of another name in place (#145)":
+            r"if \(!opensensor::logger::detail::own_partial\(name\)\) \{ \+\+foreign; return; \} "
+            r"if \(quarantine_one\(root, name, \"boot\"\)\)",
+        "a name is saved only after the write and the commit (#145)":
+            r"const bool ok = nvs_set_blob\(settings, slot_names::kKey, blob\.data\(\), "
+            r"blob\.size\(\)\) == ESP_OK && nvs_commit\(settings\) == ESP_OK; "
+            r"nvs_close\(settings\); return ok;",
+        "the file takes the name the save left it with (#145)":
+            r"if \(!name\) return std::unexpected\(name\.error\(\)\); target\.name = \*name; "
+            r"if \(!set_stem\(target, partition\)\) return std::unexpected\(Storage\); return \{\};",
+        "a lost record starts after the newest file of both roots (#145)":
+            r"top = std::max\(top, newest->value_or\(0\)\); \} "
+            r"const bool saved = names\.restore\(slot_store, top\);",
+        "LIST, OPEN and the scan know slot names only (#145)":
+            r"bool archive_name\(const char \*name\) \{ "
+            r"return opensensor::sync::archive_parquet_name\(name\); \}",
+        "an error of the other root leaves a name unproven (#145)":
+            r"if \(root == target_root && state != Free\) return state; "
+            r"\(root == target_root \? target : other\) = state;",
+        "both roots decide about a name (#145)":
+            r"return slot_names::both_roots\(target, other\);",
         "the sidecar is written beside the file, below its root":
             r"const std::string_view root\{target\.root\};",
         "a failed file is quarantined below its own root":

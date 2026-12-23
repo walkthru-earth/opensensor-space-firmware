@@ -208,6 +208,12 @@ std::uint32_t Planner::count_pending(const LedgerView &ledger,
       parquet = std::string_view(stem.data(), *size);
       if (ledger.taken(parquet))
         continue;
+      // An Item whose Parquet is gone is never offered, so it does not count.
+      if (!ledger.contains(parquet) &&
+          std::ranges::none_of(candidates, [&](const Candidate &other) {
+            return other.bytes != 0 && other.name == parquet;
+          }))
+        continue;
     } else if (*kind != ObjectKind::Parquet)
       continue;
     if (utc_s) {
@@ -376,8 +382,7 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing,
       return PlanReply{.queued = queued_, .taken = taken_, .more = true};
     }
     // Every day is done, but for the files of the slot in use, whose day the
-    // next walk starts at. Files the rules never upload, such as a sidecar
-    // whose Parquet is gone, no longer count.
+    // next walk starts at. Files the rules never upload no longer count.
     cursor_ = held_day_;
     queued_ = held_;
     held_day_ = UINT32_MAX;

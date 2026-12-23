@@ -264,9 +264,10 @@ void test_missing_record() {
   // An old Thing without a record is damaged until restore().
   Nvs lost;
   CHECK(keeper.begin(lost.store(), kThing, false) == sn::Found::Damaged);
-  CHECK(keeper.damaged() && random_one(give(keeper, lost, kSlot)));
+  CHECK(keeper.damaged() && random_one(give(keeper, lost, kSlot - 1, 7)));
   CHECK(lost.saves == 0);
   CHECK(keeper.restore(lost.store(), kSlot) && !keeper.damaged());
+  CHECK(plain(give(keeper, lost, kSlot - 1), 18)); // it went along
   // Old slots take a random number, then the one after it.
   const auto first = give(keeper, lost, kSlot, 7);
   CHECK(random_one(first) && first.number == 17);
@@ -277,6 +278,27 @@ void test_missing_record() {
   CHECK(keeper.begin(lost.store(), kThing, false) == sn::Found::Loaded);
   CHECK(plain(give(keeper, lost, kSlot), 19));
   CHECK(plain(give(keeper, lost, kSlot + 1), 3));
+
+  // Two names of one slot while damaged. A second draw is above the first, and
+  // both go along, also when their slot is after the newest file.
+  Nvs away;
+  CHECK(keeper.begin(away.store(), kThing, false) == sn::Found::Damaged);
+  CHECK(give(keeper, away, kSlot + 9, 7).number == 17);
+  const auto second = give(keeper, away, kSlot + 9, 0);
+  CHECK(random_one(second) && second.number == 18);
+  CHECK(keeper.restore(away.store(), kSlot));
+  CHECK(plain(give(keeper, away, kSlot + 9), 19));
+  CHECK(plain(give(keeper, away, kSlot + 1), 1));
+  // More slots than the counts hold. The dropped ones are unknown, not free.
+  Nvs many;
+  CHECK(keeper.begin(many.store(), kThing, false) == sn::Found::Damaged);
+  for (Slot i = 1; i <= sn::kMaxCounts + 2; ++i)
+    CHECK(give(keeper, many, kSlot + i, 7).number == 17);
+  CHECK(keeper.restore(many.store(), kSlot));
+  CHECK(random_one(give(keeper, many, kSlot + 1)));
+  CHECK(random_one(give(keeper, many, kSlot + 2)));
+  CHECK(plain(give(keeper, many, kSlot + sn::kMaxCounts + 2), 18));
+  CHECK(plain(give(keeper, many, kSlot + sn::kMaxCounts + 3), 1));
 
   // A blob of the wrong size, a damaged one and one of another Thing too.
   Nvs small;
@@ -381,6 +403,30 @@ void test_names_on_the_card() {
   CHECK(keeper.restore(nvs.store(), kSlot + 1));
   const auto old = keeper.choose(kSlot + 1, 0, unknown);
   CHECK(!old && old.error() == sn::NameError::Storage);
+
+  // Only the root the file goes to can stop it.
+  using enum sn::NameState;
+  for (const auto other : {Free, Taken, Unknown}) {
+    CHECK(sn::both_roots(Taken, other) == Taken);
+    CHECK(sn::both_roots(Unknown, other) == Unknown);
+  }
+  CHECK(sn::both_roots(Free, Free) == Free);
+  CHECK(sn::both_roots(Free, Taken) == Taken);
+  CHECK(sn::both_roots(Free, Unknown) == Unproven);
+  // The other root is bad, so the file takes a random number above the known.
+  Nvs half;
+  (void)keeper.begin(half.store(), kThing, true);
+  CHECK(plain(give(keeper, half, kSlot), 1));
+  const auto unproven = [](std::uint8_t number) {
+    return number == 10 ? Taken : Unproven;
+  };
+  const auto drawn = keeper.choose(kSlot, 0, unproven);
+  CHECK(drawn && random_one(*drawn) && drawn->number == 11);
+  const auto kept =
+      keeper.finish(half.store(), kSlot, *drawn, 0, unproven, failed);
+  CHECK(!failed && kept && kept->number == 11);
+  CHECK(plain(give(keeper, half, kSlot), 12)); // the root is back
+  CHECK(plain(give(keeper, half, kSlot + 1), 1));
 }
 
 // ---- The file system side, on a real folder.
@@ -685,6 +731,37 @@ Totals random_worlds(unsigned worlds, bool damage, double rate) {
   return totals;
 }
 
+// One old day is passed twice, on two cards, with every save working. A new
+// Thing repeats no name. A board whose record was once lost, as on the first
+// boot after the update, has no floor number for ever. It draws again for a
+// slot the counts dropped, so it can (record 0007 "Accepted limits").
+void test_old_day_twice() {
+  const auto run = [](bool lost) {
+    unsigned files = 0, twice = 0;
+    for (unsigned seed = 0; seed < 300; ++seed) {
+      Board board;
+      board.draw.seed(seed);
+      (void)board.start(!lost);
+      CHECK(board.file(kSlot) >= 1);
+      for (const int card : {1, 2}) {
+        board.store = card;
+        for (Slot slot = kSlot - 96; slot < kSlot; ++slot)
+          CHECK(board.file(slot, kSlot) >= 1);
+      }
+      files += board.files;
+      twice += board.twice;
+    }
+    std::printf("slot names, an old day twice, record %s: %u files, %u twice\n",
+                lost ? "once lost" : "intact", files, twice);
+    CHECK(files == 300 * (2 * 96 + 1));
+    return twice;
+  };
+  CHECK(run(false) == 0);
+  const auto lost = run(true);
+  // About 63 dropped slots a day, each repeats 1 time in 80.
+  CHECK(lost > 0 && lost < 600);
+}
+
 void test_random_run() {
   // Fault rates of the model in record 0007, and ten times as many.
   for (const double rate : {0.1, 1.0}) {
@@ -723,5 +800,6 @@ int main(int argc, char **argv) {
   test_name_state(root);
   test_newest_slot(root);
   test_cases();
+  test_old_day_twice();
   test_random_run();
 }

@@ -171,13 +171,20 @@ The rule and the record of used names are in `os_logger_slot_names.h`, the name
 parser in `firmware/common/src/data_file_name.h`. The record is one 192 byte
 blob, `slots`, in the `parquet` NVS namespace. `finalize_file()` saves it first
 and renames the `.partial` second, so a cut between the two skips a number and
-never repeats one. Log lines of the record.
+does not repeat one. When the save fails the file is still finished, under a
+random number, and the board keeps the name in RAM until a later save. A lost or
+unsaved record can repeat a name on another card. With create only on, the store
+then keeps the first file and the second counts as `taken`. With it off, the
+second replaces the first in the store. Record 0007 lists the accepted limits.
+Log lines of the record.
 
 - `PARQUET NAMES state=loaded|new|damaged` at boot.
 - `PARQUET NAMES operation=name-record state=restored saved=1 runs=<n> counts=<n> floor=<slot>`
   after a damaged or missing record was built again. `PARQUET ERROR` with
   `saved=0` when it or a later save failed.
 - `PARQUET NAMES random=<n> slot=<slot>` when a file takes a random number.
+- `PARQUET ERROR operation=name-check root=card|flash errno=<n>` when the root the
+  file does not go to cannot be asked. The file then takes a random number.
 - `PARQUET ERROR operation=name file=<path> reason=slot-full` when a slot has no
   number left. The file goes to quarantine with its rows and is never uploaded.
 - `PARQUET RECOVERY other-names=<n> action=none` counts files with any other

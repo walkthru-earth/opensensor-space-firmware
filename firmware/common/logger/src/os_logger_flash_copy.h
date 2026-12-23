@@ -276,13 +276,11 @@ enum class Kind : std::uint8_t { Parquet, Sidecar, Quarantined };
   if (relative == nullptr || *relative == '\0')
     return std::nullopt;
   std::string_view name{relative};
-  constexpr std::string_view kQuarantine = "quarantine/", kPartial = ".partial";
+  constexpr std::string_view kQuarantine = "quarantine/";
   if (name.starts_with(kQuarantine)) {
-    // "<stem>-<boot>-<counter>.partial", see quarantine_target().
-    const auto base = name.substr(name.rfind('/') + 1);
-    const auto dash = base.find('-');
-    if (!base.ends_with(kPartial) || dash == std::string_view::npos ||
-        !opensensor::logger::detail::own_stem(base.substr(0, dash)))
+    // The copy ends with the flash file deleted, so the whole name must match.
+    if (!opensensor::logger::detail::own_quarantined(
+            name.substr(name.rfind('/') + 1)))
       return std::nullopt;
     return Kind::Quarantined;
   }

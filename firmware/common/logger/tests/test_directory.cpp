@@ -614,6 +614,7 @@ void check_crosslink_guard() {
   for (const char *other :
        {"data_1200_b1_42-3.partial", "data_1200_b1_42-131-3.json.partial",
         "data_unsynced_b1_0-12.partial", "data_1200_full.json.partial",
+        "data_1200_02_full.partial", "data_1200_full_full.partial",
         "data_1210.partial", "data_1200_01.partial", "x.partial", ".partial",
         "data_1200.parquet", "data_1200", "data_1200.partial/x.partial"})
     assert(!own_partial(other));

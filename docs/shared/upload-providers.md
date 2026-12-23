@@ -127,8 +127,7 @@ in CI, never on a board or the phone.
 3. B2 did not accept `If-None-Match` in 2025, so the preset sets create only
    to `off`. A retried file is written again with the same bytes. With create
    only `off`, a second file under the same name replaces the first with no
-   error. Today every name is unique. For the coming names, and the rare case where
-   one is used twice, see
+   error. A name is used twice only after a lost or unsaved name record, see
    [record 0007](decisions/0007-predictable-names-and-day-index.md#when-the-store-already-has-the-name).
 
 ## Wasabi
@@ -327,7 +326,9 @@ What is lost is the record of that day only. Every file of the day is put
 again. With create only on, each answers 412 (Azure 409
 `BlobAlreadyExists`) and no stored object changes. The board no longer knows
 that it sent them, so it counts them in `taken` and the app shows its warning.
-The files are in the store, so nothing is lost. With create only off the object is written again with the
+The Parquet files are in the store. A `taken` Parquet never gets its Item
+uploaded, so an Item that was not up before stays on the card only, copy it from
+there if you need it. With create only off the object is written again with the
 same bytes. The old ETags and upload times of that day are gone from the
 card, the copy keeps them. Moving the file off also frees its 4 GiB.
 

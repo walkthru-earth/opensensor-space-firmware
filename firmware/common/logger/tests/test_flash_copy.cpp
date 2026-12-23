@@ -1075,10 +1075,26 @@ void copy_order() {
   assert(kind(day + "data_1200.json") == Kind::Sidecar);
   assert(kind("flash-conflict/" + day + "data_1200.parquet") == Kind::Parquet);
   assert(kind("flash-conflict/" + day + "data_1200.json") == Kind::Sidecar);
+  const std::string kTail =
+      "-0123456789abcdef0123456789abcdef-00000001.partial";
   for (const char *own :
        {"data_1200", "data_1200_47", "data_1200_full", "data_1200.json"})
-    assert(kind(std::string("quarantine/t/p/") + own + "-1-00000001.partial") ==
+    assert(kind(std::string("quarantine/t/p/") + own + kTail) ==
            Kind::Quarantined);
+  // The whole name counts, a file that only starts like ours is the owner's.
+  for (const char *foreign :
+       {"data_1200-notes.partial", "data_1200-1-00000001.partial",
+        "data_1200-0123456789abcdef0123456789abcdef.partial",
+        "data_1200-0123456789abcdef0123456789abcdef-0000001.partial",
+        "data_1200-0123456789abcdef0123456789abcdef-0000000g.partial",
+        "data_1200-0123456789ABCDEF0123456789abcdef-00000001.partial",
+        "data_1200-0123456789abcdef0123456789abcdef_00000001.partial",
+        "data_1200_0123456789abcdef0123456789abcdef-00000001.partial",
+        "data_1200-x-0123456789abcdef0123456789abcdef-00000001.partial",
+        "data_1200-0123456789abcdef0123456789abcdef-00000001-2.partial",
+        "data_1200_02_full-0123456789abcdef0123456789abcdef-00000001.partial",
+        "-0123456789abcdef0123456789abcdef-00000001.partial"})
+    assert(!kind(std::string("quarantine/t/p/") + foreign).has_value());
   // Being written, a temporary, and every file with another name. They stay
   // in flash.
   for (const std::string &other :
@@ -1088,8 +1104,8 @@ void copy_order() {
         day + "data_1200_b1_42-131-3.json", std::string("data_1200.parquet"),
         std::string("thing=t1/unsynced/boot=b1/data_unsynced_b1_0-1-2.parquet"),
         "quarantine/" + day + "data_1200.parquet",
-        std::string("quarantine/t/p/data_1200_b1_42-3-b1-00000001.partial"),
-        std::string("quarantine/t/p/data_1200-b1-00000001.partial.copy")})
+        std::string("quarantine/t/p/data_1200_b1_42-3") + kTail,
+        std::string("quarantine/t/p/data_1200") + kTail + ".copy"})
     assert(!kind(other).has_value());
   assert(!fc::copy_kind("").has_value() && !fc::copy_kind(nullptr).has_value());
 
@@ -1099,7 +1115,7 @@ void copy_order() {
       day + "data_1200_02.parquet",
       day + "data_1200.json",
       day + "data_1200_02.json",
-      "quarantine/t/p/data_1200-1-00000001.partial",
+      std::string("quarantine/t/p/data_1200") + kTail,
       day + "notes.txt"};
   names.assign(ordered.rbegin(), ordered.rend());
   std::sort(names.begin(), names.end(),

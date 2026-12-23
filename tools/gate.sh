@@ -114,7 +114,9 @@ tasks=(
   # Battery health states and thresholds
   "battery-health-test"
   # Uploader signer, STS, policy, ledger and session on fakes (#81)
+  # One test in two tasks, half of the mutations each, to stay in the task limit
   "upload-test"
+  "upload-mutations-test"
   # Archive, transport and radio policy fixtures
   "archive-sync-test"
   "control-sync-test"

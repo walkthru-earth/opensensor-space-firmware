@@ -3967,6 +3967,11 @@ void test_engine_slot_in_use() {
   fs.card[second] = std::string(12, 's');
   fs.card[done] = std::string(10, 'd');
   fs.card[future] = std::string(14, 'u');
+  // Items whose Parquet is gone or empty. Nothing offers them, so they do not
+  // wait either.
+  fs.card[sidecar_of(dated(27, 900, 3))] = "{}";
+  fs.card[dated(27, 900, 4)] = "";
+  fs.card[sidecar_of(dated(27, 900, 4))] = "{}";
   RecordingCloud cloud;
   FakeTarget target = static_target(kAwsTarget);
   FakeStorage storage(fs);

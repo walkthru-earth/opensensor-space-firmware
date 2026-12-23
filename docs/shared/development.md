@@ -653,7 +653,9 @@ and by hand from the Actions tab (`workflow_dispatch`).
   index and the job count, so a matrix with a shard too few or too many fails.
   Each task runs under GNU `timeout` from the Pixi
   `coreutils` pin, 300 s by default (`OS_GATE_TASK_TIMEOUT` overrides it), and
-  a stalled task is reported as `TIMEOUT` by name in the gate summary. The
+  a stalled task is reported as `TIMEOUT` by name in the gate summary. Split a
+  task that comes near this limit, as `upload-test` and `upload-mutations-test`
+  run half of the upload mutations each. The
   gate refuses to start when a `*-test` task in `pixi.toml` is missing from its
   list, except the two SDK fixtures the board job runs. Rebalance the shards
   from a fresh CI run's gate summaries when one shard passes 60 percent of its

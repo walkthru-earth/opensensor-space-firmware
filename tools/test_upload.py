@@ -210,6 +210,10 @@ MUTATIONS = (
      "(!ledger.contains(stem_parquet) || ledger.taken(stem_parquet))", "!ledger.contains(stem_parquet)"),
     ("the Item of a taken Parquet is queued", "os_upload_planner.cpp",
      "      if (ledger.taken(parquet))\n        continue;\n", ""),
+    ("an Item without its Parquet waits", "os_upload_planner.cpp",
+     "      if (!ledger.contains(parquet) &&\n", "      if (false && !ledger.contains(parquet) &&\n"),
+    ("an Item of an empty Parquet waits", "os_upload_planner.cpp",
+     "return other.bytes != 0 && other.name == parquet;", "return other.name == parquet;"),
     ("a taken Parquet leaves its Item in queued", "os_upload_planner.cpp",
      "      ++gone;\n", "      static_cast<void>(gone);\n"),
     ("a restart forgets the taken count", "os_upload_planner.cpp",
@@ -1013,8 +1017,8 @@ def build(root: Path, tests: Path, upload: Path, executable: Path, sanitize: boo
     subprocess.run(command, check=True)
 
 
-def mutation_proofs(root: Path, directory: Path, slugs: list[str]) -> None:
-    """Each guard in MUTATIONS is load bearing, the tests fail without it."""
+def mutation_proofs(root: Path, directory: Path, slugs: list[str], mutations: tuple) -> None:
+    """Each guard in `mutations` is load bearing, the tests fail without it."""
     upload = root / "firmware/common/upload/src"
     # Objects once, with -O1 because every mutant runs them. A .cpp mutant
     # rebuilds only its own file, a header mutant every file that includes it.
@@ -1022,6 +1026,19 @@ def mutation_proofs(root: Path, directory: Path, slugs: list[str]) -> None:
     objects.mkdir()
     units = {"test_upload.cpp": root / "tools/test_upload.cpp",
              **{source: upload / source for source in SOURCES}}
+
+    # Most of a mutant's build is the standard library, so it is parsed once.
+    # The build above goes without this header and proves the includes.
+    standard = directory / "standard.h"
+    names = sorted({name for path in [*upload.iterdir(), units["test_upload.cpp"]]
+                    if path.suffix in {".h", ".cpp"}
+                    for name in re.findall(r"^#include <([a-z_]+)>$", path.read_text(encoding="utf-8"), re.M)})
+    standard.write_text("".join(f"#include <{name}>\n" for name in names), encoding="utf-8")
+    precompiled = directory / "standard.pch"
+
+    def precompile() -> None:
+        subprocess.run([*compile_flags(root), "-fpch-instantiate-templates",
+                        "-c", "-x", "c++-header", str(standard), "-o", str(precompiled)], check=True)
 
     includes: dict[str, set[str]] = {}
 
@@ -1052,7 +1069,8 @@ def mutation_proofs(root: Path, directory: Path, slugs: list[str]) -> None:
         for unit in changed:
             source = mutant / ("tools" if unit == "test_upload.cpp" else "firmware/common/upload/src") / unit
             linked[unit] = mutant / f"{unit}.o"
-            subprocess.run([*compile_flags(root), "-c", str(source), "-o", str(linked[unit])], check=True)
+            subprocess.run([*compile_flags(root), "-include-pch", str(precompiled),
+                            "-c", str(source), "-o", str(linked[unit])], check=True)
         subprocess.run(["clang++", *map(str, linked.values()), "-o", str(executable)], check=True)
         result = subprocess.run([str(executable), *slugs], capture_output=True, text=True)
         if result.returncode == 0:
@@ -1061,10 +1079,10 @@ def mutation_proofs(root: Path, directory: Path, slugs: list[str]) -> None:
         return failed[-1][-90:] if failed else "abort"
 
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 1) as pool:
-        for done in [pool.submit(compile_unit, *unit) for unit in units.items()]:
+        for done in [pool.submit(precompile), *(pool.submit(compile_unit, *unit) for unit in units.items())]:
             done.result()
-        futures = [pool.submit(prove, index, *mutation) for index, mutation in enumerate(MUTATIONS)]
-        for (name, *_), future in zip(MUTATIONS, futures):
+        futures = [pool.submit(prove, index, *mutation) for index, mutation in enumerate(mutations)]
+        for (name, *_), future in zip(mutations, futures):
             print(f"upload mutation caught: {name} ({future.result()})")
 
 
@@ -1072,10 +1090,22 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sanitize", action="store_true")
     parser.add_argument("--skip-mutations", action="store_true")
+    parser.add_argument("--half", type=int, choices=(1, 2),
+                        help="only this half of the mutations, the gate runs both as two tasks. "
+                             "The checks without a mutant are in half 1")
     args = parser.parse_args()
+    if args.half and args.skip_mutations:
+        parser.error("--half selects mutations, --skip-mutations runs none")
+    # Every second one, so both halves get their share of the slow headers.
+    mutations = tuple(MUTATIONS[args.half - 1::2] if args.half else MUTATIONS)
     root = Path(__file__).resolve().parent.parent
     upload = root / "firmware/common/upload/src"
     slugs = footer_slugs(root)
+    if args.half == 2:
+        with tempfile.TemporaryDirectory(prefix="os-upload-") as directory:
+            mutation_proofs(root, Path(directory), slugs, mutations)
+        print(f"upload mutations, half 2, {len(mutations)} of {len(MUTATIONS)} caught")
+        return
     check_header_guard(root)
     check_no_url(root)
     check_glob_fits_stac(root)
@@ -1088,11 +1118,11 @@ def main() -> None:
         subprocess.run([str(executable), *slugs], check=True)
         if not args.skip_mutations:
             glue_mutation_proofs(root, Path(directory))
-            mutation_proofs(root, Path(directory), slugs)
+            mutation_proofs(root, Path(directory), slugs, mutations)
     print("upload SigV4 vectors, STS body and parser, policy, admission, order, "
           "targets, requests, ledger, status, extent, planner and engine passed, dev keys for "
           f"{len(slugs)} footer slugs"
-          + ("" if args.skip_mutations else f", {len(MUTATIONS)} mutations and "
+          + ("" if args.skip_mutations else f", {len(mutations)} of {len(MUTATIONS)} mutations and "
                                            f"{len(GLUE_MUTATIONS)} glue mutations caught"))
 
 

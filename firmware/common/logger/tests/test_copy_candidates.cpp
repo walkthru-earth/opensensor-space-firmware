@@ -60,12 +60,14 @@ const std::string kDay = "thing=t/year=2026/month=11/day=21/";
 
 const Names kMixed = {
     "thing=t/year=2026/month=11/day=21/data_1200_02.json",
-    "quarantine/thing=t/d/data_1200-b1-00000001.partial",
+    "quarantine/thing=t/d/"
+    "data_1200-0123456789abcdef0123456789abcdef-00000001.partial",
     "thing=t/year=2026/month=11/day=20/data_1215.parquet",
     "flash-conflict/thing=t/year=2026/month=11/day=19/data_1230.parquet",
     "thing=t/year=2026/month=11/day=21/data_1200_02.parquet",
     "thing=t/year=2026/month=11/day=20/data_1215.json",
-    "quarantine/thing=t/d/data_1200-b1-00000009.partial",
+    "quarantine/thing=t/d/"
+    "data_1200-0123456789abcdef0123456789abcdef-00000009.partial",
     "thing=t/year=2026/month=11/day=22/data_1245.parquet",
 };
 
@@ -90,7 +92,8 @@ void test_parquet_before_sidecar() {
   cc::List<2> list;
   list.offer((kDay + "data_1200.json").c_str());
   list.offer((kDay + "data_1215.parquet").c_str());
-  list.offer("quarantine/d/data_1200-b1-00000001.partial");
+  list.offer("quarantine/d/"
+             "data_1200-0123456789abcdef0123456789abcdef-00000001.partial");
   assert(std::string{list.front()} == kDay + "data_1215.parquet");
   list.pop_front();
   assert(std::string{list.front()} == kDay + "data_1200.json");
@@ -154,7 +157,8 @@ void test_same_order_as_a_walk_per_step() {
     names.push_back(stem + ".parquet");
     names.push_back(stem + ".json");
     if (at % 9 == 0)
-      names.push_back("quarantine/" + stem + "-b1-00000001.partial");
+      names.push_back("quarantine/" + stem +
+                      "-0123456789abcdef0123456789abcdef-00000001.partial");
   }
   const auto [copied, walks] = copy_all<4>(names);
   assert(copied == walk_order(names));

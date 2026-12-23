@@ -339,8 +339,24 @@ struct Choice {
   bool random = false;
 };
 
-// What is known about a name on the card and in flash.
-enum class [[nodiscard]] NameState : std::uint8_t { Free, Taken, Unknown };
+// What is known about a name on the card and in flash. Unproven is free on the
+// root the file goes to, while the other root could not say.
+enum class [[nodiscard]] NameState : std::uint8_t {
+  Free,
+  Taken,
+  Unproven,
+  Unknown,
+};
+
+// The state of a name from both roots. Only the root the file goes to can stop
+// it, so a bad internal flash never stops the card.
+[[nodiscard]] constexpr NameState both_roots(NameState target,
+                                             NameState other) {
+  using enum NameState;
+  if (target != Free)
+    return target;
+  return other == Unknown ? Unproven : other;
+}
 
 // The RAM copy of the record for this boot. It holds every name this boot
 // gave to a file, also after a failed save, which the next save then carries.
@@ -373,25 +389,36 @@ public:
   [[nodiscard]] bool damaged() const { return damaged_; }
 
   // Ends the damaged state. `top` is the later of the current slot and the
-  // newest slot that has a file on the card or in flash. False when the new
-  // record could not be saved, the next name saves it again.
+  // newest slot that has a file on the card or in flash. The names this boot
+  // gave while damaged go along, their card may be out by now. False when the
+  // new record could not be saved, the next name saves it again.
   [[nodiscard]] bool restore(const Store &store, Slot top) {
-    record_ = Record::used_up_to(top);
+    // More slots than the counts hold, so the dropped ones become unknown.
+    if (record_.floor_number() != 0)
+      top = std::max(top, record_.floor());
+    next_ = Record::used_up_to(top);
+    for (const auto &count : record_.counts())
+      next_.add(count.slot, count.number);
+    record_ = next_;
     damaged_ = false;
     return save(store, record_);
   }
 
   // The number of a new file of `slot`. `state(number)` looks for that name
   // with any extension on the card and in flash. A crosslink suspect stays in
-  // place, so its name is taken. `random` is any 32 random bits.
+  // place, so its name is taken. `random` is any 32 random bits. An unproven
+  // name is not given, the file takes a random number instead.
   template <class State>
   [[nodiscard]] std::expected<Choice, NameError>
   choose(Slot slot, std::uint32_t random, State &&state) const {
-    const auto known =
-        damaged_ ? std::optional<std::uint8_t>{} : record_.highest(slot);
-    if (!known)
-      return choose_random(0, random, state);
-    const auto next = first_free(*known + 1U, data_name::kMaxNumber, state);
+    const auto known = record_.highest(slot);
+    if (damaged_ || !known)
+      return choose_random(known.value_or(0), random, state);
+    bool proven = true;
+    const auto next =
+        first_free(*known + 1U, data_name::kMaxNumber, state, proven);
+    if (!proven)
+      return choose_random(*known, random, state);
     if (!next)
       return std::unexpected(next.error());
     return Choice{.number = *next};
@@ -406,8 +433,11 @@ public:
   finish(const Store &store, Slot slot, Choice choice, std::uint32_t random,
          State &&state, bool &save_failed) {
     save_failed = false;
-    if (damaged_)
+    if (damaged_) {
+      // Nothing is saved before restore(), which carries this name.
+      record_.add(slot, choice.number);
       return choice;
+    }
     next_ = record_;
     next_.add(slot, choice.number);
     if (save(store, next_)) {
@@ -428,12 +458,16 @@ public:
   [[nodiscard]] const Record &record() const { return record_; }
 
 private:
-  // The first free number from `first` to `last`.
+  // The first number from `first` to `last` that is free where the file goes.
+  // `proven` turns false when the other root could not say.
   template <class State>
   [[nodiscard]] static std::expected<std::uint8_t, NameError>
-  first_free(unsigned first, unsigned last, State &state) {
+  first_free(unsigned first, unsigned last, State &state, bool &proven) {
     for (unsigned number = first; number <= last; ++number)
       switch (state(static_cast<std::uint8_t>(number))) {
+      case NameState::Unproven:
+        proven = false;
+        [[fallthrough]];
       case NameState::Free:
         return static_cast<std::uint8_t>(number);
       case NameState::Taken:
@@ -449,14 +483,15 @@ private:
   template <class State>
   [[nodiscard]] static std::expected<Choice, NameError>
   choose_random(std::uint8_t used, std::uint32_t random, State &state) {
+    bool proven = true; // a random number is for a name without proof
     const unsigned first =
         std::max<unsigned>(data_name::kRandomFirst, used + 1U);
     if (first <= data_name::kRandomLast) {
       const unsigned start =
           first + random % (data_name::kRandomLast - first + 1U);
-      auto number = first_free(start, data_name::kRandomLast, state);
+      auto number = first_free(start, data_name::kRandomLast, state, proven);
       if (!number && number.error() == NameError::UsedUp && start > first)
-        number = first_free(first, start - 1, state);
+        number = first_free(first, start - 1, state, proven);
       if (number)
         return Choice{.number = *number, .random = true};
       if (number.error() != NameError::UsedUp)
@@ -464,7 +499,7 @@ private:
     }
     const auto number =
         first_free(std::max<unsigned>(data_name::kRandomLast + 1U, first),
-                   data_name::kMaxNumber, state);
+                   data_name::kMaxNumber, state, proven);
     if (!number)
       return std::unexpected(number.error());
     return Choice{.number = *number, .random = true};
