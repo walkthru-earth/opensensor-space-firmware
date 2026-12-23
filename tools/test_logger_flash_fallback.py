@@ -201,6 +201,11 @@ def check_wiring(source: str) -> None:
             r"return check_archive_file\(path, file, check\);",
         "a sidecar needs its Parquet on a root that pairs with it":
             r"!list_merge::sidecar_pairs\(sidecar_on_flash, parquet_on_flash\)\) return false;",
+        "copy back leaves a file with another name in flash and counts it":
+            r"if \(!kind\) \{ \+\+others; return true; \} \+\+files;",
+        "copy back says how many files with other names stay":
+            r"static_cast<unsigned long>\(drain\.moved\), "
+            r"static_cast<unsigned long>\(others\)\);",
         "a crosslink suspect is logged and held once per file":
             r"PARQUET RECOVERY crosslink-suspect file=%s action=none\\n\", relative\); "
             r"if \(!drain\.held\.add\(hash\)\)",
@@ -229,6 +234,8 @@ WIRING_MUTATIONS = (
     ("a flash that is not ready is asked", "flash_root, flash_ready),", "flash_root, true),"),
     ("a card file counts as a flash file", "const bool on_card = target.root != flash_root;",
      "const bool on_card = target.root == flash_root;"),
+    ("copy back does not count other names", "        ++others;\n", ""),
+    ("copy back prints no other names", "static_cast<unsigned long>(others)", "0UL"),
 )
 
 
