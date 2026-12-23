@@ -16,9 +16,8 @@ those files, in the layout stac-opensensor uses. Small manifests declare each
 sensor module and each board. Versioned JSON Schemas validate them. A host
 gate then generates or byte-checks the files the firmware compiles.
 
-Nothing here changes a wire or file format. The hashed `telemetry_fields.inc`
-bytes, `dict`, `desc`, append-only `field_id` and the NVS rules stay exactly
-as they are. Names use the neutral `os_` spelling from Phase 2 of #111.
+The contract itself changes no wire or file format. A board change that does
+is a release in its `shipped.lock`. Names use the neutral `os_` spelling from Phase 2 of #111.
 
 ## What landed
 
@@ -32,9 +31,9 @@ files of a new board once and never touches an existing one.
 | Schemas, v0.1.0 | [`v0.1.0/module.json`](v0.1.0/module.json), [`v0.1.0/board.json`](v0.1.0/board.json), [`v0.1.0/lock.json`](v0.1.0/lock.json) |
 | Examples | [`examples/bme280.module.json`](examples/bme280.module.json), [`examples/weather.board.json`](examples/weather.board.json) |
 | Logger segments | [`firmware/common/logger/system.module.json`](../../../firmware/common/logger/system.module.json) |
-| Shared sensor modules | `firmware/common/sensors/modules/<id>/module.json` for `pmsa003`, `pms5003t`, `ltr553`, `sht20`, `max17048`, `battery_health`, `sen63c` and `sps30`. `sen63c` has a `numbers` segment after `core`. `sps30` has its driver in embedded-sensor-codecs (`sps30.h`, 1.2.0 and later) and is on the Waveshare V2, with both `sen63c` segments (#292) |
+| Shared sensor modules | `firmware/common/sensors/modules/<id>/module.json` for `pmsa003`, `pms5003t`, `ltr553`, `max17048`, `battery_health`, `sen63c` and `sps30`. `sen63c` has a `numbers` segment after `core`. `sps30` has its driver in embedded-sensor-codecs (`sps30.h`, 1.2.0 and later) and is on the Waveshare V2, with both `sen63c` segments (#292) |
 | Segment overrides, 0.1.11 | A board renames or relabels a module column for itself, see [Segment overrides](#segment-overrides) (#292) |
-| Board local modules | CoreS3 `bringup/modules/` (`m5_imu`, `axp2101`, `bm8563`, `ft6336`), Waveshare `logger/modules/waveshare` |
+| Board local modules | CoreS3 `bringup/modules/` (`m5_imu`, `axp2101`) |
 | Board manifests and locks | `board.json` and `shipped.lock` beside each board `telemetry_fields.inc` |
 | Gate | [`tools/plugin_contract.py`](../../../tools/plugin_contract.py), `pixi run plugin-contract`, proved by mutation in `pixi run plugin-contract-test`, part of `pixi run gate` |
 | Generated module headers, step 4 | `<id>_module.h` beside each module manifest but `system`, checked in, gated byte for byte, rewritten by `pixi run plugin-headers` |
@@ -52,7 +51,7 @@ Four details differ from the proposal text below, and the schemas win.
   `classification:classes`, so the CLASS rows and the template have one
   source.
 - A board may set `class_subsets`, a map from column to the class names it
-  ships. Waveshare has no RTC, so its `clock_status` lists `none`, `host` and
+  ships. Waveshare has no RTC, so its `time_source` lists `none`, `host` and
   `network` from the logger's four.
 - `battery_health` is a shared module under `firmware/common/sensors/modules/`,
   because the derivation lives in common code.
@@ -73,8 +72,8 @@ Four details differ from the proposal text below, and the schemas win.
 | --- | --- |
 | No circular mean, no counter delta | `enum class Aggregate` in [`column_semantics.h`](../../../firmware/common/src/column_semantics.h) lines 34 to 41 mirrors the stac-opensensor enum. Both `telemetry_semantics.inc` files say at lines 78 to 80 that counters use `point` for this reason (#83, bridge open question 17) |
 | Hand written collect | None left. Waveshare moved to modules in step 5 and CoreS3 in step 6. The CrowPanel and ePaper-3.97 boards started on module tables |
-| Rows copied by hand | The FIELD system head (10 rows), runtime (12), clock close (2), clock anchor (2) and location (4) segments are byte identical on both boards. Of 52 shared SEM names, 30 rows are identical and the other 22 differ only in what the sensor owns (vendor, model, range, `valid_when`) |
-| Same name, different sensor | `ambient_temperature_c` is `sht20_unresolved` with 2 decimals on CoreS3 and `pms5003t` with 1 decimal on Waveshare, so a module must own its whole row |
+| Rows copied by hand | None left. The rows every board has are the `system.head` and `system.location` segments of the logger manifest |
+| Same name, different sensor | A name has one meaning, type, unit and `field_id` on every board ([record 0008](../decisions/0008-lean-columns.md)). The plain name is the main sensor, and a second sensor has a prefix. The template `opensensor:procedure` tells which sensor it is |
 | One sensor identity slot | `sensor_vendor`, `sensor_model`, `sensor_serial` in [`device_config.h`](../../../firmware/common/runtime/src/device_config.h) lines 53 to 56. NVS keys must not change, so per module identity means new keys beside them |
 | Retired `aq_` names | No tracked path keeps one. The CMake helpers are `os_` since #115, the build variables and manifests since #118, the board components since #122, the logger sources since #123 and the location, power, console and sensor files since #124 |
 
@@ -119,20 +118,23 @@ A Column object is a stac-opensensor column plus a `firmware` member.
 | name, unit (UCUM, plain ASCII such as `ug/m3` or `m3/m3`, never a superscript), roles, `cf:standard_name`, `classification:classes` | Table and classification vocabularies | Template column, SEM `ucum`, `role` and `cf_standard_name`, CLASS rows |
 | `opensensor:property`, `opensensor:aggregate`, `opensensor:plausible_range`, `opensensor:valid_when`, `opensensor:settle_s` | `$ref` to stac-opensensor `schema.json#/definitions/column` | SEM `property`, `aggregate`, `plausible_min`, `plausible_max`, `valid_when`, `settle_s` |
 | `opensensor:procedure`, optional | Same `$ref` | FIELD `procedure` when it differs from the module default |
-| `opensensor:derived`, optional | Same `$ref` | The board `kDerived` entry for a `modelResult` column, such as Waveshare `pm25_batch_candidate_ug_m3` in `telemetry_contract.h` line 437 |
+| `opensensor:derived`, optional | Same `$ref` | The board `kDerived` entry for a `modelResult` column. No board has one today |
 | `firmware.type`, `firmware.unit`, `firmware.validity`, `firmware.live_key`, `firmware.decimals` | Plugin schema. `live_key` uses the stac-opensensor template `live_keys` pattern | FIELD `physical_type`, `unit`, `validity`, `live_key`, `decimals` |
 | `firmware.vendor`, `firmware.model`, optional | Plugin schema | SEM `sensor_vendor` and `sensor_model` when they differ from the module default. `""` clears them |
 
 The module procedure is a default. A column overrides it with its own
-`opensensor:procedure`, because today's segments mix procedures. Examples are
-`system.head` (`logger`, `identity`, `clock`), `system.location` (`h3_grid`,
-`h3_grid_center`) and CoreS3 rows 37 to 39 (`m5_imu_aux` inside `m5_imu`).
+`opensensor:procedure`, because some segments mix procedures. Examples are
+`system.head` (`clock`, `identity`, `logger`), `system.location` (`h3_grid`,
+`h3_grid_center`) and the magnetometer columns of CoreS3 (`m5_imu_aux` inside
+`m5_imu`).
 The template already carries a procedure per column, and
 `tools/board_template.py` line 151 checks it per column against FIELD, so the
 mapping stays one to one.
 
-`opensensor:field_id` is forbidden in a manifest column, because the board
-position sets the id. So a manifest column maps one to one onto a template
+`opensensor:field_id` is forbidden in a manifest column, because the shared list
+sets the id by name. The gate reads the pinned
+`tools/stac_opensensor/registry/columns.json` and writes
+`firmware/common/src/column_ids.h` from it. So a manifest column maps one to one onto a template
 `table:columns` entry, and the board template stays the place where the
 profile role rules are checked.
 
@@ -163,9 +165,9 @@ registry. Each named scale is copied from the vendored registry
 `tools/stac_opensensor/registry/scales.json` into the template
 `opensensor:scales`, and its unit must equal the column unit. Today the
 seeded hints are the registry labels as titles, the registry groups, the WHO
-scales on the PM2.5 and PM10 columns, class titles on `pms_status` and
-`sen6x_status` and the bitfields of `sen6x_device_status`, `imu_fresh_mask`
-and `gauge_status_flags`.
+scales on the PM2.5 and PM10 columns, class titles on the
+status columns and the bitfields of `sensor_flags`, `sen6x_flags` and
+`sps30_flags`.
 
 The app resolves a label from the column i18n for its language, then the
 column `title` (owner config over template), then the registry label, then
@@ -240,46 +242,34 @@ The excerpt leaves out `id`, `buses`, `requires`, `status` and the
 | schema | string | **REQUIRED**. Firmware schema name, the template `id` |
 | sample_interval_s | number | **REQUIRED**. Written to the template `opensensor:sample_interval_s`, must equal the `oslogger::Config` value |
 | title, keywords | string, \[string] | Template title and keywords. CoreS3 and Waveshare keep "air quality" |
-| local_modules | \[path] | Manifests that live in the board app, such as the CoreS3 M5 IMU, AXP2101, BM8563 and FT6336 and the Waveshare `pms_identity` segment |
+| local_modules | \[path] | Manifests that live in the board app, such as the CoreS3 M5 IMU and AXP2101 |
 | segments | \[\{module, segment, overrides\}] | **REQUIRED**. Ordered segment list. `module` is a module id or `system`. Each segment appears at most once. `overrides` is optional, see [Segment overrides](#segment-overrides) |
 | class_subsets | Map\<string, \[string]> | Class names a board ships for a column, in the module's value order. Absent means all |
 | tooling | object | Host tool facts read by `tools/boards.py` (#141). `alias`, `variants` with the `board.json` folder first, `backup_prefixes`, `flash_bytes`, `psram_mode`, `sdkconfig`, `components_required` and `components_forbidden`. Optional in the schema, required by the registry on every board app. Not hashed into `dict`, `desc` or `shipped.lock` |
 
-Segments, not one block per module, because field ids are append only. A
-module that grows later adds a new segment at the end. Both boards already
-decompose this way.
+Segments, not one block per module, because a shipped table is append only. A
+module that grows later adds a new segment at the end. Every board starts with
+the two `system` segments.
 
-| CoreS3 | Segment | Waveshare | Segment |
-| --- | --- | --- | --- |
-| 1 to 10 | `system.head` | 1 to 10 | `system.head` |
-| 11 to 29 | `pmsa003.core` | 11 to 22 | `pms5003t.core` |
-| 30 to 58 | `m5_imu`, `ltr553`, `axp2101`, `bm8563`, `ft6336` `.core` | 23 to 25 | `waveshare.pms_identity`, board local |
-| 59 to 70 | `system.runtime` | 26 to 32 | `pms5003t.tail` |
-| 71 to 72 | `sht20.core` | 33 to 35 | `max17048.core` |
-| 73 to 74 | `system.clock_close` | 36 to 49 | `system.runtime`, `system.clock_close` |
-| 75 | `pmsa003.received` | 50 | `pms5003t.received` |
-| 76 to 77 | `system.clock_anchor` | 51 to 56 | `system.clock_anchor`, `system.location` |
-| 78 to 81 | `system.location` | 57 to 62 | `max17048.v5`, `battery_health.core` |
-| | | 63 to 76 | `sen63c.core` with two renames, `sen63c.numbers` |
-| | | 77 to 88 | `sps30.core` |
+| Board | Segments in order | Rows |
+| --- | --- | --- |
+| CoreS3 | `system.head`, `system.location`, `pmsa003.core`, `m5_imu.core`, `ltr553.core`, `axp2101.core` | 38 |
+| Waveshare V2 | `system.head`, `system.location`, `pms5003t.core`, `max17048.core`, `battery_health.core`, `sen63c.core` with renames, `sen63c.numbers`, `sps30.core` | 50 |
+| CrowPanel, ePaper-3.97 | `system.head`, `system.location`, `sen63c.core` | 16 |
 
 The `system` segments belong to the logger, which fills those columns by name,
 so their manifest lives at `firmware/common/logger/system.module.json`.
-`waveshare.pms_identity` is not a sensor. It is a board local segment with
-three procedures (`owner_provisioned_identity`,
-`airgradient_20260408_count_candidate_v1`, `batch_candidate_gate`), declared
-in the Waveshare app with per column procedures.
 
 ### Segment overrides
 
 Built in plugin contract 0.1.11 for a co-location Thing (#292). Two
 modules may define the same column name, such as `ambient_temperature_c`
-in the PMS5003T `tail` and the SEN63C `core`. A board holds one column per
+in the PMS5003T `core` and the SEN63C `core`. A board holds one column per
 name, and shipped segments are append only, so neither module can rename
 its column. The board renames it instead, for itself only.
 
 `overrides` is an object on a segment entry, keyed by a module column name
-of that segment. Each value may set only these four members.
+of that segment. Each value may set only these five members.
 
 | Member | Type | Effect |
 | --- | --- | --- |
@@ -287,8 +277,9 @@ of that segment. Each value may set only these four members.
 | live_key | string | The FIELD LIVE key, same pattern as `firmware.live_key`, `""` allowed |
 | title | string | The template column title |
 | opensensor:title_i18n | object | The template column titles by BCP 47 tag, it replaces the module map |
+| opensensor:property | string | The property URI, only together with a new `name`. A second sensor can need another one, as the status of the V2 SEN63C does |
 
-Unit, type, validity, decimals, procedure and semantics stay the module's.
+Unit, type, validity, decimals, procedure and the other semantics stay the module's.
 A `system` segment takes no overrides. The logger finds system columns by
 name, so a renamed one would stay null or stop logging. The schema and the
 gate both refuse it.
@@ -341,7 +332,7 @@ values. Beyond that, the gate enforces seven rules, each proved by mutation in
   `opensensor:title_i18n` on every column, overridden or not.
 
 ```json
-{"module": "pms5003t", "segment": "tail", "overrides": {
+{"module": "pms5003t", "segment": "core", "overrides": {
   "ambient_temperature_c": {"name": "pms5003t_temperature_c", "title": "PMS5003T air temperature",
                             "opensensor:title_i18n": {"ar": "درجة حرارة PMS5003T"}},
   "relative_humidity_percent": {"name": "pms5003t_humidity_percent"}}}
@@ -355,8 +346,8 @@ one, would then silently resolve to the PMS5003T slot. So a board that
 renames passes the codecs `Rename` list (`embedded_sensor_codecs/module.h`)
 to the resolve overload that takes it, in its `sensor_modules.h`, and
 asserts `slots_disjoint` over all its modules. The Waveshare V2 is the first
-board to do so (#292). It renames the SEN63C climate to `sen6x_temperature_c`
-and `sen6x_humidity_percent`, because the PMS5003T columns had shipped.
+board to do so (#292). It renames each SEN63C column with a plain name to its
+`sen6x_` name, because the PMS5003T is the main sensor there.
 `pixi run sensor-module-test` resolves every board with the renames of its
 `board.json`, refuses two modules on one slot and checks that the Waveshare
 list equals `board.json`. A `name` or `live_key` override changes FIELD rows,
@@ -430,7 +421,7 @@ list, and `crowpanel-contract-test` checks it against the keys
 
 ```json
 {
-  "primary": "pm25_mass_ug_m3",
+  "primary": "pm25_ug_m3",
   "setup": [
     {"id": "name", "req": false},
     {"id": "location", "req": true},
@@ -523,16 +514,16 @@ one entry per released `dict`.
   "board": "m5stack-cores3",
   "releases": [
     {"dict": "<SHA-256 of the raw telemetry_fields.inc, equal to dict>",
-     "rows": 81,
+     "rows": 38,
      "segments": [
-       {"module": "system", "segment": "head", "first": 1, "rows": 10, "sha256": "<SHA-256 of these FIELD rows as written>"},
-       {"module": "pmsa003", "segment": "core", "first": 11, "rows": 19, "sha256": "..."}
+       {"module": "system", "segment": "head", "first": 1, "rows": 4, "sha256": "<SHA-256 of these FIELD rows as written>"},
+       {"module": "system", "segment": "location", "first": 5, "rows": 3, "sha256": "..."}
      ]}
   ]
 }
 ```
 
-The gate enforces five rules.
+The gate enforces six rules.
 
 - The SHA-256 of the current `telemetry_fields.inc` equals the newest
   release `dict`. Any byte change fails, a comment only edit included,
@@ -553,6 +544,14 @@ The gate enforces five rules.
   The first release cannot be a baseline. Earlier releases stay in the lock
   unchanged, so the file is still append only. A baseline is a contract
   break, so it needs a matched app build and a reflash (owner decision 14).
+- A new table is the other exception, for the owner's decision only. A release
+  that carries `"restart": {"reason": "...", "decision": "<record>.md",
+  "migration": "<heading>"}` may drop, rename, move and retype any column. The
+  record must exist in [decisions](../decisions/README.md) and be accepted, and
+  the migration entry must name the release `dict`. A release is never both a
+  baseline and a restart, and the first release cannot be one. Files from
+  before a restart never share a table with files after it. The one restart so
+  far is [record 0008](../decisions/0008-lean-columns.md).
 - A new release lands with a newest first entry in
   [mobile migration notes](../mobile-migration.md) that names the new `dict`.
 - Releases are append only. The gate also reads the base branch lock
@@ -578,9 +577,8 @@ What stays fixed under either option.
   lock.
 - `desc` stays the SHA-256 of the template bytes `tools/board_template.h`
   builds from those same files.
-- `field_id` stays the 1-based position, append only from the Thing baseline.
-  [Record 0008](../decisions/0008-lean-columns.md), accepted and not built,
-  replaces it with one id list for all boards and needs a new lock baseline.
+- `field_id` comes from the shared list by column name. The gate compares the
+  pinned list with the base branch. An old name, id, type or unit never changes.
 - NVS namespaces, keys, types and partition offsets do not move.
 - Moving an existing board to manifests must reproduce today's bytes. If a
   value cannot round trip, such as a plausible range spelled `0.5` against
@@ -618,7 +616,7 @@ ships with a dated bench record, Stable by owner decision.
 
 | Change | `dict` | `desc` | Plugin schema |
 | --- | --- | --- | --- |
-| A FIELD value in a shipped segment (name, type, unit label, validity, LIVE key, decimals) | Forbidden by the lock. Add a new segment instead, or an owner approved `baseline` release | | |
+| A FIELD value in a shipped segment (name, type, unit label, validity, LIVE key, decimals) | Forbidden by the lock. Add a new segment instead, or an owner approved `baseline` or `restart` release | | |
 | A new segment appended to a board | New on that board, plus a lock release | New, the template carries `dict` | No change |
 | Board `.inc` comment prose | New, comments are hashed, plus a lock release | New | No change |
 | SEM or class values (property, aggregate, range, `valid_when`, settle, roles, vendor) | Same | New on every board using that segment, the gate lists them | No change |
@@ -657,14 +655,11 @@ It lives at `firmware/esp-idf-example-weather-s3/app/board.json`. The
   "keywords": ["weather", "wind", "rainfall", "air pressure"],
   "segments": [
     {"module": "system", "segment": "head"},
+    {"module": "system", "segment": "location"},
     {"module": "bme280", "segment": "core"},
     {"module": "cup_anemometer", "segment": "core"},
     {"module": "tipping_bucket", "segment": "core"},
-    {"module": "max17048", "segment": "core"},
-    {"module": "system", "segment": "runtime"},
-    {"module": "system", "segment": "clock_close"},
-    {"module": "system", "segment": "clock_anchor"},
-    {"module": "system", "segment": "location"}
+    {"module": "max17048", "segment": "core"}
   ],
   "tooling": {
     "alias": "weather",
@@ -891,8 +886,8 @@ void write_gauge(oslogger::Row &row, const BatteryHealth &health) {
   using enum max17048::Column;
   const ossensor::Writer<max17048::Column, telemetry::contract::kFields, kSlots>
       out{row};
-  out.integer<gauge_status>(max17048::kStatusValid);
-  out.integer<battery_mv>(health.reading.millivolts);
+  if (health.reading.vcell_valid())
+    out.integer<battery_mv>(health.reading.millivolts);
 }
 ```
 
@@ -922,16 +917,15 @@ order of bring-up, and every board keeps its pins, timings and log lines.
 
 pms5003t on Waveshare V2 has no init. It is a passive stream on the board
 UART, and the owner provisioned identity reads NVS through `config::get`.
-The Waveshare status constants `kPms*`, `kGauge*` and `kBatch*` in
-`telemetry_contract.h` take their values from the generated module headers,
-so `pixi run plugin-contract` catches a drift. The waveshare board module
-manifest names `pm25_batch_candidate_status` as its `status` for that.
+The Waveshare status constants `kPms*` in `telemetry_contract.h` take their
+values from the generated module headers, so `pixi run plugin-contract` catches
+a drift.
 
 CoreS3 follows the same pattern in its own `sensor_modules.h`, with the
-table pmsa003, m5_imu, ltr553, axp2101, bm8563 and ft6336 in `board.json`
+table pmsa003, m5_imu, ltr553 and axp2101 in `board.json`
 segment order. The M5Unified reads sit apart in `m5_sources.h`, each making
 the calls of the old collect in the same order, so the buses see no new
-traffic. sht20 has no entry, so its two columns stay null as before.
+traffic.
 
 The table call `module.collect` and each `Sources` callback are pointer calls
 that `pixi run stack-budget` cannot follow alone. Each board image names them

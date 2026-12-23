@@ -26,7 +26,7 @@ network, and can upload them to one bucket its owner picks.
 | Thing Collection, `README.md` and `AGENTS.md` | Built. They need the owner fields in [step 5](#join-with-a-supported-board) |
 | Year, month and root Catalogs | The job that writes them is built in stac-opensensor ([guide](https://github.com/walkthru-earth/stac-opensensor/blob/a2d1d03f6b5d4b2c72d59a875858a4e4ef9fdbe5/docs/catalog-host.md)). The bucket owner runs it, so a bucket without it has none |
 | File names you can work out from the time | Built on all four boards, bench tests still open ([how it works](#find-a-file-from-the-time), [record 0007](decisions/0007-predictable-names-and-day-index.md)). A board on older firmware still writes names with a boot id, and readers ignore those |
-| The same column names on every board | Accepted, **not built** ([record 0008](decisions/0008-lean-columns.md), [how it will work](#coming-names)). Today use the names below |
+| The same column names on every board | Built on all four boards, bench tests still open ([record 0008](decisions/0008-lean-columns.md)). Files from older firmware keep their old names |
 | A public network catalog that lists every Thing | Planned, same issue. Today you need the bucket address from the owner |
 | Published firmware images | Planned ([#45](https://github.com/walkthru-earth/opensensor-space-firmware/issues/45)). No release is published, so today you build from source |
 | First flash of a factory board | Built, not bench proven on any board. The release build makes one file per board, see [First flash](first-flash.md) |
@@ -51,7 +51,7 @@ This query runs as it is in DuckDB 2.0 on a public CoreS3 sample file.
 SET TimeZone = 'UTC';
 SELECT date_trunc('hour', event_time_utc_us) AS hour,
        count(*) AS samples,
-       avg(pm25_atmospheric_ug_m3) FILTER (WHERE pms_status = 4) AS pm25_ug_m3
+       avg(pm25_ug_m3) FILTER (WHERE sensor_status = 4) AS pm25_ug_m3
 FROM read_parquet('https://raw.githubusercontent.com/walkthru-earth/stac-opensensor/a2d1d03f6b5d4b2c72d59a875858a4e4ef9fdbe5/fixtures/golden/m5stack-cores3/data_1300.parquet')
 GROUP BY hour ORDER BY hour;
 ```
@@ -64,29 +64,8 @@ one for source.coop. A private bucket also needs a read key.
 CREATE SECRET (TYPE s3, ENDPOINT 'data.source.coop', URL_STYLE 'path', REGION 'us-west-2');
 ```
 
-Then read all files with a glob. The two particle sensor families use
-different column names, so this form covers all four boards. It needs files
-from both families under the glob. For one Thing, keep only the line of its
-board.
-
-```sql
-SELECT thing, date_trunc('hour', event_time_utc_us) AS hour,
-       avg(CASE WHEN pms_status = 4 THEN pm25_atmospheric_ug_m3   -- CoreS3, Waveshare V2
-                WHEN sen6x_status = 4 THEN pm25_mass_ug_m3        -- CrowPanel, ePaper-3.97
-           END) AS pm25_ug_m3
-FROM read_parquet('s3://<bucket>/<prefix>/thing=*/year=*/month=*/day=*/*.parquet',
-                  hive_partitioning = true, union_by_name = true,
-                  hive_types = {'year': 'INTEGER', 'month': 'INTEGER', 'day': 'INTEGER'})
-GROUP BY ALL ORDER BY ALL;
-```
-
-### Coming names
-
-**Not built yet.** No board writes these names today.
-
-PM2.5 will be `pm25_ug_m3` on every board, and one `boot_id` replaces the two
-halves. A second sensor on one board keeps its own names, such as
-`sen6x_pm25_ug_m3`. The query above becomes this.
+Then read all files with a glob. PM2.5 is `pm25_ug_m3` on every board, so one
+query covers all of them. It also drops the rows of a file you hold twice.
 
 ```sql
 WITH samples AS (
@@ -99,9 +78,14 @@ FROM samples WHERE sensor_status = 4
 GROUP BY ALL ORDER BY ALL;
 ```
 
-Old files are not converted, so a query over both needs both forms. The
+A second sensor on one board has its own names, such as `sen6x_pm25_ug_m3`, and
+never fills a plain one. The
 [rules for readers](decisions/0008-lean-columns.md#rules-for-readers) tell how to
 find the sensor model and how to mix sensors.
+
+**Files from older firmware are not converted.** They have other names, such as
+`pm25_atmospheric_ug_m3`, and other field ids. This query drops their rows, since
+they have no `sensor_status`. Never put them in one Iceberg table with new files.
 
 ### Find a file from the time
 
@@ -127,20 +111,16 @@ allows it, and never continue it from the last key.
 
 ### Compare Things
 
-Know these seven things before you compare Things. Points 1, 2 and 6 change with
-the [coming names](#coming-names).
+Know these seven things before you compare Things.
 
-1. **Column names differ between boards.** PM2.5 is `pm25_atmospheric_ug_m3`
-   on CoreS3 and Waveshare V2, and `pm25_mass_ug_m3` on the two e-paper
-   boards. Match columns by `opensensor:property`, which is the same URI on
-   both. It is in the Collection and in the
-   [board template](templates/README.md).
-   A Waveshare V2 with an SEN63C or SPS30 beside its PMS5003T has several
-   columns of one property. `opensensor:procedure` tells the sensors apart.
-   There the query above uses the SEN63C in rows where the PMS5003T is not
-   valid, so drop that line to keep one sensor.
+1. **A name means the same on every board**, with the same type, unit and field
+   id. The plain names, such as `pm25_ug_m3`, are the main sensor of the board. A
+   Waveshare V2 with an SEN63C or SPS30 beside its PMS5003T has more columns for
+   the same property, with the prefix `sen6x_` or `sps30_`. A V2 with only a
+   SEN63C has nulls in `pm25_ug_m3`. Boards can have different sensor models, and
+   `sensors` in the Parquet footer names them for each file.
 2. **Filter on the status column.** A measured column names its rule in
-   `opensensor:valid_when`, such as `pms_status = 4`. A null means not
+   `opensensor:valid_when`, such as `sensor_status = 4`. A null means not
    measured, never zero.
 3. **Units and sensor model** are in the Collection. Without a Collection,
    read the `opensensor` key of the Parquet footer. Its `template.href` is a
@@ -150,8 +130,7 @@ the [coming names](#coming-names).
    resolution 8, about 0.74 km² on average, and the coordinates are its
    centre. See [Time and location](time-and-location.md#thing-location-from-the-phone).
 5. **Time** is UTC in `event_time_utc_us`, in microseconds.
-6. **A row is known by its Thing, boot id and `sequence`.** The boot id is in
-   `boot_id_hi` and `boot_id_lo`. When you hold a file twice, drop repeats by
+6. **A row is known by its Thing, `boot_id` and `sequence`.** When you hold a file twice, drop repeats by
    these and never by time. After a clock correction two real rows can have the
    same time.
 7. **Licence.** A board publishes its Collection as CC BY 4.0. Credit the

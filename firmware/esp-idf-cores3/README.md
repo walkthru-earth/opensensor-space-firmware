@@ -1,16 +1,15 @@
 # CoreS3 native ESP-IDF logger
 
 The current source is a pure **ESP-IDF 6.1.1** application, firmware identity
-**`idf-cores3-parquet-v6.46`**, with an **81-column** CoreS3 schema
-`cores3-telemetry-v6` and dictionary `cores3-telemetry-v9`. The original 77
-columns retain their order and types. Four nullable location fields follow,
-`h3_cell_id`, `h3_resolution`, `location_source` and the WKB Point `geometry`.
-Since v6.12 the two UTC instants are `event_time_utc_us` and
-`clock_anchor_utc_us`, INT64 microseconds annotated `TIMESTAMP(MICROS, UTC)`,
-and every leaf carries Parquet `field_id` = its 1-based dictionary position
-(see [mobile migration](../../docs/shared/mobile-migration.md)). Each `FIELD`
-row ends with its LIVE key and its LIVE float decimals, so the dictionary
-SHA-256 `336d7e6c…` covers the LIVE key map and precision. `bringup/main.cpp` owns board setup, sensors, display and native
+**`idf-cores3-parquet-v6.47`**, with a **38-column** CoreS3 schema
+`cores3-telemetry-v7` and dictionary `cores3-telemetry-v10`. A row holds the
+time, the place, what the sensors measured and why a value is missing. Facts of
+the file, the boot and the board are in the footer. The columns, their ids and
+what was dropped are in [decision 0008](../../docs/shared/decisions/0008-lean-columns.md).
+The UTC instant is `event_time_utc_us`, INT64 microseconds annotated
+`TIMESTAMP(MICROS, UTC)`. Each `FIELD` row ends with its LIVE key and its LIVE
+float decimals, so the dictionary SHA-256 `66a8ddb5…` covers the LIVE key map
+and precision. `bringup/main.cpp` owns board setup, sensors, display and native
 UART; `bringup/telemetry_logger.cpp` supplies the OSLogger adapter. M5Unified
 **0.3.1** and M5GFX **0.3.1** are native IDF components; there are no Arduino
 APIs or Arduino component in the application. Location uses the optional shared
@@ -121,7 +120,7 @@ actual peak memory, radio coexistence and transfer rates require board evidence.
 Location starts unset. Owner provisioning supplies a cell and optional
 declared ISO country code. The resolution is fixed at **8** (#139), and only the
 resolution 8 parent of the cell is persisted. Its centre supplies the
-`geometry` WKB Point, alongside `h3_cell_id`, `h3_resolution` (always 8) and
+`geometry` WKB Point, alongside `h3_cell_id` and
 `location_source`. Each queued sample owns its location
 snapshot, and location/country changes finalize the old file before writing
 new-location rows. Existing files retain their original schema and metadata.

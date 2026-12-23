@@ -1,31 +1,29 @@
 # Cairo PMS5003T publication contract
 
 Status: project data-quality policy, 2026-09-30. Firmware source now supports
-owner-provisioned PMS5003T identity and a separate opt-in batch candidate; that
-v2 image has passed host checks but has not been flashed or read back on the
-board. The host daily publication pipeline, Cairo reference validation and
+owner-provisioned PMS5003T identity. It has passed host checks but has not been
+flashed or read back on the board. The host daily publication pipeline, Cairo reference validation and
 dashboard presentation are still to be implemented. This is not an Egyptian
 compliance method or an instrument certification.
 
 ## What the device already records
 
 The Waveshare logger writes one scheduled row every 10 seconds. For PM2.5, use
-`pm25_atmospheric_ug_m3` (the unmodified decoded atmospheric-environment word),
+`pm25_ug_m3` (the unmodified decoded atmospheric-environment word),
 not `pm25_cf1_ug_m3`. Both words are retained. The original 32 UART bytes are
 not archived, so a later decoder cannot replay the frame; the stored raw word,
-parser error counters and firmware/dictionary identity are the audit trail for
+the parser error counters in the footer and the firmware/dictionary identity are the audit trail for
 the present schema. The parser checks `42 4d`, length 28 and checksum, explicitly
 selects PMS5003T, and stores only fresh, error-free measurements after the
-30-second boot warm-up. `pms_status`, frame age, frame receipt time, checksum and
-length error counts stay with each row. Because only the latest frame is taken
+30-second boot warm-up. `sensor_status` stays with each row, and the checksum and length error counts are
+in `health` of the footer. Because only the latest frame is taken
 at each scheduled deadline, changes in the sensor's frame transmission rate do
-not give additional weight to periods of changing concentration. Version 2
-also stores provisioned sticker digits per row, plus an optional count-based
-batch candidate and explicit status. It does not replace the atmospheric PM2.5
-word, and footer `acquisition.calibration_id` remains `unknown`.
+not give additional weight to periods of changing concentration. The footer
+has the sticker serial when the owner typed it, and
+`acquisition.calibration_id` remains `unknown`.
 
-`event_time_utc_us` is null until a host supplies a clock anchor, and becomes
-null again after a Waveshare reboot until another anchor. Never assign upload
+No row is stored before the board has a real time, and after a Waveshare reboot
+it waits for a new clock anchor. Never assign upload
 time or a guessed timestamp to these rows. Keep the original file and columns
 even after a quality filter or correction is introduced.
 
@@ -52,8 +50,8 @@ spikes; retain the original observations and the reason for each exclusion.
 
 1. Archive and expose the original fixed 10-second rows with UTC timestamp,
    Thing/device/boot identity, atmospheric PM2.5, PMS5003T RH and status,
-   clock status and parser counters. A row is eligible for an environmental
-   aggregate only when UTC is anchored, `pms_status = 4`, PM2.5 is present,
+   `time_source` and the parser counters of the footer. A row is eligible for an environmental
+   aggregate only when UTC is anchored, `sensor_status = 4`, PM2.5 is present,
    and no recorded deployment/maintenance quality flag invalidates it.
 2. Deduplicate by Thing, boot and sequence; keep clock corrections and epochs
    auditable. Group scheduled rows into UTC hours and then `Africa/Cairo`
@@ -97,9 +95,9 @@ label is a hypothesis to test, not proof the formula is valid for this enclosure
 in Cairo. Do not select a factor from model name alone or silently stack it
 with another correction. For the supplied `PMS5003T-202604081332` label, the
 published AirGradient batch candidate is
-`0.003964 * particles_gt03_per_01l + 0` µg/m³. Firmware only emits this
-candidate after an owner opt-in and valid fresh PMS frame, and labels its status
-as candidate only. The date portion must be a real calendar date; the sticker
+`0.003964 * particles_gt03_per_01l + 0` µg/m³. Firmware does not store
+it ([record 0008](../../shared/decisions/0008-lean-columns.md)), so compute it on the
+host. The date portion must be a real calendar date; the sticker
 may have 1–9 numeric unit digits after the eight-digit batch.
 
 ## Future peer network
@@ -169,7 +167,7 @@ local fit could be `C_corrected = a * C_atmospheric + b`, or a count-based fit
 at the time scale and location used when fitting. The `a`, `b` and any RH
 coefficients must come from paired reference data and be versioned. AirGradient
 batch coefficients are for its **count-based** path, not multipliers for
-`pm25_atmospheric_ug_m3`. Do not apply a daily-fitted formula to individual
+`pm25_ug_m3`. Do not apply a daily-fitted formula to individual
 10-second rows without validating that use, or compare a corrected mean with
 an uncorrected standard label without saying which data was used.
 

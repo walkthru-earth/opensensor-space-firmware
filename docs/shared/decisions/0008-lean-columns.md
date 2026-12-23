@@ -1,6 +1,7 @@
 # 0008 Store only what is necessary
 
-**Accepted on 2026-12-22. Not built.** Boards still write the old columns.
+**Accepted on 2026-12-22. Built on 2026-12-23**, bench tests still open. What the
+build showed is under [Measured in the build](#measured-in-the-build).
 
 | | |
 | --- | --- |

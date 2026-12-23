@@ -180,7 +180,7 @@ password when that matters.
 
 ## Identity on the wire
 
-- `device_id` in rows, footers, `info` and `HELLO` is the first six bytes of
+- `device_id` in footers, `info` and `HELLO` is the first six bytes of
   SHA-256 over `opensensor-device-id-v1`, a 16 byte random salt in NVS
   `parquet/devsalt` and the Wi-Fi MAC (#172). A published file no longer
   names the factory MAC, and two devices never share an id. A factory reset

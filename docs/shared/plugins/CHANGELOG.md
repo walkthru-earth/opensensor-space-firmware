@@ -2,6 +2,25 @@
 
 Newest first. Versions follow section 7 of the [README](README.md).
 
+## 0.1.15, 2026-12-23
+
+- Field ids come from `registry/columns.json` of stac-opensensor, one list for
+  all boards ([record 0008](../decisions/0008-lean-columns.md)). The gate checks
+  each board column against the type, unit and property of the list, checks that
+  a listed board has exactly its columns, and refuses a change of an old entry
+  against the base branch. `pixi run plugin-headers` writes
+  `firmware/common/src/column_ids.h` from the list.
+- A lock release can carry `restart`. It starts a new table and may drop,
+  rename, move and retype any column. It must name an accepted decision record
+  and a migration entry with the new `dict`. All four boards have one.
+- A segment override can set `opensensor:property`, only together with a new
+  `name`. The status of a second sensor is another property than the status of
+  the main one.
+- New columns on every board. The `sht20` module and the CoreS3 `bm8563` and
+  `ft6336` and the Waveshare `waveshare` local modules are gone, with the
+  `system` segments `runtime`, `clock_close` and `clock_anchor`.
+- New `dict` and `desc` on all four boards.
+
 ## 0.1.14, 2026-12-22
 
 - The gate refuses a board column name of 64 letters (#292). The firmware reader

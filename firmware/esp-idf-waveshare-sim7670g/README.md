@@ -1,20 +1,18 @@
 # Waveshare V2 native ESP-IDF / PMS5003T logger
 
 The current source is pure **ESP-IDF 6.1.1**, firmware identity
-**`idf-waveshare-parquet-v2.40`**, with **88-column** schema
-`waveshare-sim7670g-telemetry-v7` and dictionary `waveshare-sim7670g-telemetry-v10`.
-The original 52 columns retain their order and types, with four nullable
-location fields (`h3_cell_id`, `h3_resolution`, `location_source` and the WKB
-Point `geometry`) and, since v2.7, six battery health columns appended (raw SOC,
-CRATE, gauge STATUS flags, hibernation, `battery_health_state` and
-`battery_minutes_to_empty`) and, since v2.34, 26 columns of an optional SEN63C
-and SPS30 (#292). The shared `power/` classifier reports
+**`idf-waveshare-parquet-v2.41`**, with **50-column** schema
+`waveshare-sim7670g-telemetry-v8` and dictionary `waveshare-sim7670g-telemetry-v11`.
+The PMS5003T is the main sensor and has the plain names, such as `pm25_ug_m3`.
+The optional SEN63C and SPS30 (#292) have the prefix `sen6x_` and `sps30_`. The
+gauge gives `battery_mv`, `battery_percent`, `battery_charge_rate_percent_per_h`
+and `battery_health_state`. The columns and their ids are in
+[decision 0008](../../docs/shared/decisions/0008-lean-columns.md). The shared `power/` classifier reports
 unknown, external power likely, ok, low, critical or settling. A critical
 entry asks the storage worker to finalize the open file once per discharge,
 with bounded retries while the card is busy. It never resets or sleeps. Thresholds are
-uncalibrated and have no bench evidence yet. Since v2.6 the UTC instants are `event_time_utc_us`
-and `clock_anchor_utc_us` with `TIMESTAMP(MICROS, UTC)`, and every leaf
-carries Parquet `field_id` = its 1-based dictionary position (see
+uncalibrated and have no bench evidence yet. The UTC instant is `event_time_utc_us` with
+`TIMESTAMP(MICROS, UTC)` (see
 [mobile migration](../../docs/shared/mobile-migration.md)). The board has two native variants:
 `logger/main.cpp` for the full application and `diagnostic/main.cpp` for the
 retained UART/read-only TF fixture. `board_io.*` owns native UART, I²C, SDMMC
@@ -78,10 +76,9 @@ settings live in the `oscfg` namespace and nothing is copied from the old one.
 It starts empty after that reflash, so the pairing mode and PIN, the display
 flag, Wi-Fi on, the SSID and password, the `lan.on` switch (back to its default
 of on), the LAN sync token, the sensor identity (`sensor.vendor`,
-`sensor.model`, `sensor.serial`, `sensor.batch_candidate`), the location and
+`sensor.model`, `sensor.serial`), the location and
 the NTP settings must be provisioned again, as on a new board. Until the sensor
-identity is set again, Waveshare files carry no sensor identity and
-`pm25_batch_candidate_status` stays 0, disabled. Bonds survive the reflash and
+identity is set again, the footer has no `serial`. Bonds survive the reflash and
 the phone may cache the old GATT table, so forget the board in the phone's
 Bluetooth settings and send `ble.clear_bonds=1` before pairing again. The old
 settings and crash log namespaces stay in flash with the old Wi-Fi password and
@@ -106,8 +103,8 @@ A moving Thing labels each row with the fresh GNSS cell (`location_source`
 [hardware](../../docs/boards/waveshare-esp32-s3-sim7670g/hardware.md) and
 [moving Things](../../docs/shared/time-and-location.md#moving-things-and-gnss).
 OSLogger owns the 10-second monotonic sampling and sole archive worker;
-there is no external RTC anchor. Raw PM/temperature/RH and optional sensor
-identity/batch candidate semantics retain the existing dictionary contract.
+there is no external RTC anchor. The serial the owner typed is in the footer, and
+a new one starts a new file.
 
 Both variants reserve a heap-owned **4 KiB internal DMA transfer buffer** before
 mounting TF and lend it to ESP-IDF for **eight-sector chunks**. The single card
@@ -128,7 +125,7 @@ native Waveshare throughput/coexistence remains unqualified.
 Location starts unset. Owner provisioning supplies a cell and optional
 declared ISO country code. The resolution is fixed at **8** (#139), and only the
 resolution 8 parent of the cell is persisted. Its centre supplies the
-`geometry` WKB Point, alongside `h3_cell_id`, `h3_resolution` (always 8) and
+`geometry` WKB Point, alongside `h3_cell_id` and
 `location_source`. Each queued sample owns its location
 snapshot, and cell or country changes split RAM batches and
 files, preserving older file metadata. See

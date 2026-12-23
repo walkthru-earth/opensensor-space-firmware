@@ -3,8 +3,8 @@
 The ELECROW CrowPanel ESP32-S3 4.2" E-paper HMI v1.2 logs a Sensirion SEN63C
 to Parquet on the microSD card every 10 seconds and shows the readings on its
 400 x 300 black and white panel. The source is pure **ESP-IDF 6.1.1**, firmware
-identity **`idf-crowpanel-parquet-v0.16`**, with the **39-column** schema and
-dictionary `crowpanel-epaper-telemetry-v2`. There are no Arduino APIs or
+identity **`idf-crowpanel-parquet-v0.17`**, with the **16-column** schema
+`crowpanel-epaper-telemetry-v2` and dictionary `crowpanel-epaper-telemetry-v3`. There are no Arduino APIs or
 Arduino component. BLE and LAN sync, the storage worker, the clock and
 location rules are the shared ones the other boards use.
 
@@ -20,15 +20,17 @@ It is not measured on the board yet. See the
 
 ## Columns
 
-The SEN63C columns are `sen6x_status` (0 absent, 1 warming, 2 stale, 3 sensor
-error, 4 valid), `sen6x_device_status` (the raw device status register),
-`pm1_mass_ug_m3`, `pm25_mass_ug_m3`, `pm4_mass_ug_m3`, `pm10_mass_ug_m3`,
-`ambient_temperature_c`, `relative_humidity_percent` and `co2_ppm`. PM and CO2
-are null unless the status is valid. Temperature and humidity are null when the
-sensor is absent, stale or reports an RHT error. The rest are the shared
-system, clock and location columns.
+The board has one air sensor, so its columns have the plain names of
+[decision 0008](../../docs/shared/decisions/0008-lean-columns.md). They are
+`sensor_status` (0 missing, 1 warming, 2 stale, 3 sensor error, 4 valid),
+`sensor_flags` (the raw device status register), `pm1_ug_m3`, `pm25_ug_m3`,
+`pm4_ug_m3`, `pm10_ug_m3`, `ambient_temperature_c`,
+`relative_humidity_percent` and `co2_ppm`. PM and CO2 are null unless the status
+is 4. Temperature and humidity are null when the sensor is missing, stale or
+reports an RHT error. The other seven are the time, boot, order and location
+columns every board has.
 
-LIVE keys are `seq`, `mono`, `utc`, `sen`, `m1`, `m25`, `m4`, `m10`, `t`, `rh`
+LIVE keys are `utc`, `seq`, `st`, `pm1`, `pm25`, `pm4`, `pm10`, `t`, `rh`
 and `co2`, see the [protocol](../../docs/shared/ble-sync-protocol.md).
 
 ## Screen
@@ -90,7 +92,7 @@ pixi run crowpanel-flash <checked port> backup/crowpanel-epaper-42-flash-<stamp>
 
 - `SensorPolicy` is unset, so the board refuses sensor identity provisioning
   until the owner picks a policy.
-- `self_test_field` is `pm25_mass_ug_m3`. The boot self test (#40) marks the
+- `self_test_field` is `pm25_ug_m3`. The boot self test (#40) marks the
   running app valid only after that column holds a valid value within 180 s,
   so a board without a working SEN63C never passes it.
 - The app writes the STAC File Item sidecar `<file>.json` next to each

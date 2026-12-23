@@ -1,6 +1,6 @@
 # STAC firmware audit
 
-> Dated history, kept as written on 2026-10-25. File names such as `aq_logger.cpp` and `station_identity` were renamed later. Read [the decisions](../decisions/README.md) and the current code for today's layout.
+> Dated history, kept as written on 2026-10-25. File names such as `aq_logger.cpp` and `station_identity` were renamed later. Read [the decisions](../decisions/README.md) and the current code for today's layout. Column names and the rule that an id is the position in the table are from before [record 0008](../decisions/0008-lean-columns.md).
 
 Read-only audit of branch `yharby/stac-firmware-audit` at commit `2b49114` (2026-10-25). No firmware code was changed and no board was flashed. All paths are relative to the repository root.
 

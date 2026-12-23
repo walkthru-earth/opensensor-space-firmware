@@ -114,7 +114,7 @@ example.
    [plugin contract](plugins/README.md#writing-a-new-board-once), including its
    `tooling` object (#141). Pull sensors in as segments of the shared modules
    under `firmware/common/sensors/modules/` (`pmsa003`, `pms5003t`, `ltr553`,
-   `sht20`, `max17048`, `battery_health`, `sen63c` and `sps30`) or of a
+   `max17048`, `battery_health`, `sen63c` and `sps30`) or of a
    board local module. When two modules define the same column name, give
    the second one a segment
    [override](plugins/README.md#segment-overrides) that renames it. A
@@ -233,8 +233,7 @@ When a check fails, do this.
   buffers are in PSRAM.
 - **More than 128 columns.** Raise `kColumnCeiling` in `parquet_writer.h` and
   `OS_COLUMN_CEILING` in `firmware/cmake/os_column_limit.cmake` together, to a
-  multiple of 8. Raise `DEVICE_MAX_FIELD_ID` in `tools/compact_archive.py`
-  too. The Item limit grows with it, so change its number in
+  multiple of 8. The Item limit grows with it, so change its number in
   [ble-sync-protocol.md](ble-sync-protocol.md), `sync_codec.h` and
   `tools/parquet_device.py`. `document-room-test` names a tool that was
   missed.

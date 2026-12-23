@@ -38,27 +38,20 @@ Solid arrows describe the device design; dashed arrows are unimplemented downstr
 
 ## Deployment cell and country (native schemas)
 
-The four nullable H3 leaves below arrived in CoreS3 schema v4 (dictionary v3)
-and Waveshare schema v3 (dictionary v3), appended after the former 77 and 52
-field prefixes. The current schema name, dictionary version and total field
-count of each board are not repeated here, because they move with every dictionary bump. Read
-`kSchemaName`, `kDictionaryVersion` and the `static_assert` on `field_count` in
-`firmware/esp-idf-cores3/bringup/telemetry_contract.h` and
-`firmware/esp-idf-waveshare-sim7670g/logger/telemetry_contract.h`, with the
-field order in each board's `telemetry_fields.inc`.
-Parquet `field_id` exists only from CoreS3 schema v5 and Waveshare schema v4
-(commit `e166978`), so older files carry none. The generated board templates under
+Every board has the three nullable location columns below. The current schema name,
+dictionary version and column count of each board are in the
+[status table](../../README.md#status), with the field order in the board's
+`telemetry_fields.inc`. The generated board templates under
 [`docs/shared/templates`](templates/README.md) (#85, #86) list the public
 columns of each published dictionary digest.
 
 | Field | Physical type | Meaning |
 | --- | --- | --- |
-| `h3_cell_id` | INT64 | Official H3 published cell ID, safely within signed range, hex in config |
-| `h3_resolution` | INT32 | Resolution of the published cell, 8 in every located row (#139) |
+| `h3_cell_id` | INT64 | Official H3 published cell ID, safely within signed range, hex in config. It holds its own resolution, always 8 (#139) |
 | `location_source` | INT32 with `INTEGER(8,false)` (UINT8) | Where the row location came from. 0 none, 1 configured, 2 gnss, 3 phone. Classes live in `telemetry_classes.inc` |
 | `geometry` | BYTE_ARRAY with the Parquet `GEOMETRY` logical type, no crs (OGC:CRS84) | 2D WKB Point, little endian, 21 bytes, at the H3 cell centre |
 
-All four are null while the deployment cell is unset, and `geometry` is null
+All three are null while the deployment cell is unset, and `geometry` is null
 exactly when `h3_cell_id` is null. Since the Thing release (#83) the centre is
 no longer two integer columns (decision 32). Each `geometry` chunk carries
 Parquet `GeospatialStatistics` (bbox and geometry type) and no min or max. A
@@ -68,7 +61,7 @@ derives the centre from the published cell, no raw GPS is stored. The
 `opensensor` footer key carries no location (#88). Country is not written to
 the file and is not inferred from H3. A fixed Thing writes
 `location_source` 1. A moving Thing with a GNSS hook writes 2 with a fresh fix
-and four nulls without one ([moving Things](time-and-location.md#moving-things-and-gnss)).
+and three nulls without one ([moving Things](time-and-location.md#moving-things-and-gnss)).
 A moving Thing writes 3 while the RAM only `location.phone_cell` is set
 ([phone cell](time-and-location.md#phone-cell-locationphone_cell), #140).
 
@@ -89,9 +82,7 @@ Device-side metadata generation is conceivable but untested here; it is not reje
 
 At uninterrupted 15-minute rotation, one Thing creates 96 files/day or 35,040/year; 100 Things create 3,504,000/year, before extra splits. File discovery and small-file requests may eventually matter more than byte capacity. Measure query latency/request cost before selecting compaction cadence or table infrastructure.
 
-[Record 0008](decisions/0008-lean-columns.md), accepted and not built, gives all boards one id list, so one Iceberg table can hold every board. The text below is the state today.
-
-Since CoreS3 v6.12 / Waveshare v2.6 (CoreS3 schema v5, Waveshare schema v4) every leaf carries a Parquet `field_id` equal to its 1-based position in the board's `telemetry_fields.inc`, and the UTC fields are `event_time_utc_us`/`clock_anchor_utc_us` annotated `TIMESTAMP(MICROS, isAdjustedToUTC=true)`, which Apache Iceberg maps to `timestamptz` in format v1, v2 and v3 (NANOS would map only to v3 `timestamptz_ns`). Tables are created as Iceberg v3 on the phone or host. The Thing release (#83) is a fresh field table baseline on both boards, which dropped the H3 centre columns and gave CoreS3 ids 80 and 81 and Waveshare ids 55 and 56 new meanings (owner answer to bridge question 36, 2026-10-26). From that baseline field ids are append only. A dictionary may add fields at the end, but never reorder, remove or reuse a position. Readers never key on an id from an earlier dictionary. Files before v6.12 carry no field ids. Since schema v3 (firmware v6, 2026-09-17) every column chunk carries `min_value`/`max_value`/`null_count` statistics; files written by v1–v5 firmware have `null_count` only and bare INT64 nanoseconds. The Thing UUID is in the path and file metadata, not a row column. PyIceberg 0.12 cannot write v3 tables yet, so register files with iceberg-go 0.7.0 `AddFiles` or iceberg-rust 0.9.0 or later. PyIceberg can import some existing files into v2 tables through name mapping, but its partition inference depends on source-column statistics, which older files lack. Do not assume Hive directories automatically populate Iceberg columns. Test compatibility explicitly; host compaction can materialize Thing identity and typed timestamps in a separate curated table. Do not give Iceberg maintenance ownership of the only raw archive copy: imported files can become eligible for deletion by maintenance. [Existing-file import](https://py.iceberg.apache.org/api/#add-files)
+Every column takes its Parquet `field_id` from `registry/columns.json` of stac-opensensor, one list for all boards ([record 0008](decisions/0008-lean-columns.md)), so one Iceberg table can hold every board. Iceberg finds a column by its id and not by its name. The list is append only, and a name or an id is never changed or used again. **Record 0008 starts a new baseline.** Before it an id was the position in the table of the board, and files before CoreS3 v6.12 and Waveshare v2.6 have none. Never put older files in the same Iceberg table. `event_time_utc_us` is annotated `TIMESTAMP(MICROS, isAdjustedToUTC=true)`, which Apache Iceberg maps to `timestamptz` in format v1, v2 and v3 (NANOS would map only to v3 `timestamptz_ns`). Tables are created as Iceberg v3 on the phone or host. Every column chunk carries `min_value`/`max_value`/`null_count` statistics. The Thing UUID is in the path and file metadata, not a row column. PyIceberg 0.12 cannot write v3 tables yet, so register files with iceberg-go 0.7.0 `AddFiles` or iceberg-rust 0.9.0 or later. PyIceberg can import some existing files into v2 tables through name mapping, but its partition inference depends on source-column statistics, which older files lack. Do not assume Hive directories automatically populate Iceberg columns. Test compatibility explicitly; host compaction can materialize Thing identity and typed timestamps in a separate curated table. Do not give Iceberg maintenance ownership of the only raw archive copy: imported files can become eligible for deletion by maintenance. [Existing-file import](https://py.iceberg.apache.org/api/#add-files)
 
 `firmware/common/src/parquet_reader.h` decodes a footer into a caller-owned summary and derives the per-column numbers an Iceberg v3 `DataFile` entry (the same fields as v2) needs. Those are record count, file size, split offsets (row group starts), and per field id the column size, value, null and NaN counts and little-endian lower and upper bounds. It uses no heap and keeps every stack frame under 1 KB. Statistics the footer does not carry are reported as absent, never as zero. Bounds are omitted unless every chunk that holds a non-NaN value has them, and zero float bounds are widened to cover both `-0.0` and `+0.0`. Files without field ids are refused for metrics, so name mapping stays a host decision. Manifests, manifest lists and catalog commits are not written by this code. Today it is host verified only (`pixi run reader-test`, which cross-checks PyArrow and DuckDB, runs crafted hostile footers and a fuzz loop under ASan and UBSan). It is compiled into the firmware component but no board calls it yet.
 
@@ -111,7 +102,7 @@ Our proposed mapping:
 | Location / HistoricalLocation | Deployment geometry and when it applied; unknown until provisioned |
 | Feature of interest | What was observed: local air for PM, board for power health; not automatically the Thing location |
 
-One ObservedProperty may have several Datastreams on one Thing, one column per procedure. A co-location Thing can carry PM2.5 from a PMS5003T, a SEN63C and an SPS30 side by side, each its own column with the same property URI. The plugin gate lets a property repeat on a board only across procedures (#292).
+One ObservedProperty may have several Datastreams on one Thing, one column per procedure. A co-location Thing can carry PM2.5 from a PMS5003T, a SEN63C and an SPS30 side by side, as `pm25_ug_m3`, `sen6x_pm25_ug_m3` and `sps30_pm25_ug_m3`, each its own column with the same property URI. The plugin gate lets a property repeat on a board only across procedures (#292).
 
 One physical Parquet row can supply several semantic observations. Keep the wide row efficient on SD, and project per-instrument results on the host. Group PMS fields into a structured particle result; IMU and power results retain separate provenance. Device health counters are not ambient environmental observations. A driver/procedure identifier is not a sensor serial number or evidence that an optional accessory was attached.
 
@@ -136,21 +127,21 @@ Implementation scope for this revision:
 - A single field dictionary drives column names/types and records procedure group, property URI, unit and validity rule. The property URI comes from the board's `telemetry_semantics.inc`, whose header gives the board neutral rule (a NERC term where one matches exactly, else a `urn:walkthru-earth:property:` quantity). The URNs are local vocabulary identifiers, not claims of an OGC-controlled vocabulary or hosted resolver.
 - Files reference the dictionary by version, source URI and SHA-256, and include a versioned acquisition configuration. Descriptions are not repeated in every row or as a large JSON object in every tiny file.
 - Deployment and calibration identifiers remain explicitly unknown. Owner-declared sensor identity and H3 location can now be provisioned; centers are derived from the retained cell. External deployment history and calibration certification remain future work. Hardware presence and physical coordinates are not invented.
-- Append timing columns with a new schema version: snapshot collection completion, most recent valid PMS frame receipt on the device monotonic clock, and the UTC/monotonic anchor used for each row. Unknown anchors and absent PMS frames remain null.
-- Snapshot start is not simultaneous physical acquisition across all instruments. PMS receipt is host-side frame availability, not the sensor's internal phenomenon time. Upload/ingestion time must be assigned separately by ingestion, never substituted for measurement time.
+- The footer keeps the UTC and monotonic anchor of the last row in `clock`. The timing columns per row are gone since [record 0008](decisions/0008-lean-columns.md).
+- Snapshot start is not simultaneous physical acquisition across all instruments, and not the sensor's internal phenomenon time. Upload/ingestion time must be assigned separately by ingestion, never substituted for measurement time.
 - Preserve 10-second monotonic deadlines, validity/nulls, 900-second rotation (one 90-row row group per completed batch), runtime codec selection, one filesystem owner and immutable finalized files. No new radios, catalog client or OGC HTTP server.
 
-Validate the exact dictionary/schema with host fixtures in both codecs and both readers, check bounded metadata and null/clock behavior, and build the pinned firmware. New file sizes/timings need new board measurements; the previous 73-column compression ratios and offline-capacity arithmetic remain historical baselines, not predictions for an expanded schema. Hardware flashing and readback must be recorded separately from compilation.
+Validate the exact dictionary/schema with host fixtures in both codecs and both readers, check bounded metadata and null/clock behavior, and build the pinned firmware. New file sizes and timings need new board measurements. Hardware flashing and readback must be recorded separately from compilation.
 
 ### Source implementation and usage
 
-Firmware `arduino-cores3-parquet-v3` through `-v5` identify themselves as schema `cores3-telemetry-v2` (numeric row value 2), with **77 columns**; the first 73 names/types/order are retained and four nullable INT64 columns are appended. Firmware `-v6` (2026-09-17) writes schema `cores3-telemetry-v3` (row value 3) with the **same 77 leaves and the same dictionary** (`dictionary_version` stays `cores3-telemetry-v2`): the change is file-level, TIMESTAMP annotations on `event_time_utc_ns`/`clock_anchor_utc_ns`, per-chunk statistics, several row groups per file, `created_by` with the build. The schema is not SensorThings version 2: these are independent version namespaces. No existing SD file is rewritten.
+The schema is not SensorThings version 2, these are independent version namespaces. No existing SD file is rewritten.
 
 Each board has a single-source field dictionary that drives the enum and physical column descriptors in its contract, and the SHA-256 of the dictionary's exact source bytes lives in a digest header. CoreS3 uses [telemetry_fields.inc](../../firmware/esp-idf-cores3/bringup/telemetry_fields.inc), [telemetry_contract.h](../../firmware/esp-idf-cores3/bringup/telemetry_contract.h) and [telemetry_dictionary_digest.h](../../firmware/esp-idf-cores3/bringup/telemetry_dictionary_digest.h). Waveshare uses [telemetry_fields.inc](../../firmware/esp-idf-waveshare-sim7670g/logger/telemetry_fields.inc), [telemetry_contract.h](../../firmware/esp-idf-waveshare-sim7670g/logger/telemetry_contract.h) and [telemetry_dictionary_digest.h](../../firmware/esp-idf-waveshare-sim7670g/logger/telemetry_dictionary_digest.h). On both boards the build and host test reject a stale digest. The source URI names a full commit (#89), and readers still verify the digest rather than trusting the URL alone. The digest covers the `.inc` dictionary, not the entire firmware or all driver behavior. Since CoreS3 v6.13 and Waveshare v2.7 each `FIELD` row also carries its LIVE key, so the digest covers the LIVE key map too. The hash is over raw bytes, so any edit to the file, comments, whitespace and line endings included, moves it. `.gitattributes` pins the file to LF.
 
 Each board also embeds one stac-opensensor v0.1.0 board template, a minified JSON built on the host from the field dictionary, `telemetry_semantics.inc`, `telemetry_classes.inc` and the title and keywords in `telemetry_contract.h`. It sits in `.rodata` as `kTemplateJson` in `telemetry_template.h`, and `desc` in `telemetry_descriptor_digest.h` is the SHA-256 of exactly those bytes. The contract tests fail when either header is stale and validate the template against the pinned schemas. `tools/build-idf-board.sh` checks `desc` before the build and checks the app image holds the same bytes after it. The template's `describedby` link is `kDictionaryUri`, the raw `telemetry_fields.inc` at a full 40 hex commit on `main`, with `file:checksum` `1220` plus the dict digest. The footer `dictionary.uri` inside the `opensensor` key is the same string. `kTemplateHref` names the published template, the raw `docs/shared/templates/<board>/<dict>.json` at a full commit whose bytes hash to `desc` (#89). The footer `template.href` carries it (#88). Commit URLs never move, so the bytes at each link always hash to its digest. `pixi run pinned-uris-test` fails on a `main` or branch URL, on a commit that is not on `main` and on a commit whose bytes miss the digest. Readers trust `dictionary.sha256` and `template.sha256`, never a URL, and fetch the dictionary by its digest. Files written before #88 and #89 carry the old flat `dictionary_uri` (on `main`, which may have moved since) and `dictionary_sha256` keys. That is history only, the app does not read those older files (no backward compatibility, owner decision 14).
 
-Each new file carries exactly one Parquet key-value entry, `opensensor`, whose value is compact JSON per stac-opensensor `footer.json` v0.1.0 at commit `a2d1d03f6b5d4b2c72d59a875858a4e4ef9fdbe5` (pinned in `tools/stac_opensensor/`). A second key, `geo`, holds the GeoParquet 2.0 metadata for the `geometry` column, and no other key is written. Its groups are `thing` (id, device id, board slug, deployment id and `mobility`), `firmware` (with the 32 hex `boot_id` of the file name), `dictionary` (`sha256` is `dict`), `template` (`href` and `sha256`, which is `desc`), `acquisition` (sample period, time semantics, config id, config and calibration id) and `file` (rotation, row groups, rows per group, compression and purpose). The acquisition configuration describes selected settings, not a complete hardware register dump or proof of a successful sensor initialization. Runtime rotation and compression are recorded separately. Metadata `unknown` is an explicit sentinel, not an actual deployment/calibration identifier. Host adapters must translate it to missing context, not join all unknown deployments together.
+Each new file carries exactly one Parquet key-value entry, `opensensor`, whose value is compact JSON per stac-opensensor `footer.json` v0.1.0 at commit `a2d1d03f6b5d4b2c72d59a875858a4e4ef9fdbe5` (pinned in `tools/stac_opensensor/`). A second key, `geo`, holds the GeoParquet 2.0 metadata for the `geometry` column, and no other key is written. Its groups are `thing` (id, device id, board slug, deployment id and `mobility`), `firmware` (with all 32 hex characters of the boot id), `dictionary` (`sha256` is `dict`), `template` (`href` and `sha256`, which is `desc`), `acquisition` (sample period, time semantics, config id, config and calibration id), `clock` (the anchor of the last row), `sensors` (each sensor that answered since boot), `health` (counters at file close) and `file` (rotation, row groups, rows per group, compression and purpose). The acquisition configuration describes selected settings, not a complete hardware register dump or proof of a successful sensor initialization. Runtime rotation and compression are recorded separately. Metadata `unknown` is an explicit sentinel, not an actual deployment/calibration identifier. Host adapters must translate it to missing context, not join all unknown deployments together.
 
 ```sh
 pixi run telemetry-contract-test --sanitize
@@ -174,37 +165,33 @@ sequenceDiagram
     P->>P: Checksum-valid frame received; save monotonic receipt
     L->>L: 10-second deadline; snapshot start and clock anchor
     L->>L: Read available instruments sequentially
-    L->>L: Record collection completion
     L->>W: Queue immutable row
     W->>W: Rotate batch; finalize Parquet on SD
     Note over W,C: Optional upload, off by default. Delay can include offline days
     W-->>C: Upload of finalized bytes, unchanged
 ```
 
-The clock anchor pair in each row supports auditing the UTC mapping without relying on a later mutable global anchor. It does not fix host truncation, transport delay, oscillator drift or unknown sensor integration time. The receipt timestamp identifies even a stale/error-bearing checksum-valid PMS frame, while its measurement values remain governed by `pms_status`. Collection completion is not a physical phenomenon time or sensor result time. Clock corrections larger than two seconds, initial UTC and RTC-to-external upgrades split files using the clock-epoch mechanism; small host/network refreshes retain their epoch with exact new anchors captured per future row.
+The clock anchor in the footer supports auditing the UTC mapping of a file. The time since boot of a row is `event_time_utc_us - anchor_utc_us + anchor_mono_us`. It is exact for rows after the last correction, and an earlier row is off by the sum of the small corrections after it. It does not fix host truncation, transport delay, oscillator drift or unknown sensor integration time. Clock corrections larger than two seconds, initial UTC and RTC-to-external upgrades split files. Small host and network refreshes do not.
 
 | Validity token | Meaning in this implementation |
 | --- | --- |
 | `always` | Populated logger/API status or counter; presence does not establish physical accuracy |
-| `clock_anchored` | An anchor exists for this row's clock epoch (host-supplied this boot, `clock_status = 1`; RTC-restored from an earlier external sync, `clock_status = 2`; or successful Wi-Fi SNTP on this boot, `clock_status = 3`); otherwise null |
-| `pms_present` | At least one checksum-valid frame received this boot, including stale/error-bearing frames |
-| `pms_valid` | `pms_status=4`: present, beyond the warm-up after the last sensor wake (boot, or the first frame after a silence longer than the stale threshold), within stale threshold, sensor error zero |
+| `clock_anchored` | An anchor exists for this row's clock epoch (host-supplied this boot, `time_source = 1`; RTC-restored from an earlier external sync, `time_source = 2`; or successful Wi-Fi SNTP on this boot, `time_source = 3`); otherwise null |
+| `pms_valid` | `sensor_status=4`: present, beyond the warm-up after the last sensor wake (boot, or the first frame after a silence longer than the stale threshold), within stale threshold, sensor error zero |
 | `accel_fresh_finite`, `gyro_fresh_finite` | Corresponding M5 IMU fresh bit and finite value |
 | `mag_fresh` | Corresponding fresh bit; uncalibrated auxiliary raw counts |
 | `imu_temperature_read_finite` | Enabled IMU, successful temperature read and finite value; die, not ambient temperature |
 | `light_valid`, `proximity_valid` | LTR driver validity booleans after fresh read and channel checks; status also reports shared I/O errors |
 | `api_report_unqualified` | M5 API report; not independent proof of battery presence, power flow or accuracy |
 | `battery_range_0_100` | API result within 0–100; battery presence remains unqualified |
-| `rtc_read_ok` | Successful RTC API read of the BM8563 calendar as a diagnostic column (`rtc_date_yyyymmdd`, `rtc_time_hhmmss`, UTC). The row's `event_time_utc_us` never comes from this read; the RTC feeds the clock only through the boot-time seed recorded as `clock_status = 2` |
-| `touch_present` | Nonzero touch count; first reported point |
-| `sd_mounted_cached` | Startup mount succeeded; size values are cached KiB-resolution reports, not hotplug proof |
-| `unavailable` | Intentionally null: unsupported battery current or unresolved SHT20 isolation |
 | `battery_installed` | Waveshare v5. The image declares an installed battery. `battery_health_state` is then always written, with code 0 when no valid cell voltage has been classified yet |
 | `battery_installed_vcell_read_ok` | Waveshare. Battery declared and the MAX17048 VCELL word read and passed its range check, for `battery_mv`. A good VCELL is published even when SOC failed, with `gauge_status=1` and a null percent |
-| `battery_installed_soc_read_ok_range_0_100` | Waveshare. Battery declared and the MAX17048 SOC word read and passed its range check, capped to 0 to 100, for `battery_percent` |
-| `battery_installed_soc_read_ok_uncapped` | Waveshare v5. Battery declared and the MAX17048 SOC read passed its range check, independent of VCELL. The raw percentage is not capped and can exceed 100 on external power |
-| `battery_installed_crate_read_ok`, `battery_installed_status_read_ok`, `battery_installed_mode_read_ok` | Waveshare v5. Battery declared and the matching MAX17048 CRATE, STATUS or MODE register read succeeded. Each register read is independent |
-| `battery_soc_trusted_discharging_within_7_days` | Waveshare v5. SOC read is valid, at most 100%, not settling after a gauge reset, CRATE is negative and the estimate is at most 10080 minutes. A planning estimate, not a measured runtime |
+| `battery_installed_soc_read_ok_uncapped` | Waveshare. Battery declared and the MAX17048 SOC read passed its range check, independent of VCELL. The raw percentage is not capped and can exceed 100 on external power |
+| `battery_installed_crate_read_ok` | Waveshare. Battery declared and the MAX17048 CRATE register read succeeded |
+| `pms_valid_range_0_100` | As `pms_valid`, and the value is within 0 to 100 |
+| `sen6x_valid`, `sps30_valid` | The status of that sensor is 4 |
+| `sen6x_present`, `sps30_present` | That sensor answers and the value is fresh, also in warm up and in a PM error. The status is beside it |
+| `location_present` | The row has an H3 cell |
 
 The `unit` strings are project labels, not a claim of universal UCUM validity. In particular `g` means standard-gravity multiples here, `deg/s` angular velocity, `count/0.1L` cumulative particle counts per 0.1 litre, and `raw_count` is not lux, distance or magnetic field. Codes/bitmasks/calendar encodings require their documented interpretation.
 

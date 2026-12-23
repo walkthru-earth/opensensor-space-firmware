@@ -78,7 +78,7 @@ in `firmware/common/`. Device protocol and telemetry contracts live in
 | Board STAC File Item sidecar (built, #142) and Thing Collection written for the uploader (built, #145), decided in DR 0001 | `firmware/common/stac/AGENTS.md`, `docs/shared/stac-contract/README.md`, `docs/shared/decisions/0001-standalone-thing-stac.md` |
 | Upload to object storage, `up.` keys, providers and the upload task (#81, #144) | `firmware/common/upload/AGENTS.md`, `docs/shared/decisions/0006-upload-to-any-object-storage.md`, `docs/shared/ble-sync-protocol.md#upload-target`, `docs/shared/upload-providers.md` |
 | File names, `data_HHMM` then `data_HHMM_02`, the only form, and the NVS record of used names | `docs/shared/decisions/0007-predictable-names-and-day-index.md` |
-| Which columns a row has, their names, types and `field_id` on every board (accepted 2026-12-22, not built) | `docs/shared/decisions/0008-lean-columns.md` |
+| Which columns a row has, their names, types and `field_id` on every board, one id list for all (built, bench tests open) | `docs/shared/decisions/0008-lean-columns.md` |
 | LAN OTA, boot self test and core dumps (#40) | `firmware/common/connectivity/AGENTS.md`, `firmware/common/runtime/AGENTS.md`, `docs/shared/security-hardening.md` |
 | Host scripts and gates | `tools/AGENTS.md`, `docs/shared/development.md` |
 | 3D printed enclosures, bases, stands and mounts for any set of boards and sensors | `.claude/skills/hardware-design/SKILL.md` (generic rules and steps, new designs in CadQuery, older build123d projects kept on text-to-cad), `.claude/agents/cad-designer.md` (subagent that runs them), `hardware/parts/`, the design folder's `AGENTS.md` when it has one, `pixi run -e cad cad-doctor` (snapshots and slicer presets) |
@@ -175,13 +175,12 @@ in `firmware/common/`. Device protocol and telemetry contracts live in
   `docs/shared/templates/README.md`. PRs that move dict or desc land with a
   merge commit, everything else squashes. A squash would drop the pinned commit
   from main.
-- Parquet columns keep stable `field_id` values (1-based position in the board
-  `telemetry_fields.inc`). From the Thing baseline (#83) the rule is append
-  only, never reorder, remove or reuse a position (owner answer to bridge
-  question 36, 2026-10-26). That baseline dropped the H3 centre columns
-  (decision 32) and is a fresh numbering, readers never key on an id from an
-  earlier dictionary. Decision record 0008, accepted and not built, replaces
-  the position with one id list for all boards. Parquet UTC columns (`*_utc_us`) use `TIMESTAMP(MICROS, UTC)` so
+- Every Parquet column takes its `field_id` from its name, through
+  `registry/columns.json` of stac-opensensor, one list for all boards
+  ([decision 0008](docs/shared/decisions/0008-lean-columns.md)). Never type an
+  id by hand. The list is append only. A name or an id is never changed or used
+  again, and a new column goes in the list there first. Files written before 0008
+  have other ids and never go in the same Iceberg table. Parquet UTC columns (`*_utc_us`) use `TIMESTAMP(MICROS, UTC)` so
   files register in Iceberg v3 tables without rewrites. Do not switch them to
   NANOS, which maps only to v3 `timestamptz_ns` that Spark, Athena and Redshift
   cannot read. LIVE `utc` sends the same microseconds.

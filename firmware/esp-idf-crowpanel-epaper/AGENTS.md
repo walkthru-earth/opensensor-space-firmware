@@ -72,7 +72,7 @@ Never borrow a sibling trial's settings.
   starts a new clock epoch. Location starts unset, H3 res 8 only.
 - Open decisions, both owner calls. `SensorPolicy` is unset, so the board
   refuses sensor identity provisioning. `self_test_field` is
-  `pm25_mass_ug_m3`.
+  `pm25_ug_m3`.
 - The BLE passkey shows on the panel while a phone pairs. Never put it, the
   device PIN, a Wi-Fi PSK or the LAN token in logs, artifacts or docs.
 - Contract changes require `crowpanel-contract-test --sanitize` and
