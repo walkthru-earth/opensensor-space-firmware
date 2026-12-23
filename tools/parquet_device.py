@@ -45,6 +45,7 @@ BEGIN = re.compile(r"PARQUET DATA BEGIN name=(\S+) bytes=(\d+)\Z")
 DATA = re.compile(r"PARQUET DATA offset=(\d+) hex=([0-9a-fA-F]+)\Z")
 END = re.compile(r"PARQUET DATA END name=(\S+) bytes=(\d+) crc32=([0-9a-fA-F]{8})\Z")
 READY = re.compile(r"PARQUET READY name=(\S+)(?: |$)")
+MAX_CLOCK_CORRECTION_US = 2_000_000
 TIME_RESPONSE = re.compile(r"PARQUET TIME epoch_s=(\d+) source=host(?: monotonic_us=\d+)?\Z")
 
 
@@ -212,30 +213,37 @@ def validate_file(path: Path, *, allow_nonfinite: bool = False) -> dict:
         "readers_match": True,
         "columns": columns,
     }
-    if "sequence" in names:
-        sequence = table["sequence"].to_pylist()
-        if any(value is None for value in sequence):
-            raise ValueError("null sequence identity")
-        if any(right <= left for left, right in zip(sequence, sequence[1:])):
-            raise ValueError("sequence is not strictly increasing within this file")
-        summary["sequence"] = {
-            "first": sequence[0] if sequence else None,
-            "last": sequence[-1] if sequence else None,
-            "missing_between_rows": sum(right - left - 1 for left, right in zip(sequence, sequence[1:])),
-        }
-    if "monotonic_us" in names:
-        ticks = table["monotonic_us"].to_pylist()
-        if any(value is None for value in ticks):
-            raise ValueError("null monotonic acquisition time")
-        intervals = [right - left for left, right in zip(ticks, ticks[1:])]
-        if any(delta <= 0 for delta in intervals):
-            raise ValueError("monotonic acquisition time is not strictly increasing")
-        summary["cadence_us"] = {
-            "min": min(intervals) if intervals else None,
-            "max": max(intervals) if intervals else None,
-            "mean": sum(intervals) / len(intervals) if intervals else None,
-            "max_deviation_from_10s": max((abs(delta - 10_000_000) for delta in intervals), default=None),
-        }
+    # Files from before decision record 0008 also have the time since boot.
+    ticks_name = "monotonic_us" if "monotonic_us" in names else "event_time_utc_us"
+    missing = [name for name in ("sequence", ticks_name) if name not in names]
+    if missing:
+        raise ValueError(f"no column {', '.join(missing)}, so gaps and cadence cannot be checked")
+    sequence = table["sequence"].to_pylist()
+    if any(value is None for value in sequence):
+        raise ValueError("null sequence identity")
+    if any(right <= left for left, right in zip(sequence, sequence[1:])):
+        raise ValueError("sequence is not strictly increasing within this file")
+    summary["sequence"] = {
+        "first": sequence[0] if sequence else None,
+        "last": sequence[-1] if sequence else None,
+        "missing_between_rows": sum(right - left - 1 for left, right in zip(sequence, sequence[1:])),
+    }
+    ticks = table[ticks_name].to_pylist()
+    if any(value is None for value in ticks):
+        raise ValueError(f"null {ticks_name}")
+    intervals = [right - left for left, right in zip(ticks, ticks[1:])]
+    # The time since boot never stands still. UTC can step back by a clock
+    # correction, and one above 2 s starts a new file (utc_clock.h).
+    lowest = 1 if ticks_name == "monotonic_us" else -MAX_CLOCK_CORRECTION_US
+    if any(delta < lowest for delta in intervals):
+        raise ValueError(f"{ticks_name} goes back within this file")
+    summary["cadence_us"] = {
+        "column": ticks_name,
+        "min": min(intervals) if intervals else None,
+        "max": max(intervals) if intervals else None,
+        "mean": sum(intervals) / len(intervals) if intervals else None,
+        "max_deviation_from_10s": max((abs(delta - 10_000_000) for delta in intervals), default=None),
+    }
     return summary
 
 

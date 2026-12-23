@@ -10,10 +10,11 @@
 // board with CONFIG_OS_LOGGER_DELTA_INTEGERS writes them (#135).
 //
 // Columns follow prepare_columns() in the shared logger. Every leaf is
-// OPTIONAL with a validity byte, field_id is the 1-based table position and
+// OPTIONAL with a validity byte, field_id comes from the shared column list and
 // the logical type follows telemetry::logical_for, so a "us_since_unix_epoch"
 // INT64 is TIMESTAMP(MICROS, UTC), a "uint8_code" INT32 is UINT8 and a
-// "wkb_point_crs84" BYTE_ARRAY is GEOMETRY.
+// "wkb_point_crs84" BYTE_ARRAY is GEOMETRY. boot_id has its top bit set.
+#include "../firmware/common/src/column_ids.h"
 #include "../firmware/common/src/lz4_codec.h"
 #include "../firmware/common/src/parquet_writer.h"
 #include "../firmware/common/src/telemetry_logical.h"
@@ -39,11 +40,12 @@ struct FieldDef {
   const char *name;
   PhysicalType type;
   const char *unit;
+  std::int32_t field_id;
 };
 
 constexpr FieldDef kFields[] = {
 #define FIELD(name, type, procedure, unit, validity, live, decimals)           \
-  {#name, PhysicalType::type, unit},
+  {#name, PhysicalType::type, unit, opensensor::columns::field_id(#name)},
 #include OS_FIELDS_INC
 #undef FIELD
 };
@@ -54,6 +56,9 @@ struct Row {
   std::array<std::uint64_t, kFieldCount> data{};
   std::array<std::uint8_t, kFieldCount> valid{};
 };
+
+// The first 16 hex digits of the boot id of every row.
+constexpr std::uint64_t kBootId = 0xf123456789abcdefULL;
 
 bool file_sink(void *context, const std::uint8_t *bytes, std::size_t length) {
   return std::fwrite(bytes, 1, length, static_cast<FILE *>(context)) == length;
@@ -69,24 +74,23 @@ void put_float(Row &row, std::size_t field, float value) {
   put32(row, field, bits);
 }
 
-// Deterministic rows. Global row r spans every group. Identity and clock
-// fields are always present and other fields have nulls. Float fields carry a
-// NaN in the first group. In that group every third float field starts at a
-// positive zero and only grows, so its minimum is +0.0 and the writer stores
-// -0.0. The next field only falls and holds a negative zero, so its maximum is
-// -0.0 and the writer stores +0.0. That pins both signed zero rules in the
-// rebuilt statistics.
+// Deterministic rows. Global row r spans every group. The time,
+// the boot and the sequence are always present and other fields have nulls.
+// Float fields carry a NaN in the first group. In that group every third float
+// field starts at a positive zero and only grows, so its minimum is +0.0 and
+// the writer stores -0.0. The next field only falls and holds a negative zero,
+// so its maximum is -0.0 and the writer stores +0.0. That pins both signed zero
+// rules in the rebuilt statistics.
 void fill(Row &row, std::size_t r) {
   for (std::size_t i = 0; i < kFieldCount; ++i) {
     const auto &field = kFields[i];
-    const bool core = i < 9;
-    row.valid[i] = core || (r * 3 + i) % 7 != 0;
+    row.valid[i] = (r * 3 + i) % 7 != 0;
     if (std::strcmp(field.name, "sequence") == 0) {
-      row.data[i] = 1000 + r;
-    } else if (std::strcmp(field.name, "monotonic_us") == 0) {
-      row.data[i] = 10'000'000ULL * (r + 1);
-    } else if (std::strcmp(field.name, "schema_version") == 0) {
-      put32(row, i, 5);
+      put32(row, i, static_cast<std::uint32_t>(1000 + r));
+      row.valid[i] = 1;
+    } else if (std::strcmp(field.name, "boot_id") == 0) {
+      row.data[i] = kBootId;
+      row.valid[i] = 1;
     } else if (field.type == PhysicalType::ByteArray) {
       // Points move each row and span both hemispheres, so the rebuilt
       // GeospatialStatistics box differs per group.
@@ -105,7 +109,7 @@ void fill(Row &row, std::size_t r) {
                std::strcmp(field.unit, "us_since_unix_epoch") == 0) {
       row.data[i] = static_cast<std::uint64_t>(
           1'788'890'000'000'000LL + static_cast<std::int64_t>(r) * 10'000'000);
-      row.valid[i] = r % 11 != 0;
+      row.valid[i] = 1;
     } else if (field.type == PhysicalType::Int64) {
       const auto value =
           (static_cast<std::int64_t>(r) - 45) * 1'234'567'890'123LL +
@@ -157,10 +161,9 @@ int main(int argc, char **argv) {
   for (std::size_t i = 0; i < kFieldCount; ++i) {
     const auto &field = kFields[i];
     const auto logical = telemetry::logical_for(field.type, field.unit);
-    columns[i] = Column{field.name,        field.type,
-                        &rows[0].data[i],  sizeof(Row),
-                        &rows[0].valid[i], sizeof(Row),
-                        logical,           static_cast<std::int32_t>(i + 1)};
+    columns[i] = Column{field.name,  field.type,        &rows[0].data[i],
+                        sizeof(Row), &rows[0].valid[i], sizeof(Row),
+                        logical,     field.field_id};
   }
   telemetry::Workspace workspace{};
   telemetry::Lz4Workspace lz4{};

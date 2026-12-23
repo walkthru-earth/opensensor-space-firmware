@@ -20,8 +20,10 @@ import pyarrow.parquet as pq
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import parquet_footer as footer  # noqa: E402
 
-KEY_COLUMNS = ("sequence", "monotonic_us", "event_time_utc_us", "event_time_utc_ns", "pm25_atmospheric_ug_m3",
-               "accel_x_g")
+# The plain names of decision record 0008, then the ones only older files have.
+KEY_COLUMNS = ("sequence", "event_time_utc_us", "pm25_ug_m3", "ambient_temperature_c", "co2_ppm", "accel_x_g",
+               "monotonic_us", "event_time_utc_ns", "pm25_atmospheric_ug_m3")
+REQUIRED_COLUMNS = ("boot_id", "sequence", "event_time_utc_us")
 # Files from before CoreS3 v6.12 and Waveshare v2.6 keep UTC in nanoseconds.
 UTC_COLUMNS = ("event_time_utc_us", "event_time_utc_ns")
 
@@ -44,6 +46,10 @@ def inspect(path: Path) -> bool:
               f"firmware={firmware.get('version')} compression={file.get('compression')} "
               f"rotation_interval_s={file.get('rotation_interval_s')} row_groups={file.get('row_groups')} "
               f"created_by={md.created_by!r}")
+        # Decision record 0008 keeps these out of the rows.
+        for key in ("clock", "sensors", "health"):
+            if key in doc:
+                print(f"  {key}={json.dumps(doc[key], ensure_ascii=False)}")
     else:
         # Not a current device file, for example a rebuilt partial. Show the
         # raw pairs as they are, with no parsing of older layouts.
@@ -54,6 +60,10 @@ def inspect(path: Path) -> bool:
     for name in ("event_time_utc_us", "clock_anchor_utc_us", "event_time_utc_ns", "clock_anchor_utc_ns"):
         if name in schema.names:
             print(f"  {name}: {schema.field(name).type}")
+    missing = [name for name in REQUIRED_COLUMNS if name not in schema.names]
+    if missing:
+        print(f"  !! no column {', '.join(missing)}, so not a device file of decision record 0008 or later")
+        return False
     # Iceberg registration needs a unique positive field_id on every leaf.
     # Older schemas carry none, which is reported but still a valid file.
     ids = [element.get(footer.SCHEMA_FIELD_ID) for element in meta[footer.FILE_SCHEMA][1:]]

@@ -2,7 +2,8 @@
 
 It is the Waveshare V2 app with its SEN63C and SPS30 columns copied under new
 names and procedures until the table has the wanted size, by default the most
-columns the writer accepts. Nothing here is a real sensor or a real board.
+columns the writer accepts. Nothing here is a real sensor or a real board, so
+the copies get their field ids here and not from the shared column list.
 """
 from __future__ import annotations
 
@@ -15,6 +16,9 @@ import shutil
 import boards as registry
 
 ROOT = Path(__file__).resolve().parent.parent
+# Far above the ids of registry/columns.json and below 1000, where the ids of
+# boards end, so a copy never meets a real column.
+FIRST_COPY_ID = 901
 COLUMNS = int(re.search(r"\bkColumnCeiling = (\d+);",
                         (ROOT / "firmware/common/src/parquet_writer.h").read_text()).group(1))
 SETS = ("sen63c", "sps30")
@@ -44,7 +48,7 @@ def write(app: Path, columns: int = COLUMNS) -> dict:
     originals = {column["name"]: column for column in table}
     real = len(rows)
     copied = [row for row in rows if row[1] in SETS]
-    masks, added = [], 0
+    masks, ids, added = [], {}, 0
     while real + added < columns:
         suffix = f"_c{added // len(copied) + 1}"
         batch = copied[:columns - real - added]
@@ -63,7 +67,7 @@ def write(app: Path, columns: int = COLUMNS) -> dict:
                 masks.append(names[name])
             column.update(name=names[name], title=column["title"] + f" copy {suffix[2:]}")
             column["opensensor:procedure"] = names[column["opensensor:procedure"]]
-            column["opensensor:field_id"] = len(table) + 1
+            ids[names[name]] = column["opensensor:field_id"] = FIRST_COPY_ID + len(ids)
             gate = column.get("opensensor:valid_when", {})
             if gate.get("column") in names:
                 gate["column"] = names[gate["column"]]
@@ -74,8 +78,20 @@ def write(app: Path, columns: int = COLUMNS) -> dict:
     (app / "telemetry_semantics.inc").write_text(semantics)
     (app / "telemetry_classes.inc").write_text(classes)
     contract = (app / "telemetry_contract.h").read_text()
+    lookup = "opensensor::columns::field_id(#name)"
+    # A header of its own, so the compactor fixture reads the same ids.
+    (app / "wide_ids.h").write_text(
+        "#pragma once\n#include <column_ids.h>\n"
+        "// The id of a copied column, else the one of the shared column list.\n"
+        "consteval std::int32_t wide_id(std::string_view name) {\n"
+        + "".join(f'  if (name == "{name}")\n    return {field_id};\n' for name, field_id in ids.items())
+        + "  return opensensor::columns::field_id(name);\n}\n")
+    if contract.count(lookup) != 1:
+        raise SystemExit("wide_board: the Waveshare contract looks up its field ids in another way")
+    contract = contract.replace(lookup, "wide_id(#name)").replace(
+        "#pragma once\n", '#pragma once\n#include "wide_ids.h"\n', 1)
     for old, new in ((f"field_count == {real},", f"field_count == {columns},"),
-                     ('"sps30_device_status"};', '"sps30_device_status"' + "".join(f', "{m}"' for m in masks) + "};")):
+                     ('"sps30_flags"};', '"sps30_flags"' + "".join(f', "{m}"' for m in masks) + "};")):
         if contract.count(old) != 1:
             raise SystemExit(f"wide_board: {old} is not in the Waveshare contract once")
         contract = contract.replace(old, new)

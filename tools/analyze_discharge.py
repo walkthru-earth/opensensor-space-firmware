@@ -5,18 +5,23 @@ Reads every finalized Parquet file of one run, plots the MAX17048 columns
 against time and, given board logs, counts power-critical closes and small
 files per boot. Nothing here opens a serial port or touches the board.
 
-Columns plotted, Waveshare schema v5 (`telemetry_fields.inc`)
+Columns plotted, Waveshare schema v8 (`telemetry_fields.inc`)
 
     battery_mv                          VCELL, mV
-    battery_soc_raw_percent             SOC, uncapped percent
+    battery_percent                     SOC, uncapped percent
     battery_charge_rate_percent_per_h   CRATE, percent per hour
     battery_health_state                0 unknown, 1 external_power_likely,
                                         2 ok, 3 low, 4 critical, 5 settling
 
 Time is `event_time_utc_us`. Rows without UTC cannot be placed on the run's time axis,
 so they are counted as unplaced and still count toward the per boot file
-table. Files written before schema v5 lack the last four columns. They are
-read anyway, the missing columns stay null and the summary lists them.
+table. A file that lacks one of these columns stops the run with exit status 1,
+since a report without the battery values would look like a pass. Files from
+before decision record 0008 have other names and stop it too. Read them with
+the version of this tool from before that record.
+
+The boot is the `boot_id` of the footer, the same 32 digits as `boot=` in the
+log. Its first 16 digits are the `boot_id` column.
 
 Output, under `--out` (default the ignored
 `firmware/esp-idf-waveshare-sim7670g/artifacts/discharge-<UTC stamp>/`)
@@ -29,8 +34,7 @@ A short table goes to stdout. Lines starting with `!` are pass criteria from
 before the first critical row, Critical to cutoff under 182 s (twice the
 91 s retry budget), more than one small file from reboot loop boots, two
 power-critical closes or two `action=finalize` lines in one boot, a finalize
-with no close, a power-close give up, an unreadable file, or a battery
-column absent from every file. The gap at cutoff and the gaps after it, such
+with no close, a power-close give up, or an unreadable file. The gap at cutoff and the gaps after it, such
 as the jump to a recharge boot, are expected and not flagged.
 
 After the discharge run, for the owner (#61 item 1, after step 8)
@@ -90,11 +94,11 @@ DEFAULT_ARTIFACTS = ROOT / "firmware/esp-idf-waveshare-sim7670g/artifacts"
 
 BATTERY_COLUMNS = (
     "battery_mv",
-    "battery_soc_raw_percent",
+    "battery_percent",
     "battery_charge_rate_percent_per_h",
     "battery_health_state",
 )
-ID_COLUMNS = ("boot_id_hi", "boot_id_lo", "sequence", "monotonic_us", "event_time_utc_us")
+ID_COLUMNS = ("boot_id", "sequence", "event_time_utc_us")
 STATE_NAMES = {0: "unknown", 1: "external_power_likely", 2: "ok", 3: "low", 4: "critical", 5: "settling"}
 MASK64 = (1 << 64) - 1
 
@@ -120,21 +124,31 @@ def find_files(root: Path) -> tuple[list[Path], list[Path]]:
     return files, skipped
 
 
-def boot_text(hi, lo) -> str | None:
-    if hi is None or lo is None:
-        return None
-    return f"{int(hi) & MASK64:016x}{int(lo) & MASK64:016x}"
+class MissingColumn(ValueError):
+    """The file is not one of the board this tool is for, so there is no report."""
+
+
+def boot_text(column: int, footer: bytes | None) -> str:
+    """The 32 digits of the footer, which must begin with the column of the rows."""
+    digits = f"{int(column) & MASK64:016x}"
+    full = json.loads(footer or b"{}").get("firmware", {}).get("boot_id")
+    if not isinstance(full, str) or len(full) != 32 or not full.startswith(digits):
+        raise ValueError(f"boot_id {digits} of the rows is not the one of the footer, {full!r}")
+    return full
 
 
 def read_file(path: Path) -> tuple[dict, list[dict]]:
-    """One file to (file record, rows). Absent or null values are None."""
+    """One file to (file record, rows). Null values are None."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
     handle = pq.ParquetFile(path)
     names = set(handle.schema_arrow.names)
-    wanted = [c for c in ID_COLUMNS + BATTERY_COLUMNS if c in names]
-    table = handle.read(columns=wanted)
+    wanted = ID_COLUMNS + BATTERY_COLUMNS
+    missing = [name for name in wanted if name not in names]
+    if missing:
+        raise MissingColumn(f"{path} has no column {', '.join(missing)}")
+    table = handle.read(columns=list(wanted))
     columns: dict[str, list] = {}
     for name in wanted:
         column = table.column(name)
@@ -142,24 +156,25 @@ def read_file(path: Path) -> tuple[dict, list[dict]]:
             column = column.cast(pa.timestamp("us", tz=column.type.tz)).cast(pa.int64())
         columns[name] = column.to_pylist()
     count = table.num_rows
-    blank = [None] * count
+    boots = set(columns["boot_id"])
+    if len(boots) > 1:
+        raise ValueError("a device file has rows of one boot")
+    boot = boot_text(boots.pop(), (handle.schema_arrow.metadata or {}).get(b"opensensor")) if boots else "unknown"
     rows = []
     for i in range(count):
-        row = {name: (columns[name][i] if name in columns else None) for name in ID_COLUMNS + BATTERY_COLUMNS}
+        row = {name: columns[name][i] for name in wanted}
         for name in BATTERY_COLUMNS:
             value = row[name]
             if isinstance(value, float) and not math.isfinite(value):
                 row[name] = None
-        row["boot"] = boot_text(row.pop("boot_id_hi"), row.pop("boot_id_lo")) or "unknown"
+        row["boot"] = boot
         row["utc_us"] = row.pop("event_time_utc_us")
         rows.append(row)
-    boots = sorted({row["boot"] for row in rows}) or ["unknown"]
     record = {
         "path": str(path),
         "rows": count,
-        "boot": boots[0],
-        "absent": [c for c in BATTERY_COLUMNS if c not in names],
-        "unplaced_rows": sum(1 for v in columns.get("event_time_utc_us", blank) if v is None),
+        "boot": boot,
+        "unplaced_rows": columns["event_time_utc_us"].count(None),
     }
     return record, rows
 
@@ -170,6 +185,8 @@ def read_run(root: Path) -> dict:
     for path in files:
         try:
             record, file_rows = read_file(path)
+        except MissingColumn:
+            raise
         except Exception as error:  # keep going, a torn file must not hide the rest
             unreadable.append({"path": str(path), "error": f"{type(error).__name__}: {error}"})
             continue
@@ -207,9 +224,6 @@ def summarize_rows(run: dict, *, small_rows: int, gap_s: float, loop_mv: int = D
         "unplaced_rows": len(rows) - sum(1 for r in rows if r["utc_us"] is not None),
         "unreadable": run["unreadable"],
         "skipped_quarantine": len(run["skipped"]),
-        "absent_columns": sorted({c for f in run["files"] for c in f["absent"]}),
-        "absent_in_every_file": [c for c in BATTERY_COLUMNS
-                                 if run["files"] and all(c in f["absent"] for f in run["files"])],
         "nulls": {c: sum(1 for r in rows if r[c] is None) for c in BATTERY_COLUMNS},
     }
     critical = next((r for r in series if r["battery_health_state"] == 4), None)
@@ -535,8 +549,6 @@ def findings(rows: dict | None, logs: dict | None) -> list[str]:
                        f"means a guard follow-up on #28")
         if rows["unreadable"]:
             out.append(f"{len(rows['unreadable'])} files failed to read")
-        if rows["absent_in_every_file"]:
-            out.append("no file has " + ", ".join(rows["absent_in_every_file"]) + ", is this schema v5?")
     if logs:
         def listed(key: str) -> str:
             return ", ".join(str(i) for i in logs[key])
@@ -561,7 +573,7 @@ def findings(rows: dict | None, logs: dict | None) -> list[str]:
 
 PANELS = (
     ("battery_mv", "battery_mv (mV)"),
-    ("battery_soc_raw_percent", "battery_soc_raw_percent (%)"),
+    ("battery_percent", "battery_percent (%)"),
     ("battery_charge_rate_percent_per_h", "battery_charge_rate_percent_per_h (%/h)"),
     ("battery_health_state", "battery_health_state"),
 )
@@ -615,7 +627,7 @@ def render_svg(series: list[dict], *, gap_s: float, title: str) -> str:
             low, high = low - pad, high + pad
             ticks = [(t, f"{t:g}") for t in nice_ticks(low, high)]
         else:
-            parts.append(f'<text x="{LEFT + 10}" y="{top + PANEL_H / 2}" fill="#a00">all null or absent</text>')
+            parts.append(f'<text x="{LEFT + 10}" y="{top + PANEL_H / 2}" fill="#a00">all null</text>')
             continue
 
         def y_of(value: float, top=top, low=low, high=high) -> float:
@@ -700,8 +712,6 @@ def table(rows: dict | None, logs: dict | None, problems: list[str]) -> str:
             lines.append(f"critical to last row {states['critical_to_last_row_s']:g} s, same boot, up to "
                          f"{states['critical_last_row']} (retry budget about {RETRY_BUDGET_S} s, keep it when "
                          f"this is at least {2 * RETRY_BUDGET_S} s)")
-        if rows["absent_columns"]:
-            lines.append("absent in some files " + ", ".join(rows["absent_columns"]))
         lines.append("")
         lines.append(f"{'boot (parquet)':<34} {'files':>5} {'rows':>7} {'small':>5} {'no utc':>6} {'loop':>4}")
         for boot in rows["boots"]:
@@ -772,8 +782,12 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(f"{path} is not a file")
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     out = args.out or DEFAULT_ARTIFACTS / f"discharge-{stamp}"
-    result = analyze(args.root, args.log, out, small_rows=args.small_rows, gap_s=args.gap_s,
-                     loop_mv=args.loop_mv)
+    try:
+        result = analyze(args.root, args.log, out, small_rows=args.small_rows, gap_s=args.gap_s,
+                         loop_mv=args.loop_mv)
+    except MissingColumn as error:
+        print(f"FAIL {error}", file=sys.stderr)
+        return 1
     sys.stdout.write(result["table"])
     print(f"\nwrote {out / 'summary.json'}" + (f" and {result['plot']}" if "plot" in result else ""))
     return 0

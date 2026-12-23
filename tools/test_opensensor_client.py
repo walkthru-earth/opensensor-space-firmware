@@ -75,7 +75,7 @@ class FakeBoard:
         self.proto = 3
         self.info = {"proto": 3, "fw": "test", "thing": THING, "desc": hashlib.sha256(self.template).hexdigest()[:16],
                      "max_read": 16384, "a_newer_field": {"x": 1}}
-        self.live = {"seq": 7, "pms": 4, "pm25": 12, "rh": None, "a_newer_key": 5}
+        self.live = {"seq": 7, "st": 4, "pm25": 12, "rh": None, "a_newer_key": 5}
         self.status = {"up_s": 90, "buf": 0, "utc_ms": None, "a_newer_key": [1]}
         self.files = {f"{STEM}.parquet": PARQUET, f"{STEM}.json": item(PARQUET), BARE: PARQUET[:4] + b"x" * 9 + b"PAR1"}
         self.refuse = None          # (error code, detail, reason) instead of HELLO
@@ -297,10 +297,10 @@ async def reads_hello_status_live():
 
 @case
 async def finds_pm25_on_every_board_by_property():
-    samples = {"m5stack-cores3": ({"pms": 4, "pm25": 12}, [("pmsa003", 12, "ok")]),
-               "elecrow-crowpanel-epaper-42": ({"sen": 4, "m25": 3.5}, [("sen63c", 3.5, "ok")]),
-               "waveshare-esp32-s3-epaper-397": ({"sen": 1, "m25": None}, [("sen63c", None, "null")]),
-               "waveshare-esp32-s3-sim7670g": ({"pms": 4, "pm25": 0, "sen": 1, "m25": 9, "sps": 4, "s25": 1.5},
+    samples = {"m5stack-cores3": ({"st": 4, "pm25": 12}, [("pmsa003", 12, "ok")]),
+               "elecrow-crowpanel-epaper-42": ({"st": 4, "pm25": 3.5}, [("sen63c", 3.5, "ok")]),
+               "waveshare-esp32-s3-epaper-397": ({"st": 1, "pm25": None}, [("sen63c", None, "null")]),
+               "waveshare-esp32-s3-sim7670g": ({"st": 4, "pm25": 0, "sen": 1, "m25": 9, "sps": 4, "s25": 1.5},
                                                [("pms5003t", 0, "ok"), ("sen63c", None, "invalid"), ("sps30", 1.5, "ok")])}
     assert set(samples) == set(TEMPLATES), "a new board needs a sample here"
     for name, (values, expected) in samples.items():

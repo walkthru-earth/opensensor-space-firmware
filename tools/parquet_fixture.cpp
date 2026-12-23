@@ -109,8 +109,8 @@ int main(int argc, char **argv) {
   if (column_count > 8)
     columns[8] = {"positive_zero", PhysicalType::Float, &first.positive_zero,
                   sizeof(Row)};
-  // Every leaf carries a stable Iceberg field id; the boards use the 1-based
-  // position in their append-only field table, and so does this fixture.
+  // Every leaf carries a stable Iceberg field id. The boards take theirs from
+  // the shared column list, this fixture counts from 1.
   for (size_t i = 0; i < column_count; ++i)
     columns[i].field_id = static_cast<int32_t>(i + 1);
   telemetry::Workspace workspace{};

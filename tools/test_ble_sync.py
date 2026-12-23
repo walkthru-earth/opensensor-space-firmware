@@ -521,7 +521,8 @@ def board_archive() -> dict[str, bytes]:
                                   f"{SIDECAR_DAY}/data_0830.parquet",
                                   f"{SIDECAR_DAY}/data_0845_47.parquet")):
         sink = pa.BufferOutputStream()
-        pq.write_table(pa.table({"sequence": [index * 3 + 1, index * 3 + 2, index * 3 + 3]}), sink)
+        pq.write_table(pa.table({"sequence": [index * 3 + 1, index * 3 + 2, index * 3 + 3],
+                                 "event_time_utc_us": [(index * 3 + row) * 10_000_000 for row in (1, 2, 3)]}), sink)
         files[name] = sink.getvalue().to_pybytes()
         if index < 2:
             files[name.removesuffix(".parquet") + ".json"] = sidecar_for(name, files[name], 3)

@@ -6,7 +6,7 @@ The fixture is generated here with PyArrow in the archive layout of
 docs/shared/telemetry-pipeline.md, so no binary is committed. It covers a
 synced boot with mixed timestamp encodings, nulls and NaN in the battery
 columns and one long gap, reboot loop boots without UTC with small files, a
-pre schema v5 file without the new battery columns, a quarantine file, a
+file without one of the columns, a quarantine file, a
 torn file and board logs with several boots. It also covers a clean single
 boot run with a recharge boot after it, which must have no findings, the
 loop boot rules, Critical to cutoff under 182 s, overlapping LOG_TAIL polls
@@ -46,26 +46,33 @@ def require(condition: bool, description: str) -> None:
 
 
 def hex_boot(boot: tuple[int, int]) -> str:
-    return ad.boot_text(*boot)
+    return "".join(f"{part & (1 << 64) - 1:016x}" for part in boot)
 
 
-def write(path: Path, columns: dict, *, timestamp: bool = True) -> None:
+def write(path: Path, columns: dict, *, timestamp: bool = True, footer: dict | None = None) -> None:
+    """One device file. `boot` in the columns is the id of the footer and gives the boot_id column."""
+    columns = dict(columns)
+    boot = columns.pop("boot", None)
+    if boot is not None:
+        columns = {"boot_id": [boot[0]] * len(columns["sequence"]), **columns}
+        footer = footer or {"firmware": {"boot_id": hex_boot(boot)}}
     fields = []
     for name, values in columns.items():
         if name == "event_time_utc_us":
             kind = pa.timestamp("us", tz="UTC") if timestamp else pa.int64()
-        elif name in ("battery_soc_raw_percent", "battery_charge_rate_percent_per_h"):
+        elif name in ("battery_percent", "battery_charge_rate_percent_per_h"):
             kind = pa.float32()
-        elif name in ("battery_mv", "battery_health_state", "clock_status"):
+        elif name in ("battery_mv", "battery_health_state", "sequence"):
             kind = pa.int32()
         else:
             kind = pa.int64()
         fields.append(pa.field(name, kind))
     path.parent.mkdir(parents=True, exist_ok=True)
-    pq.write_table(pa.table({f.name: pa.array(columns[f.name], type=f.type) for f in fields}), path)
+    schema = pa.schema(fields, metadata={"opensensor": json.dumps(footer)} if footer else None)
+    pq.write_table(pa.table({f.name: pa.array(columns[f.name], type=f.type) for f in fields}, schema=schema), path)
 
 
-def rows(boot, first: int, count: int, *, utc_start: int | None, mv_start: int, state, v5: bool = True,
+def rows(boot, first: int, count: int, *, utc_start: int | None, mv_start: int, state,
          gap_after: int | None = None) -> dict:
     seq = list(range(first, first + count))
     utc = None
@@ -75,17 +82,14 @@ def rows(boot, first: int, count: int, *, utc_start: int | None, mv_start: int, 
             utc.append(t)
             t += 10_000_000 if i != gap_after else 120_000_000
     columns = {
-        "boot_id_hi": [boot[0]] * count,
-        "boot_id_lo": [boot[1]] * count,
+        "boot": boot,
         "sequence": seq,
-        "monotonic_us": [s * 10_000_000 for s in seq],
         "event_time_utc_us": utc if utc is not None else [None] * count,
         "battery_mv": [mv_start - i for i in range(count)],
     }
-    if v5:
-        columns["battery_soc_raw_percent"] = [100.0 - (mv_start - 4100 + i) * -0.1 for i in range(count)]
-        columns["battery_charge_rate_percent_per_h"] = [-5.0] * count
-        columns["battery_health_state"] = [state(mv_start - i) for i in range(count)]
+    columns["battery_percent"] = [100.0 - (mv_start - 4100 + i) * -0.1 for i in range(count)]
+    columns["battery_charge_rate_percent_per_h"] = [-5.0] * count
+    columns["battery_health_state"] = [state(mv_start - i) for i in range(count)]
     return columns
 
 
@@ -95,15 +99,15 @@ def state_for(mv: int) -> int:
 
 def build_run(root: Path) -> None:
     dated = root / "output" / THING / "year=2026" / "month=10" / "day=20"
-    # Pre v5 file of an earlier boot, no soc, crate or state columns.
+    # A file of an earlier boot.
     write(dated / "data_2345.parquet",
-          rows(BOOT_D, 1, 60, utc_start=T0 - 700_000_000, mv_start=4180, state=state_for, v5=False),
+          rows(BOOT_D, 1, 60, utc_start=T0 - 700_000_000, mv_start=4180, state=state_for),
           timestamp=False)
     first = rows(BOOT_A, 1, 90, utc_start=T0, mv_start=3440, state=state_for)
     first["battery_mv"][5] = None  # gauge VCELL read failure
-    first["battery_soc_raw_percent"][6] = float("nan")
+    first["battery_percent"][6] = float("nan")
     first["battery_charge_rate_percent_per_h"][7] = None
-    first["battery_health_state"][8] = None  # absent battery, never on a v5 board but must not crash
+    first["battery_health_state"][8] = None  # absent battery, never on this board but must not crash
     write(dated / "data_0000.parquet", first)
     second = rows(BOOT_A, 91, 90, utc_start=T0 + 900_000_000, mv_start=3350, state=state_for, gap_after=40)
     write(dated / "data_0015.parquet", second, timestamp=False)
@@ -447,20 +451,17 @@ def test_run(work: Path) -> None:
     summary = ad.summarize_rows(run, small_rows=30, gap_s=30.0)
     require(summary["rows"] == 60 + 90 + 90 + 5 + 3, f"rows {summary['rows']}")
     require(summary["placed_rows"] == 240 and summary["unplaced_rows"] == 8, f"{summary}")
-    require(summary["absent_columns"] == ["battery_charge_rate_percent_per_h", "battery_health_state",
-                                          "battery_soc_raw_percent"], f"{summary['absent_columns']}")
-    require(summary["absent_in_every_file"] == [], "v5 files exist")
     require(summary["nulls"]["battery_mv"] == 1, f"{summary['nulls']}")
-    require(summary["nulls"]["battery_soc_raw_percent"] == 60 + 1, "absent plus NaN count as null")
-    require(summary["nulls"]["battery_charge_rate_percent_per_h"] == 61, f"{summary['nulls']}")
-    require(summary["nulls"]["battery_health_state"] == 61, f"{summary['nulls']}")
+    require(summary["nulls"]["battery_percent"] == 1, "a NaN counts as null")
+    require(summary["nulls"]["battery_charge_rate_percent_per_h"] == 1, f"{summary['nulls']}")
+    require(summary["nulls"]["battery_health_state"] == 1, f"{summary['nulls']}")
     require(summary["gaps"]["count"] == 2, f"the 120 s gap and the boot gap, {summary['gaps']}")
     require(summary["gaps"]["largest_s"] == 120.0, f"{summary['gaps']}")
     require(summary["battery_mv"]["first"] == 4180 and summary["battery_mv"]["min"] == 3261, f"{summary}")
     states = summary["states"]
-    require(list(states["first"]) == ["low", "critical"], f"first entries {states['first']}")
+    require(list(states["first"]) == ["ok", "low", "critical"], f"first entries {states['first']}")
     require(states["first"]["critical"] == ad.iso(T0 + 90 * 10_000_000), f"{states['first']}")
-    require([t["to"] for t in states["transitions"]] == ["critical"], f"{states['transitions']}")
+    require([t["to"] for t in states["transitions"]] == ["low", "critical"], f"{states['transitions']}")
     # Critical at row 91, the 120 s gap after row 131 ends the segment.
     require(states["critical_to_last_row_s"] == 400.0, f"{states}")
     require(summary["gaps"]["before_critical"] == 1, f"the boot D to A gap only, {summary['gaps']}")
@@ -474,13 +475,13 @@ def test_run(work: Path) -> None:
     problems = ad.findings(summary, None)
     require(any("before the first critical row" in p for p in problems), f"{problems}")
     require(not any("under 182 s" in p for p in problems), f"{problems}")
-    require(hex_boot(BOOT_A).endswith("fafafafafafafafa"), "negative boot_id_lo prints as unsigned hex")
+    require(hex_boot(BOOT_A).endswith("fafafafafafafafa"), "a negative half prints as unsigned hex")
 
     svg = ad.render_svg(ad.placed(run["rows"]), gap_s=30.0, title="t")
     require(svg.startswith("<svg") and svg.rstrip().endswith("</svg>"), "svg wraps")
     require(svg.count("<polyline") >= 8, f"each panel has segments, got {svg.count('<polyline')}")
     require("stroke-dasharray" in svg, "critical marker drawn")
-    require("all null or absent" not in svg, "every panel has values")
+    require("all null" not in svg, "every panel has values")
 
     out = work / "report"
     log = work / "capture.log"
@@ -501,30 +502,48 @@ def test_run(work: Path) -> None:
     require(not (work / "log-only" / "discharge.svg").exists(), "no plot without Parquet")
 
 
-def test_absent_battery(work: Path) -> None:
-    root = work / "old"
-    columns = rows(BOOT_D, 1, 40, utc_start=T0, mv_start=4000, state=state_for, v5=False)
-    del columns["battery_mv"]
-    write(root / "data_0000.parquet", columns)
+def test_missing_columns(work: Path) -> None:
+    """A file without one of the columns stops the run, the battery values never just go away."""
+    columns = rows(BOOT_D, 1, 40, utc_start=T0, mv_start=4000, state=state_for)
+    for name in (*ad.BATTERY_COLUMNS, "sequence", "event_time_utc_us", "boot_id"):
+        root = work / f"without-{name}"
+        write(root / "data_0000.parquet", columns)
+        short = {k: v for k, v in columns.items() if k != name and not (name == "boot_id" and k == "boot")}
+        if name == "sequence":
+            short = {"boot_id": [BOOT_D[0]] * 40, **{k: v for k, v in short.items() if k != "boot"}}
+        write(root / "data_0015.parquet", short)
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+            status = ad.main([str(root), "--out", str(work / "none")])
+        require(status == 1 and f"has no column {name}" in errors.getvalue(), f"{name} {status} {errors.getvalue()}")
+        require(not (work / "none").exists(), "no report is written")
+
+
+def test_null_battery(work: Path) -> None:
+    """A gauge that never answered gives nulls, which the table and the plot show."""
+    root = work / "null"
+    columns = rows(BOOT_D, 1, 40, utc_start=T0, mv_start=4000, state=state_for)
+    write(root / "data_0000.parquet", columns | {name: [None] * 40 for name in ad.BATTERY_COLUMNS})
     run = ad.read_run(root)
     summary = ad.summarize_rows(run, small_rows=30, gap_s=30.0)
-    require(summary["absent_in_every_file"] == list(ad.BATTERY_COLUMNS), f"{summary['absent_in_every_file']}")
     require(summary["nulls"]["battery_mv"] == 40 and "battery_mv" not in summary, f"{summary}")
     require(summary["states"]["first"] == {} and "critical_to_last_row_s" not in summary["states"], "no states")
-    require(run["files"][0]["boot"] == hex_boot(BOOT_D), "boot from the id columns")
+    require(run["files"][0]["boot"] == hex_boot(BOOT_D), "boot from the footer")
     svg = ad.render_svg(ad.placed(run["rows"]), gap_s=30.0, title="t")
-    require(svg.count("all null or absent") == 3, "three panels empty, state panel has fixed ticks")
-    require(any("is this schema v5" in p for p in ad.findings(summary, None)), "absent columns flagged")
+    require(svg.count("all null") == 3, "three panels empty, state panel has fixed ticks")
     require("no rows with event_time_utc_us" in ad.render_svg([], gap_s=30.0, title="t"), "empty plot")
-    table = ad.table(summary, None, [])
-    require("no values" in table, table)
+    require("no values" in ad.table(summary, None, []), "table")
 
-    # No identity columns, so the boot is unknown.
-    bare = work / "bare"
-    write(bare / "data.parquet", {"battery_mv": [3700, None]})
-    record, file_rows = ad.read_file(bare / "data.parquet")
-    require(record["boot"] == "unknown" and record["unplaced_rows"] == 2, f"{record}")
-    require([r["battery_mv"] for r in file_rows] == [3700, None], f"{file_rows}")
+
+def test_boot_identity(work: Path) -> None:
+    """The boot_id column must be the first half of the footer id, or the file is not trusted."""
+    root = work / "boots"
+    columns = rows(BOOT_A, 1, 5, utc_start=T0, mv_start=4000, state=state_for)
+    write(root / "wrong.parquet", columns, footer={"firmware": {"boot_id": hex_boot(BOOT_B)}})
+    write(root / "right.parquet", columns)
+    run = ad.read_run(root)
+    require([f["boot"] for f in run["files"]] == [hex_boot(BOOT_A)], f"{run['files']}")
+    require(len(run["unreadable"]) == 1 and "wrong.parquet" in run["unreadable"][0]["path"], f"{run['unreadable']}")
 
 
 def main() -> None:
@@ -533,7 +552,9 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="aq-discharge-") as temporary:
         work = Path(temporary)
         test_run(work)
-        test_absent_battery(work)
+        test_missing_columns(work)
+        test_null_battery(work)
+        test_boot_identity(work)
         test_overlapping_polls(work)
         test_clean_single_boot(work)
         test_loop_boots(work)

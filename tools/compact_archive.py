@@ -15,15 +15,15 @@ The output is LZ4_RAW Parquet with V2 data pages, sorted by Thing, H3 cell and
 event time, with every device column keeping its field id and its logical
 type, so the UTC columns stay TIMESTAMP(MICROS, UTC). The Thing UUID that the
 device keeps only in the path and footer becomes a `thing_id` UUID column with
-host field id 1001, outside the device range 1 to 128 (`kColumnCeiling`) and far
-from the ids Iceberg reserves near 2^31. The `geo` key is GeoParquet 2.0 with
+host field id 1001, above the ids 1 to 999 of registry/columns.json and far from
+the ids Iceberg reserves near 2^31. The `geo` key is GeoParquet 2.0 with
 the union of the source boxes, and `opensensor_compaction` records the sources.
 
 Nothing under the input root is written. Files with another
-name or folder, files without field ids and files that do not parse are listed
-as skipped with a reason. A Thing id in the footer that differs from the path, a row
+name or folder, files without field ids, files from before decision record 0008
+and files that do not parse are listed as skipped with a reason. A Thing id in the footer that differs from the path, a row
 whose UTC date differs from its path date, a column name that maps to two
-field ids within a board and a duplicate (device, boot, sequence) key each
+field ids within a board and a duplicate (Thing, boot, sequence) key each
 stop the run. Before a file is published the tool checks row counts, a
 multiset hash of every row and an exact EXCEPT ALL both ways, field ids,
 logical types and codecs, and that every source still has the SHA-256 it had
@@ -67,10 +67,11 @@ import pyarrow.parquet as pq
 
 TOOL_ID = "opensensor-space-firmware compact_archive 0.1.0"
 THING_FIELD_ID = 1001
-DEVICE_MAX_FIELD_ID = 128  # telemetry::kColumnCeiling
+DEVICE_MAX_FIELD_ID = 999  # registry/columns.json, the ids of boards end here
 HIVE_TYPES = "{'thing': UUID, 'year': INTEGER, 'month': INTEGER, 'day': INTEGER}"
-SORT_KEYS = ("thing_id", "h3_cell_id", "event_time_utc_us", "device_id", "boot_id_hi", "boot_id_lo", "sequence")
-ROW_KEY = ("device_id", "boot_id_hi", "boot_id_lo", "sequence")
+SORT_KEYS = ("thing_id", "h3_cell_id", "event_time_utc_us", "boot_id", "sequence")
+# `thing` is the hive column of the path. One Thing never gives a boot id twice.
+ROW_KEY = ("thing", "boot_id", "sequence")
 ROW_GROUP_SIZE = 122_880
 DATED = re.compile(
     r"(?:^|/)thing=(?P<thing>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
@@ -168,6 +169,8 @@ def inspect(path: Path, rel: str, match: re.Match) -> Source | str:
         if raw is None:
             return "no field ids"
         ids[item.name] = int(raw)
+    if "boot_id" not in ids:
+        return "no boot_id column, written before decision record 0008"
     kv = meta.metadata or {}
     if b"opensensor" not in kv:
         return "no opensensor footer key"
@@ -283,7 +286,7 @@ def check_input(con: duckdb.DuckDBPyConnection, relation: str, partition: Partit
         f"SELECT count(*) FROM (SELECT {keys} FROM {relation} GROUP BY ALL HAVING count(*) > 1)"
     ).fetchone()[0]
     if duplicates:
-        raise CompactError(f"{partition.directory()}: {duplicates} (device, boot, sequence) keys repeat")
+        raise CompactError(f"{partition.directory()}: {duplicates} (Thing, boot, sequence) keys repeat")
     return rows
 
 
@@ -314,10 +317,9 @@ def check_output_schema(path: Path, partition: Partition, columns: list[tuple[st
         for name, kind in source.logical.items():
             if written.get(name) != kind:
                 raise CompactError(f"{path.name}: column {name} is {written.get(name)}, source {source.rel} has {kind}")
-    for name in ("event_time_utc_us", "clock_anchor_utc_us"):
-        kind = written.get(name)
-        if kind is not None and ("isAdjustedToUTC=true" not in kind or "microseconds" not in kind):
-            raise CompactError(f"{path.name}: {name} is {kind}, not TIMESTAMP(MICROS, UTC)")
+    kind = written.get("event_time_utc_us") or ""
+    if "isAdjustedToUTC=true" not in kind or "microseconds" not in kind:
+        raise CompactError(f"{path.name}: event_time_utc_us is {kind}, not TIMESTAMP(MICROS, UTC)")
     # PyArrow names the LZ4_RAW codec "LZ4", so read the codec names DuckDB
     # takes from the footer, which keep LZ4_RAW apart from the Hadoop LZ4.
     codecs = {row[0] for row in duckdb.execute(
@@ -668,7 +670,7 @@ def sorted_ids(paths: list[str]) -> dict[str, int]:
         return {}
     schema = pq.ParquetFile(paths[0]).schema_arrow
     return {f.name: int((f.metadata or {}).get(b"PARQUET:field_id", b"-1")) for f in schema
-            if f.name in ("thing_id", "schema_version", "sequence", "geometry")}
+            if f.name in ("thing_id", "boot_id", "sequence", "geometry")}
 
 
 def main(argv: list[str] | None = None) -> int:

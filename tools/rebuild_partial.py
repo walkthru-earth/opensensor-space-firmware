@@ -18,6 +18,11 @@ never modified. The output goes to a separate directory, never overwrites an
 existing file, and is checked with parquet_device.validate_file, which makes
 PyArrow and DuckDB agree before the tool reports success.
 
+The field ids come from registry/columns.json, by name (decision record 0008). A
+field table from before that record, which has no boot_id column, numbered its
+columns by their place, so a file of such a boot keeps those ids. Take the table
+from the tag of the firmware that wrote the file.
+
 Usage examples
 
     pixi run rebuild-partial --board waveshare --out rebuilt/ a.partial
@@ -49,6 +54,7 @@ import boards
 from parquet_footer import Reader
 
 ROOT = Path(__file__).resolve().parent.parent
+REGISTRY = ROOT / "tools/stac_opensensor/registry/columns.json"
 TOOL_ID = "opensensor-space-firmware rebuild_partial version 1"
 MAX_ROW_GROUPS = 8  # telemetry::kMaxRowGroups
 MAX_ROWS = 65536  # telemetry::kMaxRows
@@ -93,6 +99,7 @@ class Field:
     name: str
     type: int
     unit: str
+    field_id: int
 
     @property
     def timestamp(self) -> bool:
@@ -109,9 +116,18 @@ class Field:
 
 def load_fields(path: Path) -> list[Field]:
     text = Path(path).read_text()
-    fields = [Field(m[1], TYPES[m[2]], m[3]) for m in FIELD_RE.finditer(text)]
-    if not fields:
+    rows = list(FIELD_RE.finditer(text))
+    if not rows:
         raise RebuildError(f"no FIELD rows in {path}")
+    if any(m[1] == "boot_id" for m in rows):
+        listed = {name: column["field_id"] for name, column in json.loads(REGISTRY.read_text())["columns"].items()}
+        unknown = [m[1] for m in rows if m[1] not in listed]
+        if unknown:
+            raise RebuildError(f"{path} has columns that are not in {REGISTRY.relative_to(ROOT)}: {unknown}")
+        ids = [listed[m[1]] for m in rows]
+    else:
+        ids = list(range(1, len(rows) + 1))
+    fields = [Field(m[1], TYPES[m[2]], m[3], i) for m, i in zip(rows, ids, strict=True)]
     for f in fields:
         if f.type == BYTE_ARRAY and not f.geometry:
             raise RebuildError(f"{f.name} is a BYTE_ARRAY the writer does not emit")
@@ -465,14 +481,14 @@ def statistics(kind: int, chunk: Chunk) -> tuple[int, int, bytes | None, bytes |
     return nulls, 0, struct.pack(fmt, max(chunk.values)), struct.pack(fmt, min(chunk.values))
 
 
-def schema_element(out: Out, f: Field, field_id: int) -> None:
+def schema_element(out: Out, f: Field) -> None:
     leaf = Struct(out)
     leaf.number(1, I32, f.type)
     leaf.number(3, I32, 1)  # OPTIONAL, every board leaf has a validity byte
     leaf.binary(4, f.name.encode())
     if f.uint8:
         leaf.number(6, I32, CONVERTED_UINT8)
-    leaf.number(9, I32, field_id)
+    leaf.number(9, I32, f.field_id)
     if f.uint8:
         leaf.field(10, STRUCT)
         logical = Struct(out)
@@ -608,8 +624,8 @@ def footer(fields: list[Field], groups: list[Group], codec: int, kv: list[tuple[
     root.binary(4, b"telemetry")
     root.number(5, I32, len(fields))
     root.end()
-    for i, f in enumerate(fields):
-        schema_element(out, f, i + 1)
+    for f in fields:
+        schema_element(out, f)
     file.number(3, I64, sum(g.rows for g in groups))
     file.field(4, LIST)
     out.list(STRUCT, len(groups))

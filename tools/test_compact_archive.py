@@ -6,8 +6,8 @@ tools/compactor_fixture.cpp writes dated Hive trees with exactly the firmware
 writer and two board field tables (CoreS3 bringup, CrowPanel logger), one
 boot per Thing, in UTC rotation windows. The test compacts a tree that
 crosses a month boundary, with a located and an unlocated board, a
-STORE_UNCOMPRESSED Thing, a file with another name and a file without field ids, by
-month and by day. It checks row counts, content, field ids, logical types,
+STORE_UNCOMPRESSED Thing, a file with another name, a file without field ids and a
+file from before decision record 0008, by month and by day. It checks row counts, content, field ids, logical types,
 codecs, sort order and provenance, that sources stay byte for byte, that a
 rerun and an existing output are refused, and that verify catches a changed
 source or output. Then it breaks the input in ways a real archive can (footer
@@ -35,6 +35,7 @@ import pyarrow.parquet as pq
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compact_archive as ca  # noqa: E402
+import contract_columns  # noqa: E402
 from host_cxx import CXX_STD  # noqa: E402
 import wide_board  # noqa: E402
 
@@ -43,9 +44,10 @@ BOARDS = {
     "cores3": ("firmware/esp-idf-cores3/bringup/telemetry_fields.inc", "m5stack-cores3"),
     "crowpanel": ("firmware/esp-idf-crowpanel-epaper/logger/telemetry_fields.inc", "elecrow-crowpanel-epaper-42"),
 }
-# Thing, fixture, codec, boot, start (UTC), files, rotation seconds, H3 cell.
+# Thing, fixture, codec, boot, start (UTC), files, rotation seconds, H3 cell. The
+# first boot id has its top bit set, so its column is negative.
 THINGS = [
-    ("6875c9dc-b5ba-4461-9154-ea2770be9879", "cores3", "lz4", "4e1530a2ddf7f63740bbb9562a209228",
+    ("6875c9dc-b5ba-4461-9154-ea2770be9879", "cores3", "lz4", "ce1530a2ddf7f63740bbb9562a209228",
      dt.datetime(2026, 10, 31, 23, 7, 30, tzinfo=dt.UTC), 6, 900, "883e6640b9fffff"),
     ("6875c9dc-b5ba-4461-9154-ea2770be987a", "cores3", "none", "4e1530a2ddf7f63740bbb9562a20922a",
      dt.datetime(2026, 10, 31, 23, 15, 0, tzinfo=dt.UTC), 5, 900, "883e6640b1fffff"),
@@ -62,12 +64,14 @@ def require(condition: bool, description: str) -> None:
 OFF_SLOT = ("data_2301.parquet", "data_2310_02.parquet", "data_2359.parquet")
 
 
-def compile_fixture(inc: Path, exe: Path, sanitize: bool) -> None:
+def compile_fixture(inc: Path, exe: Path, sanitize: bool, ids: Path | None = None) -> None:
     command = [
         "clang++", CXX_STD, "-Wall", "-Wextra", "-Werror",
         "-I", str(ROOT / "firmware/common/vendor/lz4"),
         f'-DOS_FIELDS_INC="{inc.resolve()}"',
     ]
+    if ids is not None:
+        command += [f'-DOS_FIELD_IDS="{ids}"', "-I", str(ROOT / "firmware/common/src")]
     if sanitize:
         command += ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
     command += [
@@ -90,7 +94,7 @@ def build_tree(work: Path, fixtures: dict[str, Path]) -> tuple[Path, int]:
             "dictionary": {"sha256": "fixture"}, "template": {"sha256": "fixture"},
         }), encoding="utf-8")
         run = subprocess.run([
-            str(fixtures[board]), str(raw), codec, thing, boot, str(74886896839488 + i),
+            str(fixtures[board]), str(raw), codec, thing, boot,
             str(int(start.timestamp()) * 1_000_000), str(files), str(rotation), cell,
             str(312345678 + i), str(300456789 + i), str(7 + i), str(footer),
         ], check=True, capture_output=True, text=True)
@@ -106,6 +110,11 @@ def build_tree(work: Path, fixtures: dict[str, Path]) -> tuple[Path, int]:
     # A file from a writer without field ids, at a dated Thing path.
     without_ids = first.parent / "data_2345_99.parquet"
     pq.write_table(pa.table({"sequence": pa.array([1, 2], pa.int32())}), without_ids)
+    # A file with the columns before decision record 0008, whose `sequence` is
+    # INT64 with field id 4. It stays on the archive and is only listed.
+    old = pa.schema([pa.field(name, pa.int64(), metadata={b"PARQUET:field_id": str(field_id).encode()})
+                     for name, field_id in (("device_id", 2), ("boot_id_hi", 3), ("sequence", 4))])
+    pq.write_table(pa.table([pa.array([1, 2], pa.int64())] * 3, schema=old), first.parent / "data_2345_98.parquet")
     return raw, rows
 
 
@@ -132,13 +141,18 @@ def check_output_file(path: Path, board: str) -> None:
     schema = parquet.schema_arrow
     ids = {f.name: int((f.metadata or {}).get(b"PARQUET:field_id", b"-1")) for f in schema}
     require(ids["thing_id"] == ca.THING_FIELD_ID, f"{path.name}: thing_id field id")
+    registry = json.loads(contract_columns.REGISTRY.read_text())
     device = {n: i for n, i in ids.items() if n != "thing_id"}
-    require(sorted(device.values()) == list(range(1, len(device) + 1)), f"{path.name}: device field ids 1..N")
-    for name in ("event_time_utc_us", "clock_anchor_utc_us"):
-        if name in ids:
-            kind = schema.field(name).type
-            require(pa.types.is_timestamp(kind) and kind.unit == "us" and kind.tz == "UTC",
-                    f"{path.name}: {name} is {kind}")
+    listed = {n: registry["columns"][n]["field_id"] for n in device if n in registry["columns"]}
+    if board in registry["boards"]:
+        require(sorted(device) == sorted(registry["boards"][board]), f"{path.name}: the columns of {board}")
+    else:
+        # The synthetic wide board has copies with ids of its own.
+        require(all(900 < i < 1000 for n, i in device.items() if n not in listed), f"{path.name}: ids of the copies")
+    require({n: device[n] for n in listed} == listed, f"{path.name}: field ids of the shared column list")
+    kind = schema.field("event_time_utc_us").type
+    require(pa.types.is_timestamp(kind) and kind.unit == "us" and kind.tz == "UTC",
+            f"{path.name}: event_time_utc_us is {kind}")
     codecs = {r[0] for r in duckdb.execute("SELECT DISTINCT compression FROM parquet_metadata(?)",
                                            [str(path)]).fetchall()}
     require(codecs == {"LZ4_RAW"}, f"{path.name}: codecs {codecs}")
@@ -163,7 +177,7 @@ def check_compact(raw: Path, rows: int, work: Path) -> None:
     require(tree_digest(raw) == before, "sources unchanged after a month run")
     require(report["totals"]["rows"] == rows, f"month rows {report['totals']['rows']} != {rows}")
     reasons = sorted(item["reason"] for item in report["skipped"])
-    require(reasons == ["no field ids"] + ["not a data_HHMM file in a Thing day folder"] * (1 + len(OFF_SLOT)),
+    require(reasons == ["no boot_id column, written before decision record 0008", "no field ids"] + ["not a data_HHMM file in a Thing day folder"] * (1 + len(OFF_SLOT)),
             f"skip reasons {reasons}")
     dirs = sorted(Path(o["path"]).parent.as_posix() for o in report["outputs"])
     require(dirs == [
@@ -174,6 +188,12 @@ def check_compact(raw: Path, rows: int, work: Path) -> None:
         require(output["content"]["ok"] and output["content"]["rows_in"] == output["rows"], "content check")
         check_output_file(out / output["path"], output["path"].split("/")[0].removeprefix("board="))
     require(sum(o["rows"] for o in report["outputs"]) == rows, "output rows add up")
+    # The column boot_id is the start of the footer firmware.boot_id.
+    paths = [str(out / o["path"]) for o in report["outputs"]]
+    boots = dict(duckdb.execute("SELECT thing_id::VARCHAR, any_value(boot_id) FROM read_parquet(?, union_by_name=true) "
+                                "GROUP BY 1 HAVING count(DISTINCT boot_id) = 1", [paths]).fetchall())
+    require({t: f"{v & 0xFFFFFFFFFFFFFFFF:016x}" for t, v in boots.items()} == {t[0]: t[3][:16] for t in THINGS}
+            and boots[THINGS[0][0]] < 0, f"boot ids {boots}")
     manifest = Path(report["manifest"])
     require(ca.verify(raw, manifest)["ok"], "verify a clean month run")
     # The same source set again, into the same prefix, is refused.
@@ -251,18 +271,18 @@ def check_refusals(raw: Path, work: Path) -> None:
 
 
 def check_wide(work: Path, sanitize: bool) -> None:
-    """A board with 128 columns, field ids 1 to 128, compacts as the others do."""
+    """A board with 128 columns and field ids up to 999 compacts as the others do."""
     app = work / "wide-app"
     wide_board.write(app)
     executable = work / "fixture-wide"
-    compile_fixture(app / "telemetry_fields.inc", executable, sanitize)
+    compile_fixture(app / "telemetry_fields.inc", executable, sanitize, app / "wide_ids.h")
     thing, _, _, boot, start, _, rotation, cell = THINGS[0]
     footer = work / "footer-wide.json"
     footer.write_text(json.dumps({"version": "0.1.0", "thing": {"id": thing, "device_id": f"{74886896839488:012x}",
                                                                 "board": "wide-board"},
                                   "dictionary": {"sha256": "fixture"}, "template": {"sha256": "fixture"}}))
     raw = work / "raw-wide"
-    subprocess.run([str(executable), str(raw), "lz4", thing, boot, str(74886896839488),
+    subprocess.run([str(executable), str(raw), "lz4", thing, boot,
                     str(int(start.timestamp()) * 1_000_000), "3", str(rotation), cell, "312345678", "300456789", "7",
                     str(footer)], check=True, capture_output=True)
     report = ca.compact(raw, work / "out-wide")
