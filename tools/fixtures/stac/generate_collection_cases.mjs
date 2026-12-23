@@ -161,13 +161,13 @@ const CASES = [
       start_us: y2027 + 5000000, end_us: y2027 + 45000000 });
   }],
   ["owner primary", "cores3", (c) => {
-    c.owner.primary = "pm10_atmospheric_ug_m3";
+    c.owner.primary = "pm10_ug_m3";
   }],
   ["no column hints", "cores3", (c) => {
     delete c.owner.columns;
   }],
   ["one scale named", "crowpanel", (c) => {
-    delete c.owner.columns.pm10_mass_ug_m3["opensensor:scale"];
+    delete c.owner.columns.pm10_ug_m3["opensensor:scale"];
     delete c.owner.primary;
   }],
   ["three providers", "waveshare", (c) => {
@@ -219,21 +219,21 @@ const CASES = [
     const template = structuredClone(read(c.template));
     const pm25 = c.owner.scales["who-2021-pm25"];
     const pm10 = c.owner.scales["who-2021-pm10"];
-    template["opensensor:primary"] = "pm1_atmospheric_ug_m3";
+    template["opensensor:primary"] = "pm1_ug_m3";
     template["opensensor:scales"] = {
       "who-2021-pm25": { ...pm25, guideline: 16 },
       "who-2021-pm10": pm10,
       "example-unused": { ...pm25, guideline: 5 },
     };
     for (const column of template.item_assets.data["table:columns"]) {
-      if (column.name === "pm10_atmospheric_ug_m3") {
+      if (column.name === "pm10_ug_m3") {
         column.title = "PM10 from the template";
         column["opensensor:scale"] = "who-2021-pm10";
       }
     }
     c.template = template;
     c.owner.scales = { "who-2021-pm25": pm25 };
-    delete c.owner.columns.pm10_atmospheric_ug_m3["opensensor:scale"];
+    delete c.owner.columns.pm10_ug_m3["opensensor:scale"];
   }],
 ];
 

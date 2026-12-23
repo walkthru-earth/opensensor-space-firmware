@@ -445,7 +445,7 @@ def dictionary_of(template: dict) -> dict:
 
 def error_cases(base: dict) -> list[tuple[str, dict, str]]:
     """(name, case, error name) for inputs the builder must refuse."""
-    owner_hint = lambda key, value, column="pm25_atmospheric_ug_m3": (  # noqa: E731
+    owner_hint = lambda key, value, column="pm25_ug_m3": (  # noqa: E731
         lambda c: c["owner"].setdefault("columns", {}).setdefault(column, {}).__setitem__(key, value))
     cases = [
         ("no file", lambda c: c.__setitem__("files", []), "no-file"),
@@ -637,7 +637,7 @@ def error_problems(executable: Path, directory: Path, base: dict,
             return problems, count
     # A repeated hint pair and a repeated scale id, which a dict cannot hold.
     text = input_text(base, stored)
-    pm25 = hx("pm25_atmospheric_ug_m3")
+    pm25 = hx("pm25_ug_m3")
     for name, extra, error in [
         ("repeated hint", lines_with(text, "hint", f"{pm25} {hx('title')} {hx(json.dumps('again'))}"), "bad-hint"),
         ("repeated scale", lines_with(text, "scale", f"{hx('who-2021-pm25')} {hx('{}')}"), "bad-scale"),
@@ -664,7 +664,7 @@ def error_problems(executable: Path, directory: Path, base: dict,
         ("template title of 256 bytes", lambda c: set_template(c, lambda t: t.__setitem__("title", "t" * 256))),
         ("host by email alone", lambda c: (c["owner"]["providers"][-1].pop("url"),
                                            c["owner"]["providers"][-1].__setitem__("email", "data@walkthru.earth"))),
-        ("hint as deep as the reader allows", lambda c: c["owner"]["columns"]["pm25_atmospheric_ug_m3"]
+        ("hint as deep as the reader allows", lambda c: c["owner"]["columns"]["pm25_ug_m3"]
          .__setitem__("opensensor:title_i18n", nest(24))),
         ("start at the epoch", lambda c: c["files"][0].__setitem__("start_us", 0)),
     ]:

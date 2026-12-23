@@ -113,18 +113,18 @@ const CASES = [
   ["cores3-one-row", "cores3", [{ op: "truncate", rows: 1 }]],
   // Every gate passes, so every reading counts.
   ["cores3-gates-pass", "cores3", [
-    { op: "set", column: "pms_status", rows: "all", value: 4 },
+    { op: "set", column: "sensor_status", rows: "all", value: 4 },
     { op: "set", column: "light_status", rows: "all", value: 3 },
   ]],
   // A null gate value fails the gate.
-  ["cores3-gate-null", "cores3", [{ op: "set", column: "pms_status", rows: "all", value: null }]],
+  ["cores3-gate-null", "cores3", [{ op: "set", column: "sensor_status", rows: "all", value: null }]],
   ["cores3-gates-fail", "cores3", [
-    { op: "set", column: "pms_status", rows: "all", value: 2 },
+    { op: "set", column: "sensor_status", rows: "all", value: 2 },
     { op: "set", column: "light_status", rows: "all", value: 2 },
-    { op: "set", column: "proximity_status", rows: "all", value: 1 },
+    { op: "set", column: "proximity_raw", rows: "all", value: null },
   ]],
-  ["cores3-negative-readings", "cores3", [
-    ...setEach("ambient_temperature_c", spread([-1.005, -2.675, -0.125, -40.5, 0.004999, -0.005], n.cores3)),
+  ["waveshare-negative-readings", "waveshare", [
+    ...setEach("ambient_temperature_c", spread([-1.005, -2.675, -0.125, -40.5, 0.004999, -0.005], n.waveshare)),
   ]],
   // 13:00:00.1234 and 13:14:59.999999, both in the data_1300 slot.
   ["cores3-fraction-times", "cores3", [
@@ -147,7 +147,7 @@ const CASES = [
   // The smallest and the greatest sequence, not the first and the last row.
   ["cores3-sequence-order", "cores3", [
     { op: "set", column: "sequence", rows: [40], value: 1 },
-    { op: "set", column: "sequence", rows: [41], value: 9000000000 },
+    { op: "set", column: "sequence", rows: [41], value: 2147483647 },
   ]],
   ["cores3-moving", "cores3", [{ op: "thing", key: "mobility", value: "moving" }]],
   // Six cells around a missing centre make one polygon with a hole.
@@ -161,8 +161,8 @@ const CASES = [
     ...setEach("h3_cell_id", spread([ring[4], ring[1], ring[4], home, ring[1]], n.waveshare)),
   ]],
   // The SEN6x gate passes on every row, then fails on every row.
-  ["crowpanel-gates-pass", "crowpanel", [{ op: "set", column: "sen6x_status", rows: "all", value: 4 }]],
-  ["crowpanel-gates-fail", "crowpanel", [{ op: "set", column: "sen6x_status", rows: "all", value: 1 }]],
+  ["crowpanel-gates-pass", "crowpanel", [{ op: "set", column: "sensor_status", rows: "all", value: 4 }]],
+  ["crowpanel-gates-fail", "crowpanel", [{ op: "set", column: "sensor_status", rows: "all", value: 1 }]],
   ["crowpanel-no-cell", "crowpanel", [{ op: "set", column: "h3_cell_id", rows: "all", value: null }]],
   ["crowpanel-moving", "crowpanel", [{ op: "thing", key: "mobility", value: "moving" }]],
   // The fixture with the added sensor columns, unedited.

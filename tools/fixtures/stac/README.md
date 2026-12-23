@@ -32,8 +32,8 @@ built from the fixture files with a few edits, each with the result that
 and Item id results from the same script. Node is not part of the pixi
 environment, so the results are generated once and checked in.
 
-The Waveshare V2 rows file holds 87 of the 88 board columns (#292), all but
-`geometry`. Its values are synthetic, not measurements.
+Each rows file holds every column of its board but `geometry`. The values are
+synthetic, not measurements.
 
 `generate_collection_cases.mjs` and the `collection_cases.json` it writes
 also belong to this repository under the same license. Each Collection case

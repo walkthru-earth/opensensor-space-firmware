@@ -184,8 +184,8 @@ def first_difference(got: bytes, want: bytes) -> str:
 # ---- error paths ----
 
 def gate_of(doc: dict, gate: object) -> None:
-    doc["opensensor:primary"] = "pm25_atmospheric_ug_m3"
-    column = next(c for c in doc["item_assets"]["data"]["table:columns"] if c["name"] == "pm25_atmospheric_ug_m3")
+    doc["opensensor:primary"] = "pm25_ug_m3"
+    column = next(c for c in doc["item_assets"]["data"]["table:columns"] if c["name"] == "pm25_ug_m3")
     column["opensensor:valid_when"] = gate
 
 
@@ -258,7 +258,7 @@ def error_problems(executable: Path, directory: Path, base: dict,
         gate_of(doc, {"column": "pms", "equals": equals})
         got = run(executable, directory, "agents", compact(doc)).decode()
         count += 1
-        if f"FILTER (WHERE {want} AS mean_pm25_atmospheric_ug_m3" not in got:
+        if f"FILTER (WHERE {want} AS mean_pm25_ug_m3" not in got:
             problems.append(f"gate equals {equals!r} gave no FILTER (WHERE {want}")
         if first and problems:
             return problems, count

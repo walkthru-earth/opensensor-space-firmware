@@ -70,7 +70,7 @@ const EDITS = [
     d["partition:glob"] = `s3://walkthru-earth/${folder}/year=*/month=*/day=*/*.parquet`;
   }],
   ["column hints", (d) => {
-    const pm = column(d, "pm25_atmospheric_ug_m3") ?? columns(d)[3];
+    const pm = column(d, "pm25_ug_m3") ?? columns(d)[3];
     pm.title = "PM2.5 | mass [fine] <ug>";
     const first = columns(d)[1];
     delete first.title;
@@ -88,7 +88,7 @@ const EDITS = [
   }],
   // A table row past the width with spaces in it, which never wraps.
   ["long column title stays on one row", (d) => {
-    const c = column(d, "pm25_atmospheric_ug_m3") ?? columns(d)[3];
+    const c = column(d, "pm25_ug_m3") ?? columns(d)[3];
     c.title = "Fine particulate matter mass concentration, atmospheric correction, "
       + "as the sensor reports it over one ten second sample";
   }],
@@ -106,28 +106,28 @@ const EDITS = [
     delete d["opensensor:primary"];
   }],
   ["primary with a finite gate", (d) => {
-    d["opensensor:primary"] = "pm25_atmospheric_ug_m3";
-    column(d, "pm25_atmospheric_ug_m3")["opensensor:valid_when"] = { column: "pms_status", finite: true };
+    d["opensensor:primary"] = "pm25_ug_m3";
+    column(d, "pm25_ug_m3")["opensensor:valid_when"] = { column: "sensor_status", finite: true };
   }],
   ["primary with a string gate", (d) => {
-    d["opensensor:primary"] = "pm25_atmospheric_ug_m3";
-    column(d, "pm25_atmospheric_ug_m3")["opensensor:valid_when"] = { column: "pms_mode", equals: "it's ok" };
+    d["opensensor:primary"] = "pm25_ug_m3";
+    column(d, "pm25_ug_m3")["opensensor:valid_when"] = { column: "pms_mode", equals: "it's ok" };
   }],
   ["primary with a number gate", (d) => {
-    d["opensensor:primary"] = "pm25_atmospheric_ug_m3";
-    column(d, "pm25_atmospheric_ug_m3")["opensensor:valid_when"] = { column: "pms_status", equals: -2.5 };
+    d["opensensor:primary"] = "pm25_ug_m3";
+    column(d, "pm25_ug_m3")["opensensor:valid_when"] = { column: "sensor_status", equals: -2.5 };
   }],
   ["primary with a boolean gate", (d) => {
-    d["opensensor:primary"] = "pm25_atmospheric_ug_m3";
-    column(d, "pm25_atmospheric_ug_m3")["opensensor:valid_when"] = { column: "pms_ok", equals: false, finite: false };
+    d["opensensor:primary"] = "pm25_ug_m3";
+    column(d, "pm25_ug_m3")["opensensor:valid_when"] = { column: "pms_ok", equals: false, finite: false };
   }],
   ["primary with a null gate", (d) => {
-    d["opensensor:primary"] = "pm25_atmospheric_ug_m3";
-    column(d, "pm25_atmospheric_ug_m3")["opensensor:valid_when"] = { column: "pms_ok", equals: null };
+    d["opensensor:primary"] = "pm25_ug_m3";
+    column(d, "pm25_ug_m3")["opensensor:valid_when"] = { column: "pms_ok", equals: null };
   }],
   ["primary gate not an object", (d) => {
-    d["opensensor:primary"] = "pm25_atmospheric_ug_m3";
-    column(d, "pm25_atmospheric_ug_m3")["opensensor:valid_when"] = null;
+    d["opensensor:primary"] = "pm25_ug_m3";
+    column(d, "pm25_ug_m3")["opensensor:valid_when"] = null;
   }],
   ["primary that is no column", (d) => {
     d["opensensor:primary"] = "nope";
