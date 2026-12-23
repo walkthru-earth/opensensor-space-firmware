@@ -296,6 +296,18 @@ so the same crash can be read again. `--erase` clears that partition after a
 good print. `--dry-run` prints the commands only. No raw dump stays on the
 host, even when decoding fails. There is no LAN core dump on purpose.
 
+#### Opening a native USB port
+
+CoreS3 and ePaper-3.97 have their console on the USB port of the ESP32-S3. A program
+that opens this port with DTR and RTS off restarts the board. The log then shows
+`rst:0x15 (USB_UART_CHIP_RESET)` and `reset=11`. **Every row still in memory is
+lost**, so flush them first, over BLE or with `pixi run parquet-device`.
+
+`pixi run capture` and `pixi run parquet-device` keep both lines on. On
+2026-12-22 a capture opened this way went on in the same boot on both boards, and the
+flush saved all 8 rows. This was seen on macOS only. A new boot number at the start of a
+capture is the sign that the open restarted the board.
+
 ### C++ dialect
 
 Firmware and host tests are pinned to C++23. ESP-IDF 6.1.1 adds `-std=gnu++26`
@@ -589,7 +601,10 @@ row.
 | SIM7670G V2, Wi-Fi off | 50,503 | 47,379 | 32,040 | 32,064 |
 
 The lowest free stack after 21 minutes was 2,024 bytes for `sys_evt` and 3,916
-for `esp_timer` on CoreS3, and 2,028 and 3,916 on the ePaper-3.97. The SIM7670G
+for `esp_timer` on CoreS3, and 2,028 and 3,916 on the ePaper-3.97. A BLE and a LAN copy
+with uploads at the same time took `dma_min` on CoreS3 down to 6,612, the lowest of that
+image, see its [bench record](../boards/m5stack-cores3/bench-verified.md#2026-12-22-larger-sdk-task-stacks-324).
+The other boards did not run that load. The SIM7670G
 V2 ran only 75 s without Wi-Fi, and the CrowPanel was not on the bench.
 
 #### What the stack check does not cover
