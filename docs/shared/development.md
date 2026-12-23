@@ -603,9 +603,9 @@ row.
 | SIM7670G V2, Wi-Fi off | 50,503 | 47,379 | 32,040 | 32,064 |
 
 The lowest free stack after 21 minutes was 2,024 bytes for `sys_evt` and 3,916
-for `esp_timer` on CoreS3, and 2,028 and 3,916 on the ePaper-3.97. A BLE and a LAN copy
-with uploads at the same time took `dma_min` on CoreS3 down to 6,612, the lowest of that
-image, see its [bench record](../boards/m5stack-cores3/bench-verified.md#2026-12-22-larger-sdk-task-stacks-324).
+for `esp_timer` on CoreS3, and 2,028 and 3,916 on the ePaper-3.97. A BLE copy and
+a LAN copy that overlapped for about 27 s, with uploads during both, took `dma_min` on
+CoreS3 down to 6,612, the lowest seen on that image, see its [bench record](../boards/m5stack-cores3/bench-verified.md#2026-12-22-larger-sdk-task-stacks-324).
 The other boards did not run that load. The SIM7670G
 V2 ran only 75 s without Wi-Fi, and the CrowPanel was not on the bench.
 

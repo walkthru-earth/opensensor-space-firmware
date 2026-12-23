@@ -1198,9 +1198,13 @@ Board 1 on the head `7cc68720daaf34595f7c9846366464de35711670`. The merge
   crash or error line. Each start was cut before row 0.
 - **21 minutes after that**, sequence 0 to 127, none missing, `dropped=0`. Uploads
   ended with `http=200`.
-- **Load, 220 s in boot 127.** A BLE copy of 40 files, 527,587 bytes, took 71.6 s.
-  A LAN copy of 260 files, 3,487,531 bytes, took 149.1 s. Flushes and uploads ran at
-  the same time. Four files closed and every upload ended with `http=200`.
+- **Load, in boot 127.** A BLE copy of 40 of 646 listed files, 527,587 bytes, took
+  71.6 s, from about 15:48:31 to 15:49:43 UTC. A LAN copy of 260 of 648 listed files,
+  3,487,531 bytes, took 149.1 s, from about 15:49:16 to 15:51:45. So each was a part of
+  the card, and the two overlapped for about 27 s. In the log four files closed during the
+  run and every upload ended with `http=200`.
+- **The serial log of the load ends at 15:51:15**, so about the last 30 s of the LAN copy
+  have no log.
 
 | Lowest value, upload on | 21 minutes | Load |
 | :--- | ---: | ---: |
@@ -1210,7 +1214,8 @@ Board 1 on the head `7cc68720daaf34595f7c9846366464de35711670`. The merge
 | `internal_min` | 16,780 | 14,400 |
 | `psram_min` | 7,314,996 | 7,290,956 |
 
-**6,612 bytes is the lowest `dma_min` of this image.** No allocation failed and
+**6,612 bytes is the lowest `dma_min` seen on this image.** It first shows 132 s after
+the start, just after the BLE copy ended. Up to the end of the log no allocation failed and
 no row was lost. The lowest free stacks under load were `nimble_host` 4,608,
 `os-upload` 3,372, `parquet-sd` 16,264 and `cores3-board` 12,044 bytes.
 
@@ -1225,7 +1230,9 @@ Board 1, MAC 44:1b:f6:e2:6b:40, on main
 2,263,408 bytes, image SHA-256
 `e69849147d7a38e037b6bf1fc879d28ff9a7bec218bb41c41a2e3de54013e460`. The flash had
 the full pre-flash sequence and its own 16,777,216 byte backup, and the hash of all
-four regions was verified. The owner had the old archive wiped before. The last
+four regions was verified. The owner asked on 2026-12-22 for the
+card to be wiped. That was done after all files were checked on the Mac and in the
+store, the last time just before this flash. The last
 flush of the old image then left one Parquet file and its JSON with old names on the card.
 
 The log was read up to 04:33 UTC, while the run went on.
@@ -1235,8 +1242,9 @@ The log was read up to 04:33 UTC, while the run went on.
 - **Boot 132, 82 minutes from 03:11 UTC.** Sequence 0 to 491, none missing,
   `dropped=0`, one start, no crash or error line, jitter 20 ms at most. At the first
   file the log says `state=first`, and the file is `data_0300`.
-- **Lost rows.** Rows 0 to 7 of boot 131 were in memory when the serial port was
-  opened again. That restarted the board, see
+- **Lost rows.** About 17 rows of boot 131, 0 to about 16, were in memory when the serial
+  port was opened again. The first capture shows rows 0 to 7 and stopped at 03:09:28 UTC.
+  The rest follows from one row each 10 s until boot 132 at 03:10:59, which found no new file. That restarted the board, see
   [serial open](#measured-facts-that-changed-how-we-work).
 - **Files in source.coop.** Six files from `data_0300` to `data_0415`, 473 rows, no
   gap and no repeat, 383 of them up to `data_0400`. The five full files have 90 rows and

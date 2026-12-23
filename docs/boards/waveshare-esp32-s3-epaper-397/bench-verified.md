@@ -470,7 +470,9 @@ Same owner unit, MAC 44:b1:76:b6:a1:2c, on main
 2,150,480 bytes, image SHA-256
 `4a0334415290c4c16fbf1c1763a0513dd901ea4184fd6a293a7b207bd93f4d04`. The flash had
 the full pre-flash sequence and its own 16,777,216 byte backup, and the hash of all
-four regions was verified. The owner had the old archive wiped before. The last
+four regions was verified. The owner asked on 2026-12-22 for the
+card to be wiped. That was done after all files were checked on the Mac and in the
+store, the last time just before this flash. The last
 flush of the old image then left one Parquet file and its JSON with old names on the card.
 
 The log was read up to 04:33 UTC, while the run went on.
@@ -486,7 +488,7 @@ The log was read up to 04:33 UTC, while the run went on.
   boot 179 were only in memory and are lost. `pixi run capture` without `--reset` keeps both on and
   did not restart the board, see
   [opening a native USB port](../../shared/development.md#opening-a-native-usb-port).
-- **Boot 181, 81 minutes from 03:12 UTC.** Sequence 0 to 481, none missing,
+- **Boot 181, 80 minutes from 03:12 UTC.** Sequence 0 to 481, none missing,
   `dropped=0`, one start, no crash or error line, jitter 60 ms at most.
 - **A CO2 error at the start.** The SEN63C reported `status=0x00001000 co2_error=1`
   once, and 0 at the next read. Rows 2 and 3 have `sensor_status` 3 and null PM and CO2,

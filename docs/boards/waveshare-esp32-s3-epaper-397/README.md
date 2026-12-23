@@ -11,7 +11,7 @@ on 2026-11-20.** The shared UI on this board is built and host tested, not yet
 seen on the glass. On 2026-12-21 `main` at `21ca104` logged for 75 minutes with
 no lost row and every display refresh reported ok. On 2026-12-22 the upload
 memory fix (#311) raised the lowest free DMA memory from 5,507 to 27,651 bytes
-with upload off. On 2026-12-23 v0.17 logged for 81 minutes and uploaded to
+with upload off. On 2026-12-23 v0.17 logged for 80 minutes and uploaded to
 source.coop, the first upload from this board. BLE and LAN file copies and power
 cuts are not qualified yet, see the
 [bench record](bench-verified.md#2026-12-23-new-names-lean-columns-and-first-upload-329).

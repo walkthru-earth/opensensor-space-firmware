@@ -134,5 +134,5 @@ Bench recipe, about 75 min.
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 2026-12-22 | `6e42d176` (21ca104) | BLE and LAN sync, `up.test`, five windows closed and uploaded, uptime 4,332 s | 12156 | 16200 | 5020 | 3372 | 4512 | 1584 | 3020 | 1256 | 13760 | 7680 | 7424 | 7340032 |
 | 2026-12-22 | `fa749ab7` (34c23980, #311) | BLE and LAN sync, `up.test`, windows closed and uploaded, 66 minutes. `os-upload` 3416 | 12252 | 15768 | 5016 | 3372 | 4608 | 1584 | 3020 | 1256 | 19020 | 13824 | 13824 | 7340032 |
-| 2026-12-22 | `98827422` (7cc68720, #324) | BLE and LAN copies with flushes and uploads at once, 220 s. `dma_min` 6612, `os-upload` 3372 | 12044 | 16264 | 5020 | 3372 | 4608 | 1584 | 3916 | 2024 | 14400 | 8192 | 8192 | 7208960 |
+| 2026-12-22 | `98827422` (7cc68720, #324) | BLE copy of 40 files, then LAN copy of 260 files, about 27 s of overlap, with flushes and uploads. The log lacks about the last 30 s. `dma_min` 6612, `os-upload` 3372 | 12044 | 16264 | 5020 | 3372 | 4608 | 1584 | 3916 | 2024 | 14400 | 8192 | 8192 | 7208960 |
 | 2026-12-23 | `e6984914` (7a7ab99d, #329) | Rows, six files closed and uploaded, 65 s of LIVE over BLE, 79 minutes, no file copy. `dma_min` 12824, `os-upload` 5036 | 12156 | 16632 | 5168 | 3372 | 5376 | 1728 | 3916 | 2024 | 20612 | 14336 | 14336 | 7340032 |
