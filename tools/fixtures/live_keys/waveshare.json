@@ -6,7 +6,7 @@
       "note": "Dictionary waveshare-sim7670g-telemetry-v11 (decision 0008). The lean columns, a restart of the table. pm1, pm25 and pm10 are the main sensor on every board. Older digests are retired and no longer listed.",
       "builds": [
         {
-          "firmware": "idf-waveshare-parquet-v2.41",
+          "firmware": "idf-waveshare-parquet-v2.42",
           "emitter": "board field table through oslogger::format_live",
           "fields": {
             "utc": "event_time_utc_us",

@@ -213,7 +213,7 @@ def main() -> None:
         require(not names.intersection({"pm25_cf1_ug_m3", "particles_gt03_per_01l", "battery_mv",
                                         "imu_temperature_c", "touch_points"}),
                 "no Plantower, battery or CoreS3 columns")
-        require(dictionary["firmware"] == "idf-crowpanel-parquet-v0.17", "firmware identity")
+        require(dictionary["firmware"] == "idf-crowpanel-parquet-v0.18", "firmware identity")
         footer_contract.check_board(executable, firmware, dictionary, TEMPLATES, sensors=SENSORS, plantower=False)
         live = subprocess.check_output([str(executable), "live"], text=True).strip()
         live_key_fixture.assert_rejects_drift("crowpanel", dictionary["sha256"], dictionary["firmware"], live)
