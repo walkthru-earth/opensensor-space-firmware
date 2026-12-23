@@ -381,6 +381,9 @@ private:
   std::uint32_t tests_ = 0;
   std::uint64_t bytes_put_ = 0;
   Status status_{};
+  // The error code of a store reply in this step. fail() copies it, so an
+  // error with no reply, such as a local read, shows no older code.
+  ErrCode reply_code_{};
 
   SentPut sent_{};
   // sent_ holds a PUT.

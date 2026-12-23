@@ -42,6 +42,13 @@ it, see the [threat model](decisions/0006-upload-to-any-object-storage.md#threat
 Scope it as tightly as the provider allows and revoke it at the provider when
 a board is lost or leaves you.
 
+**Caches.** With create only on, finished files carry `immutable`, but not on
+source.coop or Backblaze B2. It follows the header the device sends, not whether the store honours it. A store that ignores
+`If-None-Match` still gets `immutable` in `auto`. If a name is then used twice,
+which takes a lost or unsaved name record, a cache can keep the first file for a
+year. The app's test says `ignored` for such a store, so set create only to `off`
+there.
+
 ## Who hosts the data
 
 The Thing Collection names you, from `owner.provider` and `owner.url`, as
@@ -396,7 +403,8 @@ Before a provider is called supported, record on a dated bench note,
 - that a second PUT of a Parquet answers 412 where create only is on, and that
   the board says `taken` for other bytes under that name,
 - that `collection.json` comes back with `Cache-Control: no-cache`, and a Parquet
-  with `max-age=31536000, immutable` where create only is on (not on source.coop),
+  with `max-age=31536000, immutable` where create only is on (not on source.coop
+  or Backblaze B2),
 - that a bucket with a default Object Lock retention takes a Parquet and the
   Collection, when you claim [Object Lock](#object-lock),
 - that a revoked key stops the upload with `err` `auth`,

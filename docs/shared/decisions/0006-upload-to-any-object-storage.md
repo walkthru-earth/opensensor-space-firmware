@@ -86,7 +86,8 @@ source. Its findings that shape this record follow.
    and for a `generic` endpoint under `backblazeb2.com`, whose docs do not name
    the header. There is no owner setting. Parquet and File Items carry
    `Cache-Control: max-age=31536000, immutable` when their create only header is
-   sent, except on `sourcecoop`.
+   sent, except on `sourcecoop` and Backblaze B2, whose requests stay as they
+   were.
 6. **TLS always verifies.** The device trusts the ESP-IDF certificate bundle,
    or only the owner's private CA when `up.ca` holds one (PEM, at most 4096
    bytes). There is no setting that skips verification, and the device never

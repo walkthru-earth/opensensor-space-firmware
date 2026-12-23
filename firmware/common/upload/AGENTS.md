@@ -104,8 +104,8 @@ glue is `firmware/common/logger/src/os_logger_upload.*` and
 - `cache_control_for` puts `no-cache` on the Collection, README.md and AGENTS.md.
   A Parquet and an Item get `max-age=31536000, immutable`, only when the create
   only header goes out with them, because without it a name can be written
-  again. Never `public`, a bucket can be private. source.coop gets it on none of
-  its data files, and probes never. Azure takes it as `x-ms-blob-cache-control`.
+  again. Never `public`, a bucket can be private. source.coop and Backblaze
+  B2 never get it, their requests stay as they were, and probes never do. Azure takes it as `x-ms-blob-cache-control`.
   S3 kinds sign it.
 - `digest_mismatch` (`BadDigest`, Azure `Md5Mismatch`,
   `XAmzContentSHA256Mismatch`) is `io` and backs off, the next try reads the

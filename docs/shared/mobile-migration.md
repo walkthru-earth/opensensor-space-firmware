@@ -22,10 +22,13 @@ schema string, template, footer key, opcode, log line or frame layout changes.
 
 - Each upload PUT carries `Content-MD5`, but not to source.coop or Backblaze B2.
 - A Parquet and its Item carry `Cache-Control: max-age=31536000, immutable` when
-  the create only header goes out, but not to source.coop. Its request is the
-  same as before.
+  the create only header goes out, but not to source.coop or Backblaze B2. The
+  requests to these two are the same as before.
 - On page 11, `BadDigest`, `XAmzContentSHA256Mismatch` and Azure `Md5Mismatch`
   are `err` `io` with `backoff`. Before, they were `rejected` with `stopped`.
+- `code` on page 11 is always the code of the error in `err`. An error with no
+  store reply, such as a failed read of the card, now shows an empty `code`.
+  Before, the code of an older error could stay, and a test could replace it.
 - In a test, a digest error leaves `create_only` as it was. Before, a 400 of any
   kind read as `rejected`.
 

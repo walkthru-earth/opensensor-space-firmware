@@ -256,11 +256,12 @@ precondition_for(const ResolvedTarget &target, ObjectKind kind) {
 // Google Cloud Storage lets a cache keep a public object for an hour. A
 // Parquet and its Item never change, but only while the create only header
 // guards the name, so without it they get nothing. No `public`, a bucket may
-// be private. source.coop keeps its request, and probes send none.
+// be private. source.coop and Backblaze B2 keep the request they had before
+// Content-MD5, so they get no `immutable`, and probes send none.
 inline constexpr std::string_view kCacheRewritten = "no-cache";
 inline constexpr std::string_view kCacheFinished =
     "max-age=31536000, immutable";
-[[nodiscard]] constexpr std::string_view
+[[nodiscard]] inline std::string_view
 cache_control_for(const ResolvedTarget &target, ObjectKind kind) {
   switch (kind) {
   case ObjectKind::Collection:
@@ -270,7 +271,7 @@ cache_control_for(const ResolvedTarget &target, ObjectKind kind) {
   case ObjectKind::Parquet:
   case ObjectKind::Sidecar:
     return precondition_for(target, kind) != Precondition::None &&
-                   target.kind != TargetKind::SourceCoop
+                   sends_content_md5(target)
                ? kCacheFinished
                : std::string_view{};
   case ObjectKind::CreateProbe:

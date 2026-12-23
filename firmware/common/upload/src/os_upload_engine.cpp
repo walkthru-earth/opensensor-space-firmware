@@ -258,6 +258,7 @@ State Engine::gate(const Environment &env) {
     return State::NoTarget;
   if (load_error_ == LoadError::Damaged) {
     status_.err = ErrClass::Config;
+    status_.code.clear();
     return State::Stopped;
   }
   if (policy_.stopped)
@@ -279,6 +280,7 @@ State Engine::gate(const Environment &env) {
 
 StepResult Engine::step(const Environment &env) {
   reload();
+  reply_code_.clear();
   if (retry_pending_) {
     retry_pending_ = false;
     policy_ = PolicyState{};
@@ -361,7 +363,7 @@ std::optional<ErrClass> Engine::refresh(std::int64_t utc_s) {
   if (response->status < 200 || response->status >= 300 ||
       response->truncated) {
     const std::string_view code = error_code(xml);
-    status_.code.set(code);
+    reply_code_.set(code);
     const ErrClass err = classify_sts(response->status, code);
     text::secure_zero(response_);
     return err;
@@ -506,7 +508,7 @@ Engine::PutResult Engine::put_once(ObjectKind kind, std::string_view key,
                         response->status >= 500 &&
                         verdict.err != ErrClass::Throttled;
   if (verdict.verdict == Verdict::Failed)
-    status_.code.set(code);
+    reply_code_.set(code);
   if (verdict.verdict == Verdict::Created) {
     // The response goes out of scope here, so keep the ETag.
     const std::string_view etag = reply_etag(response->etag_view());
@@ -570,6 +572,7 @@ void Engine::succeed(std::uint64_t bytes, std::int64_t utc_s) {
 
 void Engine::fail(ErrClass err, std::uint64_t mono_ms, std::int64_t utc_s) {
   status_.err = err;
+  status_.code = reply_code_;
   status_.last_err = utc_s;
   if (stops(err)) {
     policy_.stopped = true;
@@ -858,9 +861,9 @@ void Engine::run_test(const Environment &env) {
     SpanBody source(body.view());
     PutResult r = put(kind, std::string_view(key_.data(), *key), source,
                       body.size(), env.utc_s);
-    return std::pair(r, status_.code.view());
+    return std::pair(r, reply_code_.view());
   };
-  status_.code.clear();
+  reply_code_.clear();
   auto [create, create_code] = probe(ObjectKind::CreateProbe);
   t.code.set(create_code);
   if (create.verdict != Verdict::Created) {
@@ -876,7 +879,7 @@ void Engine::run_test(const Environment &env) {
   }
   // Step 3, the same PUT again when a header is in use.
   if (header) {
-    status_.code.clear();
+    reply_code_.clear();
     auto [again, again_code] = probe(ObjectKind::CreateProbe);
     t.code.set(again_code);
     if (again.verdict == Verdict::Exists) {
@@ -901,7 +904,7 @@ void Engine::run_test(const Environment &env) {
     return;
   }
   for (int i = 0; i < 2; ++i) {
-    status_.code.clear();
+    reply_code_.clear();
     auto [over, over_code] = probe(ObjectKind::OverwriteProbe);
     t.code.set(over_code);
     if (over.verdict != Verdict::Created) {

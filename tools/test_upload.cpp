@@ -1998,7 +1998,9 @@ void test_requests() {
            Provider{"https://s3.us-west-004.backblazeb2.com", Auto, false,
                     false},
            Provider{"https://s3.us-west-004.backblazeb2.com", Always, false,
-                    true},
+                    false},
+           Provider{"https://s3.us-west-004.backblazeb2.com", Off, false,
+                    false},
            Provider{"https://backblazeb2.com.example.org", Auto, true, true},
        })
     providers.emplace_back(Target{.kind = TargetKind::S3,
@@ -2060,6 +2062,14 @@ void test_requests() {
         const std::string signed_names =
             std::string(auth.substr(from, auth.find(',', from) - from)) + ";";
         CHECK(replace(signed_names, ";host;", ";") == names);
+        // Backblaze B2 gets the headers it got before Content-MD5.
+        if (want.endpoint.ends_with(".backblazeb2.com"))
+          CHECK(names == std::string(rewritten ? "cache-control;" : "") +
+                             "content-type;" +
+                             (want.mode == Always && create_only(kind)
+                                  ? "if-none-match;"
+                                  : "") +
+                             "x-amz-content-sha256;x-amz-date;");
       }
     }
   // A target that takes Content-MD5 never gets a request without one.
@@ -2534,6 +2544,7 @@ struct FakeStorage final : StoragePort {
                    .recorded = recorded,
                    .taken = taken}};
   bool ready = true;
+  bool fail_read = false;
   bool fail_record = false;
   bool fail_load = false;
   bool fail_save = false;
@@ -2565,6 +2576,8 @@ struct FakeStorage final : StoragePort {
     ++reads;
     if (!ready)
       return std::unexpected(StorageError::NotReady);
+    if (fail_read)
+      return std::unexpected(StorageError::Io);
     const auto &files = object.source == Source::Card ? fs.card : fs.flash;
     const auto it = files.find(std::string(object.view()));
     if (it == files.end())
@@ -4406,6 +4419,60 @@ void test_engine_digest_errors() {
     const TestStatus &t = e.status().test;
     CHECK(t.result == TestResult::Failed && t.err == c.err &&
           t.create_only == CreateOnlyResult::Untested);
+  }
+}
+
+// `code` belongs to the error in `err`. An error with no store reply shows
+// none, and a test keeps its code to itself.
+void test_engine_code_is_of_this_error() {
+  enum class Next { Read, Record, Network, Render, Test, NotReady };
+  using enum Next;
+  for (const Next next : {Read, Record, Network, Render, Test, NotReady}) {
+    RefSha256 hash;
+    MemFs fs;
+    if (next != Render)
+      sample_archive(fs);
+    RecordingCloud cloud;
+    cloud.put_status = 400;
+    cloud.put_body = "<Error><Code>BadDigest</Code></Error>";
+    FakeTarget target = static_target(kAwsTarget);
+    FakeStorage storage(fs);
+    Engine e(kRootConfig, target, hash, cloud, storage);
+    // Without a file the Collection batch gets the BadDigest.
+    CHECK(put_step(e, running()).err == ErrClass::Io);
+    CHECK(e.status().code.view() == "BadDigest");
+    cloud.put_status = 0;
+    switch (next) {
+    case Read:
+      storage.fail_read = true;
+      break;
+    case Record:
+      storage.fail_record = true;
+      break;
+    case Network:
+      cloud.fail_next = TransportFailure{TransportError::Io};
+      break;
+    case Render:
+      storage.render_error = RenderError::Unavailable;
+      break;
+    case Test:
+      cloud.put_status = 403;
+      cloud.put_body = "<Error><Code>AccessDenied</Code></Error>";
+      CHECK(e.request_test());
+      break;
+    case NotReady:
+      storage.ready = false;
+      break;
+    }
+    if (next != Test)
+      e.request_retry();
+    (void)e.step(running(2000));
+    CHECK(e.status().err != ErrClass::None);
+    if (next == Test)
+      CHECK(e.status().test.code.view() == "AccessDenied");
+    // The old error still shows after a test or a wait, with its own code.
+    const bool old = next == Test || next == NotReady;
+    CHECK(e.status().code.view() == (old ? "BadDigest" : ""));
   }
 }
 
@@ -6924,6 +6991,7 @@ int main(int argc, char **argv) {
   test_engine_other_names();
   test_engine_cache_control();
   test_engine_digest_errors();
+  test_engine_code_is_of_this_error();
   test_engine_gates();
   test_engine_stops_and_retry();
   test_engine_unread_rejection();
