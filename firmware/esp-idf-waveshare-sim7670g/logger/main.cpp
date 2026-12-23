@@ -1,4 +1,5 @@
 #include "../board_io.h"
+#include "pms5003t_identity.h"
 #include "sensor_bringup.h"
 #include "sensor_modules.h"
 #include "telemetry_contract.h"
@@ -54,8 +55,7 @@ constexpr gpio_num_t kModemPower = GPIO_NUM_21;
 constexpr bool kBatteryInstalled = true;
 // The wired PMS5003T decides which provisioned identities the runtime keeps.
 constexpr config::SensorPolicy kSensorPolicy{
-    pms5003t::kVendor, pms5003t::kModel, pms5003t::valid_serial,
-    pms5003t::batch_eligible};
+    pms5003t::kVendor, pms5003t::kModel, pms5003t::valid_serial};
 
 embedded_sensor_codecs::plantower::Parser parser{
     embedded_sensor_codecs::plantower::Model::Pms5003t};
@@ -97,7 +97,8 @@ BatteryHealth read_gauge(std::int64_t now) {
         health.extended.status.raw, health.extended.mode.raw);
   oslogger::report_battery(
       health.assessment.state,
-      health.reading.vcell_valid() ? health.reading.millivolts : -1);
+      health.reading.vcell_valid() ? health.reading.millivolts : -1,
+      gauge_mode_name(health.extended));
   return health;
 }
 
@@ -157,12 +158,10 @@ constinit board_modules::Sps30Sensor sps30_sensor{
 bool start_sen63c() { return sen63c_sensor.begin(); }
 bool start_sps30() { return sps30_sensor.begin(); }
 
-// The sensor modules of board.json (#17 step 5). config::get and read_gauge
-// run once per row, in table order, as before the split. The four init
-// entries run once from init_board.
+// The sensor modules of board.json (#17 step 5). read_gauge runs once per
+// row, in table order. The four init entries run once from init_board.
 constinit board_modules::Sources sources{
     .latest = &latest,
-    .settings = config::get,
     .read_gauge = read_gauge,
     .sen63c = &sen63c_snapshot,
     .sps30 = &sps30_snapshot,
@@ -173,12 +172,23 @@ constinit board_modules::Sources sources{
 };
 static constexpr auto kModules = board_modules::table(sources);
 
+// The sensors that answer, for the footer `sensors` and `health` (decision
+// 0008). The logger keeps each one until the next boot.
+void report_sensors() {
+  oslogger::report_sensor_errors({.checksum = latest.checksum_errors,
+                                  .length = latest.length_errors,
+                                  .last_error = latest.frame.sensor_error});
+  board_modules::each_sensor(latest, sen63c_snapshot, sps30_snapshot,
+                             oslogger::report_sensor);
+}
+
 // The deadline of the last sample, for the sensor polls. Board task only.
 std::int64_t last_deadline_us = 0;
 void collect(oslogger::Row &row, std::int64_t now, std::int64_t deadline_us,
              void *) {
   last_deadline_us = deadline_us;
   board_modules::collect(kModules, row, now);
+  report_sensors();
 }
 
 // The STAC File Item statistics columns (#142), the numeric measurement
@@ -212,7 +222,7 @@ const oslogger::Config kLoggerConfig{
     .descriptor_bytes = sizeof(kTemplateJson) - 1,
     .descriptor_sha256 = kDescriptorSha256,
     .template_href = kTemplateHref,
-    .self_test_field = "pm25_atmospheric_ug_m3",
+    .self_test_field = kSelfTestField,
     .stac_columns = kStatColumns.data(),
     .stac_column_count = kStatColumns.size(),
 };

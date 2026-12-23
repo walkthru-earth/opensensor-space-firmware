@@ -12,17 +12,14 @@ inline constexpr std::string_view kProcedure = "battery_health";
 enum class [[nodiscard]] InitError : std::uint8_t { invalid_thresholds };
 enum class Column : std::uint8_t {
   battery_health_state,
-  battery_minutes_to_empty,
 };
-inline constexpr std::array<std::string_view, 2> kColumns{
+inline constexpr std::array<std::string_view, 1> kColumns{
     "battery_health_state",
-    "battery_minutes_to_empty",
 };
 enum class Segment : std::uint8_t {
   core,
 };
-inline constexpr std::array<Segment, 2> kColumnSegments{
-    Segment::core,
+inline constexpr std::array<Segment, 1> kColumnSegments{
     Segment::core,
 };
 inline constexpr Column kStatusColumn = Column::battery_health_state;

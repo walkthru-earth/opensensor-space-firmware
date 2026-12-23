@@ -30,7 +30,7 @@
 
 #include "restore_order.h"
 
-// monotonic_us and co2_ppm are integer columns. The page
+// event_time_utc_us and co2_ppm are integer columns. The page
 // decoder (parquet_columns.h) reads them as PLAIN or DELTA_BINARY_PACKED
 // (#229), so the restore works with CONFIG_OS_LOGGER_DELTA_INTEGERS (#135) on
 // or off. Footer statistics stay PLAIN under either encoding.
@@ -60,11 +60,8 @@ constexpr std::size_t kPathBytes = 256;
 constexpr std::size_t kDays = 2;
 constexpr std::size_t kThingBytes = 37;
 
-// Chart metrics in ui::Metric order.
-static constexpr std::array<std::string_view, kMetricCount> kMetricColumns{
-    "pm1_mass_ug_m3",           "pm25_mass_ug_m3", "pm4_mass_ug_m3",
-    "pm10_mass_ug_m3",          "co2_ppm",         "ambient_temperature_c",
-    "relative_humidity_percent"};
+using restore_order::kMetricColumns;
+static_assert(kMetricColumns.size() == kMetricCount);
 static_assert(ui::index(ui::Metric::Pm1) == 0 &&
               ui::index(ui::Metric::Pm25) == 1 &&
               ui::index(ui::Metric::Pm4) == 2 &&
@@ -126,6 +123,7 @@ enum class [[nodiscard]] FileError : std::uint8_t {
   Footer,
   Shape,
   Boot,
+  Clock,
   Column,
 };
 
@@ -344,7 +342,22 @@ std::expected<void, FileError> open_footer(Workspace &ws, Source &source) {
   return {};
 }
 
-// Reads the boot and the first monotonic time of one file from its footer. No
+std::string_view footer_text(const Workspace &ws) {
+  return {reinterpret_cast<const char *>(ws.footer.data()),
+          std::min<std::size_t>(ws.summary.footer_size, ws.footer.size())};
+}
+
+// The index of the time column, an INT64 in every file of this layout.
+std::optional<std::size_t> time_column(const Workspace &ws) {
+  const auto index =
+      telemetry::find_column(ws.summary, restore_order::kTimeColumn);
+  if (!index ||
+      ws.summary.columns[*index].type != telemetry::PhysicalType::Int64)
+    return std::nullopt;
+  return index;
+}
+
+// Reads the boot and the first time since boot of one file from its footer. No
 // page is read.
 std::expected<void, FileError> read_boot(Workspace &ws, File &file) {
   if (!file_path(ws, file))
@@ -352,22 +365,22 @@ std::expected<void, FileError> read_boot(Workspace &ws, File &file) {
   Source source;
   if (const auto opened = open_footer(ws, source); !opened)
     return std::unexpected(opened.error());
-  const auto boot = restore_order::footer_boot(
-      {reinterpret_cast<const char *>(ws.footer.data()),
-       std::min<std::size_t>(ws.summary.footer_size, ws.footer.size())});
+  const auto boot = restore_order::footer_boot(footer_text(ws));
   if (!boot)
     return std::unexpected(FileError::Boot);
-  const auto mono = telemetry::find_column(ws.summary, "monotonic_us");
-  if (!mono ||
-      ws.summary.columns[*mono].type != telemetry::PhysicalType::Int64 ||
-      ws.summary.row_group_count == 0 ||
-      !ws.summary.row_groups[0].columns[*mono].has_bounds)
+  const auto clock = restore_order::footer_clock(footer_text(ws));
+  if (!clock)
+    return std::unexpected(FileError::Clock);
+  const auto time = time_column(ws);
+  if (!time || ws.summary.row_group_count == 0 ||
+      !ws.summary.row_groups[0].columns[*time].has_bounds)
     return std::unexpected(FileError::Column);
   file.boot = *boot;
   // Statistics are PLAIN little endian INT64 bits whatever the page encoding,
   // as the footer reader decoded them.
-  file.first_us =
-      std::bit_cast<std::int64_t>(ws.summary.row_groups[0].columns[*mono].min);
+  file.first_us = restore_order::mono_us(
+      *clock,
+      std::bit_cast<std::int64_t>(ws.summary.row_groups[0].columns[*time].min));
   return {};
 }
 
@@ -388,17 +401,18 @@ std::size_t order_files(Workspace &ws, std::size_t found,
   return count;
 }
 
-// Decodes the monotonic time and chart metrics of one file into
+// Decodes the time since boot and chart metrics of one file into
 // ws.file_rows, in file order. A missing metric column reads as NaN.
 std::expected<std::size_t, FileError> read_file(Workspace &ws) {
   Source source;
   if (const auto opened = open_footer(ws, source); !opened)
     return std::unexpected(opened.error());
-  const auto mono = telemetry::find_column(ws.summary, "monotonic_us");
-  if (!mono ||
-      ws.summary.columns[*mono].type != telemetry::PhysicalType::Int64 ||
-      ws.summary.num_rows > kFileRows)
+  const auto time = time_column(ws);
+  if (!time || ws.summary.num_rows > kFileRows)
     return std::unexpected(FileError::Shape);
+  const auto clock = restore_order::footer_clock(footer_text(ws));
+  if (!clock)
+    return std::unexpected(FileError::Clock);
   std::array<std::optional<std::size_t>, kMetricCount> metrics{};
   for (std::size_t m = 0; m < kMetricCount; ++m)
     metrics[m] = telemetry::find_column(ws.summary, kMetricColumns[m]);
@@ -411,12 +425,12 @@ std::expected<std::size_t, FileError> read_file(Workspace &ws) {
     const std::size_t rows = ws.summary.row_groups[g].num_rows;
     if (rows > kFileRows - offset)
       return std::unexpected(FileError::Shape);
-    if (!telemetry::read_column(read_at, &source, ws.summary, g, *mono, ws.page,
+    if (!telemetry::read_column(read_at, &source, ws.summary, g, *time, ws.page,
                                 out))
       return std::unexpected(FileError::Column);
     for (std::size_t i = 0; i < rows; ++i) {
-      const std::int64_t us = ws.int64s[i];
-      ws.file_ok[offset + i] = ws.valid[i] && us >= 0;
+      const std::int64_t us = restore_order::mono_us(*clock, ws.int64s[i]);
+      ws.file_ok[offset + i] = ws.valid[i];
       ws.file_rows[offset + i].mono_s =
           static_cast<std::uint32_t>(std::min<std::int64_t>(
               us / 1'000'000, std::numeric_limits<std::uint32_t>::max()));

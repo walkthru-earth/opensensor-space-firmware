@@ -91,6 +91,7 @@ tasks=(
   "waveshare-contract-test --sanitize"
   "crowpanel-contract-test --sanitize"
   "epaper397-contract-test --sanitize"
+  "four-board-files-test"
   "column-semantics-test"
   "board-template-check-test"
   "published-templates-test"

@@ -301,6 +301,59 @@
           "sha256": "0d7e1e7a66992d35564ff37ad430fc0efaa03155ab22746211c11e8059f2a256"
         }
       ]
+    },
+    {
+      "dict": "66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6",
+      "rows": 38,
+      "segments": [
+        {
+          "module": "system",
+          "segment": "head",
+          "first": 1,
+          "rows": 4,
+          "sha256": "78583edf12636d033d25c3790d254291b184c1881722fa4563d89acaccb11fb9"
+        },
+        {
+          "module": "system",
+          "segment": "location",
+          "first": 5,
+          "rows": 3,
+          "sha256": "f9b2192447b4a2f9998339c8cc5b3a42e5a35fc85ba80a871be610f1f71c7e68"
+        },
+        {
+          "module": "pmsa003",
+          "segment": "core",
+          "first": 8,
+          "rows": 13,
+          "sha256": "69b273b25ef6034b071f249be156f1e88497103b644266fa6449e7a0ae4640e6"
+        },
+        {
+          "module": "m5_imu",
+          "segment": "core",
+          "first": 21,
+          "rows": 10,
+          "sha256": "04671bec83d7d6ff64fffac6b22db444f2af9dbf0a168063661dee34da3a277f"
+        },
+        {
+          "module": "ltr553",
+          "segment": "core",
+          "first": 31,
+          "rows": 4,
+          "sha256": "d595db3f94ddcf8321190ffcb694a64971dedd75f863248e9fc35b458b29d3a1"
+        },
+        {
+          "module": "axp2101",
+          "segment": "core",
+          "first": 35,
+          "rows": 4,
+          "sha256": "a8c085f7e8b5e3f3ac1878c6a57ca487d25db7bbe870b01dfda6e0c3c1ad2944"
+        }
+      ],
+      "restart": {
+        "reason": "Lean columns, one name, type and field id list for all boards (decision 0008).",
+        "decision": "0008-lean-columns.md",
+        "migration": "Lean columns (yharby/lean-columns-build, decision 0008)"
+      }
     }
   ]
 }

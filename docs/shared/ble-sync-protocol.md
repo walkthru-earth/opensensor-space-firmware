@@ -17,9 +17,9 @@ CoreS3-specific radio constraints remain in its
 [wireless note](../boards/m5stack-cores3/cores3-wireless.md); the shared row/file
 contract is in [telemetry-pipeline](telemetry-pipeline.md).
 Configuration/control, pairing modes and token-authenticated LAN remain part of
-the contract. Sensor identity and the opt-in batch candidate use authenticated
-CONFIG, while LIVE stays raw. See [background sync triggers](background-sync-triggers.md)
-for phone use of advertising hints.
+the contract. Sensor identity uses authenticated CONFIG, while LIVE stays raw. See
+[background sync triggers](background-sync-triggers.md) for phone use of
+advertising hints.
 
 The current source uses pure **ESP-IDF 6.1.1** native NimBLE GATT/GAP and native
 Wi-Fi/netif/SNTP with managed mDNS. Native board and generic builds plus host
@@ -77,7 +77,7 @@ The `oscfg` namespace replaced the old settings namespace in #93 with no
 migration. It starts empty after that reflash, so the pairing mode and PIN, the
 display flag, Wi-Fi on, the SSID and password, the `lan.on` switch (back to its
 default of on), the LAN sync token, the sensor identity (`sensor.vendor`,
-`sensor.model`, `sensor.serial`, `sensor.batch_candidate`), the location and
+`sensor.model`, `sensor.serial`), the location and
 the NTP settings must be provisioned again, as on a new board. Until the sensor
 identity is set again, Waveshare files carry no sensor identity. Bonds survive
 the reflash and the phone may cache the old GATT table, so forget the board in
@@ -235,44 +235,45 @@ Notified once per sample. Each board declares a short `live_key` next to the fie
 
 **LIVE rule.** Every LIVE key the board declares is present in every LIVE object. Its value is a number, or JSON `null` when the sample has no usable reading for it. That covers a value that is invalid or unavailable, a non-finite float (NaN or Inf), a value whose printed text is 32 characters or longer (at the decimals the boards use today, only a float of magnitude 1e27 or more gets there). Null is never sent as zero. An absent key means only that the board has no such field. The set of keys a board can send comes from its dictionary, the `live_key` in its `telemetry_fields.inc` (later the template `firmware.live_keys`). Clients parse the object by key name and ignore keys they do not know. Breaking changes are listed in [mobile-migration.md](mobile-migration.md).
 
-Each field's `live_key` and `decimals` are part of the board's `telemetry_fields.inc`, so the `info.dict` digest covers the LIVE key map and how each float prints. The current digests are CoreS3 `336d7e6c…`, Waveshare V2 `b872d333…`, CrowPanel `c0d0e077…` and Waveshare ePaper-3.97 `ebe7a1c2…`. The full values are in [`templates/index.json`](templates/index.json). The digest hashes raw bytes, so a comment, whitespace or line ending edit to `telemetry_fields.inc` moves it. A client reads what each key means from the board template, `firmware.live_keys` and the column it names, and may show LIVE for any template whose SHA-256 it has verified, see [LIVE key stability](#live-key-stability).
+Each field's `live_key` and `decimals` are part of the board's `telemetry_fields.inc`, so the `info.dict` digest covers the LIVE key map and how each float prints. The current digests are CoreS3 `66a8ddb5…`, Waveshare V2 `af5cb12e…`, CrowPanel `4d346d34…` and Waveshare ePaper-3.97 `158c62c6…`. The full values are in [`templates/index.json`](templates/index.json). The digest hashes raw bytes, so a comment, whitespace or line ending edit to `telemetry_fields.inc` moves it. A client reads what each key means from the board template, `firmware.live_keys` and the column it names, and may show LIVE for any template whose SHA-256 it has verified, see [LIVE key stability](#live-key-stability).
 
-**Float precision.** Integers print with no point. A float prints rounded to the `decimals` its field declares, chosen from the sensor resolution, so `1.00` and `1.0` are both possible and both mean the number one. Today CoreS3 prints `t` with two decimals (SHT20 steps 0.01 degC) and `imu_t` and `rh` with one. Waveshare prints `t` and `rh` with one (PMS5003T steps 0.1). Clients parse the value as a number and keep their own display rounding.
+**Float precision.** Integers print with no point. A float prints rounded to the `decimals` its field declares, chosen from the sensor resolution, so `1.00` and `1.0` are both possible and both mean the number one. Today CoreS3 prints `imu_t` with one. Waveshare V2 and the e-paper boards print `t` and `rh` with one. A PM value of a Plantower prints with none, since the sensor reports whole ug/m3, and one of a SEN63C or SPS30 with one. Clients parse the value as a number and keep their own display rounding.
 
 ```json
-{"seq":15021,"mono":150210000000,"utc":1757990410000000,"pms":4,
- "c1":5,"c25":7,"c10":9,"pm1":5,"pm25":7,"pm10":9,
+{"utc":1757990410000000,"seq":15021,"st":4,"pm1":5,"pm25":7,"pm10":9,
+ "c1":5,"c25":7,"c10":9,
  "n03":900,"n05":250,"n1":30,"n25":2,"n5":0,"n10":0,
- "imu_t":31.4,"als":120,"lst":3,"vbus":5000,"bat":4100,"pct":80,"chg":0,"t":null,"rh":null}
+ "imu_t":31.4,"als":120,"lst":3,"vbus":5000,"bat":4100,"pct":80,"chg":0}
 ```
 
 | Key | Dictionary field |
 | --- | --- |
-| `seq`, `mono`, `utc` | `sequence`, `monotonic_us`, `event_time_utc_us` (null when unsynchronized). `utc` is in microseconds, the same value as the file column |
-| `pms` | `pms_status` code: 0 absent, 1 warming, 2 stale, 3 sensor error, 4 valid. Waveshare adds 5 model mismatch and 6 sleeping. Code 6 is reserved for the PMS duty cycle (#39) and no image writes it yet |
-| `pm1`,`pm25`,`pm10` | `pm*_atmospheric_ug_m3`, the values to display |
+| `utc`, `seq` | `event_time_utc_us` (null when unsynchronized) and `sequence`. `utc` is in microseconds, the same value as the file column |
+| `st` | `sensor_status`, the main sensor on every board, a PMSA003 on CoreS3, a PMS5003T on Waveshare V2 and a SEN63C on the e-paper boards: 0 absent, 1 warming, 2 stale, 3 sensor error, 4 valid. Waveshare V2 adds 5 model mismatch and 6 sleeping. Code 6 is reserved for the PMS duty cycle (#39) and no image writes it yet. A SEN63C fan speed warning alone stays 4 |
+| `pm1`,`pm25`,`pm10` | `pm1_ug_m3`, `pm25_ug_m3`, `pm10_ug_m3` of the main sensor on every board, the values to display. Null unless `st == 4` |
+| `pm4` | CrowPanel and ePaper-3.97 `pm4_ug_m3`. Null unless `st == 4` |
 | `c1`,`c25`,`c10` | `pm*_cf1_ug_m3` |
 | `n03`,`n05`,`n1`,`n25`,`n5`,`n10` | `particles_gt*_per_01l`; PMS5003T exposes only `n03`, `n05`, `n1`, `n25`. It has no `n5`/`n10` measurements |
-| `t` | `ambient_temperature_c`, ambient air temperature only. Waveshare PMS5003T reports it. CoreS3 has no resolved ambient sensor, so `t` is always null there |
+| `t` | `ambient_temperature_c`, ambient air temperature only, from the PMS5003T on Waveshare V2 and the SEN63C on the e-paper boards. CoreS3 has no ambient sensor and does not send `t` or `rh` |
 | `rh` | `relative_humidity_percent`, null when unavailable |
 | `imu_t` | CoreS3 `imu_temperature_c`, IMU die temperature. Never show it as air temperature |
-| `bat`,`pct`,`chg`,`vbus` | `battery_mv`, `battery_percent`, `charging_status`, `vbus_mv` when valid. CoreS3 reads the AXP2101 and AW9523 registers with their read status, so a failed read leaves `bat`, `pct` or `vbus` null, and `bat` is null outside 2500 to 4500 mV. `chg` still comes from the M5Unified charge state, so a failed read there gives code 2 unknown, never null. With no battery attached `pct` can still show a misleading value. Waveshare leaves battery fields null without an initialized, valid gauge/battery source; USB-only operation does not imply a battery measurement. Waveshare checks VCELL and SOC on their own, so `bat` can hold a value while `pct` is null and the reverse |
+| `bat`,`pct`,`chg`,`vbus` | `battery_mv`, `battery_percent`, `charging_status`, `vbus_mv` when valid. CoreS3 reads the AXP2101 and AW9523 registers with their read status, so a failed read leaves `bat`, `pct` or `vbus` null, and `bat` is null outside 2500 to 4500 mV. `chg` still comes from the M5Unified charge state, so a failed read there gives code 2 unknown, never null. With no battery attached `pct` can still show a misleading value. Waveshare leaves battery fields null without an initialized, valid gauge/battery source; USB-only operation does not imply a battery measurement. Waveshare checks VCELL and SOC on their own, so `bat` can hold a value while `pct` is null and the reverse. Its `pct` is the gauge value with no cap and can pass 100 |
 | `bstate` | Waveshare `battery_health_state` code: 0 unknown, 1 external power likely, 2 ok, 3 low, 4 critical, 5 settling after a gauge reset. Inferred from cell voltage only, thresholds are uncalibrated |
 | `als` | CoreS3 `light_ch0_raw`. Null unless `lst == 3` |
 | `lst` | CoreS3 `light_status` code: 0 unavailable, 1 not fresh, 2 invalid, 3 valid, 4 I/O error. Always sent |
-| `sen` | CrowPanel, ePaper-3.97 and Waveshare V2 `sen6x_status` code: 0 absent, 1 warming, 2 stale, 3 sensor error, 4 valid. A SEN63C fan speed warning alone stays 4 |
-| `m1`,`m25`,`m4`,`m10` | CrowPanel, ePaper-3.97 and Waveshare V2 `pm*_mass_ug_m3`, SEN63C mass concentration, the values to display. Null unless `sen == 4` |
-| `co2` | CrowPanel, ePaper-3.97 and Waveshare V2 `co2_ppm`, SEN63C CO2 in ppm. Null unless `sen == 4`, and null while the sensor reports no value, as in the first 24 s after a start |
+| `sen` | Waveshare V2 `sen6x_status`, the SEN63C as a second sensor: 0 absent, 1 warming, 2 stale, 3 sensor error, 4 valid. A fan speed warning alone stays 4 |
+| `m1`,`m25`,`m4`,`m10` | Waveshare V2 `sen6x_pm1_ug_m3`, `sen6x_pm25_ug_m3`, `sen6x_pm4_ug_m3` and `sen6x_pm10_ug_m3`, SEN63C mass concentration. Null unless `sen == 4` |
+| `co2` | CrowPanel, ePaper-3.97 and Waveshare V2 `co2_ppm`, SEN63C CO2 in ppm. Null unless the status of the SEN63C is 4, `st` on the e-paper boards and `sen` on Waveshare V2, and null while the sensor reports no value, as in the first 24 s after a start |
 | `sps` | Waveshare V2 `sps30_status` code: 0 absent, 1 warming, 2 stale, 3 sensor error, 4 valid. An SPS30 fan speed warning alone stays 4 |
-| `s25` | Waveshare V2 `sps30_pm25_mass_ug_m3`, SPS30 PM2.5 mass concentration. Null unless `sps == 4` |
+| `s25` | Waveshare V2 `sps30_pm25_ug_m3`, SPS30 PM2.5 mass concentration. Null unless `sps == 4` |
 
-PM keys hold values only when the status of their own sensor is 4 (`pms`, `sen` or `sps`) and are null otherwise. On the Waveshare V2 `t` and `rh` are always the PMS5003T. The snapshot is the same row that was queued for storage; it is a display convenience, not a substitute for the stored file.
+PM keys hold values only when the status of their own sensor is 4 (`st`, `sen` or `sps`) and are null otherwise. On the Waveshare V2 `t` and `rh` are always the PMS5003T. The snapshot is the same row that was queued for storage; it is a display convenience, not a substitute for the stored file.
 
-The whole object must fit 480 bytes. The firmware never sends a truncated object. When a row would need more, the device publishes the object with every declared key set to `null` for that sample over BLE and LAN, instead of keeping the previous snapshot. A phone gets that all-null object as its LIVE notification and as the cached value, so it never shows an old sample as current. The next row that fits restores the full object. The device logs `PARQUET LIVE overflow bytes=<n> max=480` to serial and `LOG_TAIL`, where `n` is the exact size the full object needed without the terminating NUL. The line repeats at most once an hour while overflows continue. The host contract tests build each board's widest real row, every declared key at the widest value its producer can write or at `null` where null is wider, with `seq`, `mono` and `utc` at INT64_MAX, 19 digits. Measured with per field decimals it is 344 bytes on CoreS3 (2026-11-18) and 367 bytes on Waveshare (2026-12-22, with an SEN63C and SPS30), and the all-null object is 276 and 297 bytes. Measured 2026-11-17 the CrowPanel widest object is 175 bytes and its all-null object 118 bytes. The tests fail if any of them passes 480.
+The whole object must fit 480 bytes. The firmware never sends a truncated object. When a row would need more, the device publishes the object with every declared key set to `null` for that sample over BLE and LAN, instead of keeping the previous snapshot. A phone gets that all-null object as its LIVE notification and as the cached value, so it never shows an old sample as current. The next row that fits restores the full object. The device logs `PARQUET LIVE overflow bytes=<n> max=480` to serial and `LOG_TAIL`, where `n` is the exact size the full object needed without the terminating NUL. The line repeats at most once an hour while overflows continue. The host contract tests build each board's widest real row, every declared key at the widest value its producer can write or at `null` where null is wider, with `utc` at INT64_MAX, 19 digits, and `seq` at INT32_MAX. Measured 2026-12-23 with per field decimals it is 283 bytes on CoreS3, 330 bytes on Waveshare V2 and 142 bytes on the CrowPanel and the ePaper-3.97. The all-null object is 244, 284 and 109 bytes. The tests fail if any of them passes 480.
 
 #### LIVE key stability
 
-- A LIVE key never changes meaning once released. Meaning is the quantity, the unit, the source (board or ambient air) and what each existing code value means. Adding a new code value is allowed and counts as a layout change below. Changing what an existing code value means is not allowed. A new meaning gets a new key. A retired key is never reused. No firmware has been released yet. Until the first release a key may still change meaning, in lockstep with the app, with a [mobile-migration.md](mobile-migration.md) entry that says **needs app update**. LIVE `utc` moved from nanoseconds to microseconds this way.
+- A LIVE key never changes meaning once released. Meaning is the quantity, the unit, the source (board or ambient air) and what each existing code value means. Adding a new code value is allowed and counts as a layout change below. Changing what an existing code value means is not allowed. A new meaning gets a new key. A retired key is never reused. No firmware has been released yet. Until the first release a key may still change meaning, in lockstep with the app, with a [mobile-migration.md](mobile-migration.md) entry that says **needs app update**. LIVE `utc` moved from nanoseconds to microseconds this way. Decision 0008 retired `mono` and `pms`, and moved `pm1`, `pm25`, `pm10`, `m1`, `m25`, `m4`, `m10`, `sen`, `t` and `rh` to the boards and columns above.
 - Each key in the table above means the same thing on every board. `imu_t` is always the IMU die temperature, never air. `t` is always ambient air temperature. A board that declares a key and has no valid value for it sends the key as null.
 - Firmware may add or drop keys. Clients read keys by name and ignore keys they do not know. A phone may show LIVE for any board template it has verified as in [How a phone checks it](#get_descriptor), the full 64 hex SHA-256 matching the footer `template.sha256` or the template link `file:checksum`, and starting with the 16 hex `desc` the device serves. The short `desc` alone never verifies a template. The phone maps each key through the template `firmware.live_keys` to its column, and filters each value by that column's `opensensor:plausible_range` and `opensensor:valid_when`. When the `valid_when` column has no LIVE key the phone cannot check the gate and does not show that value. The template stays valid and the value stays in the file. No shipped board has such a value. CoreS3 `als` is gated on `light_status`, which is LIVE as `lst`. There is no reviewed digest list ([decision 0003](decisions/0003-metadata-driven-apps.md), owner decision 2026-11-17, replacing opensensor-space-mobile #184). A phone that cannot verify a template still syncs files and shows no LIVE. It never guesses a meaning from a device name, a firmware string or a value.
 - Older CoreS3 builds that sent the IMU die temperature as `t` predate this rule and are not supported. No release may do the same.
@@ -394,14 +395,13 @@ Rules:
 | `thing.setup_ack` | `0..2147483647` | immediately | bitmask of the setup steps the phone has finished, bit 0 for the first step of `firmware.setup`. Sent only together with `thing.setup_v`, a request with one of the two answers `ERROR` 12 with the missing key as detail. Read back on page 1 |
 | `sensor.vendor` | `Plantower` on Waveshare V2; empty only when clearing the profile | immediately | owner-identified vendor; must match the board's declared physical sensor |
 | `sensor.model` | `PMS5003T` on Waveshare V2; empty only when clearing the profile | immediately | owner-identified model; does not change the hardcoded UART parser |
-| `sensor.serial` | `PMS5003T-` + valid `YYYYMMDD` + 1–9 unit digits, or empty | immediately | scanned or manually entered module sticker, echoed in CONFIG; an empty value clears it. Impossible calendar dates and mismatched model prefixes are rejected |
-| `sensor.batch_candidate` | `0` \| `1` | immediately | opt in to the separate, unvalidated Waveshare batch candidate; `1` requires `Plantower`, `PMS5003T`, and an exact `PMS5003T-20260408` batch prefix followed by 1–9 unit digits. Changing identity without explicitly setting this key turns it off |
+| `sensor.serial` | `PMS5003T-` + valid `YYYYMMDD` + 1–9 unit digits, or empty | immediately | scanned or manually entered module sticker, echoed in CONFIG and written to the footer as `sensors[].serial` of the main sensor. A new value starts a new file. An empty value clears it. The serial a SEN63C or SPS30 reports itself is never written. Impossible calendar dates and mismatched model prefixes are rejected |
 
 ```json
 {"ble":{"pair":"random","pin_set":1,"pin_default":0,"bonds":1,"display":1},
  "wifi":{"on":1,"ssid":"home","psk_set":1,"state":"connected","ip":"192.168.1.42","rssi":-58,"mac":"e0..6b40"},
  "lan":{"on":1,"port":47390,"host":"os-6b40","clients":0},
- "sensor":{"vendor":"Plantower","model":"PMS5003T", "serial":"PMS5003T-202604081332","batch_candidate":0}}
+ "sensor":{"vendor":"Plantower","model":"PMS5003T", "serial":"PMS5003T-202604081332"}}
 ```
 
 ### Additional configuration pages
@@ -514,17 +514,11 @@ for country restrictions, offline time and privacy limitations. Host readback:
 
 `wifi.state` is one of `off`, `connecting`, `connected`, `failed` (wrong passphrase or no such network; the device keeps retrying every 30 s while `wifi.on`). `pin_set` says a fixed PIN exists without disclosing it. `pin_default` remains for backward-compatible clients and is 0 after automatic migration away from the legacy universal PIN. `display` reports what the device detected at boot.
 
-The Waveshare v2 Parquet dictionary keeps `pm25_atmospheric_ug_m3`, CF=1 PM,
-and particle counts unchanged. A separate
-`pm25_batch_candidate_ug_m3 = 0.003964 * particles_gt03_per_01l` is populated
-only when the owner opts in with the exact supported PMS5003T batch and the
-PMS snapshot is valid. `pm25_batch_candidate_status` is 0 disabled, 1 identity
-mismatch, 2 PMS unavailable/warming/stale/error, or 3 candidate calculated.
-`sensor_serial_code` stores all 9–17 sticker digits for a valid provisioned
-PMS5003T identity; this per-row value preserves identity across configuration
-changes during an open file. A status of 3 does **not** mean Cairo calibration
-or regulatory validity. Footer `acquisition.calibration_id` remains `unknown`; LIVE `pm25`
-continues to mean raw atmospheric PM2.5 and has no batch candidate key.
+The three `sensor.*` keys describe the wired main sensor. They change no value
+in a row. Footer `acquisition.calibration_id` stays `unknown`. LIVE `pm25` is
+`pm25_ug_m3`, the PM2.5 the sensor reports, with no correction. The key
+`sensor.batch_candidate` is gone (decision 0008). A board answers it with
+`ERROR` 12 `unknown-key`.
 
 `SET_CONFIG` payload example (one request, three keys):
 
@@ -555,7 +549,7 @@ It checks the lines in order and stops at the first failure. Then it checks the
 whole request in the order of the rows from `empty` to `location.phone_cell`,
 and then it saves. Every
 boolean key (`ble.clear_bonds`, `wifi.on`, `lan.on`, `lan.rotate_token`,
-`ntp.on`, `ntp.dhcp`, `ntp.public_fallback` and `sensor.batch_candidate`)
+`ntp.on`, `ntp.dhcp` and `ntp.public_fallback`)
 accepts `0`, `1`, `false` and `true`, in lower case only ([`parse_bool`](../../firmware/common/runtime/src/device_config.cpp)).
 The action keys `ble.clear_bonds` and `lan.rotate_token` accept `0` or `false`
 and then run no action. The `SET_CONFIG` detail is cut to 47 bytes
@@ -575,7 +569,6 @@ except where a row names its source.
 | `SET_CONFIG` | 12 | `wifi.ssid` | the request would leave `wifi.on` at 1 with an empty SSID |
 | `SET_CONFIG` | 12 | `sensor.identity` | the request would leave one of `sensor.vendor` and `sensor.model` set and the other empty, or a `sensor.serial` with no vendor |
 | `SET_CONFIG` | 12 | `sensor.serial` | the request would leave a serial that the board's sensor policy refuses |
-| `SET_CONFIG` | 12 | `sensor.batch_candidate` | the request would leave the batch candidate on for an identity that is not the supported batch |
 | `SET_CONFIG` | 12 | `location.cell` | the cell is coarser than resolution 8 |
 | `SET_CONFIG` | 12 | `location.phone_cell` | the phone cell is coarser than resolution 8 |
 | `SET_CONFIG` | 12 | `nvs` | a record failed to save, see [configuration](#device-configuration-v2) |

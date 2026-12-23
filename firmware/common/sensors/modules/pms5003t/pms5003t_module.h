@@ -10,55 +10,39 @@
 namespace ossensor::pms5003t {
 inline constexpr std::string_view kProcedure = "pms5003t";
 enum class Column : std::uint8_t {
-  pms_status,
-  pms_age_ms,
+  sensor_status,
+  pm1_ug_m3,
+  pm25_ug_m3,
+  pm10_ug_m3,
+  ambient_temperature_c,
+  relative_humidity_percent,
   pm1_cf1_ug_m3,
   pm25_cf1_ug_m3,
   pm10_cf1_ug_m3,
-  pm1_atmospheric_ug_m3,
-  pm25_atmospheric_ug_m3,
-  pm10_atmospheric_ug_m3,
   particles_gt03_per_01l,
   particles_gt05_per_01l,
   particles_gt10_per_01l,
   particles_gt25_per_01l,
-  ambient_temperature_c,
-  relative_humidity_percent,
-  pms_firmware,
-  pms_error,
-  pms_frames,
-  pms_checksum_errors,
-  pms_length_errors,
-  pms_received_mono_us,
 };
-inline constexpr std::array<std::string_view, 20> kColumns{
-    "pms_status",
-    "pms_age_ms",
+inline constexpr std::array<std::string_view, 13> kColumns{
+    "sensor_status",
+    "pm1_ug_m3",
+    "pm25_ug_m3",
+    "pm10_ug_m3",
+    "ambient_temperature_c",
+    "relative_humidity_percent",
     "pm1_cf1_ug_m3",
     "pm25_cf1_ug_m3",
     "pm10_cf1_ug_m3",
-    "pm1_atmospheric_ug_m3",
-    "pm25_atmospheric_ug_m3",
-    "pm10_atmospheric_ug_m3",
     "particles_gt03_per_01l",
     "particles_gt05_per_01l",
     "particles_gt10_per_01l",
     "particles_gt25_per_01l",
-    "ambient_temperature_c",
-    "relative_humidity_percent",
-    "pms_firmware",
-    "pms_error",
-    "pms_frames",
-    "pms_checksum_errors",
-    "pms_length_errors",
-    "pms_received_mono_us",
 };
 enum class Segment : std::uint8_t {
   core,
-  tail,
-  received,
 };
-inline constexpr std::array<Segment, 20> kColumnSegments{
+inline constexpr std::array<Segment, 13> kColumnSegments{
     Segment::core,
     Segment::core,
     Segment::core,
@@ -71,16 +55,9 @@ inline constexpr std::array<Segment, 20> kColumnSegments{
     Segment::core,
     Segment::core,
     Segment::core,
-    Segment::tail,
-    Segment::tail,
-    Segment::tail,
-    Segment::tail,
-    Segment::tail,
-    Segment::tail,
-    Segment::tail,
-    Segment::received,
+    Segment::core,
 };
-inline constexpr Column kStatusColumn = Column::pms_status;
+inline constexpr Column kStatusColumn = Column::sensor_status;
 inline constexpr std::int32_t kStatusMissing = 0;
 inline constexpr std::int32_t kStatusWarming = 1;
 inline constexpr std::int32_t kStatusStale = 2;

@@ -183,6 +183,8 @@ crowpanel-flash = "firmware/esp-idf-crowpanel-epaper/flash.sh"
 # --- Waveshare ESP32-S3-ePaper-3.97 with the SEN63C ---
 epaper397-build = "firmware/esp-idf-waveshare-epaper-397/build.sh"
 epaper397-contract-test = "python tools/test_epaper397_contract.py"
+# One file of every board read as one table, one type per column name (decision 0008)
+four-board-files-test = "python tools/test_four_board_files.py"
 # Destructive: requires the checked port and exact full-backup file.
 epaper397-flash = "firmware/esp-idf-waveshare-epaper-397/flash.sh"
 

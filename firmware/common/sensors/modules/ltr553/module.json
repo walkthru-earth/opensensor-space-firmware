@@ -87,8 +87,8 @@
         ],
         "opensensor:property": "urn:walkthru-earth:property:proximity_raw",
         "opensensor:valid_when": {
-          "column": "proximity_status",
-          "equals": 3
+          "column": "proximity_raw",
+          "finite": true
         },
         "opensensor:aggregate": "mean",
         "opensensor:plausible_range": [
@@ -142,53 +142,9 @@
         "opensensor:group": "light",
         "firmware": {
           "type": "Int32",
-          "unit": "code",
+          "unit": "uint8_code",
           "validity": "always",
           "live_key": "lst",
-          "decimals": 0
-        }
-      },
-      {
-        "name": "proximity_status",
-        "title": "Proximity sensor status",
-        "opensensor:title_i18n": {
-          "ar": "حالة مستشعر القرب"
-        },
-        "unit": "{code}",
-        "roles": [
-          "qualityInformation"
-        ],
-        "classification:classes": [
-          {
-            "value": 0,
-            "name": "unavailable",
-            "nodata": true
-          },
-          {
-            "value": 1,
-            "name": "not-fresh"
-          },
-          {
-            "value": 2,
-            "name": "saturated"
-          },
-          {
-            "value": 3,
-            "name": "valid"
-          },
-          {
-            "value": 4,
-            "name": "io-error"
-          }
-        ],
-        "opensensor:property": "urn:walkthru-earth:property:proximity_status",
-        "opensensor:aggregate": "mode",
-        "opensensor:group": "light",
-        "firmware": {
-          "type": "Int32",
-          "unit": "code",
-          "validity": "always",
-          "live_key": "",
           "decimals": 0
         }
       }

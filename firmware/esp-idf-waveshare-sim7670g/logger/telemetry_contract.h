@@ -1,12 +1,11 @@
 #pragma once
 
-#include "modules/waveshare/waveshare_module.h"
-#include "pms5003t_identity.h"
 #include "telemetry_descriptor_digest.h"
 #include "telemetry_dictionary_digest.h"
 #include "telemetry_logical.h"
 #include "telemetry_template.h"
 #include <algorithm>
+#include <column_ids.h>
 #include <column_semantics.h>
 #include <cstring>
 #include <embedded_sensor_codecs/max17048.h>
@@ -27,30 +26,27 @@
 
 namespace telemetry {
 namespace contract {
-// Schema v5 keeps the 56 leaves of v4 in the same order and field ids and
-// appends six battery columns (field ids 57..62): uncapped raw SOC, CRATE,
-// STATUS flags, hibernate state, the shared battery health state and a
-// minutes-to-empty estimate. v4 renamed the two UTC instants to
-// microseconds and added a Parquet field_id on every leaf for Iceberg v3.
-// Schema v6 and dictionary v7 (firmware v2.15, #83, owner decision 32) put
-// location_source (UINT8) and geometry (native Parquet GEOMETRY, a 2D WKB
-// Point at the H3 cell centre) next to h3_cell_id and h3_resolution, field
-// ids 55 and 56. Still 62 leaves. This is the Thing field table baseline,
-// field ids are plain 1-based positions and append only from here (owner
-// answer to bridge question 36, 2026-10-26).
-// Dictionary v9 (#172) documents the salted device_id in the field
-// table comments. Columns are unchanged.
-// Schema v7 and dictionary v10 (firmware v2.34, #292) append the SEN63C with
-// its number concentrations and the SPS30, field ids 63 to 88. The first 62
-// leaves are unchanged.
-constexpr std::int32_t kSchemaVersion = 7;
-constexpr const char *kSchemaName = "waveshare-sim7670g-telemetry-v7";
-constexpr const char *kDictionaryVersion = "waveshare-sim7670g-telemetry-v10";
-constexpr const char *kFirmware = "idf-waveshare-parquet-v2.40";
+// Schema v8 and dictionary v11 store only what is necessary (decision
+// 0008). Names, types, units and field ids come from registry/columns.json of
+// stac-opensensor, one list for all boards. This is a new baseline. An older
+// file has another schema and never joins the same Iceberg table. From here
+// the field table is append only.
+constexpr std::int32_t kSchemaVersion = 8;
+constexpr const char *kSchemaName = "waveshare-sim7670g-telemetry-v8";
+constexpr const char *kDictionaryVersion = "waveshare-sim7670g-telemetry-v11";
+constexpr const char *kFirmware = "idf-waveshare-parquet-v2.41";
 constexpr const char *kCreatedBy = "opensensor-space-firmware version 0.3";
 // Footer thing.board, the board slug of the template path. The free text name
 // is the template title (stac-opensensor 83787768).
 constexpr const char *kBoard = "waveshare-esp32-s3-sim7670g";
+// Footer sensors[] models and prefixes (decision 0008). The PMS5003T does not
+// report its model, so this is the one the build expects. The bring-up refuses
+// any other product at the two I2C addresses.
+constexpr const char *kSensorModel = "PMS5003T";
+constexpr const char *kSen6xModel = "SEN63C";
+constexpr const char *kSen6xPrefix = "sen6x_";
+constexpr const char *kSps30Model = "SPS30";
+constexpr const char *kSps30Prefix = "sps30_";
 // Raw telemetry_fields.inc at a pinned commit on main (#89), so the bytes at
 // the URI hash to kDictionarySha256. It is also the template describedby href.
 // Written by `pixi run pin-uris`, checked by pinned-uris-test.
@@ -63,7 +59,7 @@ static_assert(opensensor::pinned::names(
                   kDictionaryUri, "firmware/esp-idf-waveshare-sim7670g/logger/"
                                   "telemetry_fields.inc"),
               "kDictionaryUri is the raw field table at a full commit");
-constexpr const char *kConfigurationId = "waveshare-sim7670g-acquisition-v5";
+constexpr const char *kConfigurationId = "waveshare-sim7670g-acquisition-v6";
 // Uncalibrated starting point. Change only with a dated discharge run and a
 // new configuration id, kConfiguration embeds the same numbers. A critical
 // entry finalizes the open file once and pauses recording until the cell
@@ -108,10 +104,9 @@ constexpr const char *kConfiguration =
     "\"pms_stale_after_ms\":5000,\"pms_uart_rx\":1,\"pms_uart_tx\":2,"
     "\"pms_baud\":9600,\"pms_model\":\"PMS5003T\","
     "\"battery_presence\":\"explicit-owner-configuration\","
-    "\"battery_percent\":\"integer-percent-truncated-capped-at-100\","
+    "\"battery_percent\":\"gauge-soc-uncapped\","
     "\"snapshot\":\"latest-available-not-average\","
-    "\"sensor_identity\":\"owner-provisioned-nvs-and-per-row\","
-    "\"batch_candidate\":\"off-by-default-not-cairo-validated\","
+    "\"sensor_serial\":\"owner-provisioned-nvs\","
     "\"battery_health\":{\"source\":\"max17048-vcell\","
     "\"external_power_mv\":4240,\"external_power_hysteresis_mv\":20,"
     "\"low_enter_mv\":3500,\"critical_enter_mv\":3350,"
@@ -128,12 +123,13 @@ constexpr const char *kConfiguration =
     "\"max_value\":65535}}";
 constexpr const char *kUnknown = "unknown";
 constexpr const char *kTimeSemantics =
-    "event_time_utc_us estimates snapshot start; collection_completed_mono_us "
-    "bounds sequential reads; pms_received_mono_us is last checksum-valid UART "
-    "frame receipt, not sensor phenomenon time; SEN63C and SPS30 values are "
-    "the newest one second result, at most 3 s old; result/ingestion time and "
-    "clock uncertainty unknown; no RTC anchor and no retroactive UTC "
-    "assignment";
+    "event_time_utc_us estimates the start of the sample; the time since "
+    "boot is event_time_utc_us - clock.anchor_utc_us + clock.anchor_mono_us, "
+    "exact after the last clock correction of the file; the PMS5003T values "
+    "are its newest checksum-valid frame, at most 5 s old; the SEN63C and "
+    "SPS30 values are the newest one second result, at most 3 s old; the "
+    "clock uncertainty is unknown; a row from before the first time source "
+    "is dated later from that anchor";
 
 enum Field : std::size_t {
 #define FIELD(name, type, procedure, unit, validity, live, decimals) name,
@@ -189,11 +185,12 @@ constexpr Definition kFields[] = {
    #validity,                                                                  \
    opensensor::semantics::property_of(kSemantics, #name),                      \
    live_or_null(live),                                                         \
-   decimals},
+   decimals,                                                                   \
+   opensensor::columns::field_id(#name)},
 #include "telemetry_fields.inc"
 #undef FIELD
 };
-static_assert(field_count == 88, "Version the schema when changing fields");
+static_assert(field_count == 50, "Version the schema when changing fields");
 static_assert(field_count <= kMaxColumns,
               "More columns than OS_MAX_COLUMNS. The board CMakeLists.txt sets "
               "it with os_set_column_limit(), kColumnCeiling is the most");
@@ -207,6 +204,11 @@ static_assert(opensensor::semantics::well_formed(kFields, kSemantics),
               "telemetry_semantics.inc has a malformed row");
 static_assert(opensensor::semantics::every_property_set(kFields),
               "every FIELD needs a property from telemetry_semantics.inc");
+// The boot self test waits for one valid PM2.5 of the main sensor (#40). An
+// unknown name would fail the check on every boot, and then no image is ever
+// marked valid, so the name comes from the table.
+constexpr const char *kSelfTestField = kFields[pm25_ug_m3].name;
+static_assert(kFields[pm25_ug_m3].type == PhysicalType::Float);
 using Sample = oslogger::Row;
 
 // The unit label picks the logical type (telemetry_logical.h), which changes
@@ -217,11 +219,10 @@ constexpr LogicalType logical_type(const Definition &field) {
 template <typename Row>
 inline void prepare_columns(Column *columns, Row *rows) {
   for (std::size_t i = 0; i < field_count; ++i)
-    columns[i] = Column{
-        kFields[i].name,          kFields[i].type,
-        &rows[0].data[i],         sizeof(Row),
-        &rows[0].valid[i],        sizeof(Row),
-        logical_type(kFields[i]), static_cast<std::int32_t>(i + 1)}; // field_id
+    columns[i] = Column{kFields[i].name,          kFields[i].type,
+                        &rows[0].data[i],         sizeof(Row),
+                        &rows[0].valid[i],        sizeof(Row),
+                        logical_type(kFields[i]), kFields[i].field_id};
 }
 
 enum ClockSource : std::int32_t {
@@ -234,13 +235,10 @@ enum ClockSource : std::int32_t {
 inline void apply_clock(Sample &row, std::int64_t now, std::int64_t mono_anchor,
                         std::int64_t utc_anchor, std::int32_t generation,
                         std::int32_t source = kClockHost) {
-  row.integer(clock_status, generation ? source : kClockNone);
-  row.integer(clock_epoch, generation);
+  row.integer(time_source, generation ? source : kClockNone);
   if (generation) {
     row.counter(event_time_utc_us,
                 opensensor::utc::estimate_us(now, mono_anchor, utc_anchor));
-    row.counter(clock_anchor_mono_us, mono_anchor);
-    row.counter(clock_anchor_utc_us, opensensor::utc::ns_to_us(utc_anchor));
   }
 }
 
@@ -295,12 +293,11 @@ constexpr void take_frame(PmsSnapshot &pms,
          : !fresh || warming || pms.frame.sensor_error != 0 ? 1
                                                             : 2;
 }
-// The pms_status, pm25_batch_candidate_status and gauge_status codes. Each
-// value is the status constant tools/plugin_contract.py generates from the
-// pms5003t, waveshare and max17048 manifests, and the plugin gate fails when
-// a generated header differs from its manifest. The board names stay because
-// telemetry_classes.inc, the pinned reference collect and the tests spell the
-// codes with them.
+// The sensor_status codes. Each value is the status constant
+// tools/plugin_contract.py generates from the pms5003t manifest, and the
+// plugin gate fails when a generated header differs from its manifest. The
+// board names stay because telemetry_classes.inc, the pinned reference collect
+// and the tests spell the codes with them.
 enum PmsStatus : std::int32_t {
   kPmsMissing = ossensor::pms5003t::kStatusMissing,
   kPmsWarming = ossensor::pms5003t::kStatusWarming,
@@ -311,29 +308,6 @@ enum PmsStatus : std::int32_t {
   // Reserved for the PMS duty cycle (#39). The sensor is asleep through its
   // SET pin. No code path writes it yet.
   kPmsSleeping = ossensor::pms5003t::kStatusSleeping,
-};
-struct SensorProfile {
-  const char *vendor = "";
-  const char *model = "";
-  const char *serial = "";
-  bool batch_candidate = false;
-};
-enum BatchCandidateStatus : std::int32_t {
-  kBatchDisabled = ossensor::waveshare::kStatusDisabled,
-  kBatchIdentityMismatch = ossensor::waveshare::kStatusIdentityMismatch,
-  kBatchSourceUnavailable = ossensor::waveshare::kStatusPMSUnavailable,
-  kBatchCandidate = ossensor::waveshare::kStatusCandidateOnly,
-};
-inline std::int64_t serial_code(const SensorProfile &sensor) {
-  return pms5003t::serial_code(sensor.vendor, sensor.model, sensor.serial);
-}
-inline bool exact_batch(const SensorProfile &sensor) {
-  return pms5003t::batch_eligible(sensor.vendor, sensor.model, sensor.serial);
-}
-enum GaugeStatus : std::int32_t {
-  kGaugeNotInstalled = ossensor::max17048::kStatusBatteryNotInstalledOrDisabled,
-  kGaugeReadError = ossensor::max17048::kStatusReadErrorOrImplausible,
-  kGaugeValid = ossensor::max17048::kStatusValid,
 };
 
 static_assert(kBatteryThresholds.external_power_mv == 4240 &&
@@ -366,6 +340,13 @@ battery_sample(std::int64_t now_ms,
   return sample;
 }
 
+// The gauge mode of the POWER STATE line, for the discharge run of #61. No
+// column holds it (decision 0008).
+[[nodiscard]] constexpr const char *
+gauge_mode_name(const embedded_sensor_codecs::Max17048Extended &ext) {
+  return !ext.mode.ok ? "null" : ext.hibernating() ? "hibernate" : "active";
+}
+
 struct BatteryHealth {
   bool battery_installed = false; // explicit owner configuration only
   embedded_sensor_codecs::Max17048Reading reading{};
@@ -380,18 +361,12 @@ struct BatteryHealth {
 constexpr const char *kPmsStatusLegend =
     "0=missing,1=warming,2=stale,3=sensor-error,4=valid,5=model-mismatch,"
     "6=sleeping";
-constexpr const char *kGaugeStatusLegend =
-    "0=battery-not-installed-or-disabled,1=read-error-or-implausible,2=valid; "
-    "gauge_status stays 1 when only VCELL is valid, battery_mv is still "
-    "written";
 constexpr const char *kBatteryHealthStateLegend =
     "0=unknown,1=external-power-likely,2=ok,3=low,4=critical,5=settling; "
     "VCELL thresholds in acquisition.config are uncalibrated";
 // sen6x_status and sps30_status.
 constexpr const char *kSensirionStatusLegend =
     "0=missing,1=warming,2=stale,3=sensor-error,4=valid";
-constexpr const char *kBatchCandidateStatusLegend =
-    "0=disabled,1=identity-mismatch,2=PMS-unavailable,3=candidate-only";
 
 // classification:classes for the board template (#85), out of the dict
 // digest like kSemantics.
@@ -401,50 +376,36 @@ static constexpr opensensor::semantics::Class kClasses[] = {
 #include "telemetry_classes.inc"
 #undef CLASS
 };
-// Code columns with no classes. pms_firmware and pms_error are raw PMS5003T
-// frame bytes with no published code list. gauge_status_flags and the two
-// device status registers are bitmasks.
-static constexpr std::string_view kClasslessColumns[] = {
-    "pms_firmware", "pms_error", "gauge_status_flags", "sen6x_device_status",
-    "sps30_device_status"};
+// Code columns with no classes. The two device status registers are bitmasks.
+static constexpr std::string_view kClasslessColumns[] = {"sen6x_flags",
+                                                         "sps30_flags"};
 static_assert(opensensor::semantics::classes_complete(kSemantics, kClasses,
                                                       kClasslessColumns),
               "every code or boolean column needs telemetry_classes.inc rows");
 static_assert(
-    opensensor::semantics::matches_legend(kClasses, "pms_status",
+    opensensor::semantics::matches_legend(kClasses, "sensor_status",
                                           kPmsStatusLegend) &&
-        opensensor::semantics::matches_legend(kClasses, "gauge_status",
-                                              kGaugeStatusLegend) &&
         opensensor::semantics::matches_legend(kClasses, "battery_health_state",
                                               kBatteryHealthStateLegend) &&
         opensensor::semantics::matches_legend(kClasses, "sen6x_status",
                                               kSensirionStatusLegend) &&
         opensensor::semantics::matches_legend(kClasses, "sps30_status",
-                                              kSensirionStatusLegend) &&
-        opensensor::semantics::matches_legend(kClasses,
-                                              "pm25_batch_candidate_status",
-                                              kBatchCandidateStatusLegend),
+                                              kSensirionStatusLegend),
     "telemetry_classes.inc and the status legends differ");
-// The clock sources this board writes, in code order. clock_status rows
+// The clock sources this board writes, in code order. time_source rows
 // must be exactly these, each named by opensensor::utc::source_name.
 static constexpr std::int64_t kClockSources[] = {kClockNone, kClockHost,
                                                  kClockNetwork};
-static_assert(opensensor::semantics::matches_codes(
-                  kClasses, "clock_status", kClockSources,
-                  [](std::int64_t code) {
-                    return opensensor::utc::source_name(
-                        static_cast<std::int32_t>(code));
-                  }),
-              "clock_status classes must be the board's clock sources");
+static_assert(
+    opensensor::semantics::matches_codes(kClasses, "time_source", kClockSources,
+                                         [](std::int64_t code) {
+                                           return opensensor::utc::source_name(
+                                               static_cast<std::int32_t>(code));
+                                         }),
+    "time_source classes must be the board's clock sources");
 
-// opensensor:derived of the modelResult columns (#85). The waveshare module
-// (sensor_modules.h) writes the batch candidate as 0.003964 times the 0.3 um
-// count.
-static constexpr std::string_view kBatchCandidateSources[] = {
-    "particles_gt03_per_01l"};
-static constexpr opensensor::semantics::Derived kDerived[] = {
-    {"pm25_batch_candidate_ug_m3", kBatchCandidateSources,
-     "urn:walkthru-earth:method:airgradient_20260408_count_candidate_v1"}};
+// opensensor:derived of the modelResult columns (#85). This board has none.
+static constexpr std::span<const opensensor::semantics::Derived> kDerived{};
 static_assert(opensensor::semantics::derived_complete(kFields, kSemantics,
                                                       kDerived),
               "every modelResult column needs one kDerived entry");
@@ -468,7 +429,7 @@ constexpr const char *kTemplateHref =
     "opensensor-space-firmware/"
     "b50f93e510163cd7d151db253d67b0e0cde55852/"
     "docs/shared/templates/waveshare-esp32-s3-sim7670g/"
-    "b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8.json";
+    "af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c.json";
 static_assert(opensensor::pinned::names_template(kTemplateHref,
                                                  "waveshare-esp32-s3-sim7670g",
                                                  kDictionarySha256),

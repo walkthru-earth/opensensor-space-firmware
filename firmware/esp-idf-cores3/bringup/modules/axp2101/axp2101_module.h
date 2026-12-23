@@ -14,26 +14,17 @@ enum class Column : std::uint8_t {
   battery_mv,
   battery_percent,
   charging_status,
-  battery_current_ma,
-  external_5v_enabled,
-  usb_output_enabled,
 };
-inline constexpr std::array<std::string_view, 7> kColumns{
+inline constexpr std::array<std::string_view, 4> kColumns{
     "vbus_mv",
     "battery_mv",
     "battery_percent",
     "charging_status",
-    "battery_current_ma",
-    "external_5v_enabled",
-    "usb_output_enabled",
 };
 enum class Segment : std::uint8_t {
   core,
 };
-inline constexpr std::array<Segment, 7> kColumnSegments{
-    Segment::core,
-    Segment::core,
-    Segment::core,
+inline constexpr std::array<Segment, 4> kColumnSegments{
     Segment::core,
     Segment::core,
     Segment::core,

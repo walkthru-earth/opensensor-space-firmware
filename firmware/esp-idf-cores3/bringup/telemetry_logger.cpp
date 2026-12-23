@@ -43,8 +43,6 @@ constinit board_modules::Sources sources{
           row_power = m5_sources::read_supply();
           return row_power;
         },
-    .read_rtc = m5_sources::read_rtc,
-    .read_touch = m5_sources::read_touch,
     .probe_pms = probe_pms,
     .start_light = start_light,
 };
@@ -68,9 +66,25 @@ void report_battery(std::int64_t now_us) {
       supply.battery_mv.value_or(-1));
 }
 
+// The PMSA003 for the footer `sensors` and `health` (decision 0008). It
+// reports no model, only the firmware byte of its frame.
+void report_sensor() {
+  oslogger::report_sensor_errors({.checksum = latest.checksum_errors,
+                                  .length = latest.length_errors,
+                                  .last_error = latest.error});
+  if (!latest.present)
+    return;
+  power::IntText firmware;
+  oslogger::report_sensor(
+      {.model = kSensorModel,
+       .prefix = "",
+       .firmware = power::int_text(latest.firmware, firmware, "")});
+}
+
 void collect(oslogger::Row &row, std::int64_t now, std::int64_t, void *) {
   board_modules::collect(kModules, row, now);
   report_battery(now);
+  report_sensor();
 }
 } // namespace
 
@@ -199,7 +213,7 @@ bool begin_logger(bool sd_mounted, const char *fallback_directory) {
       .descriptor_bytes = sizeof(kTemplateJson) - 1,
       .descriptor_sha256 = kDescriptorSha256,
       .template_href = kTemplateHref,
-      .self_test_field = "pm25_atmospheric_ug_m3",
+      .self_test_field = kSelfTestField,
       .stac_columns = kStatColumns.data(),
       .stac_column_count = kStatColumns.size(),
   };

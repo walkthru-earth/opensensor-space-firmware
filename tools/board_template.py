@@ -118,7 +118,6 @@ def validator() -> Draft7Validator:
 # 83787768cc8451109d48a03d4ef5493ffcd403dd.
 LOCATION_COLUMNS = {
     "h3_cell_id": ("int64", ["referenceInformation"], True, "mode"),
-    "h3_resolution": ("int32", ["referenceInformation"], True, "mode"),
     "location_source": ("uint8", ["qualityInformation"], True, "mode"),
     "geometry": ("geometry", ["coordinate"], False, "mode"),
 }

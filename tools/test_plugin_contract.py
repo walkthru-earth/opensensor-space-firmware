@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import tempfile
 
+from host_cxx import CXX_STD
 import plugin_contract as gate
 
 ROOT = gate.ROOT
@@ -27,7 +28,9 @@ CORES3 = Path("firmware/esp-idf-cores3/bringup")
 WAVESHARE = Path("firmware/esp-idf-waveshare-sim7670g/logger")
 PMSA003 = gate.COMMON_MODULES / "pmsa003/module.json"
 IMU = CORES3 / "modules/m5_imu/module.json"
-IDENTITY = WAVESHARE / "modules/waveshare/module.json"
+SEN63C = gate.COMMON_MODULES / "sen63c/module.json"
+SPS30 = gate.COMMON_MODULES / "sps30/module.json"
+RECORD = gate.DECISIONS / "0008-lean-columns.md"
 BOARD_FILES = ("board.json", gate.LOCK, "telemetry_fields.inc", "telemetry_semantics.inc", "telemetry_classes.inc")
 # An older CoreS3 dict the migration notes name. The history tests use it as an earlier release.
 OLDER_DICT = "1180e7273bf1dd4cce94ba02b84af61bdddeeb11dc7ddcef61967aca7031c472"
@@ -52,7 +55,8 @@ def scratch_copy(scratch: Path) -> Path:
     for directory in (gate.PLUGINS, gate.STAC, gate.SCALES.parent, gate.TEMPLATES, gate.COMMON_MODULES,
                       gate.RESERVED_MACROS):
         shutil.copytree(ROOT / directory, out / directory)
-    for path in (gate.MIGRATION, gate.WRITER, gate.READER, gate.COLUMN_LIMIT, gate.SYSTEM_MODULE, gate.SENSOR_GLUE):
+    for path in (gate.MIGRATION, gate.WRITER, gate.READER, gate.COLUMN_LIMIT, gate.SYSTEM_MODULE, gate.SENSOR_GLUE,
+                 gate.COLUMNS, gate.COLUMN_IDS, RECORD):
         (out / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / path, out / path)
     for board in (CORES3, WAVESHARE):
@@ -60,7 +64,8 @@ def scratch_copy(scratch: Path) -> Path:
         for name in BOARD_FILES:
             shutil.copy(ROOT / board / name, out / board / name)
         shutil.copy(ROOT / board.parent / "CMakeLists.txt", out / board.parent / "CMakeLists.txt")
-        shutil.copytree(ROOT / board / "modules", out / board / "modules")
+        if (ROOT / board / "modules").is_dir():
+            shutil.copytree(ROOT / board / "modules", out / board / "modules")
     return out
 
 
@@ -109,7 +114,7 @@ def with_history(change=None):
     """Today's CoreS3 release alone, as an ordinary release, after a made up older one."""
     def apply(root: Path) -> None:
         def edit(lock: dict) -> None:
-            newest = {k: v for k, v in lock["releases"][-1].items() if k != "baseline"}
+            newest = {k: v for k, v in lock["releases"][-1].items() if k not in ("baseline", "restart")}
             lock["releases"] = [older_release(lock), newest]
             if change:
                 change(lock)
@@ -121,11 +126,35 @@ def cores3_base(document: dict):
     return lambda path: document if path.parent.name == "bringup" else None
 
 
+def columns_base(root: Path = ROOT):
+    """The column list of the base branch, no lock."""
+    document = read(root / gate.COLUMNS)
+    return lambda path: document if path.name == gate.COLUMNS.name else None
+
+
+def list_columns(root: Path, board_json: Path) -> None:
+    """Adds the columns of a test board to the scratch column list, as an
+    entry in registry/columns.json does for a real one."""
+    try:
+        _, columns = gate.board_for_app(root.resolve(), board_json.parent.resolve())
+        entries = {c.name: {"type": gate.column_kind(c), "unit": c.spec.get("unit"),
+                            "property": c.spec["opensensor:property"]} for c in columns}
+    except AssertionError:
+        return  # a bad manifest, which the caller expects to fail
+    document = read(root / gate.COLUMNS)
+    for name, entry in entries.items():
+        if name not in document["columns"]:
+            document["columns"][name] = {"field_id": 900 + sum(1 for c in document["columns"].values()
+                                                               if c["field_id"] >= 900), **entry}
+    (root / gate.COLUMNS).write_text(json.dumps(document, indent=2) + "\n")
+    (root / gate.COLUMN_IDS).write_text(gate.column_ids_header(document))
+
+
 # Board segment overrides (plugin contract 0.1.11, #292). A co-location
-# board carries SEN63C, PMS5003T and SPS30 side by side. The PMS5003T tail
-# and the SEN63C core both define ambient_temperature_c and
-# relative_humidity_percent, so the board renames the PMS5003T pair. A board
-# local module proves the rewrite of valid_when and derived references.
+# board carries SEN63C, PMS5003T and SPS30 side by side. The SEN63C is its main
+# sensor and has the plain names, so the board renames the same columns of the
+# PMS5003T. A board local module proves the rewrite of valid_when and derived
+# references.
 COLOCATION = Path("firmware/esp-idf-example-colocation/app")
 AR = {"ar": "\u0642\u064a\u0645\u0629"}
 CMP_MODULE = {
@@ -146,9 +175,17 @@ CMP_MODULE = {
          "opensensor:valid_when": {"column": "cmp_status", "equals": 0}, "opensensor:aggregate": "mean",
          "opensensor:derived": {"from": ["cmp_value"], "method": "urn:walkthru-earth:method:example_linear_v1"},
          "firmware": {"type": "Float", "unit": "ug/m3", "validity": "cmp_ok", "live_key": "", "decimals": 1}},
+        {"name": "cmp_ready", "title": "Ready", "opensensor:title_i18n": AR, "unit": "{boolean}",
+         "roles": ["qualityInformation"], "opensensor:property": "urn:walkthru-earth:property:cmp_ready",
+         "opensensor:aggregate": "mode", "classification:classes": [{"value": 0, "name": "no"}, {"value": 1, "name": "yes"}],
+         "firmware": {"type": "Int32", "unit": "boolean", "validity": "always", "live_key": "", "decimals": 0}},
     ]},
 }
 PMS_RENAMES = {
+    "sensor_status": {"name": "pms_status"},
+    "pm1_ug_m3": {"name": "pms5003t_pm1_ug_m3"},
+    "pm25_ug_m3": {"name": "pms5003t_pm25_ug_m3"},
+    "pm10_ug_m3": {"name": "pms5003t_pm10_ug_m3"},
     "ambient_temperature_c": {"name": "pms5003t_temperature_c", "title": "PMS5003T air temperature",
                               "opensensor:title_i18n": {"ar": "\u062f\u0631\u062c\u0629 \u062d\u0631\u0627\u0631\u0629 PMS5003T"}},
     "relative_humidity_percent": {"name": "pms5003t_humidity_percent"},
@@ -158,24 +195,20 @@ PMS_RENAMES = {
 def colocation_board() -> dict:
     return {
         "type": "OpenSensorBoard", "board_version": "0.1.0", "board": "example-colocation",
-        "schema": "example-colocation-telemetry-v1", "sample_interval_s": 10, "primary": "pm25_mass_ug_m3",
+        "schema": "example-colocation-telemetry-v1", "sample_interval_s": 10, "primary": "pm25_ug_m3",
         "title": "Example co-location Thing", "keywords": ["air quality"],
         "local_modules": ["modules/cmp/module.json"],
         "segments": [
             {"module": "system", "segment": "head"},
             {"module": "sen63c", "segment": "core"},
             {"module": "sen63c", "segment": "numbers"},
-            {"module": "pms5003t", "segment": "core"},
-            {"module": "pms5003t", "segment": "tail", "overrides": json.loads(json.dumps(PMS_RENAMES))},
+            {"module": "pms5003t", "segment": "core", "overrides": json.loads(json.dumps(PMS_RENAMES))},
             # live_key only overrides, no rename. "" drops a LIVE key, a new
             # key replaces it, and the column keeps its module name.
             {"module": "sps30", "segment": "core", "overrides": {
-                "sps30_status": {"live_key": ""}, "sps30_pm25_mass_ug_m3": {"live_key": "x25"}}},
+                "sps30_status": {"live_key": ""}, "sps30_pm25_ug_m3": {"live_key": "x25"}}},
             {"module": "cmp", "segment": "core", "overrides": {
                 "cmp_status": {"name": "cmp_state"}, "cmp_value": {"name": "cmp_raw_value"}}},
-            {"module": "system", "segment": "runtime"},
-            {"module": "system", "segment": "clock_close"},
-            {"module": "system", "segment": "clock_anchor"},
             {"module": "system", "segment": "location"},
         ],
         "tooling": {"alias": "colocation", "variants": ["app"], "backup_prefixes": ["example-colocation"],
@@ -184,7 +217,7 @@ def colocation_board() -> dict:
     }
 
 
-def colocation(root: Path, change=None) -> Path:
+def colocation(root: Path, change=None, listed: bool = True) -> Path:
     directory = root / COLOCATION
     (directory / "modules/cmp").mkdir(parents=True, exist_ok=True)
     (directory / "modules/cmp/module.json").write_text(json.dumps(CMP_MODULE, indent=2) + "\n")
@@ -192,6 +225,8 @@ def colocation(root: Path, change=None) -> Path:
     if change:
         change(document)
     (directory / "board.json").write_text(json.dumps(document, indent=2, ensure_ascii=False) + "\n")
+    if listed:
+        list_columns(root, directory / "board.json")
     return directory / "board.json"
 
 
@@ -199,8 +234,8 @@ def segment(document: dict, module: str, name: str) -> dict:
     return next(e for e in document["segments"] if (e["module"], e["segment"]) == (module, name))
 
 
-def tail_of(document: dict) -> dict:
-    return segment(document, "pms5003t", "tail")["overrides"]
+def renames_of(document: dict) -> dict:
+    return segment(document, "pms5003t", "core")["overrides"]
 
 
 def overrides_test(scratch: Path) -> None:
@@ -219,17 +254,22 @@ def overrides_test(scratch: Path) -> None:
                      for f in fields), "the renamed PMS5003T humidity takes live_key \"\"")
     gate.require(not any("relative_humidity_percent, Float, pms5003t" in f for f in fields),
                  "the PMS5003T humidity no longer uses the module name")
-    gate.require('FIELD(sps30_status, Int32, sps30, "code", always, "", 0)' in fields,
+    gate.require('FIELD(sps30_status, Int32, sps30, "uint8_code", always, "", 0)' in fields,
                  f"a live_key \"\" override drops the LIVE key and keeps the name, "
                  f"{[f for f in fields if 'sps30_status' in f]}")
-    gate.require('FIELD(sps30_pm25_mass_ug_m3, Float, sps30, "ug/m3", sps30_valid, "x25", 1)' in fields,
+    gate.require('FIELD(sps30_pm25_ug_m3, Float, sps30, "ug/m3", sps30_valid, "x25", 1)' in fields,
                  f"a live_key override replaces the LIVE key and keeps the name, "
-                 f"{[f for f in fields if 'sps30_pm25_mass' in f]}")
+                 f"{[f for f in fields if 'sps30_pm25_ug' in f]}")
     sem = files["telemetry_semantics.inc"]
     gate.require(any(r.startswith("SEM(pms5003t_temperature_c, ") and ', "finite", ' in r for r in sem.splitlines()),
                  "a finite gate on a renamed column follows it to the board name")
     gate.require('SEM(cmp_raw_value, "ug/m3", physicalMeasurement, "", mean, , , 0, "cmp_state == 0"' in sem,
                  "a valid_when on a renamed column of the module follows the rename")
+    gate.require('SEM(pm25_cf1_ug_m3, "ug/m3", physicalMeasurement, "", mean, 0, 1000, 180, "pms_status == 4"' in sem,
+                 "a valid_when on a renamed status follows the rename")
+    gate.require('CLASS(cmp_ready, false, "no", false)' in files["telemetry_classes.inc"] and
+                 'CLASS(cmp_ready, true, "yes", false)' in files["telemetry_classes.inc"],
+                 "a boolean column prints false and true")
     gate.require('CLASS(cmp_state, 0, "ok", false)' in files["telemetry_classes.inc"],
                  "the classes of a renamed column use the board name")
     board, expanded = gate.board_for_app(root.resolve(), (root / COLOCATION).resolve())
@@ -258,7 +298,7 @@ def overrides_test(scratch: Path) -> None:
     rejects(lambda: gate.check(root, no_base), f"example-colocation: no published template for dict {digest}",
             "a co-location board with overrides, which passes FIELD, SEM, CLASS, titles and the lock")
     # A shipped board keeps an Arabic title on a column an override relabels.
-    edit_json(COLOCATION / "board.json", lambda d: segment(d, "pms5003t", "tail")["overrides"][
+    edit_json(COLOCATION / "board.json", lambda d: renames_of(d)[
         "ambient_temperature_c"].update({"opensensor:title_i18n": {"fr": "Temp\u00e9rature"}}))(root)
     rejects(lambda: gate.check(root, no_base), "pms5003t_temperature_c: no Arabic title",
             "an override that drops the Arabic title")
@@ -272,7 +312,7 @@ def overrides_test(scratch: Path) -> None:
     rewrite = gate.rewrite_references
     gate.rewrite_references = lambda spec, renamed: dict(spec)
     try:
-        rejects(lambda: gate.write_board(root, board_json), "a reference still names renamed column ambient_temperature_c",
+        rejects(lambda: gate.write_board(root, board_json), "a reference still names renamed column sensor_status",
                 "a renamed column whose references were not rewritten")
     finally:
         gate.rewrite_references = rewrite
@@ -288,62 +328,71 @@ def overrides_test(scratch: Path) -> None:
         shutil.rmtree(root)
         print(f"PASS rejects {mutation}", flush=True)
 
-    tail = tail_of
-    refused(lambda d: tail(d).update(pms_status={"title": "Status"}), "pms_status, which is not a column of the segment",
+    refused(lambda d: segment(d, "sen63c", "core").update(overrides={"sen6x_nc05_per_cm3": {"title": "Counts"}}),
+            "sen6x_nc05_per_cm3, which is not a column of the segment",
             "an override of a column of another segment")
-    refused(lambda d: tail(d).update(nope={"title": "x"}), "nope, which is not a column of the segment",
+    refused(lambda d: renames_of(d).update(nope={"title": "x"}), "nope, which is not a column of the segment",
             "an override of an unknown column")
-    refused(lambda d: tail(d)["ambient_temperature_c"].update(live_key="t"), "LIVE key repeats",
+    refused(lambda d: renames_of(d)["ambient_temperature_c"].update(live_key="t"), "LIVE key repeats",
             "a renamed column that keeps the LIVE key of the column it clashes with")
-    refused(lambda d: tail(d)["ambient_temperature_c"].update(live_key="als"), "LIVE key als",
+    refused(lambda d: renames_of(d)["ambient_temperature_c"].update(live_key="als"), "LIVE key als",
             "a renamed column taking a LIVE key another board gives another column")
-    refused(lambda d: tail(d)["ambient_temperature_c"].update(name="pm1_mass_ug_m3"), "column name repeats",
+    refused(lambda d: renames_of(d)["ambient_temperature_c"].update(name="sps30_pm1_ug_m3"), "column name repeats",
             "a rename to a name another module uses on the board")
-    refused(lambda d: tail(d)["ambient_temperature_c"].update(name="pms_error"), "a column name of module pms5003t",
+    refused(lambda d: renames_of(d)["ambient_temperature_c"].update(name="pm1_cf1_ug_m3"), "a column name of module pms5003t",
             "a rename to a column name of its own module")
-    refused(lambda d: tail(d)["ambient_temperature_c"].update(name="ambient_temperature_c"), "to its own name",
+    refused(lambda d: renames_of(d)["ambient_temperature_c"].update(name="ambient_temperature_c"), "to its own name",
             "a rename to its own name")
-    refused(lambda d: tail(d).pop("relative_humidity_percent"), "column name repeats",
+    refused(lambda d: renames_of(d).pop("relative_humidity_percent"), "column name repeats",
             "two modules giving one column name without an override")
-    refused(lambda d: tail(d)["ambient_temperature_c"].update(unit="K"), "schema", "an override of the unit")
-    refused(lambda d: tail(d)["ambient_temperature_c"].update(firmware={"decimals": 2}), "schema",
+    refused(lambda d: renames_of(d)["ambient_temperature_c"].update(unit="K"), "schema", "an override of the unit")
+    refused(lambda d: renames_of(d)["ambient_temperature_c"].update(firmware={"decimals": 2}), "schema",
             "an override of a firmware member")
-    refused(lambda d: tail(d)["ambient_temperature_c"].update(name="Temp-C"), "schema", "a renamed column with a bad name")
+    refused(lambda d: renames_of(d)["ambient_temperature_c"].update(name="Temp-C"), "schema", "a renamed column with a bad name")
     # The schema pattern lets these through, and each is an enumerator of
     # enum Field that breaks the board build.
-    refused(lambda d: tail(d)["ambient_temperature_c"].update(name="for"), "renames ambient_temperature_c: 'for' is not a C++ identifier",
+    refused(lambda d: renames_of(d)["ambient_temperature_c"].update(name="for"), "renames ambient_temperature_c: 'for' is not a C++ identifier",
             "a rename to a C++ keyword")
-    refused(lambda d: tail(d)["ambient_temperature_c"].update(name="field_count"), "renames ambient_temperature_c: 'field_count' is reserved",
+    refused(lambda d: renames_of(d)["ambient_temperature_c"].update(name="field_count"), "renames ambient_temperature_c: 'field_count' is reserved",
             "a rename to field_count, the last enumerator of enum Field")
-    refused(lambda d: tail(d)["ambient_temperature_c"].update(name="apply_clock"), "renames ambient_temperature_c: 'apply_clock' is reserved",
+    refused(lambda d: renames_of(d)["ambient_temperature_c"].update(name="apply_clock"), "renames ambient_temperature_c: 'apply_clock' is reserved",
             "a rename to a function telemetry_contract.h declares")
     # Macros come from tools/fixtures/reserved_macros, which the board builds
     # write and check. With the board flags (picolibc) math_errhandling and
     # st_mtime break the enum, and quad silently becomes quad_t.
     for macro in ("stdout", "math_errhandling", "st_mtime", "quad"):
-        refused(lambda d, macro=macro: tail(d)["ambient_temperature_c"].update(name=macro),
+        refused(lambda d, macro=macro: renames_of(d)["ambient_temperature_c"].update(name=macro),
                 f"example-colocation column: '{macro}' is reserved", f"a rename to the toolchain macro {macro}")
-    refused(lambda d: tail(d)["ambient_temperature_c"].update(name="pms5003t__temperature_c"),
+    refused(lambda d: renames_of(d)["ambient_temperature_c"].update(name="pms5003t__temperature_c"),
             "renames ambient_temperature_c: 'pms5003t__temperature_c' is not a C++ identifier", "a rename with a double underscore")
     # The schema takes 64 letters, the firmware reader 63 (#292).
-    refused(lambda d: tail(d)["ambient_temperature_c"].update(name="t" * 64),
+    refused(lambda d: renames_of(d)["ambient_temperature_c"].update(name="t" * 64),
             "example-colocation column: '" + "t" * 64 + "' has 64 letters, the firmware reader takes 63 "
-            "(firmware/common/src/parquet_reader.h), shorten it in the overrides of segment pms5003t.tail in board.json",
+            "(firmware/common/src/parquet_reader.h), shorten it in the overrides of segment pms5003t.core in board.json",
             "a rename to 64 letters")
-    refused(lambda d: tail(d)["ambient_temperature_c"].update(live_key="T!"), "schema", "an override with a bad LIVE key")
-    refused(lambda d: tail(d).update(pms_error={}), "schema", "an empty override")
+    refused(lambda d: renames_of(d)["ambient_temperature_c"].update(live_key="T!"), "schema", "an override with a bad LIVE key")
+    refused(lambda d: renames_of(d).update(pm1_cf1_ug_m3={}), "schema", "an empty override")
     refused(lambda d: segment(d, "sps30", "core").update(overrides={}), "schema", "an empty overrides object")
     refused(lambda d: segment(d, "sps30", "core").update(overrides={"sps30_status": {"title": ""}}), "schema",
             "an override with an empty title")
-    refused(lambda d: segment(d, "system", "runtime").update(overrides={"heap_free_bytes": {"title": "Free heap"}}), "schema",
+    refused(lambda d: segment(d, "system", "head").update(overrides={"boot_id": {"title": "Boot"}}), "schema",
             "an override on a system segment at the schema")
+
+    # A new column goes to the shared list first (decision 0008).
+    root = scratch_copy(scratch)
+    board_json = colocation(root, listed=False)
+    rejects(lambda: gate.write_board(root, board_json), "no field_id in tools/stac_opensensor/registry/columns.json. "
+            "Add the column to registry/columns.json", "a new board with a column outside the shared list")
+    gate.require(not any((root / COLOCATION / n).exists() for n in gate.NEW_BOARD_FILES), "a refused board wrote no file")
+    shutil.rmtree(root)
+    print("PASS rejects a new board with a column outside the shared list", flush=True)
 
     # The gate refuses a system override on its own too, past the schema.
     root = scratch_copy(scratch)
     colocation(root)
     board, _ = gate.board_for_app(root.resolve(), (root / COLOCATION).resolve())
     common = gate.common_modules(root.resolve(), gate.validators(root.resolve()))
-    segment(board.manifest, "system", "head")["overrides"] = {"device_id": {"name": "board_device_id"}}
+    segment(board.manifest, "system", "head")["overrides"] = {"boot_id": {"name": "board_boot_id"}}
     rejects(lambda: gate.expand(board, common), "system.head: a system segment takes no overrides",
             "an override on a system segment at the gate")
     shutil.rmtree(root)
@@ -404,7 +453,7 @@ def overrides_test(scratch: Path) -> None:
     host_code("using namespace telemetry::contract;\nbool sink(int x) { return x != 0; }\n",
               "test_example_contract.cpp")(root)
     host_code("bool cmp_corrected(int x) { return x != 0; }\n", "test_other.cpp")(root)
-    board_json = colocation(root, lambda d: tail_of(d)["ambient_temperature_c"].update(name="sink"))
+    board_json = colocation(root, lambda d: renames_of(d)["ambient_temperature_c"].update(name="sink"))
     rejects(lambda: gate.write_board(root, board_json), "'sink' is reserved",
             "a rename to a function a host contract test declares")
     shutil.rmtree(root)
@@ -452,7 +501,7 @@ def overrides_test(scratch: Path) -> None:
     gate.require("# Compiler fakecc (test) 1.0" in written and str(root) not in written,
                  "the file names the compiler and no checkout path")
     print(gate.reserved_macros_mode(root, "check", app, build), flush=True)
-    rejects(lambda: gate.write_board(root, colocation(root, lambda d: tail_of(d)["ambient_temperature_c"].update(
+    rejects(lambda: gate.write_board(root, colocation(root, lambda d: renames_of(d)["ambient_temperature_c"].update(
         name="signgam"))), "'signgam' is reserved", "a rename to a macro of a generated file")
     (root / gate.RESERVED_MACROS / "example-colocation.txt").write_text(written.replace("signgam\n", ""))
     rejects(lambda: gate.reserved_macros_mode(root, "check", app, build), "is stale", "a stale macro file")
@@ -498,7 +547,7 @@ def main() -> None:
                "FIELD row", "a decimals change in a manifest")
         mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pm1_cf1_ug_m3")["firmware"].update(
             live_key="x1")), "FIELD row", "a LIVE key change in a manifest")
-        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pms_age_ms")["firmware"].update(
+        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "particles_gt03_per_01l")["firmware"].update(
             validity="always")), "FIELD row", "a validity change in a manifest")
         mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pm1_cf1_ug_m3").update(
             {"opensensor:plausible_range": [0, 999]})), "SEM row", "a plausible range change")
@@ -506,36 +555,36 @@ def main() -> None:
             {"opensensor:aggregate": "maximum"})), "SEM row", "an aggregate change")
         mutate(scratch, edit_json(PMSA003, lambda d: d.update(model="PMS5003")), "SEM row",
                "a module model change")
-        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pms_status")["classification:classes"][1]
-                                  .update(name="warm")), "pms_status", "a class name change")
-        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pms_status")["classification:classes"][0]
+        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "sensor_status")["classification:classes"][1]
+                                  .update(name="warm")), "sensor_status", "a class name change")
+        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "sensor_status")["classification:classes"][0]
                                   .update(value=99)), "class values ascending", "a class value out of order")
         mutate(scratch, edit_json(PMSA003, lambda d: d.update(vendor='Plan"tower')), "needs escaping",
                "a string the .inc cannot spell")
         mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pm1_cf1_ug_m3").update(
-            {"opensensor:valid_when": {"column": "pms_status", "finite": True}})), "finite gate must name",
+            {"opensensor:valid_when": {"column": "sensor_status", "finite": True}})), "finite gate must name",
                "a finite gate on another column")
         mutate(scratch, edit_json(board, lambda d: d["segments"].insert(2, d["segments"].pop(3))),
                "FIELD row", "a segment reorder")
-        mutate(scratch, edit_json(board, lambda d: d["segments"].pop()), "manifest columns",
+        mutate(scratch, edit_json(board, lambda d: d["segments"].pop()), "columns differ from its rows",
                "a removed last segment")
         mutate(scratch, edit_json(board, lambda d: d.update(title="Other")), "title differs", "a title change")
         mutate(scratch, edit_json(board, lambda d: d.update(sample_interval_s=5)), "sample_interval_s differs", "a sample interval change")
         mutate(scratch, edit_json(WAVESHARE / "board.json", lambda d: d.pop("class_subsets")),
-               "clock_status", "a dropped class subset")
+               "time_source", "a dropped class subset")
         mutate(scratch, edit_json(WAVESHARE / "board.json", lambda d: d.update(
-            class_subsets={"clock_status": ["none", "gps"]})), "class_subsets names a class",
+            class_subsets={"time_source": ["none", "gps"]})), "class_subsets names a class",
                "a class subset naming an unknown class")
 
         # Schema rules.
-        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pms_age_ms").update(
+        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "particles_gt03_per_01l").update(
             {"opensensor:field_id": 12})), "schema", "a field_id in a manifest")
-        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pms_age_ms").update(type="int64")),
+        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "particles_gt03_per_01l").update(type="int64")),
                "schema", "a template type in a manifest")
         mutate(scratch, edit_json(PMSA003, lambda d: d.update(id="PMS-A003")), "schema", "a bad module id")
         mutate(scratch, edit_json(IMU, lambda d: column(d, "core", "accel_x_g")["firmware"].update(decimals=10)),
                "schema", "decimals over 9")
-        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pms_age_ms").update(colour="red")),
+        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "particles_gt03_per_01l").update(colour="red")),
                "schema", "an unknown column member")
         mutate(scratch, edit_json(PMSA003, lambda d: d.pop("procedure")), "schema", "a module without procedure")
         mutate(scratch, edit_json(board, lambda d: d.update(board="M5 CoreS3")), "schema", "a bad board slug")
@@ -551,16 +600,16 @@ def main() -> None:
                "segment system.head repeats", "a repeated segment")
         mutate(scratch, edit_json(board, lambda d: d["local_modules"].append("../../../common/x/module.json")),
                "does not match", "a local module outside the board app")
-        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pms_age_ms").update(name="pms_frames")),
+        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "particles_gt03_per_01l").update(name="particles_gt05_per_01l")),
                "column name repeats", "a duplicate column in a module")
-        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pms_frames")["firmware"].update(
+        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "particles_gt05_per_01l")["firmware"].update(
             live_key="bat")), "LIVE key repeats", "a LIVE key repeat on one board")
-        mutate(scratch, edit_json(IDENTITY, lambda d: column(d, "pms_identity", "sensor_serial_code")["firmware"]
+        mutate(scratch, edit_json(SPS30, lambda d: column(d, "core", "sps30_pm1_ug_m3")["firmware"]
                                   .update(live_key="imu_t")), "LIVE key imu_t", "a LIVE key naming two columns")
         mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pm1_cf1_ug_m3").update(
             {"opensensor:property": column(d, "core", "pm25_cf1_ug_m3")["opensensor:property"]})),
                "repeats on the board for one procedure", "two columns of one procedure sharing a property")
-        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pms_age_ms")["firmware"].update(
+        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "particles_gt03_per_01l")["firmware"].update(
             decimals=2)), "decimals on a non Float", "decimals on an integer column")
         mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pm1_cf1_ug_m3").update(
             {"opensensor:valid_when": {"column": "nope", "equals": 2}})), "valid_when names an unknown",
@@ -574,7 +623,7 @@ def main() -> None:
         mutate(scratch, replace_text(gate.READER, "kMaxNameLength = 64;", "kMaxNameLength = 33;"),
                "'battery_charge_rate_percent_per_h' has 33 letters, the firmware reader takes 32 "
                "(firmware/common/src/parquet_reader.h), shorten it in module max17048, or give it a shorter name in "
-               "the overrides of segment max17048.v5 in board.json",
+               "the overrides of segment max17048.core in board.json",
                "a column name longer than the reader of the checked root takes")
 
         # A system segment takes no overrides, so the message ends at the module.
@@ -583,50 +632,50 @@ def main() -> None:
         try:
             gate.check(root, no_base)
         except AssertionError as error:
-            gate.require(str(error).endswith("'schema_version' has 14 letters, the firmware reader takes 13 "
+            gate.require(str(error).endswith("'event_time_utc_us' has 17 letters, the firmware reader takes 13 "
                                              "(firmware/common/src/parquet_reader.h), shorten it in module system"),
                          f"the advice for a long system column, {error}")
         else:
             raise AssertionError("a system column name that is too long must fail")
         shutil.rmtree(root)
         print("PASS rejects a long system column name and names only the module", flush=True)
-        mutate(scratch, replace_text(gate.WRITER, "kColumnCeiling = 128;", "kColumnCeiling = 80;"),
+        mutate(scratch, replace_text(gate.WRITER, "kColumnCeiling = 128;", "kColumnCeiling = 40;"),
                "OS_COLUMN_CEILING differs", "a column ceiling CMake does not know")
 
         def lower_ceiling(r: Path) -> None:
-            replace_text(gate.WRITER, "kColumnCeiling = 128;", "kColumnCeiling = 80;")(r)
-            replace_text(gate.COLUMN_LIMIT, "OS_COLUMN_CEILING 128)", "OS_COLUMN_CEILING 80)")(r)
+            replace_text(gate.WRITER, "kColumnCeiling = 128;", "kColumnCeiling = 40;")(r)
+            replace_text(gate.COLUMN_LIMIT, "OS_COLUMN_CEILING 128)", "OS_COLUMN_CEILING 40)")(r)
 
-        mutate(scratch, lower_ceiling, "over the 80 the writer accepts", "the column cap")
+        mutate(scratch, lower_ceiling, "over the 40 the writer accepts", "the column cap")
         mutate(scratch, replace_text(board.parent.parent / "CMakeLists.txt", "os_set_column_limit(", "# ("),
                "os_set_column_limit", "a board project without its column limit")
         mutate(scratch, lambda r: (r / board).unlink(), "has a board.json", "a board app without board.json")
 
         # Display hints and the setup manifest (#184).
-        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pms_status").update(title="Other")),
+        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "sensor_status").update(title="Other")),
                "template column", "a column title change")
-        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pms_status")["classification:classes"][4]
+        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "sensor_status")["classification:classes"][4]
                                   .update(title="Good")), "template column", "a class title change")
-        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pms_age_ms").update(
+        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "particles_gt03_per_01l").update(
             {"opensensor:decimals": 1})), "template column", "authored decimals the template lacks")
-        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pms_age_ms").update(
+        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "particles_gt03_per_01l").update(
             {"opensensor:decimals": 10})), "schema", "authored decimals over 9")
-        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pms_age_ms").update(
+        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "particles_gt03_per_01l").update(
             {"opensensor:group": "weather"})), "schema", "a group outside the vocabulary")
-        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pms_age_ms").update(
+        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "particles_gt03_per_01l").update(
             {"classification:bitfields": [{"offset": 0, "length": 1, "classes": [{"value": 1, "name": "set"}]}]})),
                "bit fields on a non", "bit fields on a column that is not a bitmask")
-        mutate(scratch, edit_json(IMU, lambda d: column(d, "core", "imu_fresh_mask")["classification:bitfields"]
-                                  [1].update(offset=0)), "bit fields overlap", "overlapping bit fields")
-        mutate(scratch, edit_json(IMU, lambda d: column(d, "core", "imu_fresh_mask")["classification:bitfields"]
+        mutate(scratch, edit_json(SEN63C, lambda d: column(d, "core", "sensor_flags")["classification:bitfields"]
+                                  [1].update(offset=4)), "bit fields overlap", "overlapping bit fields")
+        mutate(scratch, edit_json(SEN63C, lambda d: column(d, "core", "sensor_flags")["classification:bitfields"]
                                   [2].update(offset=40)), "outside Int32", "a bit field outside the column type")
-        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pm25_atmospheric_ug_m3").update(
+        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pm25_ug_m3").update(
             {"opensensor:scale": "who-2021-pm10x"})), "is not in", "a scale the registry does not hold")
-        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pm1_atmospheric_ug_m3").update(
+        mutate(scratch, edit_json(PMSA003, lambda d: column(d, "core", "pm1_ug_m3").update(
             {"opensensor:scale": "who-2021-pm25"})), "template column", "a new scale on a column")
-        mutate(scratch, edit_json(board, lambda d: d.update(primary="pms_status")), "not a physicalMeasurement",
+        mutate(scratch, edit_json(board, lambda d: d.update(primary="sensor_status")), "not a physicalMeasurement",
                "a primary that is not a measurement")
-        mutate(scratch, edit_json(board, lambda d: d.update(primary="pm10_atmospheric_ug_m3")), "primary differs",
+        mutate(scratch, edit_json(board, lambda d: d.update(primary="pm10_ug_m3")), "primary differs",
                "a primary change")
         mutate(scratch, edit_json(board, lambda d: d.pop("primary")), "no primary metric", "a board without a primary")
         mutate(scratch, edit_json(IMU, lambda d: column(d, "core", "accel_x_g").pop("opensensor:title_i18n")),
@@ -699,20 +748,11 @@ def main() -> None:
         mutate(scratch, replace_text(CORES3 / "telemetry_fields.inc", "// FIELD(", "//  FIELD("),
                "telemetry_fields.inc is", "a comment only edit of telemetry_fields.inc")
         mutate(scratch, lambda r: (r / lock).unlink(), "missing shipped.lock", "a missing lock")
+
         def edit_newest_hash(lock: dict) -> None:
-            # Edit one segment the same way in every release, so no release
-            # edits it against the one before and the manifest check is
-            # reached. A segment a baseline lists must change in that
-            # release, so pick one that no baseline lists.
-            listed = {(s["module"], s["segment"]) for release in lock["releases"]
-                      for s in release.get("baseline", {}).get("segments", [])}
-            newest = lock["releases"][-1]
-            target = next((s["module"], s["segment"]) for s in newest["segments"]
-                          if (s["module"], s["segment"]) not in listed)
-            for release in lock["releases"]:
-                for segment in release["segments"]:
-                    if (segment["module"], segment["segment"]) == target:
-                        segment.update(sha256="0" * 64)
+            # The newest release starts a new table, so no rule compares it
+            # with the one before and the manifest check is reached.
+            lock["releases"][-1]["segments"][0].update(sha256="0" * 64)
 
         mutate(scratch, edit_json(lock, edit_newest_hash), "segments differ from the board manifest",
                "an edited segment hash")
@@ -821,6 +861,70 @@ def main() -> None:
         mutate(scratch, both(with_history(baseline), subheading), "names no",
                "a baseline whose heading is only a ### subheading")
 
+        # A restart starts a new table for an accepted record (decision 0008).
+        # The real locks have one. Without it the same release is refused.
+        def newest(change):
+            return edit_json(lock, lambda d: change(d["releases"][-1]))
+
+        mutate(scratch, newest(lambda n: n.pop("restart")), "reorders, removes or edits a shipped segment",
+               "a new table with no restart")
+        mutate(scratch, newest(lambda n: n["restart"].update(decision="0099-nothing.md")), "names no record",
+               "a restart whose record does not exist")
+        mutate(scratch, replace_text(RECORD, "Accepted", "Proposed"), "is not accepted",
+               "a restart whose record is not accepted")
+        mutate(scratch, newest(lambda n: n["restart"].update(migration="No such heading")), "names no",
+               "a restart with no migration entry")
+        mutate(scratch, newest(lambda n: n["restart"].pop("decision")), "schema", "a restart that names no record")
+        mutate(scratch, newest(lambda n: n.update(baseline={"reason": "x", "migration": heading, "segments": [
+            {"module": "pmsa003", "segment": "core"}]})), "schema", "a release that is a baseline and a restart")
+        mutate(scratch, edit_json(lock, lambda d: d.update(releases=d["releases"][-1:])),
+               "first release cannot be a restart", "a first release restart")
+
+        # The shared column list (decision 0008). A file on a card keeps its
+        # ids for ever, so the list only grows.
+        column_ids = read(ROOT / gate.COLUMNS)["columns"]
+        mutate(scratch, edit_json(gate.COLUMNS, lambda d: d["columns"].pop("light_ch0_raw")),
+               "light_ch0_raw: no field_id in", "a board column with no id")
+        mutate(scratch, edit_json(gate.COLUMNS, lambda d: d["columns"]["light_ch1_raw"].update(
+            field_id=d["columns"]["light_ch0_raw"]["field_id"])), "repeats, light_ch0_raw and light_ch1_raw",
+               "a repeated field id")
+        mutate(scratch, edit_json(gate.COLUMNS, lambda d: d["columns"]["light_ch0_raw"].update(field_id=1000)),
+               "not 1 to 999", "a field id in the range of the tools")
+        mutate(scratch, edit_json(gate.COLUMNS, lambda d: d["columns"]["light_ch0_raw"].update(field_id=900)),
+               "an old column never changes", "a changed field id", base=columns_base())
+        mutate(scratch, edit_json(gate.COLUMNS, lambda d: d["columns"]["sequence"].update(type="int64")),
+               "an old column never changes", "a changed column type", base=columns_base())
+        mutate(scratch, edit_json(gate.COLUMNS, lambda d: d["columns"].pop("light_ch0_raw")),
+               "a column is never removed", "a removed column", base=columns_base())
+        mutate(scratch, edit_json(gate.COLUMNS, lambda d: d["columns"]["sequence"].update(type="int64")),
+               "sequence differs from", "a column of another type than the list")
+        mutate(scratch, edit_json(gate.COLUMNS, lambda d: d["boards"]["m5stack-cores3"].remove("vbus_mv")),
+               "not in the list ['vbus_mv']", "a board column its rows in the list do not have")
+        mutate(scratch, edit_json(gate.COLUMNS, lambda d: d["boards"]["m5stack-cores3"].append("co2_ppm")),
+               "missing here ['co2_ppm']", "a row of the list the board does not have")
+        mutate(scratch, replace_text(gate.COLUMN_IDS, '{"sequence", 3}', '{"sequence", 4}'),
+               "column_ids.h: stale", "a hand edited column_ids.h")
+        root = scratch_copy(scratch)
+        edit_json(gate.COLUMNS, lambda d: d["columns"].update(new_thing={
+            "field_id": 900, "type": "float", "unit": "1", "property": "urn:walkthru-earth:property:new_thing"}))(root)
+        (root / gate.COLUMN_IDS).write_text(gate.column_ids_header(read(root / gate.COLUMNS)))
+        gate.check(root, columns_base())
+        shutil.rmtree(root)
+        print("PASS accepts a new column at the end of the shared list", flush=True)
+
+        # A FIELD whose name is not in the list does not compile, with the name
+        # of the check in the error.
+        unit = scratch / "field_id.cpp"
+        compile_it = ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror", "-fsyntax-only",
+                      "-I", str(ROOT / "firmware/common/src"), str(unit)]
+        for name, good in (("boot_id", True), ("boot_id_hi", False), ("", False)):
+            unit.write_text(f'#include <column_ids.h>\nconstexpr auto kId = opensensor::columns::field_id("{name}");\n'
+                            f"static_assert(kId == {column_ids['boot_id']['field_id']});\n")
+            result = subprocess.run(compile_it, capture_output=True, text=True)
+            gate.require((result.returncode == 0) == good, f"field_id({name!r}) compiles is {not good}, {result.stderr}")
+            gate.require(good or "column_is_not_in_registry_columns_json" in result.stderr, result.stderr)
+        print("PASS a name outside the shared list does not compile", flush=True)
+
         # A baseline on release 2 does not cover an edit to release 1. The base
         # lock comparison catches it.
         mutate(scratch, both(with_history(baseline), named), "release 1 differs from the base branch",
@@ -840,12 +944,11 @@ def main() -> None:
         # The generated module headers equal their manifests byte for byte (#17 step 4).
         pmsa003_header = PMSA003.parent / "pmsa003_module.h"
         imu_header = IMU.parent / "m5_imu_module.h"
-        identity_header = IDENTITY.parent / "waveshare_module.h"
         mutate(scratch, replace_text(pmsa003_header, "kStatusValid = 4;", "kStatusValid = 5;"),
                "stale generated module header", "a hand edited common module header")
         mutate(scratch, replace_text(imu_header, "\n} // namespace", "\n// local note\n} // namespace"),
                "stale generated module header", "a hand edited board local module header")
-        mutate(scratch, lambda r: (r / identity_header).unlink(), "missing generated module header",
+        mutate(scratch, lambda r: (r / imu_header).unlink(), "missing generated module header",
                "a deleted module header")
         mutate(scratch, edit_json(PMSA003, lambda d: d.update(init_errors=["not_found"])),
                "pmsa003_module.h: stale generated module header", "a manifest edit without a regenerated header")
@@ -862,7 +965,7 @@ def main() -> None:
         # check then passes on the same tree.
         root = scratch_copy(scratch)
         edit_json(PMSA003, lambda d: d.update(init_errors=["not_found"]))(root)
-        (root / identity_header).unlink()
+        (root / imu_header).unlink()
         orphan(root)
         with contextlib.redirect_stdout(io.StringIO()) as written:
             gate.check(root, no_base, write_headers=True)
@@ -874,7 +977,7 @@ def main() -> None:
         text = (root / pmsa003_header).read_text()
         gate.require("enum class [[nodiscard]] InitError : std::uint8_t { not_found };" in text,
                      "the regenerated header carries the new InitError")
-        gate.require((root / identity_header).is_file(), "the write path restored the deleted header")
+        gate.require((root / imu_header).is_file(), "the write path restored the deleted header")
         shutil.rmtree(root)
         print("PASS the write path regenerates, removes the orphan, then the check passes", flush=True)
 
@@ -895,10 +998,10 @@ def main() -> None:
         gate.require((root / handmade).read_text() == "#pragma once\n// hand written module code\n",
                      "the write path left the hand written orphan alone")
         (root / handmade).unlink()
-        (root / identity_header).write_text("#pragma once\n// hand written in place of the generated header\n")
+        (root / imu_header).write_text("#pragma once\n// hand written in place of the generated header\n")
         rejects(lambda: gate.check(root, no_base, write_headers=True), "nothing overwrites it",
                 "a hand written file where a generated header goes, under the write path")
-        gate.require((root / identity_header).read_text().endswith("in place of the generated header\n"),
+        gate.require((root / imu_header).read_text().endswith("in place of the generated header\n"),
                      "the write path did not overwrite the hand written file")
         shutil.rmtree(root)
         print("PASS the write path never removes or overwrites a hand written module header", flush=True)
@@ -909,14 +1012,14 @@ def main() -> None:
         root = scratch_copy(scratch)
         outside = scratch / "outside"
         outside.mkdir()
-        header = root / identity_header
+        header = root / imu_header
         shutil.move(header, outside / header.name)
         header.symlink_to(outside / header.name)
         gate.check(root, no_base)
         kept = (outside / header.name).read_bytes()
-        edit_json(IDENTITY, lambda d: d.update(init_errors=["not_found"]))(root)
+        edit_json(IMU, lambda d: d.update(init_errors=["not_found"]))(root)
         rejects(lambda: gate.check(root, no_base, write_headers=True),
-                f"{identity_header.as_posix()}: a generated module header is reached through a symlink",
+                f"{imu_header.as_posix()}: a generated module header is reached through a symlink",
                 "a symlinked module header under the write path")
         gate.require((outside / header.name).read_bytes() == kept, "a refused header write left the link target alone")
         gate.require(header.is_symlink(), "a refused header write kept the link")
@@ -936,8 +1039,8 @@ def main() -> None:
         shutil.rmtree(root)
         # A common module folder or manifest linked outside the repo is
         # refused by name before any manifest is read.
-        sht20 = gate.COMMON_MODULES / "sht20"
-        for linked, target in ((sht20, outside / "sht20"), (PMSA003, outside / "pmsa003.module.json")):
+        ltr553 = gate.COMMON_MODULES / "ltr553"
+        for linked, target in ((ltr553, outside / "ltr553"), (PMSA003, outside / "pmsa003.module.json")):
             root = scratch_copy(scratch)
             edit_json(PMSA003, lambda d: d.update(init_errors=["not_found"]))(root)
             shutil.move(root / linked, target)
@@ -955,45 +1058,45 @@ def main() -> None:
         # and a header that became a link after the check is never followed.
         root = scratch_copy(scratch)
         shared = outside / "shared_module.h"
-        shared.write_bytes((root / identity_header).read_bytes() + b"// stale\n")
+        shared.write_bytes((root / imu_header).read_bytes() + b"// stale\n")
         kept = shared.read_bytes()
-        (root / identity_header).unlink()
-        os.link(shared, root / identity_header)
+        (root / imu_header).unlink()
+        os.link(shared, root / imu_header)
         rejects(lambda: gate.check(root, no_base, write_headers=True), "with 2 hard links, write mode refuses it",
                 "a hard linked module header under the write path")
         gate.require(shared.read_bytes() == kept, "a refused header write left the other hard link alone")
-        (root / identity_header).unlink()
-        (root / identity_header).symlink_to(shared)
-        rejects(lambda: gate.write_header(root, root / identity_header, b"written\n", identity_header.as_posix()),
+        (root / imu_header).unlink()
+        (root / imu_header).symlink_to(shared)
+        rejects(lambda: gate.write_header(root, root / imu_header, b"written\n", imu_header.as_posix()),
                 "became a symlink during the run", "a header that became a symlink after the check")
         gate.require(shared.read_bytes() == kept, "a header write never follows a late link")
         # #258. A folder on the way swapped for a link after the check is
         # refused too, for a write, a remove and a new board's files, and
         # nothing lands in or leaves the folder the link points at.
-        (root / identity_header).unlink()
-        (root / identity_header).write_bytes(kept)
-        folder = (root / identity_header).parent
+        (root / imu_header).unlink()
+        (root / imu_header).write_bytes(kept)
+        folder = (root / imu_header).parent
         moved = outside / "swapped"
         folder.rename(moved)
         folder.symlink_to(moved, target_is_directory=True)
         before = sorted(p.name for p in moved.iterdir())
         swapped = folder.relative_to(root).as_posix()
-        rejects(lambda: gate.write_header(root, root / identity_header, b"written\n", identity_header.as_posix()),
+        rejects(lambda: gate.write_header(root, root / imu_header, b"written\n", imu_header.as_posix()),
                 f"{swapped}: a folder became a symlink during the run", "a header folder swapped for a link")
-        rejects(lambda: gate.unlink_beneath(root, root / identity_header),
+        rejects(lambda: gate.unlink_beneath(root, root / imu_header),
                 f"{swapped}: a folder became a symlink during the run", "a removal through a swapped folder")
-        rejects(lambda: gate._walk_beneath(root, root / identity_header),
+        rejects(lambda: gate._walk_beneath(root, root / imu_header),
                 f"{swapped}: a folder became a symlink during the run", "a board folder swapped for a link")
         gate.require(sorted(p.name for p in moved.iterdir()) == before and
-                     (moved / identity_header.name).read_bytes() == kept,
+                     (moved / imu_header.name).read_bytes() == kept,
                      "a refused write through a swapped folder left the link target alone")
         # The same walk with no link writes and removes as before.
         folder.unlink()
         moved.rename(folder)
-        gate.write_header(root, root / identity_header, b"written\n", identity_header.as_posix())
-        gate.require((root / identity_header).read_bytes() == b"written\n", "a header write through the walk")
-        gate.unlink_beneath(root, root / identity_header)
-        gate.require(not (root / identity_header).exists(), "a remove through the walk")
+        gate.write_header(root, root / imu_header, b"written\n", imu_header.as_posix())
+        gate.require((root / imu_header).read_bytes() == b"written\n", "a header write through the walk")
+        gate.unlink_beneath(root, root / imu_header)
+        gate.require(not (root / imu_header).exists(), "a remove through the walk")
         shutil.rmtree(root)
         shutil.rmtree(outside)
         print("PASS the header write path refuses a symlinked header, board folder or common module, a hard "
@@ -1011,14 +1114,14 @@ def main() -> None:
         common = gate.common_modules(root, checks)
         boards = [gate.load_board(root, path, checks, common) for path in sorted(root.glob(gate.BOARD_GLOB))]
         for b in boards:
-            if b.directory == root / WAVESHARE:
+            if b.directory == root / CORES3:
                 b.modules.clear()  # as if board.json dropped its last local module
         modules = gate.header_modules(common, boards)
-        rejects(lambda: gate.check_headers(root, modules, boards), "waveshare_module.h: generated module header "
+        rejects(lambda: gate.check_headers(root, modules, boards), "_module.h: generated module header "
                 "without a module manifest", "a header left behind by a board's last local module")
         with contextlib.redirect_stdout(io.StringIO()) as written:
             gate.check_headers(root, modules, boards, write=True)
-        gate.require(not (root / identity_header).exists() and "REMOVED" in written.getvalue(),
+        gate.require(not (root / imu_header).exists() and "REMOVED" in written.getvalue(),
                      "the write path removed the header the board no longer lists")
         shutil.rmtree(root)
         print("PASS rejects then removes a header whose board dropped its last local module", flush=True)
@@ -1031,11 +1134,11 @@ def main() -> None:
 
         def module_id(new: str):
             def apply(root: Path) -> None:
-                old = root / gate.COMMON_MODULES / "sht20"
+                old = root / gate.COMMON_MODULES / "ltr553"
                 edit_json(old.relative_to(root) / "module.json", lambda d: d.update(id=new))(root)
                 shutil.move(old, old.parent / new)
-                (old.parent / new / "sht20_module.h").unlink()
-                text = (root / CORES3 / "board.json").read_text().replace('"sht20"', f'"{new}"')
+                (old.parent / new / "ltr553_module.h").unlink()
+                text = (root / CORES3 / "board.json").read_text().replace('"ltr553"', f'"{new}"')
                 (root / CORES3 / "board.json").write_text(text)
             return apply
 
@@ -1065,6 +1168,7 @@ def main() -> None:
             document = read(root / gate.EXAMPLES / "weather.board.json")
             document["local_modules"] = ["modules/bme280/module.json"]
             (directory / "board.json").write_text(json.dumps(document, indent=2) + "\n")
+            list_columns(root, directory / "board.json")
 
         root = scratch_copy(scratch)
         weather(root)
@@ -1226,20 +1330,6 @@ def main() -> None:
             (root / new_board / name).unlink()
         print("PASS write mode refuses a symlinked board.json, board folder, local module folder or board file and "
               "writes nothing, and writes a real board named through a link above the root", flush=True)
-
-        # Boolean columns print false and true, as the shipped files do. Each
-        # boolean CLASS row rendered for CoreS3 is a row of its shipped file.
-        resolved = root.resolve()
-        checks = gate.validators(resolved)
-        common = gate.common_modules(resolved, checks)
-        cores3 = gate.load_board(resolved, resolved / CORES3 / "board.json", checks, common)
-        rendered = gate.board_texts(resolved, cores3, gate.expand(cores3, common), checks)
-        flags = [line for line in rendered["telemetry_classes.inc"].decode().splitlines()
-                 if line.startswith("CLASS(") and line.split(", ")[1] in ("false", "true")]
-        shipped = (resolved / CORES3 / "telemetry_classes.inc").read_text().splitlines()
-        gate.require(len(flags) >= 4 and all(line in shipped for line in flags),
-                     f"boolean CLASS rows match the shipped CoreS3 rows, {flags}")
-        print("PASS write mode prints boolean classes as false and true like the shipped boards", flush=True)
 
         # Refusals that need the manifests.
         for path in (CORES3, WAVESHARE):

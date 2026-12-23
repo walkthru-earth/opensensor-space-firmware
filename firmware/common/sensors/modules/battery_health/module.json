@@ -59,38 +59,9 @@
         "opensensor:group": "power",
         "firmware": {
           "type": "Int32",
-          "unit": "code",
+          "unit": "uint8_code",
           "validity": "battery_installed",
           "live_key": "bstate",
-          "decimals": 0
-        }
-      },
-      {
-        "name": "battery_minutes_to_empty",
-        "title": "Battery time to empty",
-        "opensensor:title_i18n": {
-          "ar": "الوقت المتبقي للبطارية"
-        },
-        "unit": "min",
-        "roles": [
-          "auxiliaryInformation"
-        ],
-        "opensensor:property": "urn:walkthru-earth:property:battery_time_to_empty",
-        "opensensor:valid_when": {
-          "column": "battery_minutes_to_empty",
-          "finite": true
-        },
-        "opensensor:aggregate": "point",
-        "opensensor:plausible_range": [
-          0,
-          10080
-        ],
-        "opensensor:group": "power",
-        "firmware": {
-          "type": "Int32",
-          "unit": "min",
-          "validity": "battery_soc_trusted_discharging_within_7_days",
-          "live_key": "",
           "decimals": 0
         }
       }

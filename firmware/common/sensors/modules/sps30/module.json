@@ -67,14 +67,14 @@
         "opensensor:group": "device",
         "firmware": {
           "type": "Int32",
-          "unit": "code",
+          "unit": "uint8_code",
           "validity": "always",
           "live_key": "sps",
           "decimals": 0
         }
       },
       {
-        "name": "sps30_device_status",
+        "name": "sps30_flags",
         "title": "SPS30 status flags",
         "opensensor:title_i18n": {
           "ar": "أعلام حالة SPS30"
@@ -85,7 +85,7 @@
         ],
         "opensensor:property": "urn:walkthru-earth:property:particle_sensor_device_status_flags",
         "opensensor:valid_when": {
-          "column": "sps30_device_status",
+          "column": "sps30_flags",
           "finite": true
         },
         "opensensor:aggregate": "mode",
@@ -141,7 +141,7 @@
           }
         ],
         "firmware": {
-          "type": "Int64",
+          "type": "Int32",
           "unit": "bitmask",
           "validity": "sps30_present",
           "live_key": "",
@@ -149,7 +149,7 @@
         }
       },
       {
-        "name": "sps30_pm1_mass_ug_m3",
+        "name": "sps30_pm1_ug_m3",
         "title": "SPS30 PM1 mass concentration",
         "opensensor:title_i18n": {
           "ar": "تركيز كتلة الجسيمات PM1 من SPS30"
@@ -180,7 +180,7 @@
         }
       },
       {
-        "name": "sps30_pm25_mass_ug_m3",
+        "name": "sps30_pm25_ug_m3",
         "title": "SPS30 PM2.5 mass concentration",
         "opensensor:title_i18n": {
           "ar": "تركيز كتلة الجسيمات PM2.5 من SPS30"
@@ -212,7 +212,7 @@
         }
       },
       {
-        "name": "sps30_pm4_mass_ug_m3",
+        "name": "sps30_pm4_ug_m3",
         "title": "SPS30 PM4 mass concentration",
         "opensensor:title_i18n": {
           "ar": "تركيز كتلة الجسيمات PM4 من SPS30"
@@ -242,7 +242,7 @@
         }
       },
       {
-        "name": "sps30_pm10_mass_ug_m3",
+        "name": "sps30_pm10_ug_m3",
         "title": "SPS30 PM10 mass concentration",
         "opensensor:title_i18n": {
           "ar": "تركيز كتلة الجسيمات PM10 من SPS30"

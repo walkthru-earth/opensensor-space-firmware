@@ -5,7 +5,7 @@
 // types of the pinned library, and each read returns what the test scripted.
 // Every call that reaches a bus appends its name to m5_fake::trace, so the
 // row equality fixture can compare the read order of two collects. Cached
-// accessors (isEnabled, getCount, getDetail) leave no trace.
+// accessor isEnabled leaves no trace.
 
 #include <array>
 #include <cstddef>
@@ -59,22 +59,6 @@ inline constexpr charge_state_set_t charge_states_any_not_charging =
     charge_state_t::disabled | charge_state_t::discharging |
     charge_state_t::idle;
 
-struct __attribute__((packed)) rtc_time_t {
-  std::int8_t hours = -1;
-  std::int8_t minutes = -1;
-  std::int8_t seconds = -1;
-};
-struct __attribute__((packed)) rtc_date_t {
-  std::int16_t year = 2000;
-  std::int8_t month = 1;
-  std::int8_t date = -1;
-  std::int8_t weekDay = -1;
-};
-struct __attribute__((packed)) rtc_datetime_t {
-  rtc_date_t date;
-  rtc_time_t time;
-};
-
 class IMU_Class {
 public:
   struct imu_3d_t {
@@ -124,10 +108,6 @@ public:
   float temperature = 0;
 };
 
-struct touch_detail_t {
-  std::int16_t x = 0;
-  std::int16_t y = 0;
-};
 } // namespace m5
 
 namespace m5_fake {
@@ -169,32 +149,10 @@ struct I2cFake {
   std::uint8_t value = 0;
 };
 
-struct RtcFake {
-  bool isEnabled() const { return enabled; }
-  bool getDateTime(m5::rtc_datetime_t *out) const {
-    call("rtc.read");
-    if (read_ok)
-      *out = value;
-    return read_ok;
-  }
-  bool enabled = false;
-  bool read_ok = false;
-  m5::rtc_datetime_t value{};
-};
-
-struct TouchFake {
-  std::uint8_t getCount() const { return count; }
-  const m5::touch_detail_t &getDetail(std::size_t = 0) const { return detail; }
-  std::uint8_t count = 0;
-  m5::touch_detail_t detail{};
-};
-
 struct Device {
   m5::IMU_Class Imu;
   PowerFake Power;
   I2cFake In_I2C;
-  RtcFake Rtc;
-  TouchFake Touch;
 };
 } // namespace m5_fake
 

@@ -119,6 +119,11 @@ protected:
     polls_ = 0;
     next_attempt_us_ = now();
   }
+  // For the footer `sensors`, after found().
+  void set_firmware(unsigned major, unsigned minor) {
+    std::snprintf(snapshot_.firmware.data(), snapshot_.firmware.size(), "%u.%u",
+                  major, minor);
+  }
   void started() {
     snapshot_.measuring = true;
     snapshot_.start_mono_us = now();
@@ -283,6 +288,8 @@ private:
         version ? unsigned{version->major} : 0U,
         version ? unsigned{version->minor} : 0U);
     found();
+    if (version)
+      set_firmware(version->major, version->minor);
     read_status();
   }
 
@@ -428,6 +435,7 @@ private:
         serial ? serial->c_str() : "unknown", unsigned{version->major},
         unsigned{version->minor}, driver_.supports(Driver::kReadDeviceStatus));
     found();
+    set_firmware(version->major, version->minor);
     // An ESP32 reset does not reset the sensor, so it may still measure. A
     // stop is for measurement mode only (datasheet table 8), and an idle
     // sensor may refuse it, so its result says nothing.

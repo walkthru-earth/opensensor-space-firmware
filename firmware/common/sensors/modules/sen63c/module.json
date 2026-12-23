@@ -19,15 +19,15 @@
     "absent"
   ],
   "status": {
-    "column": "sen6x_status"
+    "column": "sensor_status"
   },
   "segments": {
     "core": [
       {
-        "name": "sen6x_status",
-        "title": "Environmental sensor status",
+        "name": "sensor_status",
+        "title": "Particle sensor status",
         "opensensor:title_i18n": {
-          "ar": "حالة المستشعر البيئي"
+          "ar": "حالة مستشعر الجسيمات"
         },
         "unit": "{code}",
         "roles": [
@@ -61,30 +61,125 @@
             "title": "Valid"
           }
         ],
-        "opensensor:property": "urn:walkthru-earth:property:environmental_sensor_status",
+        "opensensor:property": "urn:walkthru-earth:property:particle_sensor_status",
         "opensensor:aggregate": "mode",
         "opensensor:group": "device",
         "firmware": {
           "type": "Int32",
-          "unit": "code",
+          "unit": "uint8_code",
           "validity": "always",
-          "live_key": "sen",
+          "live_key": "st",
           "decimals": 0
         }
       },
       {
-        "name": "sen6x_device_status",
-        "title": "Environmental sensor status flags",
+        "name": "pm1_ug_m3",
+        "title": "PM1 mass concentration",
         "opensensor:title_i18n": {
-          "ar": "أعلام حالة المستشعر البيئي"
+          "ar": "تركيز كتلة الجسيمات PM1"
+        },
+        "unit": "ug/m3",
+        "roles": [
+          "physicalMeasurement"
+        ],
+        "cf:standard_name": "mass_concentration_of_pm1_ambient_aerosol_particles_in_air",
+        "opensensor:property": "http://vocab.nerc.ac.uk/standard_name/mass_concentration_of_pm1_ambient_aerosol_particles_in_air/",
+        "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+        },
+        "opensensor:settle_s": 30,
+        "opensensor:aggregate": "mean",
+        "opensensor:plausible_range": [
+          0,
+          1000
+        ],
+        "opensensor:group": "particulate",
+        "firmware": {
+          "type": "Float",
+          "unit": "ug/m3",
+          "validity": "sen6x_valid",
+          "live_key": "pm1",
+          "decimals": 1
+        }
+      },
+      {
+        "name": "pm25_ug_m3",
+        "title": "PM2.5 mass concentration",
+        "opensensor:title_i18n": {
+          "ar": "تركيز كتلة الجسيمات PM2.5"
+        },
+        "unit": "ug/m3",
+        "roles": [
+          "physicalMeasurement"
+        ],
+        "cf:standard_name": "mass_concentration_of_pm2p5_ambient_aerosol_particles_in_air",
+        "opensensor:property": "http://vocab.nerc.ac.uk/collection/P07/current/YUDG9DXK/",
+        "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+        },
+        "opensensor:settle_s": 30,
+        "opensensor:aggregate": "mean",
+        "opensensor:plausible_range": [
+          0,
+          1000
+        ],
+        "opensensor:group": "particulate",
+        "opensensor:scale": "who-2021-pm25",
+        "firmware": {
+          "type": "Float",
+          "unit": "ug/m3",
+          "validity": "sen6x_valid",
+          "live_key": "pm25",
+          "decimals": 1
+        }
+      },
+      {
+        "name": "pm10_ug_m3",
+        "title": "PM10 mass concentration",
+        "opensensor:title_i18n": {
+          "ar": "تركيز كتلة الجسيمات PM10"
+        },
+        "unit": "ug/m3",
+        "roles": [
+          "physicalMeasurement"
+        ],
+        "cf:standard_name": "mass_concentration_of_pm10_ambient_aerosol_particles_in_air",
+        "opensensor:property": "http://vocab.nerc.ac.uk/standard_name/mass_concentration_of_pm10_ambient_aerosol_particles_in_air/",
+        "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+        },
+        "opensensor:settle_s": 30,
+        "opensensor:aggregate": "mean",
+        "opensensor:plausible_range": [
+          0,
+          1000
+        ],
+        "opensensor:group": "particulate",
+        "opensensor:scale": "who-2021-pm10",
+        "firmware": {
+          "type": "Float",
+          "unit": "ug/m3",
+          "validity": "sen6x_valid",
+          "live_key": "pm10",
+          "decimals": 1
+        }
+      },
+      {
+        "name": "sensor_flags",
+        "title": "Particle sensor status flags",
+        "opensensor:title_i18n": {
+          "ar": "أعلام حالة مستشعر الجسيمات"
         },
         "unit": "{bitmask}",
         "roles": [
           "qualityInformation"
         ],
-        "opensensor:property": "urn:walkthru-earth:property:environmental_sensor_device_status_flags",
+        "opensensor:property": "urn:walkthru-earth:property:particle_sensor_device_status_flags",
         "opensensor:valid_when": {
-          "column": "sen6x_device_status",
+          "column": "sensor_flags",
           "finite": true
         },
         "opensensor:aggregate": "mode",
@@ -172,7 +267,7 @@
           }
         ],
         "firmware": {
-          "type": "Int64",
+          "type": "Int32",
           "unit": "bitmask",
           "validity": "sen6x_present",
           "live_key": "",
@@ -180,70 +275,7 @@
         }
       },
       {
-        "name": "pm1_mass_ug_m3",
-        "title": "PM1 mass concentration",
-        "opensensor:title_i18n": {
-          "ar": "تركيز كتلة الجسيمات PM1"
-        },
-        "unit": "ug/m3",
-        "roles": [
-          "physicalMeasurement"
-        ],
-        "cf:standard_name": "mass_concentration_of_pm1_ambient_aerosol_particles_in_air",
-        "opensensor:property": "http://vocab.nerc.ac.uk/standard_name/mass_concentration_of_pm1_ambient_aerosol_particles_in_air/",
-        "opensensor:valid_when": {
-          "column": "sen6x_status",
-          "equals": 4
-        },
-        "opensensor:settle_s": 30,
-        "opensensor:aggregate": "mean",
-        "opensensor:plausible_range": [
-          0,
-          1000
-        ],
-        "opensensor:group": "particulate",
-        "firmware": {
-          "type": "Float",
-          "unit": "ug/m3",
-          "validity": "sen6x_valid",
-          "live_key": "m1",
-          "decimals": 1
-        }
-      },
-      {
-        "name": "pm25_mass_ug_m3",
-        "title": "PM2.5 mass concentration",
-        "opensensor:title_i18n": {
-          "ar": "تركيز كتلة الجسيمات PM2.5"
-        },
-        "unit": "ug/m3",
-        "roles": [
-          "physicalMeasurement"
-        ],
-        "cf:standard_name": "mass_concentration_of_pm2p5_ambient_aerosol_particles_in_air",
-        "opensensor:property": "http://vocab.nerc.ac.uk/collection/P07/current/YUDG9DXK/",
-        "opensensor:valid_when": {
-          "column": "sen6x_status",
-          "equals": 4
-        },
-        "opensensor:settle_s": 30,
-        "opensensor:aggregate": "mean",
-        "opensensor:plausible_range": [
-          0,
-          1000
-        ],
-        "opensensor:group": "particulate",
-        "opensensor:scale": "who-2021-pm25",
-        "firmware": {
-          "type": "Float",
-          "unit": "ug/m3",
-          "validity": "sen6x_valid",
-          "live_key": "m25",
-          "decimals": 1
-        }
-      },
-      {
-        "name": "pm4_mass_ug_m3",
+        "name": "pm4_ug_m3",
         "title": "PM4 mass concentration",
         "opensensor:title_i18n": {
           "ar": "تركيز كتلة الجسيمات PM4"
@@ -254,7 +286,7 @@
         ],
         "opensensor:property": "urn:walkthru-earth:property:pm4_mass_concentration",
         "opensensor:valid_when": {
-          "column": "sen6x_status",
+          "column": "sensor_status",
           "equals": 4
         },
         "opensensor:settle_s": 30,
@@ -268,39 +300,7 @@
           "type": "Float",
           "unit": "ug/m3",
           "validity": "sen6x_valid",
-          "live_key": "m4",
-          "decimals": 1
-        }
-      },
-      {
-        "name": "pm10_mass_ug_m3",
-        "title": "PM10 mass concentration",
-        "opensensor:title_i18n": {
-          "ar": "تركيز كتلة الجسيمات PM10"
-        },
-        "unit": "ug/m3",
-        "roles": [
-          "physicalMeasurement"
-        ],
-        "cf:standard_name": "mass_concentration_of_pm10_ambient_aerosol_particles_in_air",
-        "opensensor:property": "http://vocab.nerc.ac.uk/standard_name/mass_concentration_of_pm10_ambient_aerosol_particles_in_air/",
-        "opensensor:valid_when": {
-          "column": "sen6x_status",
-          "equals": 4
-        },
-        "opensensor:settle_s": 30,
-        "opensensor:aggregate": "mean",
-        "opensensor:plausible_range": [
-          0,
-          1000
-        ],
-        "opensensor:group": "particulate",
-        "opensensor:scale": "who-2021-pm10",
-        "firmware": {
-          "type": "Float",
-          "unit": "ug/m3",
-          "validity": "sen6x_valid",
-          "live_key": "m10",
+          "live_key": "pm4",
           "decimals": 1
         }
       },
@@ -377,7 +377,7 @@
         "cf:standard_name": "mole_fraction_of_carbon_dioxide_in_air",
         "opensensor:property": "http://vocab.nerc.ac.uk/standard_name/mole_fraction_of_carbon_dioxide_in_air/",
         "opensensor:valid_when": {
-          "column": "sen6x_status",
+          "column": "sensor_status",
           "equals": 4
         },
         "opensensor:settle_s": 24,
@@ -413,7 +413,7 @@
         ],
         "opensensor:property": "urn:walkthru-earth:property:pm0p5_number_concentration",
         "opensensor:valid_when": {
-          "column": "sen6x_status",
+          "column": "sensor_status",
           "equals": 4
         },
         "opensensor:settle_s": 30,
@@ -447,7 +447,7 @@
         ],
         "opensensor:property": "urn:walkthru-earth:property:pm1_number_concentration",
         "opensensor:valid_when": {
-          "column": "sen6x_status",
+          "column": "sensor_status",
           "equals": 4
         },
         "opensensor:settle_s": 30,
@@ -481,7 +481,7 @@
         ],
         "opensensor:property": "urn:walkthru-earth:property:pm2p5_number_concentration",
         "opensensor:valid_when": {
-          "column": "sen6x_status",
+          "column": "sensor_status",
           "equals": 4
         },
         "opensensor:settle_s": 30,
@@ -515,7 +515,7 @@
         ],
         "opensensor:property": "urn:walkthru-earth:property:pm4_number_concentration",
         "opensensor:valid_when": {
-          "column": "sen6x_status",
+          "column": "sensor_status",
           "equals": 4
         },
         "opensensor:settle_s": 30,
@@ -549,7 +549,7 @@
         ],
         "opensensor:property": "urn:walkthru-earth:property:pm10_number_concentration",
         "opensensor:valid_when": {
-          "column": "sen6x_status",
+          "column": "sensor_status",
           "equals": 4
         },
         "opensensor:settle_s": 30,

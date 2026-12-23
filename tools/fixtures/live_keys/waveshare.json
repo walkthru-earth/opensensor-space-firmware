@@ -2,42 +2,41 @@
   "board": "waveshare",
   "convention": "Every field valid with integers 1 and floats 1.0, rendered by the shared emitter through tools/live_sample.h. utc is the stored microseconds, sent as is.",
   "digests": {
-    "b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8": {
-      "note": "Dictionary waveshare-sim7670g-telemetry-v10 (#292). It adds the SEN63C keys sen, m1, m25, m4, m10 and co2 and the SPS30 keys sps and s25 after the keys of waveshare-sim7670g-telemetry-v9. t and rh stay the PMS5003T climate, the SEN63C climate is not in LIVE. Older digests are retired and no longer listed.",
+    "af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c": {
+      "note": "Dictionary waveshare-sim7670g-telemetry-v11 (decision 0008). The lean columns, a restart of the table. pm1, pm25 and pm10 are the main sensor on every board. Older digests are retired and no longer listed.",
       "builds": [
         {
-          "firmware": "idf-waveshare-parquet-v2.40",
+          "firmware": "idf-waveshare-parquet-v2.41",
           "emitter": "board field table through oslogger::format_live",
           "fields": {
-            "seq": "sequence",
-            "mono": "monotonic_us",
             "utc": "event_time_utc_us",
-            "pms": "pms_status",
+            "seq": "sequence",
+            "st": "sensor_status",
+            "pm1": "pm1_ug_m3",
+            "pm25": "pm25_ug_m3",
+            "pm10": "pm10_ug_m3",
+            "t": "ambient_temperature_c",
+            "rh": "relative_humidity_percent",
             "c1": "pm1_cf1_ug_m3",
             "c25": "pm25_cf1_ug_m3",
             "c10": "pm10_cf1_ug_m3",
-            "pm1": "pm1_atmospheric_ug_m3",
-            "pm25": "pm25_atmospheric_ug_m3",
-            "pm10": "pm10_atmospheric_ug_m3",
             "n03": "particles_gt03_per_01l",
             "n05": "particles_gt05_per_01l",
             "n1": "particles_gt10_per_01l",
             "n25": "particles_gt25_per_01l",
-            "t": "ambient_temperature_c",
-            "rh": "relative_humidity_percent",
             "bat": "battery_mv",
             "pct": "battery_percent",
             "bstate": "battery_health_state",
             "sen": "sen6x_status",
-            "m1": "pm1_mass_ug_m3",
-            "m25": "pm25_mass_ug_m3",
-            "m4": "pm4_mass_ug_m3",
-            "m10": "pm10_mass_ug_m3",
+            "m1": "sen6x_pm1_ug_m3",
+            "m25": "sen6x_pm25_ug_m3",
+            "m10": "sen6x_pm10_ug_m3",
+            "m4": "sen6x_pm4_ug_m3",
             "co2": "co2_ppm",
             "sps": "sps30_status",
-            "s25": "sps30_pm25_mass_ug_m3"
+            "s25": "sps30_pm25_ug_m3"
           },
-          "payload": "{\"seq\":1,\"mono\":1,\"utc\":1,\"pms\":1,\"c1\":1,\"c25\":1,\"c10\":1,\"pm1\":1,\"pm25\":1,\"pm10\":1,\"n03\":1,\"n05\":1,\"n1\":1,\"n25\":1,\"t\":1.0,\"rh\":1.0,\"bat\":1,\"pct\":1,\"bstate\":1,\"sen\":1,\"m1\":1.0,\"m25\":1.0,\"m4\":1.0,\"m10\":1.0,\"co2\":1,\"sps\":1,\"s25\":1.0}"
+          "payload": "{\"utc\":1,\"seq\":1,\"st\":1,\"pm1\":1,\"pm25\":1,\"pm10\":1,\"t\":1.0,\"rh\":1.0,\"c1\":1,\"c25\":1,\"c10\":1,\"n03\":1,\"n05\":1,\"n1\":1,\"n25\":1,\"bat\":1,\"pct\":1,\"bstate\":1,\"sen\":1,\"m1\":1.0,\"m25\":1.0,\"m10\":1.0,\"m4\":1.0,\"co2\":1,\"sps\":1,\"s25\":1.0}"
         }
       ]
     }

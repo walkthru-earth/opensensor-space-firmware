@@ -15,20 +15,17 @@ enum class Column : std::uint8_t {
   light_ch1_raw,
   proximity_raw,
   light_status,
-  proximity_status,
 };
-inline constexpr std::array<std::string_view, 5> kColumns{
+inline constexpr std::array<std::string_view, 4> kColumns{
     "light_ch0_raw",
     "light_ch1_raw",
     "proximity_raw",
     "light_status",
-    "proximity_status",
 };
 enum class Segment : std::uint8_t {
   core,
 };
-inline constexpr std::array<Segment, 5> kColumnSegments{
-    Segment::core,
+inline constexpr std::array<Segment, 4> kColumnSegments{
     Segment::core,
     Segment::core,
     Segment::core,

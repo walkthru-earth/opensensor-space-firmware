@@ -13,14 +13,11 @@
 // runs the same table with a fake M5 and compares its rows with the
 // pre-module collect.
 //
-// sht20 has no entry. Its procedure is sht20_unresolved and no driver reads
-// it, so ambient_temperature_c and relative_humidity_percent stay null.
-//
 // The board owns the buses. M5.begin starts the internal I2C bus with the
-// IMU, PMIC, RTC and touch controller on it, so those four modules have no
-// init. board_begin installs the PMS UART, then runs every Module::init in
-// table order through telemetry::init_modules, the PMSA003 first frame wait
-// and then the LTR-553 start.
+// IMU and the PMIC on it, so those two modules have no init. board_begin
+// installs the PMS UART, then runs every Module::init in table order through
+// telemetry::init_modules, the PMSA003 first frame wait and then the LTR-553
+// start.
 
 #include "pms_snapshot.h"
 #include "power_registers.h"
@@ -36,8 +33,6 @@
 #include <span>
 
 #include "modules/axp2101/axp2101_module.h"
-#include "modules/bm8563/bm8563_module.h"
-#include "modules/ft6336/ft6336_module.h"
 #include "modules/m5_imu/m5_imu_module.h"
 
 namespace board_modules {
@@ -46,8 +41,6 @@ namespace pmsa003 = ossensor::pmsa003;
 namespace m5_imu = ossensor::m5_imu;
 namespace ltr553 = ossensor::ltr553;
 namespace axp2101 = ossensor::axp2101;
-namespace bm8563 = ossensor::bm8563;
-namespace ft6336 = ossensor::ft6336;
 
 // The M5Unified IMU_Class::sensor_mask_t bits, checked against the library in
 // m5_sources.h.
@@ -78,24 +71,6 @@ struct PowerRead {
   contract::ChargingStatus charging = contract::kChargingUnknown;
 };
 
-// One BM8563 read. The fields are the M5Unified date and time, valid when ok.
-struct RtcRead {
-  bool ok = false;
-  std::int32_t year = 0;
-  std::int32_t month = 0;
-  std::int32_t date = 0;
-  std::int32_t hours = 0;
-  std::int32_t minutes = 0;
-  std::int32_t seconds = 0;
-};
-
-// The touch count and the first point, valid when count is not 0.
-struct TouchRead {
-  std::int32_t count = 0;
-  std::int32_t x = 0;
-  std::int32_t y = 0;
-};
-
 // The board reads behind the modules. Main loop only, in table order, so the
 // buses see the same reads in the same order as the collect before modules.
 struct Sources {
@@ -104,8 +79,6 @@ struct Sources {
   ImuRead (*read_imu)() = nullptr;
   LightRead (*read_light)() = nullptr;
   PowerRead (*read_power)() = nullptr;
-  RtcRead (*read_rtc)() = nullptr;
-  TouchRead (*read_touch)() = nullptr;
   // Boot only, on the board task before logging starts. The board sets it
   // once it has installed the PMS UART driver.
   bool pms_uart_ready = false;
@@ -126,10 +99,6 @@ inline constexpr auto kLightSlots =
     ossensor::resolve(ltr553::kColumns, std::span{contract::kFields});
 inline constexpr auto kPowerSlots =
     ossensor::resolve(axp2101::kColumns, std::span{contract::kFields});
-inline constexpr auto kRtcSlots =
-    ossensor::resolve(bm8563::kColumns, std::span{contract::kFields});
-inline constexpr auto kTouchSlots =
-    ossensor::resolve(ft6336::kColumns, std::span{contract::kFields});
 
 // The board status enums name the same codes as the generated constants,
 // because telemetry_classes.inc spells its CLASS rows with the enums.
@@ -143,10 +112,8 @@ static_assert(contract::kLightUnavailable == ltr553::kStatusUnavailable &&
               contract::kLightInvalid == ltr553::kStatusInvalid &&
               contract::kLightValid == ltr553::kStatusValid &&
               contract::kLightIoError == ltr553::kStatusIoError);
-static_assert(bm8563::kStatusFailed == 0 && bm8563::kStatusOk == 1,
-              "rtc_read_ok is the boolean of the read");
 
-// pmsa003, core and received. The status is the shared Plantower rule
+// pmsa003 core. The status is the shared Plantower rule
 // (pms_status_of), warm-up from the last PMS wake (#39). Apply only to a
 // fresh, zeroed row.
 inline void write_pms(oslogger::Row &row, const telemetry::PmsSnapshot &pms,
@@ -156,26 +123,16 @@ inline void write_pms(oslogger::Row &row, const telemetry::PmsSnapshot &pms,
       row};
   const auto status = contract::pms_status_of(
       pms.present, now, pms.received_mono_us, pms.last_wake_mono_us, pms.error);
-  out.integer<pms_status>(status);
-  out.counter<pms_frames>(pms.frames);
-  out.counter<pms_checksum_errors>(pms.checksum_errors);
-  out.counter<pms_length_errors>(pms.length_errors);
-  if (pms.present) {
-    out.counter<pms_age_ms>(embedded_sensor_codecs::plantower::frame_age_ms(
-        now, pms.received_mono_us));
-    out.counter<pms_received_mono_us>(pms.received_mono_us);
-    out.integer<pms_firmware>(pms.firmware);
-    out.integer<pms_error>(pms.error);
-  }
+  out.integer<sensor_status>(status);
   if (status != pmsa003::kStatusValid)
     return;
   const auto &v = pms.values;
-  out.integer<pm1_cf1_ug_m3>(v[0]);
-  out.integer<pm25_cf1_ug_m3>(v[1]);
-  out.integer<pm10_cf1_ug_m3>(v[2]);
-  out.integer<pm1_atmospheric_ug_m3>(v[3]);
-  out.integer<pm25_atmospheric_ug_m3>(v[4]);
-  out.integer<pm10_atmospheric_ug_m3>(v[5]);
+  out.number<pm1_cf1_ug_m3>(v[0]);
+  out.number<pm25_cf1_ug_m3>(v[1]);
+  out.number<pm10_cf1_ug_m3>(v[2]);
+  out.number<pm1_ug_m3>(v[3]);
+  out.number<pm25_ug_m3>(v[4]);
+  out.number<pm10_ug_m3>(v[5]);
   out.integer<particles_gt03_per_01l>(v[6]);
   out.integer<particles_gt05_per_01l>(v[7]);
   out.integer<particles_gt10_per_01l>(v[8]);
@@ -184,11 +141,10 @@ inline void write_pms(oslogger::Row &row, const telemetry::PmsSnapshot &pms,
   out.integer<particles_gt100_per_01l>(v[11]);
 }
 
-// m5_imu. The mask is always written, each vector only when its bit is fresh.
+// m5_imu. Each vector is written only when its bit in the mask is fresh.
 inline void write_imu(oslogger::Row &row, const ImuRead &imu) {
   using enum m5_imu::Column;
   const ossensor::Writer<m5_imu::Column, contract::kFields, kImuSlots> out{row};
-  out.integer<imu_fresh_mask>(static_cast<std::int32_t>(imu.fresh));
   if (imu.fresh & kImuAccel) {
     out.number<accel_x_g>(imu.accel[0]);
     out.number<accel_y_g>(imu.accel[1]);
@@ -217,24 +173,13 @@ inline void write_imu(oslogger::Row &row, const ImuRead &imu) {
                           : ltr553::kStatusInvalid;
 }
 
-[[nodiscard]] constexpr std::int32_t
-proximity_status_of(const LightRead &light) {
-  const auto &r = light.reading;
-  return !light.available     ? contract::kProximityUnavailable
-         : r.io_error         ? contract::kProximityIoError
-         : !r.proximity_fresh ? contract::kProximityNotFresh
-         : r.proximity_valid  ? contract::kProximityValid
-                              : contract::kProximitySaturated;
-}
-
-// ltr553. Both statuses are always written, the raw counts only when valid.
+// ltr553. The status is always written, the raw counts only when valid.
 inline void write_light(oslogger::Row &row, const LightRead &light) {
   using enum ltr553::Column;
   const ossensor::Writer<ltr553::Column, contract::kFields, kLightSlots> out{
       row};
   const auto &r = light.reading;
   out.integer<light_status>(light_status_of(light));
-  out.integer<proximity_status>(proximity_status_of(light));
   if (r.als_valid) {
     out.integer<light_ch0_raw>(r.als_ch0);
     out.integer<light_ch1_raw>(r.als_ch1);
@@ -244,8 +189,6 @@ inline void write_light(oslogger::Row &row, const LightRead &light) {
 }
 
 // axp2101 (m5_power). A failed register read leaves its column null (#166).
-// CoreS3 getBatteryCurrent() is an unsupported constant zero, so
-// battery_current_ma is never written and stays null.
 inline void write_power(oslogger::Row &row, const PowerRead &power) {
   using enum axp2101::Column;
   const ossensor::Writer<axp2101::Column, contract::kFields, kPowerSlots> out{
@@ -256,38 +199,8 @@ inline void write_power(oslogger::Row &row, const PowerRead &power) {
   if (supply.battery_mv)
     out.integer<battery_mv>(*supply.battery_mv);
   if (supply.battery_percent)
-    out.integer<battery_percent>(*supply.battery_percent);
+    out.number<battery_percent>(static_cast<float>(*supply.battery_percent));
   out.integer<charging_status>(power.charging);
-  if (supply.external_5v)
-    out.integer<external_5v_enabled>(*supply.external_5v);
-  if (supply.usb_output)
-    out.integer<usb_output_enabled>(*supply.usb_output);
-}
-
-// bm8563 (m5_rtc). rtc_read_ok is always written, the date and time only
-// after a good read.
-inline void write_rtc(oslogger::Row &row, const RtcRead &rtc) {
-  using enum bm8563::Column;
-  const ossensor::Writer<bm8563::Column, contract::kFields, kRtcSlots> out{row};
-  out.integer<rtc_read_ok>(rtc.ok ? bm8563::kStatusOk : bm8563::kStatusFailed);
-  if (!rtc.ok)
-    return;
-  out.integer<rtc_date_yyyymmdd>(rtc.year * 10000 + rtc.month * 100 + rtc.date);
-  out.integer<rtc_time_hhmmss>(rtc.hours * 10000 + rtc.minutes * 100 +
-                               rtc.seconds);
-}
-
-// ft6336 (m5_touch). The count is always written, the first point only when
-// a finger is down.
-inline void write_touch(oslogger::Row &row, const TouchRead &touch) {
-  using enum ft6336::Column;
-  const ossensor::Writer<ft6336::Column, contract::kFields, kTouchSlots> out{
-      row};
-  out.integer<touch_points>(touch.count);
-  if (touch.count == 0)
-    return;
-  out.integer<touch_x_px>(touch.x);
-  out.integer<touch_y_px>(touch.y);
 }
 
 // Module::collect entries. The context is the board Sources. The signature
@@ -310,14 +223,6 @@ inline void collect_light(oslogger::Row &row, std::int64_t, void *context) {
 // cppcheck-suppress constParameterCallback
 inline void collect_power(oslogger::Row &row, std::int64_t, void *context) {
   write_power(row, sources_of(context).read_power());
-}
-// cppcheck-suppress constParameterCallback
-inline void collect_rtc(oslogger::Row &row, std::int64_t, void *context) {
-  write_rtc(row, sources_of(context).read_rtc());
-}
-// cppcheck-suppress constParameterCallback
-inline void collect_touch(oslogger::Row &row, std::int64_t, void *context) {
-  write_touch(row, sources_of(context).read_touch());
 }
 
 // Module::init entries. Boot only, on the board task, in table order. The
@@ -344,7 +249,7 @@ inline std::expected<void, ossensor::InitErrorCode> init_light(void *context) {
 // The module table in board.json order, which is also the read order of the
 // collect before modules. The init order, PMSA003 then LTR-553, is the
 // bring-up order of the board before modules.
-[[nodiscard]] consteval std::array<ossensor::Module, 6>
+[[nodiscard]] consteval std::array<ossensor::Module, 4>
 table(Sources &sources) {
   return {{
       {.procedure = pmsa003::kProcedure,
@@ -362,14 +267,6 @@ table(Sources &sources) {
       {.procedure = axp2101::kProcedure,
        .init = nullptr,
        .collect = collect_power,
-       .context = &sources},
-      {.procedure = bm8563::kProcedure,
-       .init = nullptr,
-       .collect = collect_rtc,
-       .context = &sources},
-      {.procedure = ft6336::kProcedure,
-       .init = nullptr,
-       .collect = collect_touch,
        .context = &sources},
   }};
 }

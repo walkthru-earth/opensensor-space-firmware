@@ -79,7 +79,7 @@
         ],
         "opensensor:group": "power",
         "firmware": {
-          "type": "Int32",
+          "type": "Float",
           "unit": "%",
           "validity": "battery_range_0_100",
           "live_key": "pct",
@@ -116,96 +116,9 @@
         "opensensor:group": "power",
         "firmware": {
           "type": "Int32",
-          "unit": "code",
+          "unit": "uint8_code",
           "validity": "api_report_unqualified",
           "live_key": "chg",
-          "decimals": 0
-        }
-      },
-      {
-        "name": "battery_current_ma",
-        "title": "Battery current",
-        "opensensor:title_i18n": {
-          "ar": "تيار البطارية"
-        },
-        "unit": "mA",
-        "roles": [
-          "auxiliaryInformation"
-        ],
-        "opensensor:property": "urn:walkthru-earth:property:battery_current",
-        "opensensor:valid_when": {
-          "column": "battery_current_ma",
-          "finite": true
-        },
-        "opensensor:aggregate": "mean",
-        "opensensor:group": "power",
-        "firmware": {
-          "type": "Int32",
-          "unit": "mA",
-          "validity": "unavailable",
-          "live_key": "",
-          "decimals": 0
-        }
-      },
-      {
-        "name": "external_5v_enabled",
-        "title": "External 5 V output on",
-        "opensensor:title_i18n": {
-          "ar": "مخرج 5 فولت الخارجي يعمل"
-        },
-        "unit": "{boolean}",
-        "roles": [
-          "auxiliaryInformation"
-        ],
-        "classification:classes": [
-          {
-            "value": 0,
-            "name": "disabled"
-          },
-          {
-            "value": 1,
-            "name": "enabled"
-          }
-        ],
-        "opensensor:property": "urn:walkthru-earth:property:external_5v_output_enabled",
-        "opensensor:aggregate": "mode",
-        "opensensor:group": "power",
-        "firmware": {
-          "type": "Int32",
-          "unit": "boolean",
-          "validity": "api_report_unqualified",
-          "live_key": "",
-          "decimals": 0
-        }
-      },
-      {
-        "name": "usb_output_enabled",
-        "title": "USB output on",
-        "opensensor:title_i18n": {
-          "ar": "مخرج USB يعمل"
-        },
-        "unit": "{boolean}",
-        "roles": [
-          "auxiliaryInformation"
-        ],
-        "classification:classes": [
-          {
-            "value": 0,
-            "name": "disabled"
-          },
-          {
-            "value": 1,
-            "name": "enabled"
-          }
-        ],
-        "opensensor:property": "urn:walkthru-earth:property:usb_output_enabled",
-        "opensensor:aggregate": "mode",
-        "opensensor:group": "power",
-        "firmware": {
-          "type": "Int32",
-          "unit": "boolean",
-          "validity": "api_report_unqualified",
-          "live_key": "",
           "decimals": 0
         }
       }

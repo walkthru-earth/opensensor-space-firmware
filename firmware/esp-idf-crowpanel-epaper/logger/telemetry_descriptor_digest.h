@@ -7,6 +7,6 @@ namespace contract {
 // desc, the SHA-256 of kTemplateJson in telemetry_template.h without its NUL.
 // Checked by tools/build-idf-board.sh and the host contract test.
 constexpr const char *kDescriptorSha256 =
-    "838a4e0627abc976a774a7d06a390b42e3d08ab008a2804f09a7959c2c71ecca";
+    "21f9f82f33503e58c028e200283144482bc949a1c128c08612cba4f48fc290bb";
 } // namespace contract
 } // namespace telemetry

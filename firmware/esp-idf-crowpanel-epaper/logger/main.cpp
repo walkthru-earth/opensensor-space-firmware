@@ -225,6 +225,9 @@ void probe(std::int64_t now) {
                name->c_str(), serial ? serial->c_str() : "unknown",
                version ? control.version.data() : "unknown", match);
   snapshot.present = true;
+  std::snprintf(snapshot.model.data(), snapshot.model.size(), "%s",
+                name->c_str());
+  snapshot.firmware = control.version;
   control.configured = false;
   control.stop_pending = false; // the stop above covers it
   control.failures = 0;
@@ -486,6 +489,7 @@ std::int64_t sample_mono_us = 0;
 
 void collect(oslogger::Row &row, std::int64_t now, std::int64_t, void *) {
   board_modules::collect(kModules, row, now);
+  board_modules::each_sensor(snapshot, oslogger::report_sensor);
   ++row_count;
   sample_pending = true;
   sample_mono_us = now;
@@ -523,7 +527,7 @@ const oslogger::Config kLoggerConfig{
     .descriptor_bytes = sizeof(kTemplateJson) - 1,
     .descriptor_sha256 = kDescriptorSha256,
     .template_href = kTemplateHref,
-    .self_test_field = "pm25_mass_ug_m3",
+    .self_test_field = kSelfTestField,
     .stac_columns = kStatColumns.data(),
     .stac_column_count = kStatColumns.size(),
 };

@@ -9,6 +9,63 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Lean columns (yharby/lean-columns-build, decision 0008)
+
+**All four boards. The app must change with it.** Firmware moves to
+`idf-cores3-parquet-v6.47`, `idf-waveshare-parquet-v2.41`,
+`idf-crowpanel-parquet-v0.17` and `idf-epaper397-parquet-v0.17`. `proto` stays 3.
+It ships with the file names of [record 0007](decisions/0007-predictable-names-and-day-index.md),
+so the app changes once. The rule, the ids and what is lost are in
+[record 0008](decisions/0008-lean-columns.md).
+
+| Board | Schema | Dictionary | `dict` | `desc` |
+| --- | --- | --- | --- | --- |
+| `m5stack-cores3` | `cores3-telemetry-v7` | `cores3-telemetry-v10` | `66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6` | `DESC:m5stack-cores3` |
+| `waveshare-esp32-s3-sim7670g` | `waveshare-sim7670g-telemetry-v8` | `waveshare-sim7670g-telemetry-v11` | `af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c` | `DESC:waveshare-esp32-s3-sim7670g` |
+| `elecrow-crowpanel-epaper-42` | `crowpanel-epaper-telemetry-v2` | `crowpanel-epaper-telemetry-v3` | `4d346d345f8035bdf6e51f88e28e182223ef916e125bb33f7febc8e03907ed12` | `DESC:elecrow-crowpanel-epaper-42` |
+| `waveshare-esp32-s3-epaper-397` | `waveshare-epaper-397-telemetry-v2` | `waveshare-epaper-397-telemetry-v3` | `158c62c61074d1d1cd48622792f693b94f24255b8c3ae8d52e5ac0f9ad923c63` | `DESC:waveshare-esp32-s3-epaper-397` |
+
+**What changed.**
+
+- **Columns.** CoreS3 has 38, the CrowPanel and the ePaper-3.97 16, Waveshare V2 50.
+  `boot_id`, `time_source`, `sensor_status` and `pm1_ug_m3`, `pm25_ug_m3`,
+  `pm10_ug_m3` have one meaning on every board. The plain names are the main
+  sensor. A second sensor on a V2 has the prefix `sen6x_` or `sps30_`.
+- **Field ids** come from one list for all boards, `registry/columns.json` of
+  stac-opensensor `a2d1d03f6b5d4b2c72d59a875858a4e4ef9fdbe5`. They are no longer
+  the position in the file. Older files never go in the same Iceberg table.
+- **Types.** `sequence` and the flags are INT32, a Plantower PM value and
+  `battery_percent` are FLOAT, status columns are UINT8. `battery_percent` of a V2
+  is the gauge value with no cap and can pass 100.
+- **Footer.** New are `clock`, `sensors` and `health`, between `acquisition` and
+  `file`. The serial the owner typed is `serial` of the main sensor in `sensors`, and
+  a new one starts a new file.
+- **LIVE.** `mono` and `pms` are gone. `st` is new on every board, `pm4` on the
+  e-paper boards. `pm1`, `pm25` and `pm10` are on every board. `m1`, `m25`, `m4`,
+  `m10` and `sen` are only on a V2. `t` and `rh` are gone on CoreS3.
+- **Settings.** `sensor.batch_candidate` is gone from `CONFIG`. A `SET_CONFIG` with it
+  answers `ERROR` 12 `unknown-key`. A serial that was typed before stays.
+- **STATUS, `INFO` and the opcodes** do not change.
+- **Serial log.** `POWER STATE` of a V2 has `gauge=` at the end. New is
+  `PARQUET ERROR operation=columns`.
+
+**Why.** Store only what is necessary. A file is about 40 % smaller, and all boards
+fit one table.
+
+**What the app must do.**
+
+- Read `boot_id` and `sequence` as the row key, with the Thing. Never drop repeats in
+  a file with no `boot_id`.
+- Take the time since boot from the footer `clock`, as
+  `event_time_utc_us - anchor_utc_us + anchor_mono_us`.
+- Use the new column names and LIVE keys, and show at most 100 % for the battery.
+- Take the sensor model and serial from `sensors`, and the counters from `health`.
+- Stop sending `sensor.batch_candidate`.
+- Open older files without a crash.
+
+**Before the update** move the old files off the card. A tool that reads both layouts
+at once finds old and new names side by side.
+
 ## File names from the time (yharby/slot-names-build, #145)
 
 **All four boards. The app must change with it.** Firmware moves to

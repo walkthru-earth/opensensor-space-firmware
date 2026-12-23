@@ -1,8 +1,10 @@
 #include "../firmware/common/src/lz4_codec.h"
 #include "../firmware/esp-idf-cores3/bringup/power_registers.h"
+#include "../firmware/esp-idf-cores3/bringup/sensor_modules.h"
 #include "../firmware/esp-idf-cores3/bringup/telemetry_contract.h"
 
 #include "board_template.h"
+#include "contract_rows.h"
 #include "footer_fixture.h"
 #include "live_sample.h"
 #include "live_widest.h"
@@ -10,11 +12,9 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
-#include <os_gnss.h>
 #include <os_logger_cadence.h>
 #include <os_logger_footer.h>
 #include <os_logger_live.h>
-#include <os_logger_location.h>
 
 using namespace telemetry;
 using namespace telemetry::contract;
@@ -145,40 +145,41 @@ bool sink(void *context, const std::uint8_t *bytes, std::size_t count) {
 namespace {
 // Every board LIVE key must be accepted by begin(), and a row with every LIVE
 // key valid at its widest real value must still fit one BLE JSON value.
-// Widest values a real producer writes while each key is valid. INT64
-// counters and the microsecond `utc` take INT64_MAX so no uptime or date
-// horizon is assumed, 19 digits.
-// Status codes are one digit and PMS words are u16.
+// Widest values a real producer writes while each key is valid. The
+// microsecond `utc` takes INT64_MAX so no date horizon is assumed, 19 digits,
+// and `seq` the INT32 maximum. Status codes are one digit, so null is their
+// widest, and PMS words are u16.
 constexpr std::int64_t kI64 = std::numeric_limits<std::int64_t>::max();
+constexpr std::int64_t kI32 = std::numeric_limits<std::int32_t>::max();
 constexpr std::int64_t kU16 = 65535;
+constexpr float kPmsWord = 65535.0F;
 // `imu_t` is BMI270 int16/512 + 23, so -41.0 is its widest. `vbus` and
 // `bat` are M5Unified int16_t mV. `chg` is ChargingStatus (0..2), mapped
-// from M5Unified getChargeState() in telemetry_logger.cpp. `t` and `rh`
-// have no producer yet (sht20_unresolved). They take a signed int16 deci
-// degree and 100.0 so a future sensor cannot push the row over silently.
-// `lst` is the LTR-553 status code, 0..4, so null is its widest.
+// from M5Unified getChargeState() in telemetry_logger.cpp. `lst` is the
+// LTR-553 status code, 0..4.
 constexpr livewidest::Widest kWidest[] = {
-    {"seq", kI64, 0.0F},  {"mono", kI64, 0.0F},   {"utc", kI64, 0.0F},
-    {"pms", 9, 0.0F},     {"c1", kU16, 0.0F},     {"c25", kU16, 0.0F},
-    {"c10", kU16, 0.0F},  {"pm1", kU16, 0.0F},    {"pm25", kU16, 0.0F},
-    {"pm10", kU16, 0.0F}, {"n03", kU16, 0.0F},    {"n05", kU16, 0.0F},
-    {"n1", kU16, 0.0F},   {"n25", kU16, 0.0F},    {"n5", kU16, 0.0F},
-    {"n10", kU16, 0.0F},  {"imu_t", 0, -41.0F},   {"als", kU16, 0.0F},
-    {"lst", 4, 0.0F},     {"vbus", -32768, 0.0F}, {"bat", -32768, 0.0F},
-    {"pct", 100, 0.0F},   {"chg", 2, 0.0F},       {"t", 0, -3276.8F},
-    {"rh", 0, 100.0F},
+    {"utc", kI64, 0.0F},    {"seq", kI32, 0.0F},   {"st", 4, 0.0F},
+    {"pm1", 0, kPmsWord},   {"pm25", 0, kPmsWord}, {"pm10", 0, kPmsWord},
+    {"c1", 0, kPmsWord},    {"c25", 0, kPmsWord},  {"c10", 0, kPmsWord},
+    {"n03", kU16, 0.0F},    {"n05", kU16, 0.0F},   {"n1", kU16, 0.0F},
+    {"n25", kU16, 0.0F},    {"n5", kU16, 0.0F},    {"n10", kU16, 0.0F},
+    {"imu_t", 0, -41.0F},   {"als", kU16, 0.0F},   {"lst", 4, 0.0F},
+    {"vbus", -32768, 0.0F}, {"bat", -32768, 0.0F}, {"pct", 0, 100.0F},
+    {"chg", 2, 0.0F},
 };
-// Measured 2026-11-18 with every declared key present, a one digit code or
+// Measured 2026-12-23 with every declared key present, a one digit code or
 // a 100 percent counted as null since null is wider, and each float at its
-// field's decimals (t prints two). The widest object is 344 bytes, 480 - 344 =
-// 136 bytes of headroom. The all-null object sent on overflow is 276 bytes. A
-// change here means a LIVE key, its widest value or its decimals changed,
-// update the numbers.
-constexpr std::size_t kWidestLiveBytes = 344;
-constexpr std::size_t kAllNullLiveBytes = 276;
+// field's decimals. 480 bytes is the most one BLE JSON value takes. The all
+// null object is what the board sends on overflow. A change here means a LIVE
+// key, its widest value or its decimals changed, update the numbers.
+constexpr std::size_t kWidestLiveBytes = 283;
+constexpr std::size_t kAllNullLiveBytes = 244;
 void assert_live_keys(const oslogger::Field *table, std::size_t count) {
   const auto bytes = livewidest::measure(table, count, kWidest);
   const auto nulls = livewidest::all_null(table, count);
+  if (bytes != kWidestLiveBytes || nulls != kAllNullLiveBytes)
+    std::fprintf(stderr, "LIVE widest %zu bytes, all null %zu bytes\n", bytes,
+                 nulls);
   assert(bytes <= ble::kMaxJson);
   assert(bytes == kWidestLiveBytes);
   assert(nulls <= ble::kMaxJson);
@@ -276,6 +277,16 @@ static_assert(pms_status_name(kPmsMissing) == "missing" &&
               pms_status_name(static_cast<PmsStatus>(9)) == "unknown");
 } // namespace
 
+namespace {
+// What telemetry_logger.cpp report_sensor() gives the footer.
+const footerfixture::Setup kSetup = [] {
+  footerfixture::Setup setup{.sensors = {}, .plantower = true};
+  footerfixture::report(
+      setup.sensors, {.model = kSensorModel, .prefix = {}, .firmware = "145"});
+  return setup;
+}();
+} // namespace
+
 // Row equality of the CoreS3 module collect, cores3_collect_equality.cpp.
 int cores3_collect_equality();
 
@@ -291,7 +302,7 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (argc == 2 && std::strcmp(argv[1], "footer") == 0) {
-    footerfixture::print();
+    footerfixture::print(kSetup);
     return 0;
   }
   if (argc == 2 && std::strcmp(argv[1], "dictionary") == 0) {
@@ -305,9 +316,9 @@ int main(int argc, char **argv) {
       // Dictionary tokens are compile-time literals, validated by the host.
       std::printf("%s{\"name\":\"%s\",\"type\":%u,\"procedure\":\"%s\","
                   "\"unit\":\"%s\",\"validity\":\"%s\",\"property\":\"%s\","
-                  "\"field_id\":%zu,\"live\":\"%s\",\"decimals\":%u}",
+                  "\"field_id\":%ld,\"live\":\"%s\",\"decimals\":%u}",
                   i ? "," : "", f.name, unsigned(f.type), f.procedure, f.unit,
-                  f.validity, f.property_uri, i + 1,
+                  f.validity, f.property_uri, long(f.field_id),
                   f.live_key ? f.live_key : "", unsigned(f.decimals));
     }
     std::puts("]}");
@@ -317,71 +328,29 @@ int main(int argc, char **argv) {
     return 2;
   const bool located = argc == 5 && std::strcmp(argv[4], "located") == 0;
   const bool compressed = std::strcmp(argv[2], "lz4") == 0;
-  const bool anchored = std::strcmp(argv[3], "anchored") == 0;
-  oslogger::LocationSample<Sample> rows[90]{};
-  const config::LocationSettings location =
-      located ? config::LocationSettings{0x8828308281fffffULL, 8, "US"}
-              : config::LocationSettings{};
+  const bool corrected = std::strcmp(argv[3], "corrected") == 0;
+  contractrows::check_apply_clock();
+  contractrows::Row rows[contractrows::kRows]{};
   Column columns[field_count]{};
   Workspace workspace{};
   Lz4Workspace lz4{};
   const auto compression = lz4.configuration();
-  for (std::size_t i = 0; i < 90; ++i) {
+  for (std::size_t i = 0; i < contractrows::kRows; ++i) {
     auto &row = rows[i];
-    row.location = location;
-    // The production path of collect(), with no receiver fix.
-    const auto chosen =
-        opensensor::gnss::select_location(row.location, std::nullopt, 0);
-    oslogger::apply_cell(
-        row, chosen.cell, chosen.source,
-        {h3_cell_id, h3_resolution, location_source, geometry});
-    const auto now = std::int64_t(20000000 + i * 10000000);
-    row.integer(schema_version, kSchemaVersion);
-    row.counter(sequence, i);
-    row.counter(monotonic_us, now);
-    row.counter(scheduled_us, now - 123);
-    row.counter(sample_jitter_us, 123);
-    apply_clock(row, now, 15000000, 1788890000000000000LL, anchored ? 1 : 0);
-    row.counter(collection_completed_mono_us, now + 1234);
-    if (i > 0) {
-      row.counter(pms_received_mono_us, now - 250000);
-      row.counter(pms_age_ms, 250);
-      row.integer(pms_status, 4);
-      for (std::size_t j = 0; j < 12; ++j)
-        row.integer(static_cast<Field>(pm1_cf1_ug_m3 + j), i + j);
-    } else
-      row.integer(pms_status, 0);
+    contractrows::write(row, i, located, corrected);
+    // Row 0 has no frame, the others a valid one.
+    PmsSnapshot pms{};
+    pms.present = i > 0;
+    pms.received_mono_us = contractrows::mono_us(i) - 250000;
+    pms.last_wake_mono_us = -kPmsWarmupUs;
+    for (std::size_t j = 0; j < 12; ++j)
+      pms.values[j] = static_cast<std::uint16_t>(i + j);
+    board_modules::write_pms(row, pms, contractrows::mono_us(i));
     row.number(accel_x_g, 0.125F);
-    row.number(ambient_temperature_c, std::numeric_limits<float>::quiet_NaN());
-    assert(!row.valid[ambient_temperature_c]);
-    assert(!row.valid[battery_current_ma]);
+    row.number(accel_y_g, std::numeric_limits<float>::quiet_NaN());
+    assert(!row.valid[accel_y_g]);
   }
-  // A new anchor must not change a previously captured row.
-  Sample corrected{};
-  const auto old_utc = rows[1].data[event_time_utc_us];
-  apply_clock(corrected, 30000000, 25000000, 1788889000000000000LL, 2);
-  assert(corrected.data[clock_epoch] == 2);
-  assert(corrected.data[event_time_utc_us] == 1788889005000000LL);
-  assert(rows[1].data[event_time_utc_us] == old_utc);
-  // An RTC-restored anchor is dated like a host one but carries code 2; with
-  // no anchor the source code is ignored and the status stays 0.
-  Sample restored{}, unanchored{};
-  apply_clock(restored, 30000000, 25000000, 1788889000000000000LL, 1,
-              kClockRtc);
-  assert(restored.data[clock_status] == kClockRtc);
-  assert(restored.data[clock_epoch] == 1);
-  assert(restored.data[event_time_utc_us] == 1788889005000000LL);
-  Sample network{};
-  apply_clock(network, 30000000, 25000000, 1788889000123456000LL, 2,
-              kClockNetwork);
-  assert(network.data[clock_status] == kClockNetwork);
-  assert(network.valid[event_time_utc_us] &&
-         network.data[event_time_utc_us] == 1788889005123456LL);
-  assert(network.valid[clock_anchor_mono_us] &&
-         network.valid[clock_anchor_utc_us]);
-  apply_clock(unanchored, 30000000, 0, 0, 0, kClockRtc);
-  assert(unanchored.data[clock_status] == kClockNone);
-  assert(!unanchored.valid[event_time_utc_us]);
+  contractrows::check_self_test(rows[0], rows[1]);
   prepare_columns(columns, rows);
   FILE *file = std::fopen(argv[1], "wb");
   if (!file)
@@ -398,7 +367,8 @@ int main(int argc, char **argv) {
   static char json[oslogger::footer::kMaxJsonBytes + 1];
   static char geo[oslogger::footer::kMaxGeoJsonBytes + 1];
   const auto metadata = oslogger::footer::metadata(
-      footerfixture::build(json, 1, compressed),
+      footerfixture::build(json, kSetup, 1, compressed,
+                           contractrows::clock_of(rows)),
       footerfixture::geo(geo, writer, geometry), true);
   if (result.ok)
     result = writer.finish(metadata.entries.data(), metadata.count, kFirmware,

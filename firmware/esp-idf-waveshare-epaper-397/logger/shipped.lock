@@ -96,6 +96,38 @@
           "sha256": "0d7e1e7a66992d35564ff37ad430fc0efaa03155ab22746211c11e8059f2a256"
         }
       ]
+    },
+    {
+      "dict": "158c62c61074d1d1cd48622792f693b94f24255b8c3ae8d52e5ac0f9ad923c63",
+      "rows": 16,
+      "segments": [
+        {
+          "module": "system",
+          "segment": "head",
+          "first": 1,
+          "rows": 4,
+          "sha256": "78583edf12636d033d25c3790d254291b184c1881722fa4563d89acaccb11fb9"
+        },
+        {
+          "module": "system",
+          "segment": "location",
+          "first": 5,
+          "rows": 3,
+          "sha256": "f9b2192447b4a2f9998339c8cc5b3a42e5a35fc85ba80a871be610f1f71c7e68"
+        },
+        {
+          "module": "sen63c",
+          "segment": "core",
+          "first": 8,
+          "rows": 9,
+          "sha256": "e1ed4d04646089dee6e83d24a603e58e5d8fb0fa83643a698cc998048f33d406"
+        }
+      ],
+      "restart": {
+        "reason": "Lean columns, one name, type and field id list for all boards (decision 0008).",
+        "decision": "0008-lean-columns.md",
+        "migration": "Lean columns (yharby/lean-columns-build, decision 0008)"
+      }
     }
   ]
 }

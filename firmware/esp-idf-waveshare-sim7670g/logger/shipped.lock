@@ -395,6 +395,73 @@
           "sha256": "cdadce9685cc1e203f480bdb88d99f16720b29545762e65f51c1966745f18c48"
         }
       ]
+    },
+    {
+      "dict": "af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c",
+      "rows": 50,
+      "segments": [
+        {
+          "module": "system",
+          "segment": "head",
+          "first": 1,
+          "rows": 4,
+          "sha256": "78583edf12636d033d25c3790d254291b184c1881722fa4563d89acaccb11fb9"
+        },
+        {
+          "module": "system",
+          "segment": "location",
+          "first": 5,
+          "rows": 3,
+          "sha256": "f9b2192447b4a2f9998339c8cc5b3a42e5a35fc85ba80a871be610f1f71c7e68"
+        },
+        {
+          "module": "pms5003t",
+          "segment": "core",
+          "first": 8,
+          "rows": 13,
+          "sha256": "f3d7db5bf0541037998e48bbe83f4dbfab342e0a1841e014fe8ec9e19fa168f9"
+        },
+        {
+          "module": "max17048",
+          "segment": "core",
+          "first": 21,
+          "rows": 3,
+          "sha256": "6001a607298ad89e322dbedc43c8b48c5b942aa514ff6085e2cc65c10f3894af"
+        },
+        {
+          "module": "battery_health",
+          "segment": "core",
+          "first": 24,
+          "rows": 1,
+          "sha256": "82b16df9ac9da873c679086e3e02d2e85b3b8e2191bcf16143d34969ed6ef9ef"
+        },
+        {
+          "module": "sen63c",
+          "segment": "core",
+          "first": 25,
+          "rows": 9,
+          "sha256": "562fb7c44aae5967b22021a545cdcc3041f2a6e73bedf1b3b022d2e25e5355b3"
+        },
+        {
+          "module": "sen63c",
+          "segment": "numbers",
+          "first": 34,
+          "rows": 5,
+          "sha256": "81411ea7774fab836d557633db8d21cf78f2d64eb19ef6af3d9ca06756de4bc8"
+        },
+        {
+          "module": "sps30",
+          "segment": "core",
+          "first": 39,
+          "rows": 12,
+          "sha256": "3d12715004c6d24fd07f60391320fa54eaef106f191694a30c0b31dfc07fa0b3"
+        }
+      ],
+      "restart": {
+        "reason": "Lean columns, one name, type and field id list for all boards (decision 0008).",
+        "decision": "0008-lean-columns.md",
+        "migration": "Lean columns (yharby/lean-columns-build, decision 0008)"
+      }
     }
   ]
 }

@@ -14,8 +14,8 @@
 //
 // The board owns the buses. init_board starts the gauge I2C bus, then runs
 // every Module::init in table order through ossensor::init_all, then starts
-// the PMS UART. The PMS5003T streams frames on the UART the board owns and
-// the identity module reads NVS, so neither has an init. The SEN63C and the
+// the PMS UART. The PMS5003T streams frames on the UART the board owns, so it
+// has no init. The SEN63C and the
 // SPS30 (#292) share the gauge bus. Their probe, start and 500 ms poll live in
 // sensor_bringup.h, which fills the two snapshots below. sen63c_reading() and
 // sps30_reading() are the one place that decides a status and which values
@@ -24,8 +24,8 @@
 #include "telemetry_contract.h"
 #include <array>
 #include <battery_health/battery_health_module.h>
+#include <charconv>
 #include <cstdint>
-#include <device_config.h>
 #include <embedded_sensor_codecs/sen6x.h>
 #include <embedded_sensor_codecs/sps30.h>
 #include <expected>
@@ -38,12 +38,9 @@
 #include <sps30/sps30_module.h>
 #include <utility>
 
-#include "modules/waveshare/waveshare_module.h"
-
 namespace board_modules {
 namespace contract = telemetry::contract;
 namespace pms5003t = ossensor::pms5003t;
-namespace waveshare = ossensor::waveshare;
 namespace max17048 = ossensor::max17048;
 namespace battery_health = ossensor::battery_health;
 namespace sen63c = ossensor::sen63c;
@@ -56,6 +53,9 @@ template <class Values> struct Snapshot {
   bool present = false;
   // Continuous measurement was started and has not been lost since.
   bool measuring = false;
+  // The firmware version the sensor reported when it was found, for the footer.
+  // Its serial number is only logged, it never goes in a file (#172).
+  std::array<char, 8> firmware{};
   // Monotonic time of the last successful start, the warm-up origin.
   std::int64_t start_mono_us = 0;
   // A measured values read succeeded since the last start.
@@ -101,8 +101,6 @@ using Sps30Snapshot = Snapshot<embedded_sensor_codecs::Sps30Values>;
 struct Sources {
   // The latest checksum-valid PMS5003T frame, from the UART poll.
   const contract::PmsSnapshot *latest = nullptr;
-  // The owner-provisioned sensor identity, config::get on the device.
-  config::Settings (*settings)() = nullptr;
   // One MAX17048 read and classifier update, read_gauge on the device.
   contract::BatteryHealth (*read_gauge)(std::int64_t now_us) = nullptr;
   // The max17048 module stores its read here for battery_health, which runs
@@ -128,17 +126,27 @@ struct Sources {
 
 inline constexpr auto kPmsSlots =
     ossensor::resolve(pms5003t::kColumns, std::span{contract::kFields});
-inline constexpr auto kIdentitySlots =
-    ossensor::resolve(waveshare::kColumns, std::span{contract::kFields});
 inline constexpr auto kGaugeSlots =
     ossensor::resolve(max17048::kColumns, std::span{contract::kFields});
 inline constexpr auto kHealthSlots =
     ossensor::resolve(battery_health::kColumns, std::span{contract::kFields});
-// The PMS5003T and the SEN63C both name ambient_temperature_c and
-// relative_humidity_percent. The PMS5003T shipped first and keeps the names,
-// so board.json renames the SEN63C ones. These renames must equal the
-// board.json overrides, sensor-module-test compares the two.
+// The PMS5003T is the main sensor and has the plain names. The SEN63C module
+// has the same names, so board.json renames all of them to `sen6x_`, and a
+// plain name is never filled from the SEN63C (decision 0008). These renames
+// must equal the board.json overrides, sensor-module-test compares the two.
 inline constexpr std::array kSen63cRenames{
+    embedded_sensor_codecs::Rename{.column = "sensor_status",
+                                   .board_name = "sen6x_status"},
+    embedded_sensor_codecs::Rename{.column = "pm1_ug_m3",
+                                   .board_name = "sen6x_pm1_ug_m3"},
+    embedded_sensor_codecs::Rename{.column = "pm25_ug_m3",
+                                   .board_name = "sen6x_pm25_ug_m3"},
+    embedded_sensor_codecs::Rename{.column = "pm10_ug_m3",
+                                   .board_name = "sen6x_pm10_ug_m3"},
+    embedded_sensor_codecs::Rename{.column = "sensor_flags",
+                                   .board_name = "sen6x_flags"},
+    embedded_sensor_codecs::Rename{.column = "pm4_ug_m3",
+                                   .board_name = "sen6x_pm4_ug_m3"},
     embedded_sensor_codecs::Rename{.column = "ambient_temperature_c",
                                    .board_name = "sen6x_temperature_c"},
     embedded_sensor_codecs::Rename{.column = "relative_humidity_percent",
@@ -148,12 +156,12 @@ inline constexpr auto kSen63cSlots = ossensor::resolve(
     sen63c::kColumns, kSen63cRenames, std::span{contract::kFields});
 inline constexpr auto kSps30Slots =
     ossensor::resolve(sps30::kColumns, std::span{contract::kFields});
-static_assert(embedded_sensor_codecs::slots_disjoint(kPmsSlots, kIdentitySlots,
-                                                     kGaugeSlots, kHealthSlots,
-                                                     kSen63cSlots, kSps30Slots),
+static_assert(embedded_sensor_codecs::slots_disjoint(kPmsSlots, kGaugeSlots,
+                                                     kHealthSlots, kSen63cSlots,
+                                                     kSps30Slots),
               "two modules write one board column, a rename is missing");
 
-// The shared Plantower rule returns the generated pms_status codes. The
+// The shared Plantower rule returns the generated sensor_status codes. The
 // board enums in telemetry_contract.h take their values from the generated
 // constants, so they need no check here.
 static_assert(int(embedded_sensor_codecs::plantower::Reading::Missing) ==
@@ -199,8 +207,7 @@ aged(const contract::PmsSnapshot &latest, std::int64_t now) {
              : pms5003t::kStatusValid;
 }
 
-// pms5003t, every column of core, tail and received. Apply only to a fresh,
-// zeroed row.
+// pms5003t core. Apply only to a fresh, zeroed row.
 inline void write_pms(oslogger::Row &row, const contract::PmsSnapshot &pms,
                       std::int64_t now) {
   using enum pms5003t::Column;
@@ -208,24 +215,15 @@ inline void write_pms(oslogger::Row &row, const contract::PmsSnapshot &pms,
       row};
   const auto &frame = pms.frame;
   const auto status = status_of(pms, now);
-  out.integer<pms_status>(status);
-  out.counter<pms_frames>(pms.frames);
-  out.counter<pms_checksum_errors>(pms.checksum_errors);
-  out.counter<pms_length_errors>(pms.length_errors);
-  if (pms.present) {
-    out.counter<pms_age_ms>(pms.age_ms);
-    out.counter<pms_received_mono_us>(pms.received_mono_us);
-    out.integer<pms_firmware>(frame.firmware_version);
-    out.integer<pms_error>(frame.sensor_error);
-  }
+  out.integer<sensor_status>(status);
   if (status != pms5003t::kStatusValid)
     return;
-  out.integer<pm1_cf1_ug_m3>(frame.cf1_pm1);
-  out.integer<pm25_cf1_ug_m3>(frame.cf1_pm25);
-  out.integer<pm10_cf1_ug_m3>(frame.cf1_pm10);
-  out.integer<pm1_atmospheric_ug_m3>(frame.atmospheric_pm1);
-  out.integer<pm25_atmospheric_ug_m3>(frame.atmospheric_pm25);
-  out.integer<pm10_atmospheric_ug_m3>(frame.atmospheric_pm10);
+  out.number<pm1_cf1_ug_m3>(frame.cf1_pm1);
+  out.number<pm25_cf1_ug_m3>(frame.cf1_pm25);
+  out.number<pm10_cf1_ug_m3>(frame.cf1_pm10);
+  out.number<pm1_ug_m3>(frame.atmospheric_pm1);
+  out.number<pm25_ug_m3>(frame.atmospheric_pm25);
+  out.number<pm10_ug_m3>(frame.atmospheric_pm10);
   out.integer<particles_gt03_per_01l>(frame.particle_counts[0]);
   out.integer<particles_gt05_per_01l>(frame.particle_counts[1]);
   out.integer<particles_gt10_per_01l>(frame.particle_counts[2]);
@@ -237,67 +235,29 @@ inline void write_pms(oslogger::Row &row, const contract::PmsSnapshot &pms,
     out.number<relative_humidity_percent>(frame.humidity_deci_percent / 10.0F);
 }
 
-// waveshare pms_identity, the owner-provisioned serial and the batch PM2.5
-// candidate, gated on the same status_of as write_pms.
-inline void write_identity(oslogger::Row &row, const contract::PmsSnapshot &pms,
-                           std::int64_t now,
-                           const contract::SensorProfile &sensor) {
-  using enum waveshare::Column;
-  const ossensor::Writer<waveshare::Column, contract::kFields, kIdentitySlots>
-      out{row};
-  const auto status = status_of(pms, now);
-  const auto code = contract::serial_code(sensor);
-  if (code)
-    out.counter<sensor_serial_code>(code);
-  const auto candidate =
-      !sensor.batch_candidate            ? waveshare::kStatusDisabled
-      : !contract::exact_batch(sensor)   ? waveshare::kStatusIdentityMismatch
-      : status != pms5003t::kStatusValid ? waveshare::kStatusPMSUnavailable
-                                         : waveshare::kStatusCandidateOnly;
-  out.integer<pm25_batch_candidate_status>(candidate);
-  if (candidate == waveshare::kStatusCandidateOnly)
-    out.number<pm25_batch_candidate_ug_m3>(0.003964F *
-                                           pms.frame.particle_counts[0]);
-}
-
-// max17048, core and v5. gauge_status 2 needs both words. A good VCELL with
-// a failed or implausible SOC still writes battery_mv under status 1 and
-// leaves battery_percent null. Every v5 column stays null when its own
-// register failed.
+// max17048 core. Each value stays null when its own register failed or is
+// implausible. A good VCELL with a bad SOC still writes battery_mv.
+// battery_percent is the gauge SOC as it reads, up to about 120.
 inline void write_gauge(oslogger::Row &row,
                         const contract::BatteryHealth &health) {
   using enum max17048::Column;
   const ossensor::Writer<max17048::Column, contract::kFields, kGaugeSlots> out{
       row};
   const auto &reading = health.reading;
-  const bool vcell_ok = reading.vcell_valid();
-  const bool soc_ok = reading.soc_valid();
-  out.integer<gauge_status>(
-      !health.battery_installed ? max17048::kStatusBatteryNotInstalledOrDisabled
-      : !(vcell_ok && soc_ok)   ? max17048::kStatusReadErrorOrImplausible
-                                : max17048::kStatusValid);
   if (!health.battery_installed)
     return;
-  if (vcell_ok && reading.millivolts > 0)
+  if (reading.vcell_valid() && reading.millivolts > 0)
     out.integer<battery_mv>(reading.millivolts);
-  if (soc_ok && reading.percent >= 0 && reading.percent <= 100)
-    out.integer<battery_percent>(reading.percent);
-  const auto &ext = health.extended;
-  if (soc_ok)
-    out.number<battery_soc_raw_percent>(static_cast<float>(
+  if (reading.soc_valid())
+    out.number<battery_percent>(static_cast<float>(
         embedded_sensor_codecs::Max17048::raw_soc_percent(reading.raw_soc)));
-  if (ext.crate.ok)
+  if (const auto &ext = health.extended; ext.crate.ok)
     out.number<battery_charge_rate_percent_per_h>(
         static_cast<float>(ext.crate_milli_percent_per_hour()) / 1000.0F);
-  if (ext.status.ok)
-    out.integer<gauge_status_flags>(ext.status_flags());
-  if (ext.mode.ok)
-    out.integer<gauge_hibernating>(ext.hibernating());
 }
 
 // battery_health. The state comes from VCELL alone and is always written
 // when a battery is installed, Unknown when no voltage is classified.
-// Minutes to empty needs a trusted SOC.
 inline void write_health(oslogger::Row &row,
                          const contract::BatteryHealth &health) {
   using enum battery_health::Column;
@@ -308,8 +268,6 @@ inline void write_health(oslogger::Row &row,
     return;
   out.integer<battery_health_state>(
       static_cast<std::int32_t>(health.assessment.state));
-  if (health.assessment.minutes_to_empty >= 0)
-    out.integer<battery_minutes_to_empty>(health.assessment.minutes_to_empty);
 }
 
 // Age of the newest result. A result stamped after `now` counts as new.
@@ -392,24 +350,26 @@ struct Sen63cReading {
   return r;
 }
 
-// sen63c, core and numbers. Apply only to a fresh, zeroed row.
+// sen63c, core and numbers. The columns are the module names, stored under
+// the `sen6x_` names of kSen63cRenames. The cast of the status register keeps
+// all 32 bits. Apply only to a fresh, zeroed row.
 inline void write_sen63c(oslogger::Row &row, const Sen63cReading &r) {
   using enum sen63c::Column;
   const ossensor::Writer<sen63c::Column, contract::kFields, kSen63cSlots> out{
       row};
   const auto &mass = r.values.mass;
   const auto &number = r.values.number;
-  out.integer<sen6x_status>(r.status);
+  out.integer<sensor_status>(r.status);
   if (r.device_status)
-    out.counter<sen6x_device_status>(*r.device_status);
+    out.integer<sensor_flags>(static_cast<std::int32_t>(*r.device_status));
   if (mass.pm1_ug_m3)
-    out.number<pm1_mass_ug_m3>(*mass.pm1_ug_m3);
+    out.number<pm1_ug_m3>(*mass.pm1_ug_m3);
   if (mass.pm25_ug_m3)
-    out.number<pm25_mass_ug_m3>(*mass.pm25_ug_m3);
+    out.number<pm25_ug_m3>(*mass.pm25_ug_m3);
   if (mass.pm4_ug_m3)
-    out.number<pm4_mass_ug_m3>(*mass.pm4_ug_m3);
+    out.number<pm4_ug_m3>(*mass.pm4_ug_m3);
   if (mass.pm10_ug_m3)
-    out.number<pm10_mass_ug_m3>(*mass.pm10_ug_m3);
+    out.number<pm10_ug_m3>(*mass.pm10_ug_m3);
   if (r.temperature_c)
     out.number<ambient_temperature_c>(*r.temperature_c);
   if (r.relative_humidity_percent)
@@ -457,19 +417,19 @@ inline void write_sps30(oslogger::Row &row, const Sps30Reading &r) {
       row};
   out.integer<sps30_status>(r.status);
   if (r.device_status)
-    out.counter<sps30_device_status>(*r.device_status);
+    out.integer<sps30_flags>(static_cast<std::int32_t>(*r.device_status));
   const auto good = [](std::optional<float> value) {
     return in_range(value, 0.0F, contract::kSps30MaxValue);
   };
   const auto &v = r.values;
   if (const auto value = good(v.pm1_ug_m3))
-    out.number<sps30_pm1_mass_ug_m3>(*value);
+    out.number<sps30_pm1_ug_m3>(*value);
   if (const auto value = good(v.pm25_ug_m3))
-    out.number<sps30_pm25_mass_ug_m3>(*value);
+    out.number<sps30_pm25_ug_m3>(*value);
   if (const auto value = good(v.pm4_ug_m3))
-    out.number<sps30_pm4_mass_ug_m3>(*value);
+    out.number<sps30_pm4_ug_m3>(*value);
   if (const auto value = good(v.pm10_ug_m3))
-    out.number<sps30_pm10_mass_ug_m3>(*value);
+    out.number<sps30_pm10_ug_m3>(*value);
   if (const auto value = good(v.pm0p5_per_cm3))
     out.number<sps30_nc05_per_cm3>(*value);
   if (const auto value = good(v.pm1_per_cm3))
@@ -490,15 +450,6 @@ inline void write_sps30(oslogger::Row &row, const Sps30Reading &r) {
 inline void collect_pms(oslogger::Row &row, std::int64_t now, void *context) {
   const auto &sources = *static_cast<const Sources *>(context);
   write_pms(row, aged(*sources.latest, now), now);
-}
-inline void collect_identity(oslogger::Row &row, std::int64_t now,
-                             // cppcheck-suppress constParameterCallback
-                             void *context) {
-  const auto &sources = *static_cast<const Sources *>(context);
-  const auto settings = sources.settings();
-  write_identity(row, aged(*sources.latest, now), now,
-                 {settings.sensor_vendor, settings.sensor_model,
-                  settings.sensor_serial, settings.sensor_batch_candidate});
 }
 inline void collect_gauge(oslogger::Row &row, std::int64_t now, void *context) {
   auto &sources = *static_cast<Sources *>(context);
@@ -568,16 +519,12 @@ inline std::expected<void, ossensor::InitErrorCode> init_sps30(void *context) {
 // battery_health, which reads its stored gauge read. The gauge inits run
 // before the SEN63C and SPS30 ones, so a missing sensor never delays the
 // gauge reset check.
-[[nodiscard]] consteval std::array<ossensor::Module, 6>
+[[nodiscard]] consteval std::array<ossensor::Module, 5>
 table(Sources &sources) {
   return {{
       {.procedure = pms5003t::kProcedure,
        .init = nullptr,
        .collect = collect_pms,
-       .context = &sources},
-      {.procedure = waveshare::kProcedure,
-       .init = nullptr,
-       .collect = collect_identity,
        .context = &sources},
       {.procedure = max17048::kProcedure,
        .init = init_gauge,
@@ -596,6 +543,30 @@ table(Sources &sources) {
        .collect = collect_sps30,
        .context = &sources},
   }};
+}
+
+// Calls `report` with an oslogger::SensorReport for each sensor that answers
+// now, the main one first. Every row calls it, so a sensor that was found late
+// or changed is in the footer of the file.
+template <class Report>
+void each_sensor(const contract::PmsSnapshot &pms, const Sen63cSnapshot &sen63c,
+                 const Sps30Snapshot &sps30, Report &&report) {
+  if (pms.present) {
+    std::array<char, 4> version{};
+    std::to_chars(version.data(), version.data() + version.size() - 1,
+                  unsigned{pms.frame.firmware_version});
+    report(oslogger::SensorReport{.model = contract::kSensorModel,
+                                  .prefix = "",
+                                  .firmware = version.data()});
+  }
+  if (sen63c.present)
+    report(oslogger::SensorReport{.model = contract::kSen6xModel,
+                                  .prefix = contract::kSen6xPrefix,
+                                  .firmware = sen63c.firmware.data()});
+  if (sps30.present)
+    report(oslogger::SensorReport{.model = contract::kSps30Model,
+                                  .prefix = contract::kSps30Prefix,
+                                  .firmware = sps30.firmware.data()});
 }
 
 // The board Hooks::collect body.

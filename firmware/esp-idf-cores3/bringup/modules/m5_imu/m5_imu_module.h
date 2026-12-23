@@ -10,7 +10,6 @@
 namespace ossensor::m5_imu {
 inline constexpr std::string_view kProcedure = "m5_imu";
 enum class Column : std::uint8_t {
-  imu_fresh_mask,
   accel_x_g,
   accel_y_g,
   accel_z_g,
@@ -22,8 +21,7 @@ enum class Column : std::uint8_t {
   mag_z_raw,
   imu_temperature_c,
 };
-inline constexpr std::array<std::string_view, 11> kColumns{
-    "imu_fresh_mask",
+inline constexpr std::array<std::string_view, 10> kColumns{
     "accel_x_g",
     "accel_y_g",
     "accel_z_g",
@@ -38,8 +36,7 @@ inline constexpr std::array<std::string_view, 11> kColumns{
 enum class Segment : std::uint8_t {
   core,
 };
-inline constexpr std::array<Segment, 11> kColumnSegments{
-    Segment::core,
+inline constexpr std::array<Segment, 10> kColumnSegments{
     Segment::core,
     Segment::core,
     Segment::core,

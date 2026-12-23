@@ -2,7 +2,7 @@
   "type": "OpenSensorBoard",
   "board_version": "0.1.0",
   "board": "waveshare-esp32-s3-epaper-397",
-  "schema": "waveshare-epaper-397-telemetry-v1",
+  "schema": "waveshare-epaper-397-telemetry-v2",
   "sample_interval_s": 10,
   "title": "Waveshare ESP32-S3-ePaper-3.97 with Sensirion SEN63C",
   "keywords": [
@@ -14,7 +14,7 @@
     "relative humidity",
     "low-cost sensor"
   ],
-  "primary": "pm25_mass_ug_m3",
+  "primary": "pm25_ug_m3",
   "setup": [
     {
       "id": "name",
@@ -63,24 +63,12 @@
       "segment": "head"
     },
     {
-      "module": "sen63c",
-      "segment": "core"
-    },
-    {
-      "module": "system",
-      "segment": "runtime"
-    },
-    {
-      "module": "system",
-      "segment": "clock_close"
-    },
-    {
-      "module": "system",
-      "segment": "clock_anchor"
-    },
-    {
       "module": "system",
       "segment": "location"
+    },
+    {
+      "module": "sen63c",
+      "segment": "core"
     }
   ],
   "tooling": {
