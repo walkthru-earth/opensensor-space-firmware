@@ -904,18 +904,33 @@ def skipped_below(graph: Graph, specs: list[dict]) -> list[Below]:
              skipped_calls(graph, [spec])) for spec in specs if "under" in spec]
 
 
-def loaded_functions(graph: Graph, listing: str) -> dict[str, set[str]]:
-    """The functions whose address the code of each function loads, by symbol."""
+def loaded_functions(graph: Graph, listing: str, redecode: Redecode | None = None,
+                     callers: set[str] | None = None) -> dict[str, set[str]]:
+    """The functions whose address the code of each function loads, by symbol.
+    With `redecode` it reads the code of `callers` in step, as in_step() does
+    for a prebuilt function. The listing alone showed a load that is not there,
+    of esp_wifi_scan_get_ap_records in start_links on CoreS3 for #328, decoded
+    from the padding after a jump (2026-12-23)."""
     titles: dict[str, set[str]] = {}
     for title in graph.functions:
         titles.setdefault(title.rsplit(":", 1)[-1], set()).add(title)
-    held: dict[str, set[str]] = {}
-    name = ""
+    code: list[tuple[str, int, list[str]]] = []
     for line in listing.splitlines():
         if match := FUNC_RE.match(line):
-            name = match.group(2)
-        elif match := LITERAL_RE.search(line):
-            held.setdefault(name, set()).update(titles.get(match.group(2), ()))
+            code.append((match.group(2), int(match.group(1), 16), []))
+        elif code:
+            code[-1][2].append(line)
+    held: dict[str, set[str]] = {}
+    for name, entry, lines in code:
+        if redecode is not None and callers is not None and name in callers:
+            listed = instructions("\n".join(lines))
+            step = in_step(entry, listed, redecode)
+            # Code only a jump table reaches stays as listed.
+            rest = [] if step.complete else [item for item in listed if item[0] in step.following]
+            lines = [line for _, _, line in [*step.code.values(), *rest]]
+        for line in lines:
+            if match := LITERAL_RE.search(line):
+                held.setdefault(name, set()).update(titles.get(match.group(2), ()))
     return held
 
 
@@ -1561,6 +1576,7 @@ def measure_image(name: str, spec: dict, budgets: dict, require_objdump: bool,
     graph = load_ci(ci_files)
     symbols = elf_symbols(elf)
     listing = ""
+    loaded: dict[str, set[str]] = {}
     tool = objdump_path(build)
     if tool is None:
         if require_objdump:
@@ -1583,12 +1599,16 @@ def measure_image(name: str, spec: dict, budgets: dict, require_objdump: bool,
             place_prebuilt(graph, symbols, elf.with_suffix(".map"))
             no_return = no_return_findings(listing, list(budgets.get("no_return", {})),
                                            lambda start, stop: disassemble(tool, source, start, stop))
-        rom_path = rom_elf(build, tool)
-        rom = None if rom_path is None else Rom(
-            disassemble(tool, rom_path), lambda start, stop: disassemble(tool, rom_path, start, stop))
-        specs = [rule for holder in [{"indirect": budgets.get("shared_indirect", [])}, *budgets["tasks"].values(),
-                                     *spec["tasks"].values()] for rule in holder.get("indirect", [])]
-        link_symbols(graph, listing, symbols, rom, rom_targets(specs))
+            rom_path = rom_elf(build, tool)
+            rom = None if rom_path is None else Rom(
+                disassemble(tool, rom_path), lambda start, stop: disassemble(tool, rom_path, start, stop))
+            specs = [rule for holder in [{"indirect": budgets.get("shared_indirect", [])}, *budgets["tasks"].values(),
+                                         *spec["tasks"].values()] for rule in holder.get("indirect", [])]
+            link_symbols(graph, listing, symbols, rom, rom_targets(specs))
+            through = {title for task_name in spec["tasks"] for rule in budgets["tasks"][task_name].get("dispatch", [])
+                       for pattern in rule["through"] for title in {pattern, *pattern_matches(graph, pattern)}}
+            callers = {title.rsplit(":", 1)[-1] for title, function in graph.functions.items() if function.calls & through}
+            loaded = loaded_functions(graph, listing, lambda start, stop: disassemble(tool, source, start, stop), callers)
     config = sdkconfig(build)
     scan = scan or SourceScan()
     sites = task_site_findings(graph, spec, budgets, scan.sites)
@@ -1596,7 +1616,6 @@ def measure_image(name: str, spec: dict, budgets: dict, require_objdump: bool,
     scrubs: list[str] = []
     scrub_findings: list[str] = []
     rule_findings = unmatched_findings(graph, spec, budgets)
-    loaded = loaded_functions(graph, listing)
     impossible = budgets.get("impossible", [])
     never = skipped_calls(graph, [rule for rule in impossible if "under" not in rule])
     below = skipped_below(graph, impossible)

@@ -736,6 +736,22 @@ def check_dispatch(root: Path) -> None:
     held = sb.loaded_functions(graph, code + "4200000c:\tl32r\ta10, 41fff008 <pool+0x18> (42000400 <_ZN3lan4moreEv>)\n")
     _, findings = sb.dispatch_rule(graph, "loop", spec, linked, held)
     assert len(findings) == 1 and "lan::more()" in findings[0], findings
+    # A byte of padding after a jump throws the listing out of step. It shows a
+    # load that is not there and hides the one that is (start_links, #328).
+    skewed = (code.replace("42000009:\tcallx8\ta8\n", "42000009:\tcallx8\ta8\n"
+                           "4200000c:\tj\t42000010 <_ZN3lan5beginEv+0x10>\n")
+              + "4200000f:\tl32r\ta6, 41fff008 <pool+0x18> (42000400 <_ZN3lan4moreEv>)\n42000012:\tretw.n\n")
+    right = ("42000010:\tmovi.n\ta2, 1\n42000012:\tretw.n\n42000014:\tnop.n\n")
+    held = sb.loaded_functions(graph, skewed)
+    assert len(sb.dispatch_rule(graph, "loop", spec, linked, held)[1]) == 1, held
+    held = sb.loaded_functions(graph, skewed, lambda start, stop: right, {"_ZN3lan5beginEv"})
+    assert sb.dispatch_rule(graph, "loop", spec, linked, held)[1] == [], held
+    right = right.replace("movi.n\ta2, 1", "l32r\ta10, 41fff008 <pool+0x18> (42000400 <_ZN3lan4moreEv>)")
+    skewed = skewed.replace("(42000400 <_ZN3lan4moreEv>)", "(3fc00000 <data>)")
+    assert sb.dispatch_rule(graph, "loop", spec, linked, sb.loaded_functions(graph, skewed))[1] == []
+    held = sb.loaded_functions(graph, skewed, lambda start, stop: right, {"_ZN3lan5beginEv"})
+    assert len(sb.dispatch_rule(graph, "loop", spec, linked, held)[1]) == 1, held
+    held = sb.loaded_functions(graph, code + "4200000c:\tl32r\ta10, 41fff008 <pool+0x18> (42000400 <_ZN3lan4moreEv>)\n")
     # Unless the caller gives that one to something else, such as a new task.
     other = {**spec, "elsewhere": {"*lan::begin(*": ["*lan::more(*"]}}
     assert sb.dispatch_rule(graph, "loop", other, linked, held)[1] == []
