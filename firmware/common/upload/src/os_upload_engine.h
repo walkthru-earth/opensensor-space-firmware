@@ -31,6 +31,8 @@
 #include "os_upload_target.h"
 #include "os_upload_text.h"
 
+#include <os_md5.h>
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -379,6 +381,9 @@ private:
   std::uint32_t tests_ = 0;
   std::uint64_t bytes_put_ = 0;
   Status status_{};
+  // The error code of a store reply in this step. fail() copies it, so an
+  // error with no reply, such as a local read, shows no older code.
+  ErrCode reply_code_{};
 
   SentPut sent_{};
   // sent_ holds a PUT.
@@ -390,6 +395,8 @@ private:
 
   // source.coop STS credentials.
   Credentials creds_{};
+  // Content-MD5 of the body, here and not on the stack.
+  md5::Stream md5_{};
   PutRequest request_{};
   std::array<char, kMaxObjectKey> key_{};
   std::array<char, kMaxEtag> etag_{};

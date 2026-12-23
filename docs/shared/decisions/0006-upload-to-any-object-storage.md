@@ -76,9 +76,18 @@ source. Its findings that shape this record follow.
    endpoint, so the app's Garage preset sets `off`. Parquet and File Items are
    create only. The Thing Collection, its README.md and AGENTS.md are always
    plain overwrites.
-5. **Keep the signed payload hash.** Every SigV4 PUT signs the full SHA-256
-   of the body. The device never sends `x-amz-checksum-*` headers, aws-chunked
-   bodies or `UNSIGNED-PAYLOAD`.
+5. **Keep the signed payload hash, and send `Content-MD5`.** Every SigV4 PUT
+   signs the full SHA-256 of the body. The device never sends
+   `x-amz-checksum-*` headers, aws-chunked bodies or `UNSIGNED-PAYLOAD`. Since
+   2026-12-23 every PUT also carries `Content-MD5`, signed on S3 kinds, because
+   AWS refuses a PUT without a checksum header into a bucket with a default
+   Object Lock retention. The device takes it in the pass that makes the SHA-256.
+   It is left out for `sourcecoop`, whose request stays as the bench proved it,
+   and for a `generic` endpoint under `backblazeb2.com`, whose docs do not name
+   the header. There is no owner setting. Parquet and File Items carry
+   `Cache-Control: max-age=31536000, immutable` when their create only header is
+   sent, except on `sourcecoop` and Backblaze B2, whose requests stay as they
+   were.
 6. **TLS always verifies.** The device trusts the ESP-IDF certificate bundle,
    or only the owner's private CA when `up.ca` holds one (PEM, at most 4096
    bytes). There is no setting that skips verification, and the device never
@@ -291,7 +300,7 @@ used for upload in this round.
 | Azure Shared Key | Would put a key with full control of every container in the account on the board | Not supported. A container SAS can only add, create and write blobs in one container and cannot read, list or delete |
 | source.coop scope | A write grant covers the whole product, with no prefix scope and no delete split | Boards write to a private intake product and an OIDC Action copies to the public one (#81 H8) |
 | Revocation windows | source.coop stops new STS exchanges and writes within about a minute of a key revoke or account disable, already issued credentials live up to 1 h. An Azure SAS dies when its stored access policy is deleted. An S3 static key dies when the provider deletes it | The owner revokes at the provider. The device stops on the next 401 or 403 and waits for a new key or `up.retry` |
-| Overwrite of finalized files | A stolen key can overwrite or delete wherever the provider allows | Create only headers, versioning or object lock at the provider, AWS policy conditions on `s3:if-none-match`, write only keys where the provider has them |
+| Overwrite of finalized files | A stolen key can overwrite or delete wherever the provider allows | Create only headers, versioning or object lock at the provider ([steps and limits](../upload-providers.md#object-lock), not bench tested), AWS policy conditions on `s3:if-none-match`, write only keys where the provider has them |
 | TLS downgrade | | Verification always on, no redirects, http only to a private IPv4 literal behind an explicit flag |
 | Pairing mode `none` | Encrypted, unauthenticated BLE | Secrets refused. Non secret keys still accepted |
 

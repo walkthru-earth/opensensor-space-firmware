@@ -42,6 +42,13 @@ it, see the [threat model](decisions/0006-upload-to-any-object-storage.md#threat
 Scope it as tightly as the provider allows and revoke it at the provider when
 a board is lost or leaves you.
 
+**Caches.** With create only on, finished files carry `immutable`, but not on
+source.coop or Backblaze B2. It follows the header the device sends, not whether the store honours it. A store that ignores
+`If-None-Match` still gets `immutable` in `auto`. If a name is then used twice,
+which takes a lost or unsaved name record, a cache can keep the first file for a
+year. The app's test says `ignored` for such a store, so set create only to `off`
+there.
+
 ## Who hosts the data
 
 The Thing Collection names you, from `owner.provider` and `owner.url`, as
@@ -298,6 +305,57 @@ role.
    already issued live up to one hour. Disabling the service account cuts
    everything within about a minute.
 
+## Object Lock
+
+Object Lock keeps every stored version of a file for a time you set, so a
+stolen key cannot destroy it. **No board has uploaded into a locked bucket yet.
+Nothing in this section is bench tested.** Only source.coop has evidence from real
+boards. The steps come from the provider docs and server sources below.
+
+AWS needs `Content-MD5` or an `x-amz-checksum-*` header on every PUT into a
+bucket with a default retention. The device sends `Content-MD5`, so AWS should
+accept its files. You set nothing in the app.
+
+1. Create the bucket with Object Lock on. This turns versioning on, and on AWS
+   neither can be turned off again.
+2. Set a **default retention** on the bucket, for example `GOVERNANCE` for 30
+   days. The device never sends a retention of its own, so without a default
+   nothing is locked. In `COMPLIANCE` mode nobody can shorten the time, you
+   neither, so try `GOVERNANCE` first.
+
+```sh
+aws s3api create-bucket --bucket <bucket> --region <region> \
+  --create-bucket-configuration LocationConstraint=<region> \
+  --object-lock-enabled-for-bucket
+aws s3api put-object-lock-configuration --bucket <bucket> \
+  --object-lock-configuration '{"ObjectLockEnabled":"Enabled","Rule":{"DefaultRetention":{"Mode":"GOVERNANCE","Days":30}}}'
+```
+
+   In `us-east-1` leave out `--create-bucket-configuration`.
+3. Keep the bucket policy of [AWS S3](#aws-s3). Never give the Thing
+   `s3:BypassGovernanceRetention`, `s3:PutObjectRetention` or a delete right.
+4. Run the app's test, then check one Parquet with
+   `aws s3api get-object-retention`.
+
+What to know before you use it.
+
+- **A lock protects versions, not names.** A PUT without the create only header
+  still adds a newer version under the same name, and readers get that one. The
+  old version stays. Keep create only on where the store has it.
+- **It costs storage.** `collection.json`, README.md, AGENTS.md and the overwrite
+  probe are written again and again. Each old version stays until its retention
+  ends, and after that until a lifecycle rule removes it.
+
+| Provider | What its docs or source say |
+| --- | --- |
+| AWS S3 | Needs the checksum header. Create only works with versioning, it looks at the current version |
+| Hetzner, Ceph RGW | Lock and default retention exist, but no conditional PUT on a versioned bucket, and a lock needs versioning. Set create only to `off`, a name used twice then gets a newer version, and the files carry no `immutable` |
+| MinIO, Wasabi, SeaweedFS, RustFS | They read `Content-MD5`. Their lock was not checked for this page |
+| Backblaze B2 | Has Object Lock. The device sends no `Content-MD5` there, because the B2 docs do not name the header. Whether B2 asks for one is not known |
+| Garage, Cloudflare R2, DigitalOcean Spaces | They accept `Content-MD5`. No lock steps here |
+| Google Cloud Storage | A locked object cannot be replaced, only made noncurrent. So the three Collection files need Object Versioning on the bucket |
+| Azure Blob | A container with a time based retention policy refuses every overwrite. The Collection would fail and the upload would stop. Do not set one on the container of a Thing |
+
 ## A day ledger that stalls uploads
 
 The board keeps one ledger file per destination and UTC day on the card,
@@ -345,13 +403,17 @@ Before a provider is called supported, record on a dated bench note,
   Content-Type,
 - that a second PUT of a Parquet answers 412 where create only is on, and that
   the board says `taken` for other bytes under that name,
-- that `collection.json` comes back with `Cache-Control: no-cache`,
+- that `collection.json` comes back with `Cache-Control: no-cache`, and a Parquet
+  with `max-age=31536000, immutable` where create only is on (not on source.coop
+  or Backblaze B2),
+- that a bucket with a default Object Lock retention takes a Parquet and the
+  Collection, when you claim [Object Lock](#object-lock),
 - that a revoked key stops the upload with `err` `auth`,
 - the firmware identity of the board.
 
 ## Sources
 
-Fetched 2026-12-16 and 2026-12-17.
+Fetched 2026-12-16 and 2026-12-17, the entries on `Content-MD5` and Object Lock 2026-12-23.
 
 - AWS, conditional writes and enforcing them with `s3:if-none-match`,
   https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html
@@ -394,3 +456,24 @@ Fetched 2026-12-16 and 2026-12-17.
   key format), https://github.com/source-cooperative/data.source.coop , and
   https://docs.source.coop/automated-access
 - multistore at commit `d59372cb`, https://github.com/developmentseed/multistore
+- `Content-MD5` and Object Lock,
+  - AWS, https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html and
+    https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock-managing.html
+  - R2, https://developers.cloudflare.com/r2/api/s3/api/ (PutObject lists it) and
+    https://developers.cloudflare.com/r2/api/error-codes/
+  - B2, https://www.backblaze.com/apidocs/s3-put-object (does not list it)
+  - Wasabi, https://docs.wasabi.com/docs/rest-api-introduction (`BadDigest` and
+    `InvalidDigest`)
+  - Spaces, https://docs.digitalocean.com/reference/api/spaces/
+  - Hetzner, a Ceph cluster by its overview page, and
+    https://docs.hetzner.com/storage/object-storage/howto-protect-objects/protect-object-lock-retention
+  - MinIO `7aac2a2c` `cmd/object-handlers.go`, Ceph `a3390994`
+    `src/rgw/rgw_op.cc`, Garage v2.6.0 `src/api/s3/put.rs`, SeaweedFS `d6f519ea`
+    `weed/s3api/s3api_object_handlers_put.go`, RustFS `d1b8f3c4`
+    `rustfs/src/app/object/put.rs`
+  - Google Cloud, https://docs.cloud.google.com/storage/docs/xml-api/put-object-upload
+    and https://docs.cloud.google.com/storage/docs/object-lock
+  - Azure, https://learn.microsoft.com/en-us/rest/api/storageservices/common-rest-api-error-codes
+    and https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-container-level-worm-policies
+  - multistore `25a306f1` (0.8.0) `crates/core/src/proxy.rs` forwards it on a plain
+    PUT, data.source.coop `a973e7a3` pins 0.8.0

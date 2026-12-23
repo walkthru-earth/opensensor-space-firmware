@@ -10,11 +10,13 @@
 //                       static key and no stored token. The
 //                       create only header is If-None-Match: * or, for GCS,
 //                       x-goog-if-generation-match: 0. No x-amz-checksum.
-//                       The three files the device rewrites also carry
-//                       Cache-Control: no-cache.
 //   AzureSas            Put Blob with x-ms-blob-type BlockBlob and a pinned
 //                       x-ms-version, the SAS as the query, If-None-Match: *
 //                       for create only. Nothing is signed on the device.
+//
+// Content-MD5 and Cache-Control follow the target and the object, see
+// sends_content_md5 and cache_control_for in os_upload_target.h. S3 kinds
+// sign both, Azure names the second x-ms-blob-cache-control.
 
 #include "os_upload_http.h"
 #include "os_upload_policy.h"
@@ -55,6 +57,9 @@ struct PutParams {
   std::string_view key{};
   // S3 kinds. 64 lowercase hex characters of the body hash.
   std::string_view payload_sha256_hex;
+  // The base64 MD5 of the body (os_md5.h), needed when sends_content_md5()
+  // says so and ignored otherwise.
+  std::string_view content_md5{};
   // S3 kinds. YYYYMMDDTHHMMSSZ, from format_amz_date().
   std::string_view amz_date{};
   SigningKeys keys;
@@ -74,6 +79,8 @@ enum class [[nodiscard]] RequestError : std::uint8_t {
   // A session token for an s3 target, or a SourceCoop request without its
   // STS session token.
   BadToken,
+  // The target takes Content-MD5 and params has no MD5 of the right length.
+  BadMd5,
   Overflow,
 };
 
@@ -103,7 +110,8 @@ public:
   void wipe();
 
 private:
-  // The most an S3 kind signs is 7, `host` among them, and Azure adds 6.
+  // The names build_s3 can sign are 8 with `host`, of which one precondition
+  // at most, and `host` makes room for Authorization. Azure adds 7.
   static constexpr std::size_t kMaxHeaders = 8;
 
   std::expected<void, RequestError>

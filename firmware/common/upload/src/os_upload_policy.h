@@ -133,16 +133,6 @@ enum class ObjectKind : std::uint8_t {
          kind == ObjectKind::CreateProbe;
 }
 
-// The Cache-Control of a file the device writes again and again, empty for
-// every other object (0007). Without it Google Cloud Storage lets a cache keep
-// a public object for an hour.
-[[nodiscard]] constexpr std::string_view cache_control_of(ObjectKind kind) {
-  return kind == ObjectKind::Collection || kind == ObjectKind::Readme ||
-                 kind == ObjectKind::Agents
-             ? std::string_view("no-cache")
-             : std::string_view{};
-}
-
 enum class [[nodiscard]] NameError : std::uint8_t {
   // Not a finalized dated Parquet, its sidecar or a Thing Collection.
   NotAdmitted,
@@ -381,6 +371,12 @@ enum class PutClass : std::uint8_t {
 // a busy store backs off instead of stopping. os_upload_request.h has the
 // per target kind form, classify_response.
 [[nodiscard]] PutClass classify_put(int status, std::string_view error_code);
+// The store read other bytes than the board hashed, so the transfer or the
+// second read of the file was damaged and the same PUT may pass next time.
+// BadDigest for Content-MD5, Azure Md5Mismatch, XAmzContentSHA256Mismatch for
+// the signed hash. A malformed value (InvalidDigest, Azure InvalidMd5) is
+// not one, it would fail again.
+[[nodiscard]] bool digest_mismatch(std::string_view error_code);
 // True for the error codes that mean slow down and try again later.
 [[nodiscard]] bool throttling_code(std::string_view error_code);
 // A failed STS exchange. InvalidIdentityToken (a bad or revoked key) stops

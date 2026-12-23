@@ -260,6 +260,10 @@ Reply classify_reply(TargetKind kind, int status, std::string_view code,
     return failed(Skew);
   if (status == 429 || throttling_code(code))
     return failed(Throttled);
+  // The bytes did not arrive as the board hashed them. Never uploaded, and
+  // the next try reads the file again.
+  if (digest_mismatch(code))
+    return failed(Io);
   if (code == "ExpiredToken" || code == "TokenRefreshRequired") {
     // Only the source.coop STS session renews on the device. An s3 key or
     // an Azure SAS waits for the phone.

@@ -2,7 +2,10 @@
 
 #include "os_upload_text.h"
 
+#include <os_md5.h>
+
 #include <algorithm>
+#include <tuple>
 
 namespace opensensor::upload {
 namespace {
@@ -51,6 +54,11 @@ PutRequest::build(Sha256 &hash, const ResolvedTarget &target,
     return std::unexpected(RequestError::BadKey);
   scheme_ = target.endpoint.scheme;
   port_ = target.endpoint.port;
+  if (sends_content_md5(target) &&
+      params.content_md5.size() != std::tuple_size_v<md5::Base64>) {
+    wipe();
+    return std::unexpected(RequestError::BadMd5);
+  }
   const auto built = target.kind == TargetKind::AzureSas
                          ? build_azure(target, params)
                          : build_s3(hash, target, params);
@@ -112,9 +120,11 @@ PutRequest::build_s3(Sha256 &hash, const ResolvedTarget &target,
   const auto sign = [&](std::string_view name, std::string_view value) {
     signed_headers[n++] = Header{.name = name, .value = value};
   };
-  const std::string_view cache = cache_control_of(params.kind);
+  const std::string_view cache = cache_control_for(target, params.kind);
   if (!cache.empty())
     sign("cache-control", cache);
+  if (sends_content_md5(target))
+    sign("content-md5", params.content_md5);
   sign("content-type", content_type_of(params.kind));
   sign("host", host_header());
   if (precondition == Precondition::IfNoneMatch)
@@ -183,14 +193,14 @@ PutRequest::build_azure(const ResolvedTarget &target, const PutParams &params) {
   path_size_ = *path_size;
   query_ = params.sas;
 
-  // No Content-MD5 or x-ms-content-crc64. Either must be in the headers, so
-  // the board would read the file once more before the PUT, and Azure needs
-  // no payload hash for a SAS. S3 kinds get their end to end check from the
-  // signed SHA-256 the signature needs anyway, and TLS covers both.
+  // A SAS signs no body hash, so Content-MD5 is the end to end check here.
+  // The engine takes it in its first pass over the file.
+  if (sends_content_md5(target))
+    add("content-md5", params.content_md5);
   add("content-type", content_type_of(params.kind));
   if (precondition_for(target, params.kind) != Precondition::None)
     add("if-none-match", "*");
-  if (const auto cache = cache_control_of(params.kind); !cache.empty())
+  if (const auto cache = cache_control_for(target, params.kind); !cache.empty())
     add("x-ms-blob-cache-control", cache);
   add("x-ms-blob-type", "BlockBlob");
   if (!params.http_date.empty())

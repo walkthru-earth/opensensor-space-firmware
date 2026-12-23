@@ -173,7 +173,7 @@ Base UUID `255f595e-XXXX-47ed-8e0d-59994199b680`; the 16-bit field selects the a
 ### `info` (read)
 
 ```json
-{"proto":3,"fw":"idf-cores3-parquet-v6.47","schema":"cores3-telemetry-v7","cols":38,
+{"proto":3,"fw":"idf-cores3-parquet-v6.48","schema":"cores3-telemetry-v7","cols":38,
  "dict":"<64 hex, SHA-256 of telemetry_fields.inc>","desc":"<first 16 hex of desc>",
  "thing":"<uuid>","dev":"<12 hex device_id>","boot":"<32 hex boot id>","max_read":16384}
 ```
@@ -181,7 +181,7 @@ Base UUID `255f595e-XXXX-47ed-8e0d-59994199b680`; the 16-bit field selects the a
 `schema`, `cols`, `dict` and `fw` describe the consuming board image. The example
 is CoreS3, while Waveshare advertises its own 50-column schema
 `waveshare-sim7670g-telemetry-v8`, dictionary `waveshare-sim7670g-telemetry-v11`
-and firmware `idf-waveshare-parquet-v2.41`. Clients use that identity to interpret shortened LIVE keys. `thing`, `dev`
+and firmware `idf-waveshare-parquet-v2.42`. Clients use that identity to interpret shortened LIVE keys. `thing`, `dev`
 and `boot` match the archive identities. `dev` is the salted `device_id`
 (#172), the first six bytes of SHA-256 over `opensensor-device-id-v1`, the
 device salt in NVS `parquet/devsalt` and the Wi-Fi MAC, never the MAC itself. `max_read` is the largest `length` the
@@ -1223,7 +1223,7 @@ Error classes. *Stop* means the uploader waits for a new commit (a changed
 | `expired` | the SAS `se` has passed (no request is sent) | stop |
 | `not_found` | `NoSuchBucket`, Azure `ContainerNotFound`, or a 404 on PUT | stop |
 | `region` | a 301 or `PermanentRedirect`, or `AuthorizationHeaderMalformed` naming the region | stop |
-| `rejected` | any other 4xx, and 501 `NotImplemented` | stop |
+| `rejected` | any other 4xx, such as `InvalidDigest` or Azure `InvalidMd5`, and 501 `NotImplemented` | stop |
 | `http_refused` | an `http://` endpoint that is no longer a private IPv4 literal, or `up.s3.http_lan` is 0 | stop |
 | `skew` | `RequestTimeTooSkewed` | backoff |
 | `conflict` | 409 `ConditionalRequestConflict` | backoff |
@@ -1231,7 +1231,7 @@ Error classes. *Stop* means the uploader waits for a new commit (a changed
 | `server` | any other 5xx | backoff |
 | `sts` | the source.coop STS exchange failed without an auth answer | backoff |
 | `dns`, `connect`, `tls`, `timeout` | name lookup, TCP, TLS handshake or verification, or a 30 s request timeout failed | backoff |
-| `io` | the storage worker could not read a file or append the ledger, or the device had too little internal memory to start the upload task (#297) | backoff |
+| `io` | the storage worker could not read a file or append the ledger, or the store read other bytes than the device hashed (`BadDigest`, `XAmzContentSHA256Mismatch`, Azure `Md5Mismatch`), or the device had too little internal memory to start the upload task (#297) | backoff |
 | `offline`, `clock` | only in `test.err`, the test found no network or no trusted UTC | |
 
 A 412, or an Azure 409 `BlobAlreadyExists`, on a create only PUT means the
@@ -1294,14 +1294,16 @@ device never deletes probes. The owner may delete `_probe/` at any time.
    [create only](#create-only) header when the target uses one. When a header
    is in use and the store answers 400, 501 or `NotImplemented`, the store
    refuses the header, so `create_only` is `rejected` and the test ends with
-   `failed` and `err` `rejected`. Any other answer but 2xx ends the test with
-   `failed` and the error class. A bucket policy that only admits data PUTs
+   `failed` and `err` `rejected`. A digest error (`BadDigest`, `InvalidDigest`,
+   `XAmzContentSHA256Mismatch`, Azure `Md5Mismatch` or `InvalidMd5`) is not about
+   that header, so `create_only` stays `untested`, or as it was in step 3. Any
+   other answer but 2xx ends the test with `failed` and the error class. A bucket policy that only admits data PUTs
    with the header is tested here too, because the how-to gives the create
    probe the same rule as the data.
 3. When a header is in use, the same PUT again. 412 (or Azure 409
    `BlobAlreadyExists`) is `create_only` `honoured`, 2xx is `ignored`, 400,
-   501 or `NotImplemented` is `rejected`, anything else ends the test with
-   `failed`. With no header it is `off`.
+   501 or `NotImplemented` is `rejected`, anything else, a digest error too,
+   ends the test with `failed`. With no header it is `off`.
 4. The overwrite probe, sent twice without a header, like the Collection.
    2xx both times is `overwrite` `ok`, 401 or 403 is `denied`.
 

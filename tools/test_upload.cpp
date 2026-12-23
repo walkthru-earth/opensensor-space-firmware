@@ -187,6 +187,42 @@ std::string hex(const Digest &d) {
 
 std::string sv(const HexDigest &h) { return std::string(h.data(), h.size()); }
 
+namespace md5 = opensensor::md5;
+
+std::string md5_base64(std::string_view s) {
+  md5::Stream stream;
+  stream.begin();
+  stream.update(bytes(s));
+  const md5::Base64 text = md5::to_base64(stream.finish());
+  return {text.data(), text.size()};
+}
+
+// The RFC 1321 appendix A.5 vectors in base64, and the bodies the pinned
+// signatures below sign. The values come from Python hashlib and base64.
+void test_md5() {
+  CHECK(md5_base64("") == "1B2M2Y8AsgTpgAmY7PhCfg==");
+  CHECK(md5_base64("a") == "DMF1ucDxtqgxw5niaXcmYQ==");
+  CHECK(md5_base64("abc") == "kAFQmDzST7DWlj99KOF/cg==");
+  CHECK(md5_base64("message digest") == "+WtpfXy3k41SWi8xqvFh0A==");
+  CHECK(md5_base64("abcdefghijklmnopqrstuvwxyz") == "w/zT12GS5AB9+0lsymfhOw==");
+  CHECK(md5_base64("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+                   "0123456789") == "0XSrmNJ32fWlYRwsn0Gdnw==");
+  CHECK(md5_base64("1234567890123456789012345678901234567890123456789012345678"
+                   "9012345678901234567890") == "V+30oivjyVWsSdouIQe2eg==");
+  CHECK(md5_base64(std::string(2500, 'a')) == "AsxdXeLlO17T8JqWW9d3AA==");
+  // Chunk borders never change the digest, and begin() starts over.
+  const std::string body(2500, 'a');
+  md5::Stream stream;
+  for (const std::size_t step : {1U, 63U, 64U, 65U, 1000U}) {
+    stream.begin();
+    for (std::size_t at = 0; at < body.size(); at += step)
+      stream.update(bytes(std::string_view(body).substr(at, step)));
+    const md5::Base64 text = md5::to_base64(stream.finish());
+    CHECK(std::string_view(text.data(), text.size()) ==
+          "AsxdXeLlO17T8JqWW9d3AA==");
+  }
+}
+
 void test_sha256_and_hmac() {
   RefSha256 hash;
   Digest d{};
@@ -877,7 +913,9 @@ void test_policy() {
   CHECK(classify_put(429, "") == PutClass::Transient);
   CHECK(classify_put(500, "") == PutClass::Transient);
   CHECK(classify_put(503, "SlowDown") == PutClass::Transient);
-  CHECK(classify_put(400, "BadDigest") == PutClass::Rejected);
+  CHECK(classify_put(400, "BadDigest") == PutClass::Transient);
+  CHECK(classify_put(400, "XAmzContentSHA256Mismatch") == PutClass::Transient);
+  CHECK(classify_put(400, "InvalidDigest") == PutClass::Rejected);
   CHECK(classify_put(404, "NoSuchBucket") == PutClass::Rejected);
   CHECK(classify_put(301, "") == PutClass::Rejected);
   CHECK(classify_put(400, "RequestTimeTooSkewed") == PutClass::Transient);
@@ -1802,10 +1840,13 @@ void test_requests() {
   CHECK(!format_http_date(1577836799));
   CHECK(!format_http_date(4102444800));
 
+  constexpr std::string_view kEmptyMd5 = "1B2M2Y8AsgTpgAmY7PhCfg==";
+  constexpr std::string_view kFinished = "max-age=31536000, immutable";
   const PutParams base{
       .kind = ObjectKind::Parquet,
       .key = "air/thing=x/a.parquet",
       .payload_sha256_hex = kEmpty,
+      .content_md5 = kEmptyMd5,
       .amz_date = kDate,
       .keys = {.access_key_id = kStaticKeyId,
                .secret_access_key = kStaticSecret},
@@ -1820,18 +1861,22 @@ void test_requests() {
     CHECK(req.build(tee, resolved(path), base).has_value());
     CHECK(tee.first_ ==
           "PUT\n/opensensor-test/air/thing%3Dx/a.parquet\n\n"
+          "cache-control:max-age=31536000, immutable\n"
+          "content-md5:1B2M2Y8AsgTpgAmY7PhCfg==\n"
           "content-type:application/vnd.apache.parquet\n"
           "host:s3.eu-central-1.amazonaws.com\nif-none-match:*\n"
           "x-amz-content-sha256:" +
               std::string(kEmpty) +
-              "\nx-amz-date:20150830T123600Z\n\ncontent-type;host;if-none-"
+              "\nx-amz-date:20150830T123600Z\n\ncache-control;content-md5;"
+              "content-type;host;if-none-"
               "match;x-amz-content-sha256;x-amz-date\n" +
               std::string(kEmpty));
     CHECK(header_of(req.headers(), "authorization") ==
           "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20150830/"
-          "eu-central-1/s3/aws4_request, SignedHeaders=content-type;host;"
-          "if-none-match;x-amz-content-sha256;x-amz-date, Signature="
-          "3d24fdcbb0ded2a041ebc37b9f79dc799c80976800620536b956cb029776dff3");
+          "eu-central-1/s3/aws4_request, SignedHeaders=cache-control;"
+          "content-md5;content-type;host;if-none-match;x-amz-content-sha256;x-"
+          "amz-date, Signature="
+          "4d6626e86992d98d906dfa42b2d37da4ae70f9bb3f93b99d880322802ff0902d");
     const HttpRequest http = req.http(0, nullptr);
     CHECK(http.host == "s3.eu-central-1.amazonaws.com" &&
           http.path == "/opensensor-test/air/thing%3Dx/a.parquet" &&
@@ -1843,18 +1888,22 @@ void test_requests() {
     CHECK(req.build(tee, resolved(kAwsTarget), base).has_value());
     CHECK(tee.first_ ==
           "PUT\n/air/thing%3Dx/a.parquet\n\n"
+          "cache-control:max-age=31536000, immutable\n"
+          "content-md5:1B2M2Y8AsgTpgAmY7PhCfg==\n"
           "content-type:application/vnd.apache.parquet\n"
           "host:opensensor-test.s3.eu-central-1.amazonaws.com\n"
           "if-none-match:*\nx-amz-content-sha256:" +
               std::string(kEmpty) +
-              "\nx-amz-date:20150830T123600Z\n\ncontent-type;host;if-none-"
+              "\nx-amz-date:20150830T123600Z\n\ncache-control;content-md5;"
+              "content-type;host;if-none-"
               "match;x-amz-content-sha256;x-amz-date\n" +
               std::string(kEmpty));
     CHECK(header_of(req.headers(), "authorization") ==
           "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20150830/"
-          "eu-central-1/s3/aws4_request, SignedHeaders=content-type;host;"
-          "if-none-match;x-amz-content-sha256;x-amz-date, Signature="
-          "c5a39128ed584747904adfaee7b22a527b72dae2f81763cebec40dc27e66f85f");
+          "eu-central-1/s3/aws4_request, SignedHeaders=cache-control;"
+          "content-md5;content-type;host;if-none-match;x-amz-content-sha256;x-"
+          "amz-date, Signature="
+          "a4dffb797db657af7054acc0bbd3f20e9f808b55569fedf8ed3c3908657ec892");
     const HttpRequest http = req.http(0, nullptr);
     CHECK(http.host == "opensensor-test.s3.eu-central-1.amazonaws.com" &&
           http.path == "/air/thing%3Dx/a.parquet");
@@ -1926,6 +1975,114 @@ void test_requests() {
     CHECK(header_of(req.headers(), "if-none-match").has_value() ==
           c.create_only);
   }
+  // Content-MD5 and Cache-Control per target and object. The host of every
+  // provider of decision 0006, so a new rule for one shows here.
+  struct Provider {
+    std::string_view endpoint;
+    CreateOnlyMode mode;
+    bool md5;
+    bool finished;
+  };
+  constexpr auto Auto = CreateOnlyMode::Auto;
+  constexpr auto Always = CreateOnlyMode::Header;
+  constexpr auto Off = CreateOnlyMode::Off;
+  std::vector<std::pair<Target, Provider>> providers;
+  for (const Provider &p : {
+           Provider{"https://acct.r2.cloudflarestorage.com", Auto, true, true},
+           Provider{"https://s3.eu-central-1.wasabisys.com", Auto, true, true},
+           Provider{"https://fra1.digitaloceanspaces.com", Auto, true, true},
+           Provider{"https://fsn1.your-objectstorage.com", Auto, true, true},
+           Provider{"https://s3.example.org:9000", Auto, true, true},
+           // The Garage preset, and any owner who turns the header off.
+           Provider{"https://garage.example.org:3900", Off, true, false},
+           Provider{"https://s3.us-west-004.backblazeb2.com", Auto, false,
+                    false},
+           Provider{"https://s3.us-west-004.backblazeb2.com", Always, false,
+                    false},
+           Provider{"https://s3.us-west-004.backblazeb2.com", Off, false,
+                    false},
+           Provider{"https://backblazeb2.com.example.org", Auto, true, true},
+       })
+    providers.emplace_back(Target{.kind = TargetKind::S3,
+                                  .endpoint = p.endpoint,
+                                  .bucket = "opensensor",
+                                  .create_only = p.mode},
+                           p);
+  for (const Target &t : {kAwsTarget, kGcsTarget, kAzureTarget})
+    for (const CreateOnlyMode mode : {Auto, Always, Off}) {
+      Target x = t;
+      x.create_only = mode;
+      providers.emplace_back(x, Provider{"", mode, true, mode != Off});
+    }
+  for (const CreateOnlyMode mode : {Auto, Always, Off}) {
+    Target coop = kCoopTarget;
+    coop.create_only = mode;
+    providers.emplace_back(coop, Provider{"", mode, false, false});
+  }
+  for (const auto &[target, want] : providers)
+    for (const ObjectKind kind :
+         {ObjectKind::Parquet, ObjectKind::Sidecar, ObjectKind::Collection,
+          ObjectKind::Readme, ObjectKind::Agents, ObjectKind::CreateProbe,
+          ObjectKind::OverwriteProbe}) {
+      PutParams p = base;
+      p.kind = kind;
+      p.sas = kSas;
+      p.http_date = "Tue, 27 Oct 2026 09:05:07 GMT";
+      if (target.kind == TargetKind::SourceCoop)
+        p.keys.session_token = "EXAMPLEsessionTOKEN";
+      RefSha256 hash;
+      PutRequest req;
+      CHECK(req.build(hash, resolved(target), p).has_value());
+      const auto h = req.headers();
+      const bool azure = target.kind == TargetKind::AzureSas;
+      const bool data =
+          kind == ObjectKind::Parquet || kind == ObjectKind::Sidecar;
+      const bool rewritten = kind == ObjectKind::Collection ||
+                             kind == ObjectKind::Readme ||
+                             kind == ObjectKind::Agents;
+      CHECK(header_of(h, "content-md5") ==
+            (want.md5 ? std::optional(kEmptyMd5) : std::nullopt));
+      CHECK(header_of(h, azure ? "x-ms-blob-cache-control" : "cache-control") ==
+            (rewritten ? std::optional<std::string_view>("no-cache")
+             : data && want.finished ? std::optional(kFinished)
+                                     : std::nullopt));
+      CHECK(!header_of(h, azure ? "cache-control" : "x-ms-blob-cache-control"));
+      // `immutable` never goes out without the header that guards the name.
+      if (data && want.finished)
+        CHECK(header_of(h, "if-none-match") ||
+              header_of(h, "x-goog-if-generation-match"));
+      if (!azure) {
+        // Every header sent is signed, in name order.
+        std::string names;
+        for (const Header &x : h)
+          if (x.name != "authorization")
+            names += std::string(x.name) + ";";
+        const std::string_view auth = *header_of(h, "authorization");
+        const std::size_t from = auth.find("SignedHeaders=") + 14;
+        const std::string signed_names =
+            std::string(auth.substr(from, auth.find(',', from) - from)) + ";";
+        CHECK(replace(signed_names, ";host;", ";") == names);
+        // Backblaze B2 gets the headers it got before Content-MD5.
+        if (want.endpoint.ends_with(".backblazeb2.com"))
+          CHECK(names == std::string(rewritten ? "cache-control;" : "") +
+                             "content-type;" +
+                             (want.mode == Always && create_only(kind)
+                                  ? "if-none-match;"
+                                  : "") +
+                             "x-amz-content-sha256;x-amz-date;");
+      }
+    }
+  // A target that takes Content-MD5 never gets a request without one.
+  for (const Target &t : {kAwsTarget, kAzureTarget})
+    for (const std::string_view bad : {"", "1B2M2Y8AsgTpgAmY7PhCfg"}) {
+      PutParams p = base;
+      p.sas = kSas;
+      p.content_md5 = bad;
+      RefSha256 hash;
+      PutRequest req;
+      CHECK(req.build(hash, resolved(t), p).error() == RequestError::BadMd5);
+      CHECK(req.headers().empty());
+    }
   // Off and the B2 default send no precondition at all.
   {
     Target off = kAwsTarget;
@@ -1965,14 +2122,16 @@ void test_requests() {
     PutRequest req;
     CHECK(req.build(hash, resolved(kAzureTarget), p).has_value());
     const auto h = req.headers();
-    CHECK(h.size() == 5);
-    CHECK(h[0].name == "content-type" &&
-          h[0].value == "application/vnd.apache.parquet");
-    CHECK(h[1].name == "if-none-match" && h[1].value == "*");
-    CHECK(h[2].name == "x-ms-blob-type" && h[2].value == "BlockBlob");
-    CHECK(h[3].name == "x-ms-date" &&
-          h[3].value == "Tue, 27 Oct 2026 09:05:07 GMT");
-    CHECK(h[4].name == "x-ms-version" && h[4].value == "2026-04-06");
+    CHECK(h.size() == 7);
+    CHECK(h[0].name == "content-md5" && h[0].value == kEmptyMd5);
+    CHECK(h[1].name == "content-type" &&
+          h[1].value == "application/vnd.apache.parquet");
+    CHECK(h[2].name == "if-none-match" && h[2].value == "*");
+    CHECK(h[3].name == "x-ms-blob-cache-control" && h[3].value == kFinished);
+    CHECK(h[4].name == "x-ms-blob-type" && h[4].value == "BlockBlob");
+    CHECK(h[5].name == "x-ms-date" &&
+          h[5].value == "Tue, 27 Oct 2026 09:05:07 GMT");
+    CHECK(h[6].name == "x-ms-version" && h[6].value == "2026-04-06");
     const HttpRequest http = req.http(9, nullptr);
     CHECK(http.method == "PUT" && http.scheme == Scheme::Https &&
           http.host == "acct.blob.core.windows.net" &&
@@ -2024,6 +2183,8 @@ void test_requests() {
         PutClass::Auth);
   CHECK(classify_response(AzureSas, 403, "ExpiredToken") == PutClass::Auth);
   CHECK(classify_response(AzureSas, 503, "ServerBusy") == PutClass::Transient);
+  CHECK(classify_response(AzureSas, 400, "Md5Mismatch") == PutClass::Transient);
+  CHECK(classify_response(AzureSas, 400, "InvalidMd5") == PutClass::Rejected);
   CHECK(classify_response(AzureSas, 500, "OperationTimedOut") ==
         PutClass::Transient);
   CHECK(classify_response(S3, 200, "") == PutClass::Created);
@@ -2163,6 +2324,8 @@ struct FakeCloud final : Transport {
     std::string_view date;
     std::string_view auth;
     for (const Header &h : r.headers) {
+      // The request the bench proved, with neither header on data.
+      CHECK(h.name != "content-md5" && h.name != "cache-control");
       if_none_match |= h.name == "if-none-match" && h.value == "*";
       token |= h.name == "x-amz-security-token" &&
                h.value == "AQoDYXdzEE0a8ANXXXXXXXXNO1ewxE5TijQyp+IEXAMPLE";
@@ -2244,6 +2407,8 @@ struct RecordingCloud final : Transport {
   std::optional<std::size_t> cut_next{};
   // The store takes the next object and a gateway answers this instead.
   int gateway_next = 0;
+  // A store that takes a body its Content-MD5 does not match.
+  bool skip_md5_check = false;
   bool stores = true;
 
   std::expected<HttpResponse, TransportFailure>
@@ -2271,6 +2436,9 @@ struct RecordingCloud final : Transport {
       x.body.append(reinterpret_cast<const char *>(buf.data()), *got);
     }
     sent.push_back(x);
+    // Every PUT of these kinds carries the MD5 of the body it sent.
+    if (!skip_md5_check)
+      CHECK(x.header("content-md5") == md5_base64(x.body));
     HttpResponse resp;
     const auto reply = [&](int status, std::string_view text) {
       resp.status = status;
@@ -2376,6 +2544,7 @@ struct FakeStorage final : StoragePort {
                    .recorded = recorded,
                    .taken = taken}};
   bool ready = true;
+  bool fail_read = false;
   bool fail_record = false;
   bool fail_load = false;
   bool fail_save = false;
@@ -2407,6 +2576,8 @@ struct FakeStorage final : StoragePort {
     ++reads;
     if (!ready)
       return std::unexpected(StorageError::NotReady);
+    if (fail_read)
+      return std::unexpected(StorageError::Io);
     const auto &files = object.source == Source::Card ? fs.card : fs.flash;
     const auto it = files.find(std::string(object.view()));
     if (it == files.end())
@@ -2936,7 +3107,7 @@ void test_engine_stops_and_retry() {
       std::string_view code;
       ErrClass err;
     };
-    for (const Case c : {Case{400, "BadDigest", ErrClass::Rejected},
+    for (const Case c : {Case{400, "InvalidDigest", ErrClass::Rejected},
                          Case{404, "NoSuchBucket", ErrClass::NotFound},
                          Case{301, "PermanentRedirect", ErrClass::Region},
                          Case{501, "NotImplemented", ErrClass::Rejected}}) {
@@ -3105,23 +3276,26 @@ void test_engine_static_keys() {
        "opensensor-test.s3.eu-central-1.amazonaws.com", 0,
        "/air/" + kFirstObject,
        "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261027/"
-       "eu-central-1/s3/aws4_request, SignedHeaders=content-type;host;"
-       "if-none-match;x-amz-content-sha256;x-amz-date, Signature="
-       "ae2d5cd0a1ff4704c7552119ca32ca7e280f87a207378e96c8b9b13add2bbf3e",
+       "eu-central-1/s3/aws4_request, SignedHeaders=cache-control;"
+       "content-md5;content-type;host;if-none-match;x-amz-content-sha256;x-amz-"
+       "date, Signature="
+       "b83b2f9dd34885f44deae4b19c06daa9bfb454f09968e6f06cefde24a214882c",
        "if-none-match"},
       {kMinioTarget, Scheme::Http, "192.168.1.20", 9000,
        "/opensensor/" + kFirstObject,
        "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261027/us-east-1/"
-       "s3/aws4_request, SignedHeaders=content-type;host;if-none-match;"
+       "s3/aws4_request, SignedHeaders=cache-control;content-md5;"
+       "content-type;host;if-none-match;"
        "x-amz-content-sha256;x-amz-date, Signature="
-       "6e3dad4de007c3c1b42d031c8e69be66a20af138a463dbe38a2c16fc587f408b",
+       "8a19e95bdcbc7b2454353d5ed7efa1e359f86613cde5a0a32562601c4ec9cfc8",
        "if-none-match"},
       {kGcsTarget, Scheme::Https, "storage.googleapis.com", 0,
        "/opensensor-gcs/air/" + kFirstObject,
        "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261027/auto/s3/"
-       "aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;"
+       "aws4_request, SignedHeaders=cache-control;content-md5;content-type;"
+       "host;x-amz-content-sha256;"
        "x-amz-date;x-goog-if-generation-match, Signature="
-       "84e29da956f0cf62ce0fe6971aff55466b4e75906d01e889d655b5548917ca32",
+       "fd983e23a441658d272e284b885a71f229150ab00c02b7a55d6d17a35c06a423",
        "x-goog-if-generation-match"},
   };
   for (const Case &c : cases) {
@@ -3792,6 +3966,7 @@ void test_engine_not_remembered() {
   MemFs fs;
   fs.card[p1] = std::string(100, 'a');
   RecordingCloud cloud;
+  cloud.skip_md5_check = true;
   FakeTarget target = static_target(kAwsTarget);
   ChangingStorage storage(fs);
   Engine e(kRootConfig, target, hash, cloud, storage);
@@ -4158,7 +4333,8 @@ void test_engine_other_names() {
   CHECK(fs.card == card && fs.flash == card);
 }
 
-// The files the device writes again carry Cache-Control, signed on S3.
+// Finished files say immutable and the files the device writes again say
+// no-cache, signed on S3.
 void test_engine_cache_control() {
   RefSha256 hash;
   for (const Target &t : {kAwsTarget, kGcsTarget, kAzureTarget}) {
@@ -4186,13 +4362,117 @@ void test_engine_cache_control() {
     for (std::size_t i = 0; i < cloud.sent.size(); ++i) {
       const auto &sent = cloud.sent[i];
       CHECK(sent.header(own) ==
-            (i < 2 ? std::nullopt : std::optional<std::string>("no-cache")));
+            (i < 2 ? "max-age=31536000, immutable" : "no-cache"));
       CHECK(!sent.header(other));
       if (!azure)
         CHECK(sent.header("authorization")
-                  ->contains("SignedHeaders=cache-control;content-type;") ==
-              (i >= 2));
+                  ->contains("SignedHeaders=cache-control;content-md5;"
+                             "content-type;"));
     }
+  }
+}
+
+// A store that read other bytes answers 400. The file is never recorded, the
+// engine backs off, and the next try sends it again.
+void test_engine_digest_errors() {
+  RefSha256 hash;
+  struct Case {
+    const Target &target;
+    std::string_view code;
+    ErrClass err;
+  };
+  for (const Case &c : {
+           Case{kAwsTarget, "BadDigest", ErrClass::Io},
+           Case{kGcsTarget, "BadDigest", ErrClass::Io},
+           Case{kAwsTarget, "XAmzContentSHA256Mismatch", ErrClass::Io},
+           Case{kAzureTarget, "Md5Mismatch", ErrClass::Io},
+           Case{kAwsTarget, "InvalidDigest", ErrClass::Rejected},
+           Case{kAzureTarget, "InvalidMd5", ErrClass::Rejected},
+       }) {
+    MemFs fs;
+    sample_archive(fs);
+    RecordingCloud cloud;
+    cloud.put_status = 400;
+    cloud.put_body = "<Error><Code>" + std::string(c.code) + "</Code></Error>";
+    FakeTarget target = static_target(c.target);
+    if (c.target.kind == TargetKind::AzureSas) {
+      target.key_id.clear();
+      target.secret.clear();
+      target.sas = std::string(kSas);
+    }
+    FakeStorage storage(fs);
+    Engine e(kRootConfig, target, hash, cloud, storage);
+    const auto r = put_step(e, running());
+    CHECK(r.verdict == Verdict::Failed && r.err == c.err);
+    CHECK(r.state == (c.err == ErrClass::Io ? State::Backoff : State::Stopped));
+    CHECK(e.status().code.view() == c.code && e.status().done == 0);
+    // Not in the ledger, and not remembered as maybe stored.
+    CHECK(fs.ledgers.empty() && !fs.sent_put);
+    cloud.put_status = 0;
+    e.request_retry();
+    CHECK(put_step(e, running(2000)).verdict == Verdict::Created);
+    CHECK(cloud.sent.size() == 2 && cloud.sent[0].path == cloud.sent[1].path);
+    // The probe never blames the create only header for it.
+    cloud.put_status = 400;
+    CHECK(e.request_test());
+    (void)e.step(running(3000));
+    const TestStatus &t = e.status().test;
+    CHECK(t.result == TestResult::Failed && t.err == c.err &&
+          t.create_only == CreateOnlyResult::Untested);
+  }
+}
+
+// `code` belongs to the error in `err`. An error with no store reply shows
+// none, and a test keeps its code to itself.
+void test_engine_code_is_of_this_error() {
+  enum class Next { Read, Record, Network, Render, Test, NotReady };
+  using enum Next;
+  for (const Next next : {Read, Record, Network, Render, Test, NotReady}) {
+    RefSha256 hash;
+    MemFs fs;
+    if (next != Render)
+      sample_archive(fs);
+    RecordingCloud cloud;
+    cloud.put_status = 400;
+    cloud.put_body = "<Error><Code>BadDigest</Code></Error>";
+    FakeTarget target = static_target(kAwsTarget);
+    FakeStorage storage(fs);
+    Engine e(kRootConfig, target, hash, cloud, storage);
+    // Without a file the Collection batch gets the BadDigest.
+    CHECK(put_step(e, running()).err == ErrClass::Io);
+    CHECK(e.status().code.view() == "BadDigest");
+    cloud.put_status = 0;
+    switch (next) {
+    case Read:
+      storage.fail_read = true;
+      break;
+    case Record:
+      storage.fail_record = true;
+      break;
+    case Network:
+      cloud.fail_next = TransportFailure{TransportError::Io};
+      break;
+    case Render:
+      storage.render_error = RenderError::Unavailable;
+      break;
+    case Test:
+      cloud.put_status = 403;
+      cloud.put_body = "<Error><Code>AccessDenied</Code></Error>";
+      CHECK(e.request_test());
+      break;
+    case NotReady:
+      storage.ready = false;
+      break;
+    }
+    if (next != Test)
+      e.request_retry();
+    (void)e.step(running(2000));
+    CHECK(e.status().err != ErrClass::None);
+    if (next == Test)
+      CHECK(e.status().test.code.view() == "AccessDenied");
+    // The old error still shows after a test or a wait, with its own code.
+    const bool old = next == Test || next == NotReady;
+    CHECK(e.status().code.view() == (old ? "BadDigest" : ""));
   }
 }
 
@@ -4560,6 +4840,12 @@ void test_status() {
        ErrClass::Region},
       {S3, 501, "NotImplemented", true, Verdict::Failed, ErrClass::Rejected},
       {S3, 400, "InvalidRequest", true, Verdict::Failed, ErrClass::Rejected},
+      {S3, 400, "BadDigest", true, Verdict::Failed, ErrClass::Io},
+      {S3, 400, "XAmzContentSHA256Mismatch", true, Verdict::Failed,
+       ErrClass::Io},
+      {AzureSas, 400, "Md5Mismatch", true, Verdict::Failed, ErrClass::Io},
+      {S3, 400, "InvalidDigest", true, Verdict::Failed, ErrClass::Rejected},
+      {AzureSas, 400, "InvalidMd5", true, Verdict::Failed, ErrClass::Rejected},
       {S3, 408, "", true, Verdict::Failed, ErrClass::Timeout},
       {S3, 500, "InternalError", true, Verdict::Failed, ErrClass::Server},
       {S3, 502, "", true, Verdict::Failed, ErrClass::Server},
@@ -6675,6 +6961,7 @@ int main(int argc, char **argv) {
   test_header_safe();
   test_scratch_wipe();
   test_sha256_and_hmac();
+  test_md5();
   test_sigv4_vectors();
   test_sigv4_rejects();
   test_dates_and_encoding();
@@ -6703,6 +6990,8 @@ int main(int argc, char **argv) {
   test_engine_slot_in_use();
   test_engine_other_names();
   test_engine_cache_control();
+  test_engine_digest_errors();
+  test_engine_code_is_of_this_error();
   test_engine_gates();
   test_engine_stops_and_retry();
   test_engine_unread_rejection();

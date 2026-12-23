@@ -84,8 +84,11 @@ bool thing_uuid_char(char c) {
   return text::is_lower(c) || text::is_digit(c) || c == '-' || c == '_';
 }
 
-// 400, 501 or NotImplemented, a store that refuses the create only header.
+// 400, 501 or NotImplemented, a store that refuses the create only header. A
+// digest error is about Content-MD5 or the body, not about that header.
 bool header_refused(int status, std::string_view code) {
+  if (digest_mismatch(code) || code == "InvalidDigest" || code == "InvalidMd5")
+    return false;
   return status == 400 || status == 501 || code == "NotImplemented";
 }
 
@@ -255,6 +258,7 @@ State Engine::gate(const Environment &env) {
     return State::NoTarget;
   if (load_error_ == LoadError::Damaged) {
     status_.err = ErrClass::Config;
+    status_.code.clear();
     return State::Stopped;
   }
   if (policy_.stopped)
@@ -276,6 +280,7 @@ State Engine::gate(const Environment &env) {
 
 StepResult Engine::step(const Environment &env) {
   reload();
+  reply_code_.clear();
   if (retry_pending_) {
     retry_pending_ = false;
     policy_ = PolicyState{};
@@ -358,7 +363,7 @@ std::optional<ErrClass> Engine::refresh(std::int64_t utc_s) {
   if (response->status < 200 || response->status >= 300 ||
       response->truncated) {
     const std::string_view code = error_code(xml);
-    status_.code.set(code);
+    reply_code_.set(code);
     const ErrClass err = classify_sts(response->status, code);
     text::secure_zero(response_);
     return err;
@@ -422,10 +427,13 @@ Engine::PutResult Engine::put_once(ObjectKind kind, std::string_view key,
   if (const auto err = signing_keys(utc_s, keys))
     return failed(*err);
 
-  // First pass, the payload hash for the signature, the crc for the ledger
-  // and, for a File Item, its extent. The size must match the plan.
+  // First pass, the payload hash for the signature, the MD5 for Content-MD5,
+  // the crc for the ledger and, for a File Item, its extent. The size must
+  // match the plan.
   PutResult result;
+  const bool with_md5 = sends_content_md5(resolved_);
   hash_.begin();
+  md5_.begin();
   std::uint32_t crc = crc::kCrc32Init;
   ExtentScan extent;
   std::uint64_t offset = 0;
@@ -437,6 +445,8 @@ Engine::PutResult Engine::put_once(ObjectKind kind, std::string_view key,
       return failed(ErrClass::Io);
     const auto data = std::span<const std::uint8_t>(chunk_.data(), *got);
     hash_.update(data);
+    if (with_md5)
+      md5_.update(data);
     crc = crc::crc32_update(crc, data);
     if (kind == ObjectKind::Sidecar)
       extent.feed(data);
@@ -453,6 +463,7 @@ Engine::PutResult Engine::put_once(ObjectKind kind, std::string_view key,
   }
   HexDigest payload_hex{};
   to_hex(payload, payload_hex);
+  const md5::Base64 content_md5 = md5::to_base64(md5_.finish());
 
   const auto date = format_amz_date(utc_s);
   const auto http_date = format_http_date(utc_s);
@@ -463,6 +474,7 @@ Engine::PutResult Engine::put_once(ObjectKind kind, std::string_view key,
       {.kind = kind,
        .key = key,
        .payload_sha256_hex = {payload_hex.data(), payload_hex.size()},
+       .content_md5 = {content_md5.data(), content_md5.size()},
        .amz_date = {date->data(), date->size()},
        .keys = keys,
        .http_date = {http_date->data(), http_date->size()},
@@ -496,7 +508,7 @@ Engine::PutResult Engine::put_once(ObjectKind kind, std::string_view key,
                         response->status >= 500 &&
                         verdict.err != ErrClass::Throttled;
   if (verdict.verdict == Verdict::Failed)
-    status_.code.set(code);
+    reply_code_.set(code);
   if (verdict.verdict == Verdict::Created) {
     // The response goes out of scope here, so keep the ETag.
     const std::string_view etag = reply_etag(response->etag_view());
@@ -560,6 +572,7 @@ void Engine::succeed(std::uint64_t bytes, std::int64_t utc_s) {
 
 void Engine::fail(ErrClass err, std::uint64_t mono_ms, std::int64_t utc_s) {
   status_.err = err;
+  status_.code = reply_code_;
   status_.last_err = utc_s;
   if (stops(err)) {
     policy_.stopped = true;
@@ -660,9 +673,9 @@ std::optional<StepResult> Engine::run(const Environment &env) {
     }
     return stop_or_back_off(put_result.err);
   }
-  // The store checked the signed body hash (S3) or took the declared length
-  // (Azure), so a 2xx means it holds the bytes the first pass read. A
-  // stream that did not match goes again.
+  // The store checked the signed body hash (S3) or Content-MD5 (Azure), so a
+  // 2xx means it holds the bytes the first pass read. A stream that did not
+  // match goes again.
   const bool created = put_result.verdict == Verdict::Created;
   if (created && !as_hashed)
     return stop_or_back_off(ErrClass::Io);
@@ -848,9 +861,9 @@ void Engine::run_test(const Environment &env) {
     SpanBody source(body.view());
     PutResult r = put(kind, std::string_view(key_.data(), *key), source,
                       body.size(), env.utc_s);
-    return std::pair(r, status_.code.view());
+    return std::pair(r, reply_code_.view());
   };
-  status_.code.clear();
+  reply_code_.clear();
   auto [create, create_code] = probe(ObjectKind::CreateProbe);
   t.code.set(create_code);
   if (create.verdict != Verdict::Created) {
@@ -866,7 +879,7 @@ void Engine::run_test(const Environment &env) {
   }
   // Step 3, the same PUT again when a header is in use.
   if (header) {
-    status_.code.clear();
+    reply_code_.clear();
     auto [again, again_code] = probe(ObjectKind::CreateProbe);
     t.code.set(again_code);
     if (again.verdict == Verdict::Exists) {
@@ -891,7 +904,7 @@ void Engine::run_test(const Environment &env) {
     return;
   }
   for (int i = 0; i < 2; ++i) {
-    status_.code.clear();
+    reply_code_.clear();
     auto [over, over_code] = probe(ObjectKind::OverwriteProbe);
     t.code.set(over_code);
     if (over.verdict != Verdict::Created) {

@@ -458,14 +458,19 @@ bool throttling_code(std::string_view code) {
   return std::ranges::find(kCodes, code) != kCodes.end();
 }
 
+bool digest_mismatch(std::string_view code) {
+  return code == "BadDigest" || code == "Md5Mismatch" ||
+         code == "XAmzContentSHA256Mismatch";
+}
+
 PutClass classify_put(int status, std::string_view code) {
   if (status >= 200 && status < 300)
     return PutClass::Created;
   if (status == 412)
     return PutClass::Exists;
-  // A busy store or a clock step, back off and try again.
-  if (status >= 400 &&
-      (throttling_code(code) || code == "RequestTimeTooSkewed"))
+  // A busy store, a clock step or damaged bytes, back off and try again.
+  if (status >= 400 && (throttling_code(code) || digest_mismatch(code) ||
+                        code == "RequestTimeTooSkewed"))
     return PutClass::Transient;
   if ((status == 400 || status == 403) &&
       (code == "ExpiredToken" || code == "TokenRefreshRequired"))

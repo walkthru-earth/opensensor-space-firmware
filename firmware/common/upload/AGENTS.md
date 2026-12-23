@@ -86,15 +86,31 @@ glue is `firmware/common/logger/src/os_logger_upload.*` and
   credentials in RAM. A token on an s3 target, or SourceCoop without one,
   is `BadToken`. Never add `x-amz-checksum-*`, aws-chunked bodies or
   `UNSIGNED-PAYLOAD`.
+- `Content-MD5` goes on every PUT of a target that `sends_content_md5` names,
+  the Collection and the probes too, and S3 kinds sign it. AWS wants it for a
+  bucket with a default Object Lock retention. The first pass of
+  `Engine::put_once` hashes it beside the SHA-256 and the CRC-32, so it costs no
+  second read. `os_md5.h` calls the ROM on the device. Not sent to source.coop,
+  whose request is the one the bench proved, and not to `backblazeb2.com`, whose
+  S3 docs name neither the header nor a digest error. Add a host to that rule
+  only with a source, never by a board name.
 - Create only is `If-None-Match: *`, or `x-goog-if-generation-match: 0` on
   Gcs, for Parquet and Items only. The Collection, README.md and AGENTS.md
   overwrite. Auto sends nothing to Backblaze B2, which refused the header.
 - Azure is Put Blob with `x-ms-blob-type: BlockBlob`, `x-ms-version` pinned
   in `kAzureVersion`, the SAS as the query and 201, 409 BlobAlreadyExists
-  and 412 as the replies that the store has the name. It sends no `Content-MD5` or
-  `x-ms-content-crc64`, which would cost a second read of the file.
-- `cache_control_of` puts `Cache-Control: no-cache` on the Collection, README.md
-  and AGENTS.md only, on Azure as `x-ms-blob-cache-control`. S3 kinds sign it.
+  and 412 as the replies that the store has the name. Nothing is signed there, so
+  `Content-MD5` is its end to end check.
+- `cache_control_for` puts `no-cache` on the Collection, README.md and AGENTS.md.
+  A Parquet and an Item get `max-age=31536000, immutable`, only when the create
+  only header goes out with them, because without it a name can be written
+  again. Never `public`, a bucket can be private. source.coop and Backblaze
+  B2 never get it, their requests stay as they were, and probes never do. Azure takes it as `x-ms-blob-cache-control`.
+  S3 kinds sign it.
+- `digest_mismatch` (`BadDigest`, Azure `Md5Mismatch`,
+  `XAmzContentSHA256Mismatch`) is `io` and backs off, the next try reads the
+  file again. `InvalidDigest` and Azure `InvalidMd5` are `rejected` and stop. None
+  is ever recorded, and the test never blames the create only header for one.
 
 ## Policy, keys and ledger
 
