@@ -53,7 +53,7 @@ constexpr const char *kSps30Prefix = "sps30_";
 constexpr const char *kDictionaryUri =
     "https://raw.githubusercontent.com/walkthru-earth/"
     "opensensor-space-firmware/"
-    "295f1224996a82be63252065590680302719eb66/"
+    "b7ca67c2cd2f7f5dbec6a555b2b57a4c736af4df/"
     "firmware/esp-idf-waveshare-sim7670g/logger/telemetry_fields.inc";
 static_assert(opensensor::pinned::names(
                   kDictionaryUri, "firmware/esp-idf-waveshare-sim7670g/logger/"

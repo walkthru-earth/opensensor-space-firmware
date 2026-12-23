@@ -1,21 +1,21 @@
 {
   "by_desc": {
-    "21f9f82f33503e58c028e200283144482bc949a1c128c08612cba4f48fc290bb": {
-      "board": "elecrow-crowpanel-epaper-42",
-      "dict": "4d346d345f8035bdf6e51f88e28e182223ef916e125bb33f7febc8e03907ed12",
-      "href": "elecrow-crowpanel-epaper-42/4d346d345f8035bdf6e51f88e28e182223ef916e125bb33f7febc8e03907ed12.json"
-    },
-    "42420ea75d1afb40b04b59cca00d3132d6dff8f102e79af1db717b141ae49708": {
-      "board": "m5stack-cores3",
-      "dict": "66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6",
-      "href": "m5stack-cores3/66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6.json"
-    },
-    "73e091a502cf6f362af06072f45ee7c84a3c200422cb60701dfbe2bb884e3522": {
+    "00fa3381673873e446264449fed5e9cf1b2006f6ab0726c0f230e648b886af08": {
       "board": "waveshare-esp32-s3-sim7670g",
       "dict": "af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c",
       "href": "waveshare-esp32-s3-sim7670g/af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c.json"
     },
-    "d7b52adb4d0715ab2b585385995bdd63027aa34c7849092abbd34aca3e074ab9": {
+    "652a65adab044132ab473c06d4bfa67307c6c2eef73e14064ce8ef11a01a54ae": {
+      "board": "elecrow-crowpanel-epaper-42",
+      "dict": "4d346d345f8035bdf6e51f88e28e182223ef916e125bb33f7febc8e03907ed12",
+      "href": "elecrow-crowpanel-epaper-42/4d346d345f8035bdf6e51f88e28e182223ef916e125bb33f7febc8e03907ed12.json"
+    },
+    "8fe6cad169ea26034dbb8daec7ca669b9f3c24d6fd679d50b786ffbdf7a95a13": {
+      "board": "m5stack-cores3",
+      "dict": "66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6",
+      "href": "m5stack-cores3/66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6.json"
+    },
+    "964d137d78e9f055f0cf08824a6e5c83033e02d18bd853ca986cdcd18d09e234": {
       "board": "waveshare-esp32-s3-epaper-397",
       "dict": "158c62c61074d1d1cd48622792f693b94f24255b8c3ae8d52e5ac0f9ad923c63",
       "href": "waveshare-esp32-s3-epaper-397/158c62c61074d1d1cd48622792f693b94f24255b8c3ae8d52e5ac0f9ad923c63.json"
@@ -24,25 +24,25 @@
   "templates": {
     "158c62c61074d1d1cd48622792f693b94f24255b8c3ae8d52e5ac0f9ad923c63": {
       "board": "waveshare-esp32-s3-epaper-397",
-      "desc": "d7b52adb4d0715ab2b585385995bdd63027aa34c7849092abbd34aca3e074ab9",
+      "desc": "964d137d78e9f055f0cf08824a6e5c83033e02d18bd853ca986cdcd18d09e234",
       "href": "waveshare-esp32-s3-epaper-397/158c62c61074d1d1cd48622792f693b94f24255b8c3ae8d52e5ac0f9ad923c63.json",
       "schema": "waveshare-epaper-397-telemetry-v2"
     },
     "4d346d345f8035bdf6e51f88e28e182223ef916e125bb33f7febc8e03907ed12": {
       "board": "elecrow-crowpanel-epaper-42",
-      "desc": "21f9f82f33503e58c028e200283144482bc949a1c128c08612cba4f48fc290bb",
+      "desc": "652a65adab044132ab473c06d4bfa67307c6c2eef73e14064ce8ef11a01a54ae",
       "href": "elecrow-crowpanel-epaper-42/4d346d345f8035bdf6e51f88e28e182223ef916e125bb33f7febc8e03907ed12.json",
       "schema": "crowpanel-epaper-telemetry-v2"
     },
     "66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6": {
       "board": "m5stack-cores3",
-      "desc": "42420ea75d1afb40b04b59cca00d3132d6dff8f102e79af1db717b141ae49708",
+      "desc": "8fe6cad169ea26034dbb8daec7ca669b9f3c24d6fd679d50b786ffbdf7a95a13",
       "href": "m5stack-cores3/66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6.json",
       "schema": "cores3-telemetry-v7"
     },
     "af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c": {
       "board": "waveshare-esp32-s3-sim7670g",
-      "desc": "73e091a502cf6f362af06072f45ee7c84a3c200422cb60701dfbe2bb884e3522",
+      "desc": "00fa3381673873e446264449fed5e9cf1b2006f6ab0726c0f230e648b886af08",
       "href": "waveshare-esp32-s3-sim7670g/af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c.json",
       "schema": "waveshare-sim7670g-telemetry-v8"
     }
