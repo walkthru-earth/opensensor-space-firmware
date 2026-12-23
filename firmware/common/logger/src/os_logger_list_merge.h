@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <expected>
+#include <string_view>
 #include <sys/stat.h>
 
 // LIST over both archive roots (decision record 0004, item 7). LIST walks
@@ -23,6 +24,22 @@ namespace opensensor::logger::list_merge {
 
 // The archive walk bound (os_logger_paths.h).
 using paths::kPathBytes;
+
+// What a listing does with one regular file of an archive root.
+enum class [[nodiscard]] Entry : std::uint8_t {
+  File,    // a Parquet file with a slot name, listed and served
+  Other,   // a Parquet file with any other name, only counted
+  Partial, // still open or interrupted, only counted
+  Skip,    // anything else, a sidecar goes with its Parquet
+};
+[[nodiscard]] inline Entry entry_of(const char *name) {
+  const std::string_view text{name};
+  if (sync::archive_parquet_name(name))
+    return Entry::File;
+  if (text.ends_with(".parquet"))
+    return Entry::Other;
+  return text.contains(".partial") ? Entry::Partial : Entry::Skip;
+}
 
 enum class [[nodiscard]] FlashName : std::uint8_t {
   Emit,      // only on flash, list it

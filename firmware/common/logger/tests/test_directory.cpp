@@ -619,6 +619,34 @@ void check_crosslink_guard() {
         "data_1200.parquet", "data_1200", "data_1200.partial/x.partial"})
     assert(!own_partial(other));
 
+  // The boot walk hands over only those, and counts the others.
+  {
+    char temporary[] = "/tmp/os-own-partials-XXXXXX";
+    assert(::mkdtemp(temporary));
+    const std::filesystem::path root{temporary};
+    const auto day = root / "thing=a/year=2026/month=10/day=11";
+    std::filesystem::create_directories(day);
+    for (const char *name :
+         {"data_1200.partial", "data_1200_02.json.partial",
+          "data_1200_b1_42-3.partial", "notes.partial", "data_1200.parquet"})
+      std::ofstream(day / name) << "x";
+    PosixDirectoryIO io;
+    std::vector<std::string> moved;
+    unsigned foreign = 0;
+    auto move = [&](const char *name) {
+      moved.push_back(std::filesystem::path{name}.filename().string());
+    };
+    auto too_deep = [](const char *) { assert(false); };
+    auto unreadable = [](const char *, int) { assert(false); };
+    assert(opensensor::logger::detail::find_own_partials(
+        io, root.c_str(), move, foreign, too_deep, unreadable));
+    std::sort(moved.begin(), moved.end());
+    assert((moved == std::vector<std::string>{"data_1200.partial",
+                                              "data_1200_02.json.partial"}));
+    assert(foreign == 2);
+    std::filesystem::remove_all(root);
+  }
+
   FakeListing listing;
   listing.names = {"data_1200.parquet", "data_1200.partial",
                    "data_1215.partial"};

@@ -25,6 +25,8 @@
 #include "os_logger_list_since.h"
 #include "os_logger_live.h"
 #include "os_logger_location.h"
+#include "os_logger_name_files.h"
+#include "os_logger_name_store.h"
 #include "os_logger_paths.h"
 #include "os_logger_pin_gate.h"
 #include "os_logger_power.h"
@@ -830,32 +832,6 @@ void close_failed(OutputFile &target, const char *operation,
   }
 }
 
-// The record of used file names (decision record 0007) is one blob, `slots`, in
-// the `parquet` namespace next to `thing` and `codec`. Never erased.
-const slot_names::Store slot_store{
-    nullptr,
-    [](void *, std::span<std::uint8_t, slot_names::kBlobBytes> blob,
-       std::size_t &length) {
-      nvs_handle_t settings;
-      if (nvs_open("parquet", NVS_READONLY, &settings) != ESP_OK)
-        return false;
-      length = blob.size();
-      const bool ok = nvs_get_blob(settings, slot_names::kKey, blob.data(),
-                                   &length) == ESP_OK;
-      nvs_close(settings);
-      return ok;
-    },
-    [](void *, std::span<const std::uint8_t, slot_names::kBlobBytes> blob) {
-      nvs_handle_t settings;
-      if (nvs_open("parquet", NVS_READWRITE, &settings) != ESP_OK)
-        return false;
-      const bool ok = nvs_set_blob(settings, slot_names::kKey, blob.data(),
-                                   blob.size()) == ESP_OK &&
-                      nvs_commit(settings) == ESP_OK;
-      nvs_close(settings);
-      return ok;
-    }};
-
 // The copy count is one u32, `copies`, in the `osflash` namespace next to
 // `formatted`. Never erased.
 const list_since::CopyCountStore copy_count_store{
@@ -909,130 +885,24 @@ std::uint32_t volume_epoch(std::uint32_t serial) {
   return epoch;
 }
 
-void log_name_record(const char *state, bool saved) {
-  const auto &record = writer_state->names.record();
-  if (!saved)
-    ++errors;
-  oslog.printf("PARQUET %s operation=name-record state=%s saved=%u runs=%u "
-               "counts=%u floor=%lu\n",
-               saved ? "NAMES" : "ERROR", state, saved ? 1U : 0U,
-               unsigned(record.runs().size()), unsigned(record.counts().size()),
-               static_cast<unsigned long>(record.floor()));
-}
-
-// The card, when a name for a file on `target_root` must be checked on it. A
-// probe write goes to the card while the governor is still in Retry, where
-// card_listable() is false, so the root of the file itself always counts.
-const char *card_for_names(const char *target_root) {
-  return target_root == kDirectory || card_listable() ? kDirectory : nullptr;
-}
-
-// Replaces a lost name record. Every slot up to the later of `now` and the
-// newest file on the card and in flash then gets random numbers, and later
-// slots get plain names. A root that cannot be read leaves the record
-// damaged, so every name stays random until the next file tries again.
-void restore_name_record(const char *target_root, slot_names::Slot now) {
-  auto &names = writer_state->names;
-  if (!names.damaged())
-    return;
-  auto top = now;
-  ArchiveDirectoryIO io;
-  for (const char *root :
-       {card_for_names(target_root), flash_ready ? flash_root : nullptr}) {
-    if (!root)
-      continue;
-    slot_names::NewestSlot<ArchiveDirectoryIO> search{io};
-    const auto newest = search.find(root, thing_text);
-    if (!newest) {
-      ++errors;
-      oslog.printf("PARQUET ERROR operation=name-record state=damaged "
-                   "root=%s errno=%d\n",
-                   root == kDirectory ? "card" : "flash", newest.error());
-      return;
-    }
-    top = std::max(top, newest->value_or(0));
+// The name of a new file and the rename of a finished one
+// (os_logger_name_files.h), on the real card, flash, NVS and serial line.
+struct NamePort : StorageIO {
+  static std::uint32_t random() { return esp_random(); }
+  static void error() { ++errors; }
+  template <class... Values>
+  static void print(const char *format, Values... values) {
+    oslog.printf(format, values...);
   }
-  const bool saved = names.restore(slot_store, top);
-  log_name_record("restored", saved);
-}
-
-// Whether `<partition>/data_HHMM[_NN]` is on the card or in flash with any
-// extension. The record already holds the names of a card that is out. An error
-// of the root the file does not go to is printed and leaves the name unproven.
-slot_names::NameState slot_name_state(const char *target_root,
-                                      const char *partition,
-                                      slot_names::Slot slot,
-                                      std::uint8_t piece) {
-  char stem[slot_names::kSlotStemBytes]{};
-  slot_names::format_stem(stem, slot, piece);
-  char name[paths::kRelativeBytes];
-  const int length =
-      std::snprintf(name, sizeof(name), "%s/%s", partition, stem);
-  if (length < 0 || static_cast<std::size_t>(length) >= sizeof(name))
-    return slot_names::NameState::Unknown;
-  ArchiveDirectoryIO io;
-  struct stat info{};
-  using enum slot_names::NameState;
-  auto target = Free, other = Free;
-  for (const char *root :
-       {card_for_names(target_root), flash_ready ? flash_root : nullptr}) {
-    if (!root)
-      continue;
-    const auto state =
-        slot_names::name_state(io, root, name, info, writer_state->name_path);
-    if (root == target_root && state != Free)
-      return state; // before another call changes errno
-    (root == target_root ? target : other) = state;
-    if (state == Unknown && root != target_root) {
-      ++errors;
-      oslog.printf("PARQUET ERROR operation=name-check root=%s errno=%d\n",
-                   root == kDirectory ? "card" : "flash", errno);
-    }
-  }
-  return slot_names::both_roots(target, other);
-}
-
-// Writes `<partition>/data_HHMM[_NN]` to target.stem. A slot with no number
-// left gets kFullSuffix, a name no reader takes. False when it does not fit.
-bool set_stem(OutputFile &target, const char *partition) {
-  char stem[slot_names::kSlotStemBytes];
-  slot_names::format_stem(stem, target.slot,
-                          target.name ? target.name->number : 1);
-  const int length = std::snprintf(
-      target.stem, sizeof(target.stem), "%s/%s%s", partition, stem,
-      target.name ? "" : opensensor::logger::detail::kFullSuffix);
-  return length > 0 && static_cast<std::size_t>(length) < sizeof(target.stem);
-}
-
-// Saves the record with the name of the finished file in it, before its
-// rename. After a failed save the file takes a random number and a new stem.
-[[nodiscard]] std::expected<void, slot_names::NameError>
-finish_name(OutputFile &target) {
-  using enum slot_names::NameError;
-  if (!target.name)
-    return std::unexpected(UsedUp);
-  const char *base = std::strrchr(target.stem, '/');
-  char partition[160];
-  const int length =
-      std::snprintf(partition, sizeof(partition), "%.*s",
-                    static_cast<int>(base - target.stem), target.stem);
-  if (length < 0 || static_cast<std::size_t>(length) >= sizeof(partition))
-    return std::unexpected(Storage);
-  bool save_failed = false;
-  const auto name = writer_state->names.finish(
-      slot_store, target.slot, *target.name, esp_random(),
-      [&](std::uint8_t number) {
-        return slot_name_state(target.root, partition, target.slot, number);
-      },
-      save_failed);
-  if (save_failed)
-    log_name_record("save-failed", false);
-  if (!name)
-    return std::unexpected(name.error());
-  target.name = *name;
-  if (!set_stem(target, partition))
-    return std::unexpected(Storage);
-  return {};
+};
+slot_names::NameFiles<NamePort> name_files(NamePort &port,
+                                           const OutputFile &target) {
+  // A codec-test copy has its own root on the card.
+  const bool on_card = target.root != flash_root;
+  return {port, writer_state->names, slot_names::kNvsStore,
+          slot_names::roots_for(on_card, on_card ? target.root : kDirectory,
+                                card_listable(), flash_root, flash_ready),
+          writer_state->name_path};
 }
 
 // Creates the .partial of a new file from the first buffered row and starts
@@ -1106,25 +976,16 @@ bool create_file(OutputFile &target, Codec codec, bool benchmark) {
     named =
         length > 0 && static_cast<std::size_t>(length) < sizeof(target.stem);
   } else {
-    restore_name_record(target.root, target.slot);
-    const auto name = writer_state->names.choose(
-        target.slot, esp_random(), [&](std::uint8_t number) {
-          return slot_name_state(target.root, partition, target.slot, number);
-        });
-    if (name) {
+    NamePort port;
+    const auto name =
+        name_files(port, target).open_name(thing_text, partition, target.slot);
+    if (name)
       target.name = *name;
-      if (name->random)
-        oslog.printf("PARQUET NAMES random=%u slot=%lu\n",
-                     unsigned(name->number),
-                     static_cast<unsigned long>(target.slot));
-    } else if (name.error() == slot_names::NameError::Storage) {
-      ++errors;
-      oslog.printf("PARQUET ERROR operation=name reason=%s errno=%d\n",
-                   slot_names::name_error(name.error()), errno);
+    else if (name.error() == slot_names::NameError::Storage)
       return false;
-    }
     // Without a number the rows still go to a file, which stays .partial.
-    named = set_stem(target, partition);
+    named = slot_names::write_stem(target.stem, partition, target.slot,
+                                   target.name);
   }
   const int partial_length =
       std::snprintf(target.partial, sizeof(target.partial), "%s/%s.partial",
@@ -1518,27 +1379,35 @@ bool finalize_file(OutputFile &target) {
     ok = finalized_file(target.partial, size, crc, sha) &&
          size == result.bytes_written;
   char ready[paths::kPathBytes]{};
-  if (ok && !target.benchmark)
-    if (const auto named = finish_name(target); !named) {
+  if (ok) {
+    NamePort port;
+    auto files = name_files(port, target);
+    // A codec-test copy has a name of its own and no record.
+    const auto done =
+        target.benchmark
+            ? files.rename_finished(target.partial, target.stem, ready)
+            : files.publish(target.partial, target.stem, target.slot,
+                            target.name, ready);
+    using enum slot_names::NameFiles<NamePort>::Error;
+    if (!done && done.error() != Rename) {
+      const bool full = done.error() == UsedUp;
       if (sha)
         sha->abort();
-      close_failed(target, "name", slot_names::name_error(named.error()));
-      return named.error() == slot_names::NameError::UsedUp;
+      close_failed(
+          target, "name",
+          slot_names::name_error(full ? slot_names::NameError::UsedUp
+                                      : slot_names::NameError::Storage));
+      return full;
     }
-  if (ok) {
-    const int length = std::snprintf(ready, sizeof(ready), "%s/%s.parquet",
-                                     target.root, target.stem);
-    ok = length > 0 && static_cast<std::size_t>(length) < sizeof(ready);
-  }
-  if (ok) {
-    BusLock lock;
-    ok = ::access(ready, F_OK) != 0 && ::rename(target.partial, ready) == 0;
+    ok = done.has_value();
     // STATUS reports the card. A flash file leaves its numbers alone.
-    if (!on_flash(target))
+    if (!on_flash(target)) {
+      BusLock lock;
       used_kib =
           (hooks.storage_used_bytes ? hooks.storage_used_bytes(hooks.context)
                                     : 0) /
           1024;
+    }
   }
   const auto write_us =
       static_cast<std::uint32_t>(esp_timer_get_time() - target.opened_us);
@@ -1627,12 +1496,6 @@ bool write_benchmark(std::size_t count, Codec codec) {
          finalize_file(target);
 }
 
-// A Parquet file this firmware lists and serves. A file with any other name
-// stays where it is and is only counted.
-bool archive_name(const char *name) {
-  return opensensor::sync::archive_parquet_name(name);
-}
-
 // One finalized-file entry from a listing. False stops the walk.
 using FileEmitter = ossync::FileEmitter;
 
@@ -1699,7 +1562,8 @@ struct ListVisitor {
   }
 
   bool operator()(const char *name, const struct stat &info) {
-    if (S_ISREG(info.st_mode) && archive_name(name)) {
+    const auto entry = list_merge::entry_of(name);
+    if (S_ISREG(info.st_mode) && entry == list_merge::Entry::File) {
       if (info.st_size < 0 ||
           static_cast<std::uint64_t>(info.st_size) > UINT32_MAX) {
         errno = EOVERFLOW;
@@ -1709,12 +1573,9 @@ struct ListVisitor {
       return emit(context, name, static_cast<std::uint32_t>(info.st_size)) &&
              (!sidecars || emit_sidecar(name));
     }
-    if (opensensor::logger::detail::has_suffix(name, ".parquet")) {
-      if (ignored)
-        ++*ignored;
-      return true;
-    }
-    if (std::strstr(name, ".partial") && *partials != UINT32_MAX)
+    if (entry == list_merge::Entry::Other && ignored)
+      ++*ignored;
+    if (entry == list_merge::Entry::Partial && *partials != UINT32_MAX)
       ++*partials;
     return true;
   }
@@ -1731,7 +1592,8 @@ struct FlashListVisitor {
   const char *card_root = nullptr; // null while the card is not listable
 
   bool operator()(const char *name, const struct stat &info) {
-    if (S_ISREG(info.st_mode) && archive_name(name)) {
+    if (S_ISREG(info.st_mode) &&
+        list_merge::entry_of(name) == list_merge::Entry::File) {
       ArchiveDirectoryIO probe;
       if (!list_merge::emits(list_merge::flash_name(probe, card_root, name)))
         return true;
@@ -1916,11 +1778,6 @@ void quarantine_directory(const char *root, unsigned &quarantined) {
   ArchiveDirectoryIO io;
   unsigned foreign = 0;
   auto move = [&](const char *name) {
-    // A .partial this firmware cannot have written stays where it is.
-    if (!opensensor::logger::detail::own_partial(name)) {
-      ++foreign;
-      return;
-    }
     if (quarantine_one(root, name, "boot"))
       ++quarantined;
   };
@@ -1937,8 +1794,8 @@ void quarantine_directory(const char *root, unsigned &quarantined) {
     oslog.printf("PARQUET ERROR operation=quarantine-entry name=%s errno=%d\n",
                  name, error);
   };
-  if (!opensensor::logger::detail::find_partials(io, root, move, too_deep,
-                                                 unreadable)) {
+  if (!opensensor::logger::detail::find_own_partials(io, root, move, foreign,
+                                                     too_deep, unreadable)) {
     ++errors;
     oslog.printf("PARQUET ERROR operation=quarantine-walk errno=%d\n", errno);
   }
@@ -2052,10 +1909,11 @@ void list_files(bool emit_serial = true) {
 // OPEN and READ look on the card first, then on flash (decision record
 // 0004, item 7). A card that is not listable, or holds no file of this name,
 // leaves the flash file. Otherwise the card path, whose open fails as before.
-// A name is a Parquet name of archive_name() or the STAC sidecar name of a
+// A name is a Parquet file name of an archive or the STAC sidecar name of a
 // dated one (#143).
 bool resolve_path(const char *name, char *path, std::size_t size) {
-  if (!archive_name(name) && !opensensor::sync::safe_sidecar_name(name))
+  if (!opensensor::sync::archive_parquet_name(name) &&
+      !opensensor::sync::safe_sidecar_name(name))
     return false;
   const int written = std::snprintf(path, size, "%s/%.384s", kDirectory, name);
   if (written < 0 || static_cast<std::size_t>(written) >= size)
@@ -3528,8 +3386,8 @@ struct ResetSteps {
     if (thing) {
       // The new Thing has no file yet. Without this record its first boot
       // would take the missing one for a lost one.
-      const auto found =
-          writer_state->names.begin(slot_store, thing_text, true);
+      const auto found = writer_state->names.begin(
+          slot_names::kNvsStore, thing_text, thing_id::Origin::Created);
       oslog.printf("PARQUET NAMES state=%s\n", slot_names::found_name(found));
       return {.ok = true, .name = "renewed"};
     }
@@ -4706,10 +4564,10 @@ bool begin(const Config &configuration, const Hooks &board_hooks,
   attach_psram(serial_secret, "serial-secret");
   attach_psram(control_secret, "control-secret");
   writer_state->telemetry.staging = staging_telemetry;
-  // A damaged record waits for the first file, which knows the time and the
-  // card (restore_name_record).
-  const auto names = writer_state->names.begin(
-      slot_store, thing_text, *identity == thing_id::Origin::Created);
+  // A missing record waits for the first file, which knows the time and the
+  // card (NameFiles::open_name).
+  const auto names =
+      writer_state->names.begin(slot_names::kNvsStore, thing_text, *identity);
   oslog.printf("PARQUET NAMES state=%s\n", slot_names::found_name(names));
   prepare_columns();
   begin_stac();

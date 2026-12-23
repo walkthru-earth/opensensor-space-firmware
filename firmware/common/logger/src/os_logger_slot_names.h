@@ -3,6 +3,7 @@
 #include "data_file_name.h"
 #include "os_crc32.h"
 #include "os_logger_paths.h"
+#include "os_logger_thing_id.h"
 #include "sync_codec.h"
 #include "utc_clock.h"
 
@@ -45,24 +46,28 @@ using Slot = std::uint32_t;
 }
 
 inline constexpr std::size_t kMaxRuns = 8;
-inline constexpr std::size_t kMaxCounts = 33;
+// The last base number after a lost record. It leaves an old slot 41 files.
+inline constexpr std::uint8_t kBaseLast = 59;
+inline constexpr std::size_t kMaxCounts = 32;
 inline constexpr std::size_t kThingBytes = 16;
 using ThingBytes = std::array<std::uint8_t, kThingBytes>;
 
 // NVS blob `slots` in namespace `parquet`, little endian: version, run count,
-// entry count, the floor number (0 without a floor), the floor as u32, 8 runs
-// of two u24, 33 entries of a u24 slot and its u8 number, and a CRC-32. The CRC
-// covers all before it and then the 16 bytes of the Thing id, so the record of
-// another Thing reads as damaged. A u24 slot lasts past the year 2400.
+// entry count, the floor number (0 without a floor), the floor as u24, the lost
+// number (0 without a loss), the lost slot as u24, a zero, 8 runs of two u24,
+// 32 entries of a u24 slot and its u8 number, and a CRC-32. The CRC covers all
+// before it and then the 16 bytes of the Thing id, so the record of another
+// Thing reads as damaged. A u24 slot lasts past the year 2400.
 //
 // The size is 6 NVS data entries, 8 with their two headers. NVS is nearly full
 // on a CoreS3 (ble-sync-protocol.md "NVS budget"), and one byte more costs an
-// entry. Never cut the 33. After a lost record a dropped slot takes a random
-// number again, so fewer entries repeat more names.
+// entry. With fewer counts the floor number rises sooner, and a slot has 99.
 inline constexpr char kKey[] = "slots";
+// The mark, a u8 of 1 in the same namespace, one NVS entry.
+inline constexpr char kMarkKey[] = "named";
 inline constexpr std::uint8_t kVersion = 1;
 inline constexpr std::size_t kBlobBytes =
-    4 + 4 + kMaxRuns * 6 + kMaxCounts * 4 + 4;
+    4 + 8 + kMaxRuns * 6 + kMaxCounts * 4 + 4;
 static_assert(kBlobBytes == 192);
 
 // The 16 bytes of a Thing id text. The caller checked it with
@@ -84,11 +89,13 @@ static_assert(kBlobBytes == 192);
 // The used names. A slot in no run has no file. A slot in `counts` has files
 // up to its number. Any other slot in a run has at most one file when it is
 // after the floor. Up to the floor its files go up to the floor number, the
-// highest one that was ever dropped from `counts`, or are unknown after a
-// lost record.
+// highest one that was ever dropped from `counts`.
+//
+// After a lost record all of this starts again for the names since then. Any
+// slot up to the lost slot may have files from before, so its names start one
+// above the lost number and not at 1.
 class Record {
 public:
-  static constexpr std::uint8_t kUnknown = 255;
   struct Run {
     Slot first = 0;
     Slot last = 0;
@@ -98,35 +105,30 @@ public:
     std::uint8_t number = 0;
   };
 
-  // What a board without a record starts from: every slot up to `top` may
-  // have any number of files.
-  [[nodiscard]] static constexpr Record used_up_to(Slot top) {
-    Record out;
-    out.runs_[0] = {.first = 0, .last = top};
-    out.run_count_ = 1;
-    out.floor_ = top;
-    out.floor_number_ = kUnknown;
-    return out;
+  // The record was lost. Every slot up to `top` counts as used up to `last`,
+  // and the names already added stay.
+  constexpr void lose(Slot top, std::uint8_t last) {
+    lost_ = top;
+    lost_number_ = last;
   }
 
   // The highest number of `slot` that may be used, 0 when it has no file.
-  // nullopt when that is unknown.
-  [[nodiscard]] constexpr std::optional<std::uint8_t> highest(Slot slot) const {
+  [[nodiscard]] constexpr std::uint8_t highest(Slot slot) const {
     if (const auto found = std::ranges::find(counts(), slot, &Count::slot);
         found != counts().end())
       return found->number;
+    const std::uint8_t before = before_first(slot);
     if (!used(slot))
-      return 0;
+      return before;
+    const auto first = static_cast<std::uint8_t>(before + 1);
     if (floor_number_ == 0 || slot > floor_)
-      return 1;
-    if (floor_number_ == kUnknown)
-      return std::nullopt;
-    return floor_number_;
+      return first;
+    return std::max(floor_number_, first);
   }
 
   // Marks data_HHMM with this number as used, and with it every lower one.
   constexpr void add(Slot slot, std::uint8_t taken) {
-    if (taken > 1)
+    if (taken > before_first(slot) + 1)
       add_count(slot, taken);
     add_run(slot);
   }
@@ -143,9 +145,14 @@ public:
     return std::span(counts_).first(count_count_);
   }
   [[nodiscard]] constexpr Slot floor() const { return floor_; }
-  // 0 without a floor, kUnknown after a lost record.
+  // 0 without a floor.
   [[nodiscard]] constexpr std::uint8_t floor_number() const {
     return floor_number_;
+  }
+  [[nodiscard]] constexpr Slot lost() const { return lost_; }
+  // 0 when the record was never lost.
+  [[nodiscard]] constexpr std::uint8_t lost_number() const {
+    return lost_number_;
   }
 
   void encode(const ThingBytes &thing,
@@ -156,7 +163,9 @@ public:
     blob[1] = static_cast<std::uint8_t>(run_count_);
     blob[2] = static_cast<std::uint8_t>(count_count_);
     blob[3] = floor_number_;
-    put_u32(blob.data() + kFloorAt, floor_);
+    put_slot(blob, kFloorAt, floor_);
+    blob[kFloorAt + 3] = lost_number_;
+    put_slot(blob, kLostAt, lost_);
     for (std::size_t i = 0; i < run_count_; ++i) {
       put_slot(blob, kRunsAt + 6 * i, runs_[i].first);
       put_slot(blob, kRunsAt + 6 * i + 3, runs_[i].last);
@@ -175,14 +184,16 @@ public:
     using opensensor::sync::get_u32;
     if (blob.size() != kBlobBytes || blob[0] != kVersion ||
         blob[1] > kMaxRuns || blob[2] > kMaxCounts ||
-        (blob[3] > data_name::kMaxNumber && blob[3] != kUnknown) ||
+        blob[3] > data_name::kMaxNumber || blob[kFloorAt + 3] >= kBaseLast ||
         get_u32(blob.data() + kCrcAt) != seal(thing, blob.first<kCrcAt>()))
       return std::nullopt;
     Record out;
     out.run_count_ = blob[1];
     out.count_count_ = blob[2];
     out.floor_number_ = blob[3];
-    out.floor_ = get_u32(blob.data() + kFloorAt);
+    out.floor_ = get_slot(blob, kFloorAt);
+    out.lost_number_ = blob[kFloorAt + 3];
+    out.lost_ = get_slot(blob, kLostAt);
     for (std::size_t i = 0; i < out.run_count_; ++i) {
       out.runs_[i] = {.first = get_slot(blob, kRunsAt + 6 * i),
                       .last = get_slot(blob, kRunsAt + 6 * i + 3)};
@@ -203,10 +214,16 @@ public:
 
 private:
   static constexpr std::size_t kFloorAt = 4;
-  static constexpr std::size_t kRunsAt = kFloorAt + 4;
+  static constexpr std::size_t kLostAt = kFloorAt + 4;
+  static constexpr std::size_t kRunsAt = kLostAt + 4;
   static constexpr std::size_t kCountsAt = kRunsAt + kMaxRuns * 6;
   static constexpr std::size_t kCrcAt = kCountsAt + kMaxCounts * 4;
   static_assert(kCrcAt + 4 == kBlobBytes);
+
+  // The number before the first name of `slot` since the last loss.
+  [[nodiscard]] constexpr std::uint8_t before_first(Slot slot) const {
+    return slot <= lost_ ? lost_number_ : 0;
+  }
 
   static constexpr void put_slot(std::span<std::uint8_t> blob, std::size_t at,
                                  Slot slot) {
@@ -298,25 +315,37 @@ private:
   std::size_t count_count_ = 0;
   Slot floor_ = 0;
   std::uint8_t floor_number_ = 0;
+  Slot lost_ = 0;
+  std::uint8_t lost_number_ = 0;
 };
 
-// Where the record lives. load fills `blob` and its stored `length`, false
-// when there is none or it cannot be read. save writes and commits it all.
+// What a read of one stored value found. Failed is any answer but not found.
+enum class [[nodiscard]] Load : std::uint8_t { Found, Missing, Failed };
+
+// Where the record lives. load fills `blob` and its stored `length`. save
+// writes and commits it all. The mark is a second key that says this board has
+// had a record. It is written once, after the first record, and never erased.
 struct Store {
   void *context = nullptr;
-  bool (*load)(void *, std::span<std::uint8_t, kBlobBytes> blob,
+  Load (*load)(void *, std::span<std::uint8_t, kBlobBytes> blob,
                std::size_t &length) = nullptr;
   bool (*save)(void *, std::span<const std::uint8_t, kBlobBytes>) = nullptr;
+  Load (*marked)(void *) = nullptr;
+  bool (*mark)(void *) = nullptr;
 };
 
-// How begin() found the record. Damaged waits for restore().
-enum class [[nodiscard]] Found : std::uint8_t { Loaded, New, Damaged };
+// How begin() found the record. None is a stored Thing id with neither record
+// nor mark, as on the first boot after an update from an image without this
+// record. None and Damaged wait for restore().
+enum class [[nodiscard]] Found : std::uint8_t { Loaded, New, None, Damaged };
 [[nodiscard]] constexpr const char *found_name(Found found) {
   switch (found) {
   case Found::Loaded:
     return "loaded";
   case Found::New:
     return "new";
+  case Found::None:
+    return "none";
   case Found::Damaged:
     return "damaged";
   }
@@ -363,45 +392,67 @@ enum class [[nodiscard]] NameState : std::uint8_t {
 // About 1 KiB, so it lives in the PSRAM writer state and never on a stack.
 class Keeper {
 public:
-  // Loads the record of this Thing. A missing record is damaged unless the
-  // Thing id was made in this same boot, because NVS erases a damaged entry
-  // and then answers not found. A new Thing saves its empty record at once,
-  // so a restart before its first file does not look like a loss.
-  Found begin(const Store &store, std::string_view thing, bool new_thing) {
+  // Loads the record of this Thing. NVS erases a damaged entry and then
+  // answers not found, so a missing record alone does not say if the board
+  // ever had one. The mark does. Both missing is no proof either, because NVS
+  // drops a page with a damaged header and both keys can be on it. So None
+  // waits for restore(), which also looks for files with a slot name. A Thing
+  // id made in this same boot has no name yet.
+  Found begin(const Store &store, std::string_view thing,
+              thing_id::Origin origin) {
     thing_ = thing_bytes(thing);
     record_ = Record{};
-    damaged_ = false;
-    if (new_thing) {
+    pending_ = first_ = false;
+    const auto mark = store.marked(store.context);
+    marked_ = mark == Load::Found;
+    if (origin == thing_id::Origin::Created) {
       (void)save(store, record_);
       return Found::New;
     }
     std::size_t length = 0;
-    if (store.load(store.context, blob_, length) && length == blob_.size())
+    const auto stored = store.load(store.context, blob_, length);
+    if (stored == Load::Found && length == blob_.size())
       if (const auto loaded = Record::decode(thing_, blob_); loaded) {
         record_ = *loaded;
         return Found::Loaded;
       }
-    damaged_ = true;
-    return Found::Damaged;
+    pending_ = true;
+    first_ = stored == Load::Missing && mark == Load::Missing;
+    return first_ ? Found::None : Found::Damaged;
   }
 
-  // True until restore(). Every name is a random one while it is.
-  [[nodiscard]] bool damaged() const { return damaged_; }
+  // True from begin() to restore() on a board without a record. Every name is
+  // a random one while it is.
+  [[nodiscard]] bool pending() const { return pending_; }
 
-  // Ends the damaged state. `top` is the later of the current slot and the
-  // newest slot that has a file on the card or in flash. The names this boot
-  // gave while damaged go along, their card may be out by now. False when the
-  // new record could not be saved, the next name saves it again.
-  [[nodiscard]] bool restore(const Store &store, Slot top) {
-    // More slots than the counts hold, so the dropped ones become unknown.
-    if (record_.floor_number() != 0)
-      top = std::max(top, record_.floor());
-    next_ = Record::used_up_to(top);
-    for (const auto &count : record_.counts())
-      next_.add(count.slot, count.number);
-    record_ = next_;
-    damaged_ = false;
-    return save(store, record_);
+  // Makes the record of a board that has none. `newest` is the newest slot with
+  // a finished file of a slot name on the card or in flash. The names this boot
+  // gave while it was pending go along, their card may be out by now.
+  //
+  // Without record, mark and such a file no slot name was ever given, so the
+  // record starts empty and `first` is set. Any other board lost its record.
+  // It draws one base number from 10 to 59, and the names of every slot up to
+  // the later of `now` and `newest` start there.
+  // From there on the record knows every name it gives, so only a name from
+  // before the loss can come twice. `saved` is false when NVS refused the
+  // record, the next name saves it again.
+  struct Restored {
+    bool first = false;
+    bool saved = false;
+  };
+  [[nodiscard]] Restored restore(const Store &store, Slot now,
+                                 std::optional<Slot> newest,
+                                 std::uint32_t random) {
+    const bool first = first_ && !newest;
+    if (!first) {
+      const auto base = static_cast<std::uint8_t>(
+          data_name::kRandomFirst +
+          random % (kBaseLast - data_name::kRandomFirst + 1U));
+      record_.lose(std::max(now, newest.value_or(0)),
+                   static_cast<std::uint8_t>(base - 1));
+    }
+    pending_ = false;
+    return {.first = first, .saved = save(store, record_)};
   }
 
   // The number of a new file of `slot`. `state(number)` looks for that name
@@ -412,13 +463,13 @@ public:
   [[nodiscard]] std::expected<Choice, NameError>
   choose(Slot slot, std::uint32_t random, State &&state) const {
     const auto known = record_.highest(slot);
-    if (damaged_ || !known)
-      return choose_random(known.value_or(0), random, state);
+    if (pending_)
+      return choose_random(known, random, state);
     bool proven = true;
     const auto next =
-        first_free(*known + 1U, data_name::kMaxNumber, state, proven);
+        first_free(known + 1U, data_name::kMaxNumber, state, proven);
     if (!proven)
-      return choose_random(*known, random, state);
+      return choose_random(known, random, state);
     if (!next)
       return std::unexpected(next.error());
     return Choice{.number = *next};
@@ -433,7 +484,7 @@ public:
   finish(const Store &store, Slot slot, Choice choice, std::uint32_t random,
          State &&state, bool &save_failed) {
     save_failed = false;
-    if (damaged_) {
+    if (pending_) {
       // Nothing is saved before restore(), which carries this name.
       record_.add(slot, choice.number);
       return choice;
@@ -505,16 +556,25 @@ private:
     return Choice{.number = *number, .random = true};
   }
 
+  // The record first and the mark second. A cut between the two leaves a
+  // record without a mark, and the next save writes the mark. Without the mark
+  // a later loss would look like a first boot, so the save counts as failed.
   [[nodiscard]] bool save(const Store &store, const Record &content) {
     content.encode(thing_, blob_);
-    return store.save(store.context, blob_);
+    if (!store.save(store.context, blob_))
+      return false;
+    if (!marked_)
+      marked_ = store.mark(store.context);
+    return marked_;
   }
 
   Record record_{};
   Record next_{};
   std::array<std::uint8_t, kBlobBytes> blob_{};
   ThingBytes thing_{};
-  bool damaged_ = true;
+  bool pending_ = true;
+  bool first_ = false;  // neither record nor mark at begin()
+  bool marked_ = false; // the mark is stored
 };
 
 inline constexpr std::size_t kSlotStemBytes = 13; // data_HHMM_NN and its NUL

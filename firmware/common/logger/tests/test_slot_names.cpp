@@ -32,6 +32,8 @@ using sn::Slot;
 
 namespace {
 constexpr const char *kThing = "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f0";
+constexpr auto kMade = oslogger::thing_id::Origin::Created;
+constexpr auto kKept = oslogger::thing_id::Origin::Stored;
 constexpr const char *kOther = "7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46";
 // 2026-10-24 13:00 UTC.
 constexpr std::int64_t kNoon = 1792846800;
@@ -81,19 +83,29 @@ void test_names() {
 // ---- NVS with every way to fail.
 struct Nvs {
   std::optional<std::vector<std::uint8_t>> blob;
-  bool save_fails = false;
-  unsigned saves = 0;
+  bool marked = false;
+  bool save_fails = false, mark_fails = false;
+  std::optional<sn::Load> load_answer, mark_answer; // a read that fails
+  unsigned saves = 0, marks = 0;
+  void lose_page() { // both keys on one page
+    blob.reset();
+    marked = false;
+  }
   sn::Store store() {
     return {
         this,
         [](void *context, std::span<std::uint8_t, sn::kBlobBytes> out,
            std::size_t &length) {
           auto &nvs = *static_cast<Nvs *>(context);
-          if (!nvs.blob || nvs.blob->size() > out.size())
-            return false;
+          if (nvs.load_answer)
+            return *nvs.load_answer;
+          if (!nvs.blob)
+            return sn::Load::Missing;
+          if (nvs.blob->size() > out.size())
+            return sn::Load::Failed;
           length = nvs.blob->size();
           std::copy(nvs.blob->begin(), nvs.blob->end(), out.begin());
-          return true;
+          return sn::Load::Found;
         },
         [](void *context, std::span<const std::uint8_t, sn::kBlobBytes> in) {
           auto &nvs = *static_cast<Nvs *>(context);
@@ -102,6 +114,19 @@ struct Nvs {
           ++nvs.saves;
           nvs.blob.emplace(in.begin(), in.end());
           return true;
+        },
+        [](void *context) {
+          auto &nvs = *static_cast<Nvs *>(context);
+          if (nvs.mark_answer)
+            return *nvs.mark_answer;
+          return nvs.marked ? sn::Load::Found : sn::Load::Missing;
+        },
+        [](void *context) {
+          auto &nvs = *static_cast<Nvs *>(context);
+          if (nvs.mark_fails)
+            return false;
+          ++nvs.marks;
+          return nvs.marked = true;
         }};
   }
 };
@@ -234,11 +259,13 @@ void test_blob() {
   CHECK(!sealed(0, 2));                    // version
   CHECK(!sealed(1, sn::kMaxRuns + 1));     // run count
   CHECK(!sealed(2, sn::kMaxCounts + 1));   // entry count
-  CHECK(!sealed(3, 100));                  // floor number
+  CHECK(sealed(3, 99) && !sealed(3, 100)); // floor number
+  CHECK(!sealed(3, 255));
+  CHECK(sealed(7, 58) && !sealed(7, 59));  // lost number
   CHECK(!sealed(sn::kBlobBytes - 5, 1));   // number 1 is never counted
   CHECK(!sealed(sn::kBlobBytes - 5, 100)); // past 99
-  CHECK(!sealed(4 + 4 + 2, 0xff));         // first run after its end
-  CHECK(!sealed(4 + 4 + 48 + 2, 0xff));    // counted slot in no run
+  CHECK(!sealed(4 + 8 + 2, 0xff));         // first run after its end
+  CHECK(!sealed(4 + 8 + 48 + 2, 0xff));    // counted slot in no run
   // The largest slot the 3 bytes hold comes back whole.
   sn::Record last;
   last.add(0xffffff, 2);
@@ -251,71 +278,158 @@ void test_blob() {
   CHECK(thing == want);
 }
 
+// Restores with base number 10 + random.
+sn::Keeper::Restored restore(sn::Keeper &keeper, Nvs &nvs, Slot now,
+                             std::optional<Slot> newest = std::nullopt,
+                             std::uint32_t random = 0) {
+  return keeper.restore(nvs.store(), now, newest, random);
+}
+
 void test_missing_record() {
   // A new Thing starts empty and saves at once, so a restart before its first
-  // file does not look like a lost record.
+  // file finds its record.
   Nvs nvs;
   sn::Keeper keeper;
-  CHECK(keeper.begin(nvs.store(), kThing, true) == sn::Found::New);
-  CHECK(nvs.saves == 1 && !keeper.damaged());
-  CHECK(keeper.begin(nvs.store(), kThing, false) == sn::Found::Loaded);
+  CHECK(keeper.begin(nvs.store(), kThing, kMade) == sn::Found::New);
+  CHECK(nvs.saves == 1 && nvs.marked && !keeper.pending());
+  CHECK(keeper.begin(nvs.store(), kThing, kKept) == sn::Found::Loaded);
   CHECK(plain(give(keeper, nvs, kSlot), 1));
+  CHECK(nvs.marks == 1); // written once
 
-  // An old Thing without a record is damaged until restore().
-  Nvs lost;
-  CHECK(keeper.begin(lost.store(), kThing, false) == sn::Found::Damaged);
-  CHECK(keeper.damaged() && random_one(give(keeper, lost, kSlot - 1, 7)));
-  CHECK(lost.saves == 0);
-  CHECK(keeper.restore(lost.store(), kSlot) && !keeper.damaged());
-  CHECK(plain(give(keeper, lost, kSlot - 1), 18)); // it went along
-  // Old slots take a random number, then the one after it.
-  const auto first = give(keeper, lost, kSlot, 7);
-  CHECK(random_one(first) && first.number == 17);
-  CHECK(plain(give(keeper, lost, kSlot), 18));
-  CHECK(random_one(give(keeper, lost, kSlot - 500)));
-  CHECK(plain(give(keeper, lost, kSlot + 1), 1));
-  CHECK(plain(give(keeper, lost, kSlot + 1), 2));
-  CHECK(keeper.begin(lost.store(), kThing, false) == sn::Found::Loaded);
-  CHECK(plain(give(keeper, lost, kSlot), 19));
-  CHECK(plain(give(keeper, lost, kSlot + 1), 3));
+  // The first boot after the update. The Thing id is old, and neither key was
+  // ever written. No file has a slot name, so every name is free.
+  Nvs updated;
+  CHECK(keeper.begin(updated.store(), kThing, kKept) == sn::Found::None);
+  CHECK(keeper.pending());
+  const auto first = restore(keeper, updated, kSlot);
+  CHECK(first.first && first.saved && !keeper.pending() && updated.marked);
+  CHECK(keeper.record().floor_number() == 0);
+  CHECK(plain(give(keeper, updated, kSlot), 1));
+  CHECK(plain(give(keeper, updated, kSlot - 500), 1));
+  CHECK(plain(give(keeper, updated, kSlot), 2));
+  CHECK(keeper.begin(updated.store(), kThing, kKept) == sn::Found::Loaded);
 
-  // Two names of one slot while damaged. A second draw is above the first, and
-  // both go along, also when their slot is after the newest file.
-  Nvs away;
-  CHECK(keeper.begin(away.store(), kThing, false) == sn::Found::Damaged);
-  CHECK(give(keeper, away, kSlot + 9, 7).number == 17);
-  const auto second = give(keeper, away, kSlot + 9, 0);
-  CHECK(random_one(second) && second.number == 18);
-  CHECK(keeper.restore(away.store(), kSlot));
-  CHECK(plain(give(keeper, away, kSlot + 9), 19));
-  CHECK(plain(give(keeper, away, kSlot + 1), 1));
-  // More slots than the counts hold. The dropped ones are unknown, not free.
-  Nvs many;
-  CHECK(keeper.begin(many.store(), kThing, false) == sn::Found::Damaged);
-  for (Slot i = 1; i <= sn::kMaxCounts + 2; ++i)
-    CHECK(give(keeper, many, kSlot + i, 7).number == 17);
-  CHECK(keeper.restore(many.store(), kSlot));
-  CHECK(random_one(give(keeper, many, kSlot + 1)));
-  CHECK(random_one(give(keeper, many, kSlot + 2)));
-  CHECK(plain(give(keeper, many, kSlot + sn::kMaxCounts + 2), 18));
-  CHECK(plain(give(keeper, many, kSlot + sn::kMaxCounts + 3), 1));
+  // From here on a missing record is a loss, whatever else is there.
+  const auto lost_after = [&](auto &&damage) {
+    Nvs lost;
+    (void)keeper.begin(lost.store(), kThing, kMade);
+    CHECK(plain(give(keeper, lost, kSlot), 1));
+    damage(lost);
+    const auto found = keeper.begin(lost.store(), kThing, kKept);
+    CHECK(keeper.pending() && lost.saves == 2);
+    const auto done = restore(keeper, lost, kSlot, kSlot + 3, 7);
+    CHECK(!done.first && done.saved && lost.marked);
+    // The base number 17 for every slot up to the newest file, then it counts
+    // on. Later slots get plain names.
+    CHECK(plain(give(keeper, lost, kSlot), 17));
+    CHECK(plain(give(keeper, lost, kSlot), 18));
+    CHECK(plain(give(keeper, lost, kSlot + 3), 17));
+    CHECK(plain(give(keeper, lost, kSlot - 500), 17));
+    CHECK(plain(give(keeper, lost, kSlot + 4), 1));
+    CHECK(plain(give(keeper, lost, kSlot + 4), 2));
+    CHECK(keeper.begin(lost.store(), kThing, kKept) == sn::Found::Loaded);
+    CHECK(plain(give(keeper, lost, kSlot), 19));
+    CHECK(plain(give(keeper, lost, kSlot + 4), 3));
+    return found;
+  };
+  using enum sn::Found;
+  CHECK(lost_after([](Nvs &n) { n.blob.reset(); }) == Damaged);
+  CHECK(lost_after([](Nvs &n) { n.blob->at(30) ^= 1; }) == Damaged);
+  CHECK(lost_after([](Nvs &n) { n.blob.emplace(20, std::uint8_t{1}); }) ==
+        Damaged);
+  // A page with both keys. The file with a slot name tells it from an update.
+  CHECK(lost_after([](Nvs &n) { n.lose_page(); }) == None);
 
-  // A blob of the wrong size, a damaged one and one of another Thing too.
-  Nvs small;
-  small.blob.emplace(20, std::uint8_t{1});
-  CHECK(keeper.begin(small.store(), kThing, false) == sn::Found::Damaged);
-  lost.blob->at(30) ^= 1;
-  CHECK(keeper.begin(lost.store(), kThing, false) == sn::Found::Damaged);
-  CHECK(keeper.begin(nvs.store(), kOther, false) == sn::Found::Damaged);
+  // An NVS that does not answer is no proof of a first boot.
+  for (const bool mark : {false, true}) {
+    Nvs mute;
+    (mark ? mute.mark_answer : mute.load_answer) = sn::Load::Failed;
+    CHECK(keeper.begin(mute.store(), kThing, kKept) == Damaged);
+    CHECK(!restore(keeper, mute, kSlot).first);
+  }
+
+  // Only the mark is gone. The record counts, and the next save marks again.
+  Nvs bare;
+  (void)keeper.begin(bare.store(), kThing, kMade);
+  CHECK(plain(give(keeper, bare, kSlot), 1));
+  bare.marked = false;
+  CHECK(keeper.begin(bare.store(), kThing, kKept) == Loaded);
+  CHECK(plain(give(keeper, bare, kSlot), 2) && bare.marked);
+
+  // A record without its mark is not safe yet, so the save counts as failed.
+  Nvs unmarked;
+  unmarked.mark_fails = true;
+  CHECK(keeper.begin(unmarked.store(), kThing, kMade) == New);
+  CHECK(random_one(give(keeper, unmarked, kSlot)));
+  unmarked.mark_fails = false;
+  CHECK(plain(give(keeper, unmarked, kSlot + 1), 1) && unmarked.marked);
+
+  // The base goes from 10 to 59.
+  std::set<unsigned> bases;
+  for (std::uint32_t random = 0; random < 200; ++random) {
+    Nvs gone;
+    gone.marked = true;
+    (void)keeper.begin(gone.store(), kThing, kKept);
+    (void)restore(keeper, gone, kSlot, std::nullopt, random);
+    bases.insert(give(keeper, gone, kSlot).number);
+  }
+  CHECK(bases.size() == 50 && *bases.begin() == 10 && *bases.rbegin() == 59);
+
+  // The record of another Thing.
+  CHECK(keeper.begin(nvs.store(), kOther, kKept) == Damaged);
   // A factory reset starts over with an empty record for the new Thing.
-  CHECK(keeper.begin(nvs.store(), kOther, true) == sn::Found::New);
+  CHECK(keeper.begin(nvs.store(), kOther, kMade) == New);
   CHECK(plain(give(keeper, nvs, kSlot), 1));
+}
+
+// Names given while a folder could not be read.
+void test_pending_names() {
+  for (const bool lost : {false, true}) {
+    Nvs nvs;
+    nvs.marked = lost;
+    sn::Keeper keeper;
+    (void)keeper.begin(nvs.store(), kThing, kKept);
+    // A second draw is above the first, and nothing is saved yet.
+    CHECK(random_one(give(keeper, nvs, kSlot + 9, 7)));
+    const auto second = give(keeper, nvs, kSlot + 9, 0);
+    CHECK(random_one(second) && second.number == 18 && nvs.saves == 0);
+    CHECK(restore(keeper, nvs, kSlot).first == !lost);
+    CHECK(plain(give(keeper, nvs, kSlot + 9), 19));
+    CHECK(plain(give(keeper, nvs, kSlot + 1), 1));
+    CHECK(plain(give(keeper, nvs, kSlot), lost ? 10 : 1));
+    CHECK(keeper.begin(nvs.store(), kThing, kKept) == sn::Found::Loaded);
+    CHECK(plain(give(keeper, nvs, kSlot + 9), 20));
+  }
+  // After a loss one pass over old slots needs no count, however long it is.
+  sn::Record long_pass;
+  long_pass.lose(kSlot, 58);
+  for (Slot slot = kSlot - 96 * 60; slot <= kSlot; ++slot) {
+    CHECK(long_pass.highest(slot) == 58);
+    long_pass.add(slot, 59);
+    CHECK(long_pass.highest(slot) == 59);
+  }
+  CHECK(long_pass.counts().empty() && long_pass.runs().size() == 1);
+  CHECK(long_pass.highest(kSlot + 1) == 0);
+  // More slots than the counts hold. The floor covers the dropped ones.
+  for (const bool lost : {false, true}) {
+    Nvs nvs;
+    nvs.marked = lost;
+    sn::Keeper keeper;
+    (void)keeper.begin(nvs.store(), kThing, kKept);
+    for (Slot i = 1; i <= sn::kMaxCounts + 2; ++i)
+      CHECK(give(keeper, nvs, kSlot + i, 27).number == 37);
+    (void)restore(keeper, nvs, kSlot);
+    CHECK(plain(give(keeper, nvs, kSlot + 1), 38));
+    CHECK(plain(give(keeper, nvs, kSlot + 2), 38));
+    CHECK(plain(give(keeper, nvs, kSlot + sn::kMaxCounts + 2), 38));
+    CHECK(plain(give(keeper, nvs, kSlot + sn::kMaxCounts + 3), 1));
+  }
 }
 
 void test_random_numbers() {
   Nvs nvs;
   sn::Keeper keeper;
-  (void)keeper.begin(nvs.store(), kThing, false);
+  (void)keeper.begin(nvs.store(), kThing, kKept); // no record yet
   // Every start is from 10 to 89, and every number of that range comes up.
   std::set<unsigned> seen;
   for (std::uint32_t random = 0; random < 1000; ++random) {
@@ -342,7 +456,7 @@ void test_random_numbers() {
 void test_failed_save() {
   Nvs nvs;
   sn::Keeper keeper;
-  (void)keeper.begin(nvs.store(), kThing, true);
+  (void)keeper.begin(nvs.store(), kThing, kMade);
   CHECK(plain(give(keeper, nvs, kSlot), 1));
   nvs.save_fails = true;
   bool failed = false;
@@ -354,7 +468,7 @@ void test_failed_save() {
   // This boot remembers the name, and the next save carries it.
   nvs.save_fails = false;
   CHECK(plain(give(keeper, nvs, kSlot + 1), 1));
-  CHECK(keeper.begin(nvs.store(), kThing, false) == sn::Found::Loaded);
+  CHECK(keeper.begin(nvs.store(), kThing, kKept) == sn::Found::Loaded);
   CHECK(plain(give(keeper, nvs, kSlot), 14));
   // A random number is always above the one the file could not take.
   nvs.save_fails = true;
@@ -367,21 +481,21 @@ void test_failed_save() {
   // A restore that cannot be saved still names files safely, and the next
   // save writes the whole record.
   Nvs full;
-  full.save_fails = true;
-  CHECK(keeper.begin(full.store(), kThing, false) == sn::Found::Damaged);
-  CHECK(!keeper.restore(full.store(), kSlot));
+  full.save_fails = full.marked = true;
+  CHECK(keeper.begin(full.store(), kThing, kKept) == sn::Found::Damaged);
+  CHECK(!restore(keeper, full, kSlot).saved);
   CHECK(random_one(give(keeper, full, kSlot + 1)));
   full.save_fails = false;
   CHECK(plain(give(keeper, full, kSlot + 2), 1));
-  CHECK(keeper.begin(full.store(), kThing, false) == sn::Found::Loaded);
-  CHECK(random_one(give(keeper, full, kSlot)));
+  CHECK(keeper.begin(full.store(), kThing, kKept) == sn::Found::Loaded);
+  CHECK(plain(give(keeper, full, kSlot), 10));
   CHECK(plain(give(keeper, full, kSlot + 1), 11));
 }
 
 void test_names_on_the_card() {
   Nvs nvs;
   sn::Keeper keeper;
-  (void)keeper.begin(nvs.store(), kThing, true);
+  (void)keeper.begin(nvs.store(), kThing, kMade);
   // 1 and 2 are on the card although the record does not know them.
   const auto two_taken = [](std::uint8_t number) {
     return number <= 2 ? sn::NameState::Taken : sn::NameState::Free;
@@ -400,7 +514,8 @@ void test_names_on_the_card() {
   const auto unknown = [](std::uint8_t) { return sn::NameState::Unknown; };
   const auto silent = keeper.choose(kSlot + 1, 0, unknown);
   CHECK(!silent && silent.error() == sn::NameError::Storage);
-  CHECK(keeper.restore(nvs.store(), kSlot + 1));
+  Nvs gone;
+  (void)keeper.begin(gone.store(), kThing, kKept);
   const auto old = keeper.choose(kSlot + 1, 0, unknown);
   CHECK(!old && old.error() == sn::NameError::Storage);
 
@@ -415,7 +530,7 @@ void test_names_on_the_card() {
   CHECK(sn::both_roots(Free, Unknown) == Unproven);
   // The other root is bad, so the file takes a random number above the known.
   Nvs half;
-  (void)keeper.begin(half.store(), kThing, true);
+  (void)keeper.begin(half.store(), kThing, kMade);
   CHECK(plain(give(keeper, half, kSlot), 1));
   const auto unproven = [](std::uint8_t number) {
     return number == 10 ? Taken : Unproven;
@@ -537,30 +652,31 @@ struct Board {
   sn::Keeper keeper;
   std::map<int, Files> stores; // finished files by store
   std::map<int, Files> suspects;
-  std::set<std::pair<Slot, unsigned>> given;
-  unsigned twice = 0, random_names = 0, files = 0;
+  std::set<std::pair<Slot, unsigned>> given, since_loss;
+  // `again` counts the names given twice since the last loss.
+  unsigned twice = 0, again = 0, used_up = 0, random_names = 0, files = 0;
   std::mt19937 draw{1};
   int store = 0;
 
   enum class Cut { None, BeforeSave, BeforeRename };
 
-  sn::Found start(bool new_thing = false) {
-    return keeper.begin(nvs.store(), kThing, new_thing);
+  sn::Found start(oslogger::thing_id::Origin origin = kKept) {
+    return keeper.begin(nvs.store(), kThing, origin);
   }
-  void restore_if_damaged(Slot now) {
-    if (!keeper.damaged())
+  void restore_if_pending(Slot now) {
+    if (!keeper.pending())
       return;
-    Slot top = now;
-    for (const auto &[slot, number] : stores[store])
-      top = std::max(top, slot);
-    for (const auto &[slot, number] : stores[3]) // the flash
-      top = std::max(top, slot);
-    (void)keeper.restore(nvs.store(), top);
+    std::optional<Slot> newest;
+    for (const int root : {store, 3}) // the card in the slot and the flash
+      for (const auto &[slot, number] : stores[root])
+        newest = std::max(newest, std::optional{slot});
+    if (!keeper.restore(nvs.store(), now, newest, draw()).first)
+      since_loss.clear();
   }
   // The number of the file, 0 when the slot is used up and -1 for a file that
   // never finished.
   int file(Slot slot, Slot now, Cut cut = Cut::None) {
-    restore_if_damaged(now);
+    restore_if_pending(now);
     const auto state = [&](std::uint8_t n) {
       const std::pair key{slot, unsigned{n}};
       return stores[store].contains(key) || suspects[store].contains(key) ||
@@ -571,6 +687,7 @@ struct Board {
     const auto choice = keeper.choose(slot, draw(), state);
     if (cut == Cut::BeforeSave)
       return -1;
+    used_up += !choice;
     if (!choice)
       return 0;
     bool failed = false;
@@ -583,6 +700,7 @@ struct Board {
     ++files;
     random_names += kept->random;
     twice += !given.insert({slot, kept->number}).second;
+    again += !since_loss.insert({slot, kept->number}).second;
     stores[store].insert({slot, kept->number});
     return kept->number;
   }
@@ -593,7 +711,7 @@ void test_cases() {
   using Cut = Board::Cut;
   { // FLUSH, a restart and a card swap in one slot.
     Board board;
-    (void)board.start(true);
+    (void)board.start(kMade);
     CHECK(board.file(kSlot) == 1 && board.file(kSlot) == 2);
     CHECK(board.start() == sn::Found::Loaded);
     CHECK(board.file(kSlot) == 3);
@@ -607,7 +725,7 @@ void test_cases() {
   }
   { // Cuts. Before the save the name is still free. After it, it is skipped.
     Board board;
-    (void)board.start(true);
+    (void)board.start(kMade);
     CHECK(board.file(kSlot, kSlot, Cut::BeforeSave) == -1);
     (void)board.start();
     CHECK(board.file(kSlot) == 1);
@@ -619,13 +737,13 @@ void test_cases() {
   }
   { // A crosslink suspect stays in place and keeps its name.
     Board board;
-    (void)board.start(true);
+    (void)board.start(kMade);
     board.suspects[0].insert({kSlot, 1});
     CHECK(board.file(kSlot) == 2);
   }
   { // The clock was far ahead, then right, then set back.
     Board board;
-    (void)board.start(true);
+    (void)board.start(kMade);
     CHECK(board.file(kSlot) == 1);
     CHECK(board.file(kSlot + 90000) == 1 && board.file(kSlot + 90001) == 1);
     CHECK(board.file(kSlot + 1) == 1 && board.file(kSlot + 2) == 1);
@@ -635,24 +753,26 @@ void test_cases() {
   }
   { // The record is lost, the Thing is not. The card holds a later file.
     Board board;
-    (void)board.start(true);
+    (void)board.start(kMade);
     CHECK(board.file(kSlot + 10) == 1 && board.file(kSlot) == 1);
     board.nvs.blob.reset();
     CHECK(board.start() == sn::Found::Damaged);
-    CHECK(board.file(kSlot) >= 10 && board.file(kSlot + 10) >= 10);
+    const int base = board.file(kSlot);
+    CHECK(base >= 10 && base <= 59 && board.file(kSlot + 10) == base);
+    CHECK(board.file(kSlot) == base + 1);
     CHECK(board.file(kSlot + 11) == 1 && board.twice == 0);
-    CHECK(board.random_names == 2);
+    CHECK(board.random_names == 0);
   }
-  { // Rows held before the first UTC get a file of their own older slot.
+  { // The first boot after the update. Rows held before the first UTC get a
+    // file of their own older slot.
     Board board;
-    board.nvs.blob.reset();
-    (void)board.start();
-    CHECK(board.file(kSlot - 1, kSlot) >= 10 && board.file(kSlot) >= 10);
-    CHECK(board.file(kSlot + 1) == 1);
+    CHECK(board.start() == sn::Found::None);
+    CHECK(board.file(kSlot - 1, kSlot) == 1 && board.file(kSlot) == 1);
+    CHECK(board.file(kSlot) == 2 && board.file(kSlot + 1) == 1);
   }
   { // Past 99.
     Board board;
-    (void)board.start(true);
+    (void)board.start(kMade);
     for (int i = 1; i <= 99; ++i)
       CHECK(board.file(kSlot) == i);
     CHECK(board.file(kSlot) == 0 && board.file(kSlot) == 0);
@@ -662,11 +782,22 @@ void test_cases() {
 
 // The model of the decision record on the real code: three cards and the
 // flash, restarts, clock jumps, cuts and failed saves, with fault rates far
-// above a real board. `damage` also loses the record at random.
+// above a real board. It starts from a new Thing, from the first boot after an
+// update, or from a board that wrote files for ten days and then lost its
+// record. `damage` also loses the record at random.
+enum class Start { New, Updated, Lost };
 struct Totals {
-  unsigned files = 0, twice = 0, random_names = 0;
+  unsigned files = 0, twice = 0, again = 0, random_names = 0, used_up = 0;
 };
-Totals random_worlds(unsigned worlds, bool damage, double rate) {
+void lose_record(Board &board, unsigned how) {
+  if (how == 0)
+    board.nvs.blob.reset();
+  else if (how == 1)
+    board.nvs.blob->at(board.draw() % sn::kBlobBytes) ^= 0x40;
+  else
+    board.nvs.lose_page();
+}
+Totals random_worlds(unsigned worlds, Start from, bool damage, double rate) {
   Totals totals;
   for (unsigned seed = 0; seed < worlds; ++seed) {
     std::mt19937 random{seed};
@@ -678,17 +809,26 @@ Totals random_worlds(unsigned worlds, bool damage, double rate) {
     };
     Board board;
     board.draw.seed(seed + 1000);
-    (void)board.start(true);
     std::int64_t minute = 30'000'000, offset = 0;
+    CHECK(board.start(from == Start::Updated ? kKept : kMade) ==
+          (from == Start::Updated ? sn::Found::None : sn::Found::New));
+    if (from == Start::Lost) {
+      for (int step = 0; step < 960; ++step, minute += 15) {
+        if (step % 100 == 0)
+          board.store = within(0, 3);
+        for (int files = within(1, 3); files > 0; --files)
+          CHECK(board.file(static_cast<Slot>(minute / 15)) > 0);
+      }
+      lose_record(board, seed % 3);
+      CHECK(board.start() ==
+            (seed % 3 == 2 ? sn::Found::None : sn::Found::Damaged));
+      board.random_names = 0;
+    }
     for (int step = 0; step < 3000; ++step) {
       const auto slot = static_cast<Slot>((minute + offset) / 15);
-      if (damage && chance(0.0002 * rate)) {
-        if (chance(0.5))
-          board.nvs.blob.reset();
-        else
-          board.nvs.blob->at(
-              static_cast<std::size_t>(within(0, sn::kBlobBytes - 1))) ^= 0x40;
-        CHECK(board.start() == sn::Found::Damaged);
+      if (damage && board.nvs.blob && chance(0.0002 * rate)) {
+        lose_record(board, static_cast<unsigned>(within(0, 2)));
+        CHECK(board.start() != sn::Found::Loaded);
       }
       board.nvs.save_fails = chance(0.0005 * rate);
       if (chance(0.004 * rate)) { // a cut, then a restart
@@ -696,7 +836,9 @@ Totals random_worlds(unsigned worlds, bool damage, double rate) {
                          chance(0.5) ? Board::Cut::BeforeSave
                                      : Board::Cut::BeforeRename);
         board.nvs.save_fails = false;
-        CHECK(board.start() == sn::Found::Loaded);
+        CHECK(damage || step == 0 || board.start() == sn::Found::Loaded);
+        if (damage || step == 0)
+          (void)board.start();
         minute += within(0, 3);
         continue;
       }
@@ -707,8 +849,8 @@ Totals random_worlds(unsigned worlds, bool damage, double rate) {
       } else if (event < 0.05) { // restart
         board.nvs.save_fails = false;
         // A restore whose save failed is lost with the restart.
-        CHECK(damage || board.start() == sn::Found::Loaded);
-        if (damage)
+        CHECK(damage || step == 0 || board.start() == sn::Found::Loaded);
+        if (damage || step == 0)
           (void)board.start();
         minute += within(0, 3);
       } else if (event < 0.06) { // another card, or the flash
@@ -726,61 +868,82 @@ Totals random_worlds(unsigned worlds, bool damage, double rate) {
     }
     totals.files += board.files;
     totals.twice += board.twice;
+    totals.again += board.again;
     totals.random_names += board.random_names;
+    totals.used_up += board.used_up;
   }
   return totals;
 }
+Totals report(const char *name, const Totals &all) {
+  std::printf("slot names, %s: %u files, %u twice, %u of them since the last "
+              "loss, %u random numbers, %u without a number\n",
+              name, all.files, all.twice, all.again, all.random_names,
+              all.used_up);
+  return all;
+}
 
-// One old day is passed twice, on two cards, with every save working. A new
-// Thing repeats no name. A board whose record was once lost, as on the first
-// boot after the update, has no floor number for ever. It draws again for a
-// slot the counts dropped, so it can (record 0007 "Accepted limits").
+// One old day is passed `passes` times on two cards, with every save working.
 void test_old_day_twice() {
-  const auto run = [](bool lost) {
-    unsigned files = 0, twice = 0;
+  const auto run = [](Start from, unsigned passes) {
+    Totals all;
     for (unsigned seed = 0; seed < 300; ++seed) {
       Board board;
       board.draw.seed(seed);
-      (void)board.start(!lost);
-      CHECK(board.file(kSlot) >= 1);
-      for (const int card : {1, 2}) {
-        board.store = card;
-        for (Slot slot = kSlot - 96; slot < kSlot; ++slot)
-          CHECK(board.file(slot, kSlot) >= 1);
+      (void)board.start(from == Start::Updated ? kKept : kMade);
+      if (from == Start::Lost) {
+        // The day was there before the loss, on a third card.
+        for (Slot slot = kSlot - 96; slot <= kSlot; ++slot)
+          CHECK(board.file(slot, kSlot) == 1);
+        board.nvs.blob.reset();
+        CHECK(board.start() == sn::Found::Damaged);
       }
-      files += board.files;
-      twice += board.twice;
+      for (unsigned pass = 0; pass < passes; ++pass) {
+        board.store = 1 + static_cast<int>(pass % 2);
+        for (Slot slot = kSlot - 96; slot < kSlot; ++slot)
+          CHECK(board.file(slot, kSlot) > 0);
+      }
+      all.files += board.files;
+      all.twice += board.twice;
+      all.again += board.again;
+      all.random_names += board.random_names;
     }
-    std::printf("slot names, an old day twice, record %s: %u files, %u twice\n",
-                lost ? "once lost" : "intact", files, twice);
-    CHECK(files == 300 * (2 * 96 + 1));
-    return twice;
+    return all;
   };
-  CHECK(run(false) == 0);
-  const auto lost = run(true);
-  // About 63 dropped slots a day, each repeats 1 time in 80.
-  CHECK(lost > 0 && lost < 600);
+  CHECK(report("an old day twice, new Thing", run(Start::New, 2)).twice == 0);
+  CHECK(
+      report("an old day twice, updated board", run(Start::Updated, 2)).twice ==
+      0);
+  CHECK(report("an old day twice, lost record", run(Start::Lost, 2)).twice ==
+        0);
+  // Ten passes fit above the highest base number.
+  const auto ten =
+      report("an old day ten times, lost record", run(Start::Lost, 10));
+  CHECK(ten.twice == 0 && ten.used_up == 0);
 }
 
 void test_random_run() {
-  // Fault rates of the model in record 0007, and ten times as many.
-  for (const double rate : {0.1, 1.0}) {
-    const auto intact = random_worlds(150, false, rate);
-    std::printf("slot names, record intact, rate %.1f: %u files, %u twice, "
-                "%u random numbers\n",
-                rate, intact.files, intact.twice, intact.random_names);
-    CHECK(intact.files > 400000);
-    CHECK(intact.twice == 0);
-    // Only a failed save needs one.
-    CHECK(intact.random_names > 0);
-    CHECK(intact.random_names * 1000 < intact.files);
-  }
-  // With the record lost at random one hole is left, a clock that was ahead
-  // and the file of that time on another card.
-  const auto damaged = random_worlds(150, true, 1.0);
-  std::printf("slot names, record lost at random: %u files, %u twice, "
-              "%u random numbers\n",
-              damaged.files, damaged.twice, damaged.random_names);
+  // Fault rates of the model in record 0007, and ten times as many. The record
+  // stays intact, and a new Thing and an updated board repeat no name.
+  for (const auto from : {Start::New, Start::Updated})
+    for (const double rate : {0.1, 1.0}) {
+      const auto intact =
+          report(from == Start::New ? "new Thing" : "updated board",
+                 random_worlds(150, from, false, rate));
+      CHECK(intact.files > 400000);
+      CHECK(intact.twice == 0 && intact.used_up == 0);
+      // Only a failed save needs one.
+      CHECK(intact.random_names > 0);
+      CHECK(intact.random_names * 1000 < intact.files);
+    }
+  // The record was lost once, or is lost at random. Names from before a loss
+  // can repeat. None that was given since does.
+  const auto once =
+      report("record lost once", random_worlds(150, Start::Lost, false, 1.0));
+  CHECK(once.again == 0 && once.used_up == 0);
+  CHECK(once.twice * 1000 < once.files);
+  const auto damaged = report("record lost at random",
+                              random_worlds(150, Start::New, true, 1.0));
+  CHECK(damaged.again == 0 && damaged.used_up == 0);
   CHECK(damaged.twice * 1000 < damaged.files);
 }
 } // namespace
@@ -794,6 +957,7 @@ int main(int argc, char **argv) {
   test_full_counts_raise_the_floor();
   test_blob();
   test_missing_record();
+  test_pending_names();
   test_random_numbers();
   test_failed_save();
   test_names_on_the_card();

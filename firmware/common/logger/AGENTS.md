@@ -31,7 +31,10 @@ initialization and each board's schema/provenance remain in its own trial.
   Cadence rules stay pure in `os_logger_cadence.h`; `.partial` files are preserved/quarantined rather
   than repaired or deleted. Do not imply power-cut durability from normal resets.
 - File names come only from `os_logger_slot_names.h` and are read only through
-  `data_name::parse`. Save the name record first and rename second. Never add a
+  `data_name::parse`. `NameFiles::publish` in `os_logger_name_files.h` is the only
+  code that renames a finished data file. It saves the name record first and
+  renames second. Keep file name decisions in that header, where the host test runs
+  them, and not in `os_logger.cpp`. Never add a
   second name form, never take a number from a store answer, and never rename
   or delete a file whose name does not parse. Boot quarantine takes only an
   `own_partial()`.

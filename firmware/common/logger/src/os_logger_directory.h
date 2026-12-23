@@ -350,6 +350,20 @@ bool find_partials(IO &io, const char *root, Move &move, TooDeep &too_deep,
   return status == Walk::Status::Done;
 }
 
+// find_partials() for the boot quarantine. Only a ".partial" this firmware can
+// have written goes to move(). Any other one stays in place and is counted.
+template <class IO, class Move, class TooDeep, class Unreadable>
+bool find_own_partials(IO &io, const char *root, Move &move, unsigned &foreign,
+                       TooDeep &too_deep, Unreadable &unreadable) {
+  auto own = [&](const char *name) {
+    if (own_partial(name))
+      move(name);
+    else
+      ++foreign;
+  };
+  return find_partials(io, root, own, too_deep, unreadable);
+}
+
 // Quarantine keeps provenance. A ".partial" at `relative` below `root` moves
 // to "<root>/quarantine/<thing>/<partition>/<name>-<boot>-<counter>.partial"
 // where <thing> is the "thing=..." segment (or "no-thing") and the

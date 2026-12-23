@@ -178,20 +178,28 @@ board (`cadence::kRotationSeconds`), and no command changes it.
 Files are named `data_HHMM`, then `data_HHMM_02` up to `_99` (decision record
 [0007](../../../docs/shared/decisions/0007-predictable-names-and-day-index.md)).
 The rule and the record of used names are in `os_logger_slot_names.h`, the name
-parser in `firmware/common/src/data_file_name.h`. The record is one 192 byte
-blob, `slots`, in the `parquet` NVS namespace. `finalize_file()` saves it first
-and renames the `.partial` second, so a cut between the two skips a number and
-does not repeat one. When the save fails the file is still finished, under a
-random number, and the board keeps the name in RAM until a later save. A lost or
-unsaved record can repeat a name on another card. With create only on, the store
-then keeps the first file and the second counts as `taken`. With it off, the
-second replaces the first in the store. Record 0007 lists the accepted limits.
+parser in `firmware/common/src/data_file_name.h`, the way from a slot to the
+renamed file in `os_logger_name_files.h` and the NVS calls in
+`os_logger_name_store.h`. The record is one 192 byte blob, `slots`, in the
+`parquet` NVS namespace, next to the u8 `named`, which says that this board has had
+a record. `publish()` saves the record first and renames the `.partial` second, so a
+cut between the two skips a number and does not repeat one. When the save fails the
+file is still finished, under a random number, and the board keeps the name in RAM
+until a later save.
+
+A lost or unsaved record can repeat a name on another card. With create only on,
+the store then keeps the first file and the second counts as `taken`. With it off,
+the second replaces the first in the store. Record 0007 lists the accepted limits.
 Log lines of the record.
 
-- `PARQUET NAMES state=loaded|new|damaged` at boot.
-- `PARQUET NAMES operation=name-record state=restored saved=1 runs=<n> counts=<n> floor=<slot>`
-  after a damaged or missing record was built again. `PARQUET ERROR` with
-  `saved=0` when it or a later save failed.
+- `PARQUET NAMES state=loaded|new|none|damaged` at boot. `none` is a board without
+  any trace of a record, as on the first boot after an update.
+- `PARQUET NAMES operation=name-record state=first|restored saved=1 runs=<n> counts=<n> floor=<slot> base=<n>`
+  at the first file of a board without a record. `first` starts empty, as no file
+  has a slot name yet. `restored` means the record was lost, and old slots start at
+  the number `base`. `PARQUET ERROR` with `saved=0` when it or a later save failed.
+- `PARQUET ERROR operation=name-record state=pending root=card|flash errno=<n>` when
+  a folder cannot be read. The record waits, and the file takes a random number.
 - `PARQUET NAMES random=<n> slot=<slot>` when a file takes a random number.
 - `PARQUET ERROR operation=name-check root=card|flash errno=<n>` when the root the
   file does not go to cannot be asked. The file then takes a random number.
