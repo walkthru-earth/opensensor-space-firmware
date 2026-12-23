@@ -505,3 +505,46 @@ this one time only.
 Not tested. Stored rows, Wi-Fi, upload, BLE and LAN sync, GNSS, the modem, the SEN63C,
 the SPS30 and a power cut. Logs are in ignored
 `firmware/esp-idf-waveshare-sim7670g/artifacts/2026-12-22-bench-pr323/`.
+
+## Larger SDK task stacks (#324), 2026-12-22
+
+Same unit on the head `7cc68720daaf34595f7c9846366464de35711670`. The merge
+`3f9cc9f36c79f6bf727c8be4b616af35b4cb9675` has the same `firmware/` tree. Firmware
+`idf-waveshare-parquet-v2.39`, image SHA-256
+`cb6f90b9a6b7d6cdfcc243ad646af3e8e7136f6a54c6a085550ad4b67dd3eaa2`, 2,128,576 bytes.
+
+- **60 of 60 starts clean**, 15:40 to 15:45 UTC, by the reset pin. Each log has one
+  `App version`, the right ELF, the card and Bluetooth up and no crash or error line. The
+  summary of the loop script says 60 panics, because it counted the normal `rst:0x1` of
+  this reset as one. The logs show none.
+- **One start of 75 s.** `dma_free` 47,379 and `dma_min` 32,064 with Wi-Fi off.
+  Samples had `state=setup`, so no row was stored.
+
+Not tested. Stored rows, Wi-Fi, upload, BLE and LAN sync, GNSS, the modem and a power
+cut. Logs are in ignored
+`firmware/esp-idf-waveshare-sim7670g/artifacts/2026-12-22-bench-pr324/`.
+
+## New names and lean columns (#329), 2026-12-23
+
+Same unit, MAC a4:cb:8f:d7:75:00, on main
+`7a7ab99de948fc05da874a71d6c712c42f38522d`, built clean as
+`v0.0.1-rc.1-129-g7a7ab99d` with ESP-IDF 6.1.1. Firmware `idf-waveshare-parquet-v2.41`,
+2,114,512 bytes, image SHA-256
+`bee7f538fb951dcccef8d179d87af102ff9ee00a8672f2046315d3cd50160774`. The flash had
+the full pre-flash sequence and its own 16,777,216 byte backup, and the hash of all
+four regions was verified.
+
+**The board is not set up, so it stored no row and made no file.** This entry shows a
+clean start of the image and nothing about stored data.
+
+- **One start of 75 s**, 03:31 UTC. `SELFTEST result=healthy`, 50 columns,
+  `PARQUET NAMES state=none`, `PARQUET SCAN files=0 ignored_names=0`, no crash line.
+- `PARQUET HOLD rows=8640 row_bytes=252`, 2,177,280 bytes. It was `row_bytes=492` on v2.38.
+- `POWER STATE` has the new `gauge=hibernate` in both lines.
+- Rows 0 to 6 had `state=setup buffered=0`. SEN6X and SPS30 are absent, GNSS has no fix.
+- `dma_free` 49,791 and `dma_min` 32,040 with upload off. `psram_min` is 5,653,796,
+  against 3,547,264 on v2.38.
+
+Not tested. Stored rows, file names, upload, BLE and LAN sync, GNSS, the modem, a battery
+run, the SEN63C, the SPS30 and a power cut. Logs are in ignored
+`firmware/esp-idf-waveshare-sim7670g/artifacts/2026-12-23-switch/`.

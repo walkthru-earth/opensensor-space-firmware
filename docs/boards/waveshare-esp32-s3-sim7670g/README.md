@@ -7,8 +7,8 @@ MAX17048 and the 50-column v8 schema with dictionary v11, including battery
 health state, gauge diagnostics, the location columns and an optional SEN63C
 and SPS30 on the gauge bus (#292, no bench evidence yet).
 The newest dated native readback is the
-[2026-12-22 full erase and v2.38](bench-verified.md#full-erase-boot-crash-fix-and-v238-323-2026-12-22),
-with 60 clean starts and no stored row yet. The newest file readback is the
+[2026-12-23 start of v2.41](bench-verified.md#new-names-and-lean-columns-329-2026-12-23),
+one clean start of 75 s. The board is not set up, so it has stored no row since the full erase. The newest file readback is the
 [2026-10-26 reflash of main 689bb61](bench-verified.md#main-689bb61-usb-reflash-thing-id-and-first-geo-footer-2026-10-26),
 with the Thing id, a null `geometry` column and the `geo` footer key on the
 first file. **Phone sync, GNSS fix, endurance and power-cut durability remain

@@ -443,3 +443,79 @@ it is cool, see [the temperature test](#long-full-refreshes-and-the-panel-temper
 Not tested. The picture on the glass, the keys, rotation, the fast refresh, a failed
 refresh, upload, BLE and LAN sync and a power cut. Logs are in ignored
 `firmware/esp-idf-waveshare-epaper-397/artifacts/2026-12-22-bench-pr319b/`.
+
+## 2026-12-22, larger SDK task stacks (#324)
+
+Same owner unit on the head `7cc68720daaf34595f7c9846366464de35711670`. The merge
+`3f9cc9f36c79f6bf727c8be4b616af35b4cb9675` has the same `firmware/` tree. Firmware
+`idf-epaper397-parquet-v0.15`, image SHA-256
+`e3d20d1910fc6397309bebbf353f87f02489a30a8e339e8f724ba543b52bff3c`, 2,150,784 bytes.
+
+- **60 of 60 starts clean**, 15:14 to 15:24 UTC, reset over USB, boot 114 to 173.
+  Each log has one `App version`, the right ELF, the card and Bluetooth up and no
+  crash or error line. Each start was cut before row 0.
+- **21 minutes after that**, sequence 0 to 127, none missing, `dropped=0`. All 129
+  display refreshes ended with `ok=1`.
+- `dma_min` was 27,940 and `dma_free` 29,795 to 29,611, with upload off.
+
+Not tested. Upload, BLE and LAN copies, the picture on the glass and a power cut.
+Logs are in ignored
+`firmware/esp-idf-waveshare-epaper-397/artifacts/2026-12-22-bench-pr324/`.
+
+## 2026-12-23, new names, lean columns and first upload (#329)
+
+Same owner unit, MAC 44:b1:76:b6:a1:2c, on main
+`7a7ab99de948fc05da874a71d6c712c42f38522d`, built clean as
+`v0.0.1-rc.1-129-g7a7ab99d` with ESP-IDF 6.1.1. Firmware `idf-epaper397-parquet-v0.17`,
+2,150,480 bytes, image SHA-256
+`4a0334415290c4c16fbf1c1763a0513dd901ea4184fd6a293a7b207bd93f4d04`. The flash had
+the full pre-flash sequence and its own 16,777,216 byte backup, and the hash of all
+four regions was verified. The owner had the old archive wiped before. The last
+flush of the old image then left one Parquet file and its JSON with old names on the card.
+
+The log was read up to 04:33 UTC, while the run went on.
+
+- **First start**, boot 178. `PARQUET NAMES state=none`, `PARQUET SCAN files=0
+  ignored_names=1`, 16 columns, `row_bytes=272`, `SELFTEST result=healthy`.
+- **FLUSH and restart in one slot.** A FLUSH over BLE closed `data_0300` with 13 rows.
+  `REBOOT` followed, boot 179 with `reset=3`. After two more starts boot 181 wrote
+  `data_0300_02` with 14 rows. Both went up after the slot, in number order, at
+  03:15:16 and 03:15:25 UTC, each before its Item.
+- **Opening the serial port restarts this board.** Boot 180 and 181 came from a script
+  that opens the port with DTR and RTS off, `rst:0x15` and `reset=11`. Rows 0 to 7 of
+  boot 179 were only in memory and are lost. `pixi run capture` keeps both on and
+  did not restart the board, see
+  [opening a native USB port](../../shared/development.md#opening-a-native-usb-port).
+- **Boot 181, 81 minutes from 03:12 UTC.** Sequence 0 to 481, none missing,
+  `dropped=0`, one start, no crash or error line, jitter 60 ms at most.
+- **A CO2 error at the start.** The SEN63C reported `status=0x00001000 co2_error=1`
+  once, and 0 at the next read. Rows 2 and 3 have `sensor_status` 3 and null PM and CO2,
+  from row 4 on it is 4. `SELFTEST result=healthy` came at 50 s and not at 30 s.
+- **Files in source.coop**, the first upload from this board. Seven files, 477 rows
+  of two boots, no gap inside a boot and no repeat, 387 rows up to `data_0400`. The five
+  full files have 90 rows and 7,504 to 7,734 bytes. Size and SHA-256 equal the Items for all
+  seven. Size and CRC equal the log for six, the line of the first is in no saved log.
+- **Contents.** All 16 names, types and ids equal the registry, and the footer passes the
+  contract check.
+- **LIVE against the file.** 8 rows over BLE, all 10 columns that LIVE carries, 80
+  values, none different after the rounding of LIVE.
+- **Upload.** Seven Parquet files and seven Items, all `http=200`, `taken=0`.
+- **Display.** 460 partial and 23 full refreshes, all `ok=1`.
+
+| Upload on | 59 s | Lowest in 78 minutes |
+| :--- | ---: | ---: |
+| `dma_free` | 19,379 | 18,855 |
+| `dma_min` | 18,756 | 13,920 |
+| `dma_largest` | 18,432 | 16,384 |
+| `internal_min` | 26,544 | 21,708 |
+| `psram_min` | 7,244,096 | 7,201,740 |
+
+The lowest free stacks were `os-board` 8,372, `parquet-sd` 17,096, `os-lan` 5,192,
+`os-upload` 5,036, `nimble_host` 5,432, `esp_timer` 3,916, `os_ble_error` 3,364, `sys_evt`
+2,016 and `tcpip` 1,592 bytes.
+
+Not tested. BLE and LAN file copies, a card swap, a power cut, an unplugged sensor, a
+factory reset, the keys, rotation and the picture on the glass. The log line
+`state=first` is in no saved log. The old pair on the card was not compared byte for
+byte after the update. Logs are in ignored
+`firmware/esp-idf-waveshare-epaper-397/artifacts/2026-12-23-switch/`.

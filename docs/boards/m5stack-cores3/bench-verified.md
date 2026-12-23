@@ -359,7 +359,7 @@ Not measured: the Companion Device Manager path (association dialog, `EVENT_BLE_
 
 - **A board in download mode is silent, and that is normal.** Held in the ROM download bootloader the board enumerated fine, answered `esptool chip-id` and `flash-id` every time, yet returned zero bytes on the CDC port across two attempts, including after a DTR and RTS reset pulse and a REPL interrupt. No application is running there, so there is nothing to print. Do not read that silence as a failed board. `pixi run capture` reports this case explicitly rather than hanging.
 - **Physical RST re-enumerates USB.** macOS removed and recreated the serial device after a short press. The bounded capture helper now reconnects during its timeout.
-- **Serial open can reset this native-USB board.** The initial Parquet host helper deasserted both DTR and RTS and caused an unwanted reset on each open, losing buffered rows. Keeping both asserted and clearing POSIX HUPCL preserved boot identity and buffered sequences across separate status, flush and fetch operations on this macOS/CoreS3 pair. Other hosts/adapters remain unqualified.
+- **Serial open can reset this native-USB board.** The initial Parquet host helper deasserted both DTR and RTS and caused an unwanted reset on each open, losing buffered rows. Keeping both asserted and clearing POSIX HUPCL preserved boot identity and buffered sequences across separate status, flush and fetch operations on this macOS/CoreS3 pair. The ePaper-3.97 does the same since it was seen there on 2026-12-23, see [opening a native USB port](../../shared/development.md#opening-a-native-usb-port). Other hosts/adapters remain unqualified.
 - **Build directories are not artifact storage.** Arduino's changed-configuration rebuild removed the first local export copies and serial logs. The SD originals survived; all 13 saved files, including both legacy files, were re-exported and matched both readers. Captures, exports, reports and retained binaries now belong in git-ignored `artifacts/`, outside `build/`. The old logs were not recovered, so do not claim they are still available.
 - **Do not scan reserved I2C addresses on ESP32-S3.** Probing `0x01` stopped the first diagnostic. Restricting the scan to `0x08` through `0x77`, as M5Unified itself does, completed and found all nine expected devices.
 - **A blank core-dump partition logs one checksum error.** The first boot after flashing reported an expected stored checksum of `0xffffffff` from the unused partition; the application then completed normally. Keep crash diagnostics, but distinguish an empty partition from a new panic in log ingestion.
@@ -1185,3 +1185,83 @@ byte backup.
 
 Not tested. BLE and LAN copies, a power cut and the screen. Logs are in ignored
 `firmware/esp-idf-cores3/artifacts/2026-12-22-bench-hookfix/`.
+
+## 2026-12-22, larger SDK task stacks (#324)
+
+Board 1 on the head `7cc68720daaf34595f7c9846366464de35711670`. The merge
+`3f9cc9f36c79f6bf727c8be4b616af35b4cb9675` has the same `firmware/` tree. Firmware
+`idf-cores3-parquet-v6.45`, image SHA-256
+`98827422d904ebea6690c26f681ea7897cbce997723e7a1ee7d297c9dd7b3ad8`, 2,280,800 bytes.
+
+- **60 of 60 starts clean**, 15:14 to 15:19 UTC, reset over USB, boot 66 to 125.
+  Each log has one `App version`, the right ELF, the card and Bluetooth up and no
+  crash or error line. Each start was cut before row 0.
+- **21 minutes after that**, sequence 0 to 127, none missing, `dropped=0`. Uploads
+  ended with `http=200`.
+- **Load, 220 s in boot 127.** A BLE copy of 40 files, 527,587 bytes, took 71.6 s.
+  A LAN copy of 260 files, 3,487,531 bytes, took 149.1 s. Flushes and uploads ran at
+  the same time. Four files closed and every upload ended with `http=200`.
+
+| Lowest value, upload on | 21 minutes | Load |
+| :--- | ---: | ---: |
+| `dma_min` | 8,992 | **6,612** |
+| `dma_free` | 14,055 | 8,427 |
+| `dma_largest` | 10,240 | 8,192 |
+| `internal_min` | 16,780 | 14,400 |
+| `psram_min` | 7,314,996 | 7,290,956 |
+
+**6,612 bytes is the lowest `dma_min` of this image.** No allocation failed and
+no row was lost. The lowest free stacks under load were `nimble_host` 4,608,
+`os-upload` 3,372, `parquet-sd` 16,264 and `cores3-board` 12,044 bytes.
+
+Not tested. A power cut and the screen. Logs are in ignored
+`firmware/esp-idf-cores3/artifacts/2026-12-22-bench-pr324/`.
+
+## 2026-12-23, new names and lean columns (#329)
+
+Board 1, MAC 44:1b:f6:e2:6b:40, on main
+`7a7ab99de948fc05da874a71d6c712c42f38522d`, built clean as
+`v0.0.1-rc.1-129-g7a7ab99d` with ESP-IDF 6.1.1. Firmware `idf-cores3-parquet-v6.47`,
+2,263,408 bytes, image SHA-256
+`e69849147d7a38e037b6bf1fc879d28ff9a7bec218bb41c41a2e3de54013e460`. The flash had
+the full pre-flash sequence and its own 16,777,216 byte backup, and the hash of all
+four regions was verified. The owner had the old archive wiped before. The last
+flush of the old image then left one Parquet file and its JSON with old names on the card.
+
+The log was read up to 04:33 UTC, while the run went on.
+
+- **First start**, boot 131. `PARQUET NAMES state=none`, `PARQUET SCAN files=0
+  ignored_names=1`, 38 columns, `row_bytes=488`, `SELFTEST result=healthy`.
+- **Boot 132, 82 minutes from 03:11 UTC.** Sequence 0 to 491, none missing,
+  `dropped=0`, one start, no crash or error line, jitter 20 ms at most. At the first
+  file the log says `state=first`, and the file is `data_0300`.
+- **Lost rows.** Rows 0 to 7 of boot 131 were in memory when the serial port was
+  opened again. That restarted the board, see
+  [serial open](#measured-facts-that-changed-how-we-work).
+- **Files in source.coop.** Six files from `data_0300` to `data_0415`, 473 rows, no
+  gap and no repeat, 383 of them up to `data_0400`. The five full files have 90 rows and
+  14,203 to 14,264 bytes. Size and CRC equal the log, size and SHA-256 equal the Items.
+- **Contents.** All 38 names, types and ids equal the registry, and the footer passes the
+  contract check. The first two rows have `sensor_status` 1 and null PM, the
+  others 4. `light_status` is 3 in every row.
+- **LIVE against the file.** 8 rows over BLE, all 22 columns that LIVE carries, 176
+  values, none different after the rounding of LIVE.
+- **Time.** Stored time minus the footer clock equals the logged time since boot for
+  every row after the last clock correction. The hourly correction in `data_0400` was
+  25.7 ms.
+- **Upload.** Six Parquet files and six Items, all `http=200`, `taken=0`.
+
+| Upload on | 59 s | Lowest in 79 minutes |
+| :--- | ---: | ---: |
+| `dma_free` | 18,419 | 17,751 |
+| `dma_min` | 15,648 | 12,824 |
+| `dma_largest` | 15,360 | 14,336 |
+| `internal_min` | 23,436 | 20,612 |
+| `psram_min` | 7,413,224 | 7,365,752 |
+
+The stack marks are in the [table](README.md#stack-and-heap-budgets).
+
+Not tested. BLE and LAN file copies, a full card, a card swap, a power cut, a covered
+or bright light sensor, an unplugged sensor and the screen. The old pair on the card was
+not compared byte for byte after the update. Logs are in ignored
+`firmware/esp-idf-cores3/artifacts/2026-12-23-switch/`.

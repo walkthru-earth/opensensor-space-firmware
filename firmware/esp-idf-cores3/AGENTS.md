@@ -9,7 +9,8 @@ in `../../docs/boards/m5stack-cores3/` (start at its `README.md`).
   sequence, `pixi run cores3-flash <checked-port> <full-backup>`. M5Unified and
   M5GFX are native IDF components; never add Arduino APIs or another SPI owner.
 - Native v6.9 (2026-10-09) and v6.21 (2026-10-26) have dated USB Parquet
-  readbacks in the board bench record. v6.9 showed SD at 20 MHz, network UTC,
+  readbacks in the board bench record, and v6.47 (2026-12-23) has files read
+  back from source.coop. v6.9 showed SD at 20 MHz, network UTC,
   retained identity/settings and zero health errors.
   Retained Arduino measurements remain historical. Phone reconnect/transfers,
   display stress, sustained arbitration and power-cut durability remain unqualified.

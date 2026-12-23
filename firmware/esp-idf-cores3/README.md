@@ -22,9 +22,9 @@ to the same codes. LZ4 is vendored **1.11.0**. The
 [development guide](../../docs/shared/development.md#host-and-toolchain) records
 the latest-release pin policy and qualification scope.
 
-**The newest dated native readback is the 2026-10-26 reflash of main 689bb61**,
-with the Thing id, null location columns and the `geo` footer key. See the
-[dated image and limits](../../docs/boards/m5stack-cores3/bench-verified.md#main-689bb61-usb-reflash-thing-id-and-first-geo-footer-2026-10-26).
+**The newest dated native readback is v6.47 of main 7a7ab99d on 2026-12-23**,
+82 minutes of rows and uploads. See the
+[dated image and limits](../../docs/boards/m5stack-cores3/bench-verified.md#2026-12-23-new-names-and-lean-columns-329).
 The first native v6.9 run on 2026-10-09 is in the
 [same record](../../docs/boards/m5stack-cores3/bench-verified.md#board-1-first-native-esp-idf-flash-and-readback).
 Phone transfers, sustained display/card arbitration and power-cut durability
