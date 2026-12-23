@@ -532,7 +532,10 @@ FOOTER_COUNTER = "{.counter = target.attempt,"
 FINALIZE_ORDER = (
     "if (const auto begun = stac_state->sha.begin(); begun)",
     "ok = finalized_file(target.partial, size, crc, sha) &&",
-    "ok = ::access(ready, F_OK) != 0 && ::rename(target.partial, ready) == 0;",
+    # Both rename to a free name only, test_name_files.cpp proves it.
+    "files.rename_finished(target.partial, target.stem, ready)",
+    "files.publish(target.partial, target.stem, target.slot,",
+    "ok = done.has_value();",
     "if (sha)\n      sha->abort();\n    close_failed(target, \"finalize\"",
     "PARQUET READY name=",
     "if (sha) {\n      if (const auto finished = sha->finish(); finished)",

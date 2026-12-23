@@ -51,44 +51,38 @@ def check_wiring(source: str) -> None:
             r"\"%s/%s\", target\.root, partition\);",
         "create names the partial below the file's root":
             r"\"%s/%s\.partial\", target\.root,",
-        "finalize names the Parquet below the file's root":
-            r"\"%s/%s\.parquet\", target\.root,",
-        "a name is checked on the card it is written to, also during a probe (#145)":
-            r"return target_root == kDirectory \|\| card_listable\(\) \? kDirectory : nullptr;",
-        "a lost name record looks at the root of the new file (#145)":
-            r"restore_name_record\(target\.root, target\.slot\);",
-        # The use of os_logger_slot_names.h (record 0007). The header has its
-        # own test, a wrong line here would still repeat a name.
-        "a file is renamed only after its name was saved (#145)":
-            r"if \(ok && !target\.benchmark\) if \(const auto named = finish_name\(target\); !named\) \{"
-            r"(?:(?!::rename\().)*return named\.error\(\) == slot_names::NameError::UsedUp; \} "
-            r"if \(ok\) \{ const int length = std::snprintf\(ready, sizeof\(ready\), "
-            r"\"%s/%s\.parquet\", target\.root, target\.stem\);"
-            r"(?:(?!finish_name).)*::rename\(target\.partial, ready\) == 0;",
-        "only a Thing id made in this boot has no record yet (#145)":
-            r"writer_state->names\.begin\(slot_store, thing_text, "
-            r"\*identity == thing_id::Origin::Created\);",
+        # The name of a file (record 0007). os_logger_name_files.h decides and
+        # has its own test with mutations, logger-slot-names-test. These lines
+        # hand it the real card, flash, NVS and Thing id.
+        "the names see the root of the file and both volumes (#145)":
+            r"const bool on_card = target\.root != flash_root; "
+            r"return \{port, writer_state->names, slot_names::kNvsStore, "
+            r"slot_names::roots_for\(on_card, on_card \? target\.root : kDirectory, "
+            r"card_listable\(\), flash_root, flash_ready\), writer_state->name_path\};",
+        "a new file takes the name of open_name (#145)":
+            r"name_files\(port, target\)\.open_name\(thing_text, partition, target\.slot\); "
+            r"if \(name\) target\.name = \*name; "
+            r"else if \(name\.error\(\) == slot_names::NameError::Storage\) return false; "
+            r"named = slot_names::write_stem\(target\.stem, partition, target\.slot, target\.name\);",
+        "publish finishes every file but a codec-test copy (#145)":
+            r"const auto done = target\.benchmark "
+            r"\? files\.rename_finished\(target\.partial, target\.stem, ready\) "
+            r": files\.publish\(target\.partial, target\.stem, target\.slot, target\.name, ready\);",
+        "a full slot is no write failure, a storage error is one (#145)":
+            r"if \(!done && done\.error\(\) != Rename\) \{ const bool full = done\.error\(\) == UsedUp; "
+            r"if \(sha\) sha->abort\(\); close_failed\([^;]*\); return full; \} ok = done\.has_value\(\);",
+        "the boot reads the record with the origin of the Thing id (#145)":
+            r"const auto names = writer_state->names\.begin\(slot_names::kNvsStore, thing_text, \*identity\);",
         "boot quarantine leaves a partial of another name in place (#145)":
-            r"if \(!opensensor::logger::detail::own_partial\(name\)\) \{ \+\+foreign; return; \} "
-            r"if \(quarantine_one\(root, name, \"boot\"\)\)",
-        "a name is saved only after the write and the commit (#145)":
-            r"const bool ok = nvs_set_blob\(settings, slot_names::kKey, blob\.data\(\), "
-            r"blob\.size\(\)\) == ESP_OK && nvs_commit\(settings\) == ESP_OK; "
-            r"nvs_close\(settings\); return ok;",
-        "the file takes the name the save left it with (#145)":
-            r"if \(!name\) return std::unexpected\(name\.error\(\)\); target\.name = \*name; "
-            r"if \(!set_stem\(target, partition\)\) return std::unexpected\(Storage\); return \{\};",
-        "a lost record starts after the newest file of both roots (#145)":
-            r"top = std::max\(top, newest->value_or\(0\)\); \} "
-            r"const bool saved = names\.restore\(slot_store, top\);",
-        "LIST, OPEN and the scan know slot names only (#145)":
-            r"bool archive_name\(const char \*name\) \{ "
-            r"return opensensor::sync::archive_parquet_name\(name\); \}",
-        "an error of the other root leaves a name unproven (#145)":
-            r"if \(root == target_root && state != Free\) return state; "
-            r"\(root == target_root \? target : other\) = state;",
-        "both roots decide about a name (#145)":
-            r"return slot_names::both_roots\(target, other\);",
+            r"if \(!opensensor::logger::detail::find_own_partials\(io, root, move, foreign, too_deep, unreadable\)\)",
+        "LIST emits only what entry_of calls a file (#145)":
+            r"const auto entry = list_merge::entry_of\(name\); "
+            r"if \(S_ISREG\(info\.st_mode\) && entry == list_merge::Entry::File\) \{",
+        "the flash LIST too (#145)":
+            r"if \(S_ISREG\(info\.st_mode\) && list_merge::entry_of\(name\) == list_merge::Entry::File\) \{",
+        "OPEN knows slot names only (#145)":
+            r"if \(!opensensor::sync::archive_parquet_name\(name\) && "
+            r"!opensensor::sync::safe_sidecar_name\(name\)\) return false;",
         "the sidecar is written beside the file, below its root":
             r"const std::string_view root\{target\.root\};",
         "a failed file is quarantined below its own root":
@@ -213,17 +207,39 @@ def check_wiring(source: str) -> None:
     }
     for what, pattern in rules.items():
         assert len(re.findall(pattern, code)) == 1, f"storage worker wiring: {what}"
-    # Both name checks, the restore and the draw, walk the same two roots.
-    name_roots = re.findall(
-        r"for \(const char \*root : \{card_for_names\(target_root\), "
-        r"flash_ready \? flash_root : nullptr\}\)", code)
-    assert len(name_roots) == 2, f"name checks on both roots {len(name_roots)}"
-    draws = re.findall(r"return slot_name_state\(target\.root, partition, "
-                       r"target\.slot, number\);", code)
-    assert len(draws) == 2, f"name draws on the root of the file {len(draws)}"
+    # Only NameFiles renames a data file, so none is finished before its name is
+    # saved.
+    assert not re.search(r"\brename\(target\.partial", code), "the worker renames a data file itself"
     # The copier never borrows the STAC writer's hash state.
     stac_uses = re.findall(r"stac_state->sha\b", code)
     assert len(stac_uses) == 2, f"stac_state->sha uses {len(stac_uses)}"
+
+
+# One broken variant per line that hands the names their parts. Each must fail
+# check_wiring.
+WIRING_MUTATIONS = (
+    ("a lost record is a new Thing", "thing_text, *identity);", "thing_text, thing_id::Origin::Created);"),
+    ("the rename goes around the record", "files.publish(target.partial, target.stem, target.slot,",
+     "files.rename_finished(target.partial, target.stem,"),
+    ("a second rename before publish", "    auto files = name_files(port, target);",
+     "    auto files = name_files(port, target);\n    ::rename(target.partial, ready);"),
+    ("the drawn name is dropped", "      target.name = *name;", "      (void)name;"),
+    ("boot quarantine takes every partial", "find_own_partials(", "find_partials("),
+    ("LIST shows old names", "entry == list_merge::Entry::File) {", "entry != list_merge::Entry::Partial) {"),
+    ("a flash that is not ready is asked", "flash_root, flash_ready),", "flash_root, true),"),
+    ("a card file counts as a flash file", "const bool on_card = target.root != flash_root;",
+     "const bool on_card = target.root == flash_root;"),
+)
+
+
+def wiring_proofs(source: str) -> None:
+    for what, old, new in WIRING_MUTATIONS:
+        assert source.count(old) == 1, f"wiring mutation '{what}' text is there {source.count(old)} times"
+        try:
+            check_wiring(source.replace(old, new))
+        except AssertionError:
+            continue
+        raise SystemExit(f"wiring mutation '{what}' was not caught")
 
 
 def main() -> None:
@@ -234,8 +250,10 @@ def main() -> None:
     common = root / "firmware/common"
     logger = common / "logger"
     # Copy back has its own translation unit since #215, the rules read both.
-    check_wiring("\n".join((logger / "src" / name).read_text() for name in
-                           ("os_logger.cpp", "os_logger_copy_back.cpp")))
+    worker = "\n".join((logger / "src" / name).read_text() for name in
+                       ("os_logger.cpp", "os_logger_copy_back.cpp"))
+    check_wiring(worker)
+    wiring_proofs(worker)
     with tempfile.TemporaryDirectory(prefix="os-flash-fallback-") as directory:
         for name, (source, read_only, extra) in TESTS.items():
             for header in read_only:

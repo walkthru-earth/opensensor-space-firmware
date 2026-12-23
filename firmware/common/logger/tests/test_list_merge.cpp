@@ -200,7 +200,28 @@ void sidecar_lookup() {
   assert(broken.probed.size() == 1);
 }
 
+// LIST names a file only by its slot name. Any other is counted (record 0007).
+static void entries() {
+  using lm::Entry;
+  const std::string day =
+      "thing=0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f0/year=2026/month=10/day=24/";
+  const auto entry = [&](const char *name) {
+    return lm::entry_of((day + name).c_str());
+  };
+  assert(entry("data_1300.parquet") == Entry::File);
+  assert(entry("data_1300_02.parquet") == Entry::File);
+  assert(entry("data_1300_0f3a9c2e5b7d41e8a6c3f0b2d9e4a713_1-2-0.parquet") ==
+         Entry::Other);
+  assert(entry("data_1310.parquet") == Entry::Other);
+  assert(entry("notes.parquet") == Entry::Other);
+  assert(entry("data_1300.partial") == Entry::Partial);
+  assert(entry("data_1300.json.partial") == Entry::Partial);
+  assert(entry("data_1300.json") == Entry::Skip);
+  assert(entry("notes.txt") == Entry::Skip);
+}
+
 int main() {
+  entries();
   duplicate();
   unique();
   card_unusable();
