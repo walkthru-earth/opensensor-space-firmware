@@ -483,7 +483,7 @@ The log was read up to 04:33 UTC, while the run went on.
   03:15:16 and 03:15:25 UTC, each before its Item.
 - **Opening the serial port restarts this board.** Boot 180 and 181 came from a script
   that opens the port with DTR and RTS off, `rst:0x15` and `reset=11`. Rows 0 to 7 of
-  boot 179 were only in memory and are lost. `pixi run capture` keeps both on and
+  boot 179 were only in memory and are lost. `pixi run capture` without `--reset` keeps both on and
   did not restart the board, see
   [opening a native USB port](../../shared/development.md#opening-a-native-usb-port).
 - **Boot 181, 81 minutes from 03:12 UTC.** Sequence 0 to 481, none missing,
