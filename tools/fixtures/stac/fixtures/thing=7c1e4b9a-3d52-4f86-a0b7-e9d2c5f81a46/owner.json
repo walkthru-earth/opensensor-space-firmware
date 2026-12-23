@@ -20,11 +20,11 @@
     "prefix": "opensensor"
   },
   "columns": {
-    "pm25_atmospheric_ug_m3": {
+    "pm25_ug_m3": {
       "title": "PM2.5",
       "opensensor:scale": "who-2021-pm25"
     },
-    "pm10_atmospheric_ug_m3": {
+    "pm10_ug_m3": {
       "title": "PM10",
       "opensensor:scale": "who-2021-pm10"
     }

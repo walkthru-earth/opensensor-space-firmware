@@ -99,8 +99,38 @@
       "table:row_count": 90,
       "table:columns": [
         {
+          "name": "pm1_ug_m3",
+          "type": "float",
+          "statistics": {
+            "minimum": 3,
+            "maximum": 19,
+            "mean": 11.66,
+            "valid_percent": 97.78
+          }
+        },
+        {
+          "name": "pm25_ug_m3",
+          "type": "float",
+          "statistics": {
+            "minimum": 9,
+            "maximum": 22,
+            "mean": 15.59,
+            "valid_percent": 97.78
+          }
+        },
+        {
+          "name": "pm10_ug_m3",
+          "type": "float",
+          "statistics": {
+            "minimum": 14,
+            "maximum": 32,
+            "mean": 22.47,
+            "valid_percent": 97.78
+          }
+        },
+        {
           "name": "pm1_cf1_ug_m3",
-          "type": "int32",
+          "type": "float",
           "statistics": {
             "minimum": 4,
             "maximum": 20,
@@ -110,7 +140,7 @@
         },
         {
           "name": "pm25_cf1_ug_m3",
-          "type": "int32",
+          "type": "float",
           "statistics": {
             "minimum": 11,
             "maximum": 24,
@@ -120,41 +150,11 @@
         },
         {
           "name": "pm10_cf1_ug_m3",
-          "type": "int32",
+          "type": "float",
           "statistics": {
             "minimum": 16,
             "maximum": 34,
             "mean": 24.47,
-            "valid_percent": 97.78
-          }
-        },
-        {
-          "name": "pm1_atmospheric_ug_m3",
-          "type": "int32",
-          "statistics": {
-            "minimum": 3,
-            "maximum": 19,
-            "mean": 11.66,
-            "valid_percent": 97.78
-          }
-        },
-        {
-          "name": "pm25_atmospheric_ug_m3",
-          "type": "int32",
-          "statistics": {
-            "minimum": 9,
-            "maximum": 22,
-            "mean": 15.59,
-            "valid_percent": 97.78
-          }
-        },
-        {
-          "name": "pm10_atmospheric_ug_m3",
-          "type": "int32",
-          "statistics": {
-            "minimum": 14,
-            "maximum": 32,
-            "mean": 22.47,
             "valid_percent": 97.78
           }
         },
@@ -245,26 +245,6 @@
             "minimum": 2,
             "maximum": 9,
             "mean": 5.58,
-            "valid_percent": 100
-          }
-        },
-        {
-          "name": "ambient_temperature_c",
-          "type": "float",
-          "statistics": {
-            "minimum": 29.100000381469727,
-            "maximum": 30.399999618530273,
-            "mean": 29.73,
-            "valid_percent": 98.89
-          }
-        },
-        {
-          "name": "relative_humidity_percent",
-          "type": "float",
-          "statistics": {
-            "minimum": 71.69999694824219,
-            "maximum": 76.0999984741211,
-            "mean": 73.87,
             "valid_percent": 100
           }
         }

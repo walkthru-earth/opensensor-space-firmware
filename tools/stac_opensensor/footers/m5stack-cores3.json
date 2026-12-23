@@ -8,22 +8,22 @@
     "mobility": "fixed"
   },
   "firmware": {
-    "version": "idf-cores3-parquet-v6.40",
-    "schema": "cores3-telemetry-v6",
+    "version": "idf-cores3-parquet-v6.47",
+    "schema": "cores3-telemetry-v7",
     "boot_id": "0f3a9c2e5b7d41e8a6c3f0b2d9e4a713"
   },
   "dictionary": {
-    "sha256": "336d7e6c887e32ec5f6c8daf707883a3da584868dae01a9ce310f8745fe50309",
-    "version": "cores3-telemetry-v9",
-    "uri": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/b2a0f91d110de89c232c42f19e19905762a74b07/firmware/esp-idf-cores3/bringup/telemetry_fields.inc"
+    "sha256": "66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6",
+    "version": "cores3-telemetry-v10",
+    "uri": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/b7ca67c2cd2f7f5dbec6a555b2b57a4c736af4df/firmware/esp-idf-cores3/bringup/telemetry_fields.inc"
   },
   "template": {
-    "href": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/9f6c16ed7f11bd8dd5f4c52bf229dacfa18f17f8/docs/shared/templates/m5stack-cores3/336d7e6c887e32ec5f6c8daf707883a3da584868dae01a9ce310f8745fe50309.json",
-    "sha256": "621353313c10c6aaa7242bb9b67cc10b578a7635956a012a4f8fcdb46cf8d319"
+    "href": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/2c290185a4db613935b36ff46ba6869b48ce45d7/docs/shared/templates/m5stack-cores3/66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6.json",
+    "sha256": "8fe6cad169ea26034dbb8daec7ca669b9f3c24d6fd679d50b786ffbdf7a95a13"
   },
   "acquisition": {
     "sample_interval_ms": 10000,
-    "time_semantics": "event_time_utc_us estimates snapshot start; collection_completed_mono_us bounds sequential reads; pms_received_mono_us is last checksum-valid UART frame receipt, not sensor phenomenon time; result/ingestion time and clock uncertainty unknown; no retroactive UTC assignment",
+    "time_semantics": "event_time_utc_us estimates the start of the sample; the time since boot is event_time_utc_us - clock.anchor_utc_us + clock.anchor_mono_us, exact after the last clock correction of the file; the PMSA003 values are its newest checksum-valid frame, at most 5 s old; the clock uncertainty is unknown; a row from before the first time source is dated later from that anchor",
     "config_id": "cores3-acquisition-v8",
     "config": "{\"sample_interval_ms\":10000,\"pms_warmup_us\":30000000,\"pms_stale_after_ms\":5000,\"pms_uart_rx\":18,\"pms_uart_tx\":17,\"pms_baud\":9600,\"m5unified\":\"0.3.1\",\"esp_idf\":\"6.1.1\",\"ltr553\":\"raw-v1\",\"snapshot\":\"latest-available-not-average\",\"charge_current_ma\":200,\"battery_health\":{\"source\":\"axp2101-vbat-adc\",\"external_power\":\"axp2101-vbus-good\",\"external_power_mv\":4240,\"external_power_hysteresis_mv\":20,\"low_enter_mv\":3500,\"critical_enter_mv\":3350,\"hysteresis_mv\":75,\"debounce_samples\":3,\"settling_minutes\":60,\"calibration\":\"uncalibrated-defaults\",\"critical_action\":\"finalize-and-pause-until-recovery\"}}",
     "calibration_id": "unknown"

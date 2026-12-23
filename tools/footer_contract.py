@@ -6,7 +6,7 @@ entries, `opensensor` then `geo`. A file without one, such as the soil fixture,
 carries only `opensensor`.
 
 `opensensor` is compact UTF-8 JSON valid against the pinned stac-opensensor
-json-schema/footer.json v0.1.0 (commit a2d1d03f6b5d4b2c72d59a875858a4e4ef9fdbe5)
+json-schema/footer.json v0.1.0 (commit 3e0b05687dfab94c673f75c763667bed745d9a9f)
 in tools/stac_opensensor/v0.1.0. The
 schema sets no additionalProperties, so problems() also holds every object to
 the schema's members in the schema's order, with at least the members of the
@@ -41,7 +41,7 @@ import parquet_footer
 PINNED = Path(__file__).resolve().parent / "stac_opensensor"
 SCHEMA = PINNED / "v0.1.0/footer.json"
 EXAMPLE = PINNED / "footers/m5stack-cores3.json"
-SPEC = "https://github.com/walkthru-earth/stac-opensensor (a2d1d03f6b5d4b2c72d59a875858a4e4ef9fdbe5)"
+SPEC = "https://github.com/walkthru-earth/stac-opensensor (3e0b05687dfab94c673f75c763667bed745d9a9f)"
 KEY = "opensensor"
 GEO_KEY = "geo"
 GEO_SCHEMA = PINNED.parent / "geoparquet/v2.0.0/schema.json"

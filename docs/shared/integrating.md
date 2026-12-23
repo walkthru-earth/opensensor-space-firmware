@@ -24,7 +24,7 @@ network, and can upload them to one bucket its owner picks.
 | Upload from the board to the owner's bucket | Built on all four boards, off until the owner sets a target. Bench evidence exists for CoreS3 and source.coop only ([#297](https://github.com/walkthru-earth/opensensor-space-firmware/issues/297)) |
 | STAC File Item beside a Parquet file | Built. A file with no valid location cell, among other [cases](telemetry-pipeline.md#parquet-file-lifecycle-and-optional-recovery-spool), gets no Item and still uploads |
 | Thing Collection, `README.md` and `AGENTS.md` | Built. They need the owner fields in [step 5](#join-with-a-supported-board) |
-| Year, month and root Catalogs | The job that writes them is built in stac-opensensor ([guide](https://github.com/walkthru-earth/stac-opensensor/blob/a2d1d03f6b5d4b2c72d59a875858a4e4ef9fdbe5/docs/catalog-host.md)). The bucket owner runs it, so a bucket without it has none |
+| Year, month and root Catalogs | The job that writes them is built in stac-opensensor ([guide](https://github.com/walkthru-earth/stac-opensensor/blob/3e0b05687dfab94c673f75c763667bed745d9a9f/docs/catalog-host.md)). The bucket owner runs it, so a bucket without it has none |
 | File names you can work out from the time | Built on all four boards, bench tests still open ([how it works](#find-a-file-from-the-time), [record 0007](decisions/0007-predictable-names-and-day-index.md)). A board on older firmware still writes names with a boot id, and readers ignore those |
 | The same column names on every board | Built on all four boards, bench tests still open ([record 0008](decisions/0008-lean-columns.md)). Files from older firmware keep their old names |
 | A public network catalog that lists every Thing | Planned, same issue. Today you need the bucket address from the owner |
@@ -36,7 +36,7 @@ network, and can upload them to one bucket its owner picks.
 ## Use the data
 
 The layout and every field are defined by the stac-opensensor
-[PROFILE](https://github.com/walkthru-earth/stac-opensensor/blob/a2d1d03f6b5d4b2c72d59a875858a4e4ef9fdbe5/PROFILE.md).
+[PROFILE](https://github.com/walkthru-earth/stac-opensensor/blob/3e0b05687dfab94c673f75c763667bed745d9a9f/PROFILE.md).
 Under the owner's prefix a Thing writes the tree below.
 
 ```text
@@ -52,7 +52,7 @@ SET TimeZone = 'UTC';
 SELECT date_trunc('hour', event_time_utc_us) AS hour,
        count(*) AS samples,
        avg(pm25_ug_m3) FILTER (WHERE sensor_status = 4) AS pm25_ug_m3
-FROM read_parquet('https://raw.githubusercontent.com/walkthru-earth/stac-opensensor/a2d1d03f6b5d4b2c72d59a875858a4e4ef9fdbe5/fixtures/golden/m5stack-cores3/data_1300.parquet')
+FROM read_parquet('https://raw.githubusercontent.com/walkthru-earth/stac-opensensor/3e0b05687dfab94c673f75c763667bed745d9a9f/fixtures/golden/m5stack-cores3/data_1300.parquet')
 GROUP BY hour ORDER BY hour;
 ```
 

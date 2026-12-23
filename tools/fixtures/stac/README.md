@@ -18,7 +18,7 @@ and clean under its `markdownErrors`.
 
 Every file in `examples/`, `fixtures/`, `footers/`, `json-schema/`, `registry/` and `templates/` is a byte
 copy from [walkthru-earth/stac-opensensor](https://github.com/walkthru-earth/stac-opensensor)
-at commit `a2d1d03f6b5d4b2c72d59a875858a4e4ef9fdbe5`, at the same path.
+at commit `3e0b05687dfab94c673f75c763667bed745d9a9f`, at the same path.
 `json-schema/profile.json` is the profile schema of that commit, used only by the
 STAC tests. The board template and footer gates read `tools/stac_opensensor/v0.1.0`,
 and `contract-copies-test` keeps both folders at one commit.
@@ -76,7 +76,7 @@ node tools/fixtures/stac/generate_markdown_cases.mjs \
   > tools/fixtures/stac/markdown_cases.json
 ```
 
-The first two scripts refuse any `canonical.mjs` other than the a2d1d03f
+The first two scripts refuse any `canonical.mjs` other than the 3e0b0568
 bytes, and the third any `portolan.mjs` other than them. `generate_cases.mjs`
 also refuses any h3-js other than 4.5.0. The output is the same bytes on every run.
 

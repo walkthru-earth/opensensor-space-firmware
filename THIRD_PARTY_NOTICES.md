@@ -176,7 +176,7 @@ the example
 and the profile text
 [`tools/stac_opensensor/PROFILE.md`](tools/stac_opensensor/PROFILE.md) are
 copies of [stac-opensensor](https://github.com/walkthru-earth/stac-opensensor)
-at commit `a2d1d03f6b5d4b2c72d59a875858a4e4ef9fdbe5`. The schemas,
+at commit `3e0b05687dfab94c673f75c763667bed745d9a9f`. The schemas,
 registries and the example are unmodified. In `PROFILE.md` only the relative
 links to other files are rewritten, as absolute links at its commit. Copyright (c) 2025-2026 Walkthru.Earth, licensed
 [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). The host contract

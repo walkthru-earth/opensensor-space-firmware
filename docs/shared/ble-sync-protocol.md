@@ -617,7 +617,7 @@ malformed credential cannot be echoed into the diagnostic ring.
 
 **Built (#144).** [Decision record 0006](decisions/0006-upload-to-any-object-storage.md)
 fixed it on 2026-12-17. The target model follows the stac-opensensor profile
-[Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/a2d1d03f6b5d4b2c72d59a875858a4e4ef9fdbe5/PROFILE.md#upload-targets)
+[Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/3e0b05687dfab94c673f75c763667bed745d9a9f/PROFILE.md#upload-targets)
 at commit `7af9be2e`. Every board builds with `CONFIG_OS_UPLOAD_ENABLE`, takes
 the `up.` keys below and answers `GET_CONFIG` pages 8 to 12. Nothing uploads
 until the owner commits a target and sets `up.on=1`. A build without the
@@ -779,7 +779,7 @@ a credential belongs to one provider.
 
 The device builds each request URL and the Collection `storage:schemes`
 entry from the same fields, as the profile's
-[Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/a2d1d03f6b5d4b2c72d59a875858a4e4ef9fdbe5/PROFILE.md#upload-targets)
+[Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/3e0b05687dfab94c673f75c763667bed745d9a9f/PROFILE.md#upload-targets)
 table asks. `<e>` is `up.endpoint`, `<scheme>` and `<host>` its parts.
 
 | Target | Request URL | `partition:glob` starts | `storage:schemes.upload` |
@@ -1036,7 +1036,7 @@ object lands, so a commit that changes only those keeps the ledger.
   earlier build wrote, stay on the card unread.
 - After a firmware update the Thing Collection names the board template of
   the running firmware, which writes the latest file. The profile
-  ([Writers](https://github.com/walkthru-earth/stac-opensensor/blob/a2d1d03f6b5d4b2c72d59a875858a4e4ef9fdbe5/PROFILE.md#writers))
+  ([Writers](https://github.com/walkthru-earth/stac-opensensor/blob/3e0b05687dfab94c673f75c763667bed745d9a9f/PROFILE.md#writers))
   takes the template link from the file with the latest `end_datetime`.
   Each Parquet keeps its own footer `template.href`, so files from an older
   template still name it. Until the first file of the running firmware is

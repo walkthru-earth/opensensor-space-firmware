@@ -12,7 +12,7 @@
 // Run with Node from the repo root, against a stac-opensensor checkout at the
 // pinned commit with its npm dependencies installed.
 //   node tools/fixtures/stac/generate_collection_cases.mjs <stac-opensensor>/scripts/canonical.mjs tools/fixtures/stac > tools/fixtures/stac/collection_cases.json
-// It refuses any canonical.mjs other than the one at commit a2d1d03f.
+// It refuses any canonical.mjs other than the one at commit 3e0b0568.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -25,7 +25,7 @@ const CANONICAL_SHA256 =
   "b473dfbe1ae4d364205ace78da50d039abc785880485803807e57bf6440f9688";
 const actual = createHash("sha256").update(readFileSync(canonicalPath)).digest("hex");
 if (actual !== CANONICAL_SHA256)
-  throw new Error(`canonical.mjs is ${actual}, not the a2d1d03f bytes`);
+  throw new Error(`canonical.mjs is ${actual}, not the 3e0b0568 bytes`);
 const canonical = await import(pathToFileURL(resolve(canonicalPath)).href);
 
 const read = (path) => JSON.parse(readFileSync(join(root, path), "utf8"));
@@ -33,17 +33,17 @@ const BASES = {
   cores3: {
     thing: "3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13",
     item: "year=2026/month=10/day=24/data_1300",
-    template: "templates/m5stack-cores3/336d7e6c887e32ec5f6c8daf707883a3da584868dae01a9ce310f8745fe50309.json",
+    template: "templates/m5stack-cores3/66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6.json",
   },
   waveshare: {
     thing: "7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46",
     item: "year=2026/month=10/day=24/data_0815",
-    template: "templates/waveshare-esp32-s3-sim7670g/b872d333e2f680b18069dcb0c308d5595f62bf7146a4c7739317551f6ed0e5d8.json",
+    template: "templates/waveshare-esp32-s3-sim7670g/af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c.json",
   },
   crowpanel: {
     thing: "b4d9e2a7-5c31-4f08-9e6a-1a7c3f2d8e54",
     item: "year=2026/month=11/day=14/data_0900",
-    template: "templates/elecrow-crowpanel-epaper-42/c0d0e077186369e6bb68ec598748a538f3d781012cb101ff1d73423ebdd19243.json",
+    template: "templates/elecrow-crowpanel-epaper-42/4d346d345f8035bdf6e51f88e28e182223ef916e125bb33f7febc8e03907ed12.json",
   },
 };
 
