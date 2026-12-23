@@ -145,7 +145,10 @@ footer_clock(std::string_view footer) {
 
 // Time since boot of a row, never below 0. It is exact after the last clock
 // correction of the file, and off by the later corrections before it, each
-// below 2 s.
+// below 2 s. One correction backward can so put two rows in the same 10 s slot
+// of the 2 hour chart, where the later row replaces the earlier one. That costs
+// one point of that chart after a restart. The 24 hour chart keeps the mean of
+// both, and the files keep both rows.
 [[nodiscard]] constexpr std::int64_t mono_us(const Clock &clock,
                                              std::int64_t event_utc_us) {
   return std::max<std::int64_t>(

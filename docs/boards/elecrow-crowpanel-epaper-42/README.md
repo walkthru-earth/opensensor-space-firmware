@@ -149,8 +149,13 @@ Limits.
 - Each boot is a separate segment. A restart mark sits between two boots
   and between the last one and this boot, and it never claims a length,
   because the time the board was off is unknown.
-- The board has no RTC. Rows are placed by each boot's own monotonic time,
-  never by UTC, so a restored row is never placed at an exact clock time.
+- The board has no RTC. A row stores only UTC, so its time since boot comes
+  from UTC and the last clock anchor in the footer. Rows are placed by that time
+  since boot, so a restored row is never placed at an exact clock time.
+- A clock correction in a file moves the rows before it by the size of the
+  correction, below 2 s each. A correction backward can then put two rows in the
+  same 10 s slot, and the 2 hour chart loses one point. The 24 hour chart keeps
+  its mean over all rows, and the stored rows keep both.
 - The file names hold the UTC slot, so they give the newest files and the
   order between boots. The footer says which boot wrote a file. In a boot its
   own monotonic time decides, so a clock that was set back there does no harm.
