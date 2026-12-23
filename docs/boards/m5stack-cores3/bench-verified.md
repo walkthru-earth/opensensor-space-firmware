@@ -1243,9 +1243,10 @@ The log was read up to 04:33 UTC, while the run went on.
   `dropped=0`, one start, no crash or error line, jitter 20 ms at most. At the first
   file the log says `state=first`, and the file is `data_0300`.
 - **Lost rows.** About 17 rows of boot 131, 0 to about 16, were in memory when the serial
-  port was opened again. The first capture shows rows 0 to 7 and stopped at 03:09:28 UTC.
-  The rest follows from one row each 10 s until boot 132 at 03:10:59, which found no new file. That restarted the board, see
-  [serial open](#measured-facts-that-changed-how-we-work).
+  port was opened again. That restarted the board, see
+  [serial open](#measured-facts-that-changed-how-we-work). The first capture shows rows 0 to
+  7 and stopped at 03:09:28 UTC. The rest follows from one row each 10 s until boot 132 at
+  03:10:59, which found no new file.
 - **Files in source.coop.** Six files from `data_0300` to `data_0415`, 473 rows, no
   gap and no repeat, 383 of them up to `data_0400`. The five full files have 90 rows and
   14,203 to 14,264 bytes. Size and CRC equal the log, size and SHA-256 equal the Items.
