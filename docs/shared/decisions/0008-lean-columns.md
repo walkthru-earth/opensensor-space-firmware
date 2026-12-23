@@ -1,7 +1,8 @@
 # 0008 Store only what is necessary
 
 **Accepted on 2026-12-22. Built on 2026-12-23**, bench tests still open. What the
-build showed is under [Measured in the build](#measured-in-the-build).
+build showed is under [Measured in the build](#measured-in-the-build), and what boards
+showed is under [Bench state on 2026-12-23](#bench-state-on-2026-12-23).
 
 | | |
 | --- | --- |
@@ -264,7 +265,7 @@ The new members add at most about 400 B of JSON. The footer stays far below
 ## Measured in the build
 
 Against the branch of record 0007 it was built on, 2026-12-23, host files and
-board builds only. No board ran it yet.
+board builds only. Boards ran it later, see [the bench state](#bench-state-on-2026-12-23).
 
 | | CoreS3 | Waveshare V2 | CrowPanel | ePaper-3.97 |
 | --- | --- | --- | --- | --- |
@@ -409,10 +410,32 @@ Every row must pass, with a dated record.
 | 10 | Factory reset an e-paper board | No id in the new files is the same as before, and no serial is there |
 | 11 | 24 hours on each board, with free memory and file size | No missed sample, sizes near the table above |
 
+### Bench state on 2026-12-23
+
+Main `7a7ab99d` ran on [CoreS3](../../boards/m5stack-cores3/bench-verified.md#2026-12-23-new-names-and-lean-columns-329),
+[ePaper-3.97](../../boards/waveshare-esp32-s3-epaper-397/bench-verified.md#2026-12-23-new-names-lean-columns-and-first-upload-329)
+and [V2](../../boards/waveshare-esp32-s3-sim7670g/bench-verified.md#new-names-and-lean-columns-329-2026-12-23).
+V2 is not set up and stored no row. The CrowPanel was not on the bench. A row that is met
+in part stays open.
+
+| # | State | Proven, and where | Open |
+| --- | --- | --- | --- |
+| 1 | Open, in part | CoreS3 and ePaper-3.97, over one hour each, no missing `sequence` inside a boot. Names, types, ids and footer are right in all 13 files | V2 and the CrowPanel |
+| 2 | Open, in part | 8 of the 90 rows of one file on CoreS3 and on ePaper-3.97 equal LIVE in every column LIVE carries. The log proves the times | The other rows, and the columns that LIVE does not carry |
+| 3 | Open | Nothing | All |
+| 4 | Open, in part | Warm up is status 1 on both boards, and a CO2 error on ePaper-3.97 gave status 3 | No sensor was unplugged, so stale and missing are not seen |
+| 5, 6 | Open | Nothing | All |
+| 7 | Open | Nothing. `light_status` was 3 in all 473 rows of CoreS3 | Covered and bright light |
+| 8 | Open | `gauge=hibernate` is in the two `POWER STATE` lines of a 75 s start of V2 | The battery run |
+| 9, 10 | Open | Nothing | All |
+| 11 | Open, in part | About 80 minutes on CoreS3 and ePaper-3.97 with no missed sample. A full file has 14,203 to 14,264 B and 7,504 to 7,734 B | 24 hours, on every board |
+
 ## What is not proven
 
-- No board ran it. Sizes in the first table come from real rows rewritten by the firmware
-  writer on a computer, and free heap and PSRAM are not measured on a board.
+- Sizes in the first table come from real rows rewritten by the firmware writer on a
+  computer. Real files of CoreS3 and ePaper-3.97 exist since 2026-12-23, see
+  [the bench state](#bench-state-on-2026-12-23). Free heap and PSRAM of three boards are in
+  their bench records.
 - No real V2 file with 88 columns exists. The V2 list rests on code and 460 older rows.
 - No file of a CrowPanel was measured.
 

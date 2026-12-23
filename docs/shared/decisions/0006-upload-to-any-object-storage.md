@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| Status | Accepted (owner 2026-12-17). Built on every board (#281, #284) and off until the owner sets a target. CoreS3 has bench evidence with source.coop (#297), the other boards have none |
+| Status | Accepted (owner 2026-12-17). Built on every board (#281, #284) and off until the owner sets a target. CoreS3 (#297) and ePaper-3.97 (2026-12-23) have bench evidence with source.coop, the other boards have none |
 | Date | 2026-12-17 |
 | Issue | [#81](https://github.com/walkthru-earth/opensensor-space-firmware/issues/81), [#144](https://github.com/walkthru-earth/opensensor-space-firmware/issues/144), [#261](https://github.com/walkthru-earth/opensensor-space-firmware/issues/261), mobile [#181](https://github.com/walkthru-earth/opensensor-space-mobile/issues/181) |
 | Code | `firmware/common/upload/`, `firmware/common/logger/src/os_logger_upload*` |
