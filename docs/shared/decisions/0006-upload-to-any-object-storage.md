@@ -237,7 +237,7 @@ never lists Items, and a late backlog upload never rewrites a host file.
 Without the host the bucket still holds a valid STAC Collection with Items
 beside it, but not a complete Portolan catalog.
 
-A Thing with no valid Collection gets no link and no year or month Catalogs,
+A new Thing with no valid Collection gets no link and no year or month Catalogs,
 as the profile says, and the root README.md names it. So its files are not
 reachable from the root until the owner has set the name and link the board
 needs for its Collection.

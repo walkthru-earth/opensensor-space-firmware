@@ -362,6 +362,17 @@ def test_a_local_folder(tmp: Path) -> None:
     assert tree(folder) == before
 
 
+def test_an_old_output_never_deletes_through_a_link(tmp: Path) -> None:
+    store = Store(board_files())
+    out = tmp / "out"
+    tool(store.url, out=out)
+    (out / MONTH).rename(tmp / "elsewhere")
+    (out / MONTH).symlink_to(tmp / "elsewhere")
+    before, kept = tree(tmp / "elsewhere"), (out / "README.md").read_bytes()
+    assert "is a symlink" in tool(store.url, out=out, code=2)
+    assert tree(tmp / "elsewhere") == before and (out / "README.md").read_bytes() == kept
+
+
 def test_usage(tmp: Path) -> None:
     mine = tmp / "mine"
     mine.mkdir()
@@ -373,6 +384,10 @@ def test_usage(tmp: Path) -> None:
         text = tool(address, out=tmp / "out", code=2)
         assert "hidden" not in text and "an address has no user" in text
     assert "above the thing= folders" in tool(f"{store.url}thing={THING}/", out=tmp / "out", code=2)
+    # A signed request never goes over plain http to a public host.
+    for address in (("http://example.org/b/p", "--upload"), ("s3://b/p", "--endpoint", "http://192.0.2.7:9000"),
+                    ("s3://b/p", "--endpoint", "http://10.0.0.1.example.org")):
+        assert "credentials go over https" in tool(*address, out=tmp / "out", code=2)
     assert "s3://bucket/prefix" in tool("https://b.s3.us-west-2.amazonaws.com/p", out=tmp / "out", code=2)
     assert "Give its id, title and description with --host" in tool(store.url, out=tmp / "out", code=1, host=False)
     assert not (tmp / "out").exists() and not store.asked("PUT")

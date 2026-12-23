@@ -8,8 +8,9 @@
 // 3. Every document is checked with the spec's validators before anything is written.
 // 4. An upload carries Cache-Control, no-cache, since these names are written again and again.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { BlockList, isIPv4 } from 'node:net';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -34,6 +35,12 @@ export const loadSpec = async (checkout) => {
   };
 };
 
+// The hosts a signed request may reach over plain http, this computer and a private IPv4 address, as on the boards
+// (decision 0006). Anyone on the way reads the key id and a session token there.
+const LAN = new BlockList();
+for (const [net, bits] of [['127.0.0.0', 8], ['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16]]) LAN.addSubnet(net, bits);
+const mayUseHttp = (host) => host === 'localhost' || host === '[::1]' || (isIPv4(host) && LAN.check(host));
+
 // Where a store is. Credentials never come from here, so an address that could hold one is refused.
 export const addressOf = (text, { endpoint, region, upload }) => {
   if (/(^|\/)thing=[^/]*\/*$/.test(text)) throw new UsageError('a store is the folder above the thing= folders');
@@ -52,14 +59,21 @@ export const addressOf = (text, { endpoint, region, upload }) => {
   if (web && endpoint) throw new UsageError('--endpoint goes with s3://, an https address already names its host');
   if (web && /(^|\.)amazonaws\.com$/.test(web[2])) throw new UsageError('for Amazon S3 give s3://bucket/prefix');
   const host = web ? web[1] : endpoint;
+  const anonymous = Boolean(web && !upload);
+  if (host && !anonymous) {
+    const { protocol, hostname } = new URL(host);
+    if (protocol !== 'https:' && !(protocol === 'http:' && mayUseHttp(hostname))) {
+      throw new UsageError('credentials go over https, or over http only to this computer or a private IPv4 address');
+    }
+  }
   return {
     bucket: s3 ? s3[1] : web[3],
     prefix: ((s3 ? s3[2] : web[4]) ?? '').replace(/\/+$/, ''),
     endpoint: host,
     // A public address is read with no credentials. Only --upload and s3:// use the standard AWS chain.
-    anonymous: Boolean(web && !upload),
+    anonymous,
     // source.coop ignores the region and the profile names us-west-2. An unsigned read needs any value.
-    region: region ?? (host === 'https://data.source.coop' ? 'us-west-2' : web && !upload ? 'us-east-1' : undefined),
+    region: region ?? (host === 'https://data.source.coop' ? 'us-west-2' : anonymous ? 'us-east-1' : undefined),
   };
 };
 
@@ -165,10 +179,15 @@ const prepareOut = (out, address) => {
   }
   const planFile = join(out, PLAN_FILE);
   if (existsSync(planFile)) {
-    for (const { path } of JSON.parse(readFileSync(planFile, 'utf8')).documents) {
-      const file = resolve(out, path);
-      if (inside(out, file)) rmSync(file, { force: true });
+    const files = JSON.parse(readFileSync(planFile, 'utf8')).documents.map(({ path }) => resolve(out, path))
+      .filter((file) => inside(out, file));
+    // Every folder is checked before the first file goes, since one that is a link leads out of here.
+    for (const file of files) {
+      for (let folder = dirname(file); inside(out, folder) && folder !== out; folder = dirname(folder)) {
+        if (lstatSync(folder, { throwIfNoEntry: false })?.isSymbolicLink()) throw new UsageError(`${folder} is a symlink`);
+      }
     }
+    for (const file of files) rmSync(file, { force: true });
     rmSync(planFile);
   } else if (existsSync(out) && (!statSync(out).isDirectory() || readdirSync(out).length > 0)) {
     throw new UsageError(`${out} is not empty and not an earlier output of this tool`);
@@ -233,7 +252,8 @@ const run = async (checkout, options) => {
   const documents = writes.map(({ path, body, etag }) => ({
     path, bytes: body.length, sha256: createHash('sha256').update(body).digest('hex'), content_type: contentTypeOf(path), replaces: etag ?? null,
   }));
-  writeFileSync(join(out, PLAN_FILE), `${JSON.stringify({ documents }, null, 2)}\n`);
+  // Created new, so it never goes through a symlink, and a second run in the same folder stops here.
+  writeFileSync(join(out, PLAN_FILE), `${JSON.stringify({ documents }, null, 2)}\n`, { flag: 'wx' });
   for (const { path, bytes, content_type: type } of documents) console.log(`${upload ? 'will upload' : 'would upload'} ${path}, ${bytes} bytes, ${type}`);
   if (upload) await spec.applyPlan(base, writes);
   console.log(`${linked} Things linked, ${writes.length} files ${upload ? 'uploaded' : 'to upload'}, ${unchanged} unchanged`);

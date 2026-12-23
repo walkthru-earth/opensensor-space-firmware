@@ -49,8 +49,9 @@ def checkout(root: Path = ROOT) -> Path:
             git(partial, "init", "--quiet")
             git(partial, "fetch", "--quiet", "--depth", "1", REPO, commit)
             git(partial, "-c", "advice.detachedHead=false", "checkout", "--quiet", "FETCH_HEAD")
-            subprocess.run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error"],
-                           cwd=partial, check=True, stdout=sys.stderr)
+            # The scripts need dev packages, which npm leaves out when NODE_ENV is production.
+            subprocess.run(["npm", "ci", "--include=dev", "--ignore-scripts", "--no-audit", "--no-fund",
+                            "--loglevel=error"], cwd=partial, check=True, stdout=sys.stderr)
             partial.rename(target)
     head = git(target, "rev-parse", "HEAD")
     if head != commit:

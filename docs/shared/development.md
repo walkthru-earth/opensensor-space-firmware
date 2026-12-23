@@ -260,7 +260,7 @@ fetches that repository and its npm packages into
 
    The documents that are new or changed go into `artifacts/upload-catalog/`,
    or the folder after `--out`. `upload-catalog-plan.json` beside them lists
-   each one.
+   each one. One folder serves one run at a time.
 3. Run the same command with `--upload`. It plans again from the store, prints
    the list and then writes it. Credentials come only from the standard AWS
    environment variables or profile. They need read, list and write on the
@@ -280,17 +280,21 @@ fetches that repository and its npm packages into
 
 The store can also be a folder, which is only read, or `s3://bucket/prefix`
 with `--region`, and with `--endpoint` for a store that is not Amazon S3.
-Azure is not supported.
+Azure is not supported. Credentials go over https, or over `http://` only to
+this computer or a private IPv4 address.
 
 - A File Item is linked only when its name is `data_HHMM.json` or
   `data_HHMM_NN.json` and its Parquet file is there too.
-- A Thing with no valid `collection.json` gets no link and no Catalogs. The run
+- A new Thing with no valid `collection.json` gets no link and no Catalogs. The run
   says so and the root `README.md` names it. Set the owner fields in the app,
   and the first run after the board uploaded its Collection links it.
 - A listing never removes a link. When a published target is missing, the run
   keeps the link, warns and exits with 3. `--drop <uuid>` takes out the dead
   links of one Thing. Exit code 4 means that a Collection is not valid.
 - `--join` adds the Thing links to a root Catalog someone else wrote.
+- A document is written before the one that links it and the root last, so a run
+  that stops in the middle leaves no dead link. Each written name is printed.
+  Run it again to finish.
 - It never deletes, and it writes no name that a board writes. Files with the
   same bytes are skipped.
 - Each write is conditional on the ETag the plan read, so a second run at the
