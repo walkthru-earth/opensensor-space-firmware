@@ -24,6 +24,31 @@ const usage = `usage: pixi run upload-catalog <store> [--host <host.json>] [--ou
 
 class UsageError extends Error {}
 
+// A name, an id or an error text can come from the store. Control, format and line separator characters are shown as
+// \u{..}, so such a text can neither send a terminal code nor fake a line of the output.
+export const printable = (text) => String(text)
+  .replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu, (ch) => `\\u{${ch.codePointAt(0).toString(16)}}`);
+const say = (line) => console.log(printable(line));
+const complain = (line) => console.error(printable(line));
+
+// The S3 client and the clients of the AWS chain that trade or fetch a credential, each with one of its commands.
+const sdkOf = (checkout) => {
+  const load = createRequire(join(checkout, 'package.json'));
+  const aws = load('@aws-sdk/client-s3');
+  const nested = (name) => load(`@aws-sdk/nested-clients/${name}`);
+  const [sts, sso, oidc, signin] = ['sts', 'sso', 'sso-oidc', 'signin'].map(nested);
+  return {
+    aws,
+    getEndpointFromInstructions: createRequire(load.resolve('@aws-sdk/client-s3'))('@smithy/core/endpoints').getEndpointFromInstructions,
+    credentialClients: [
+      ['STS', sts.STSClient, sts.AssumeRoleWithWebIdentityCommand],
+      ['SSO', sso.SSOClient, sso.GetRoleCredentialsCommand],
+      ['SSO OIDC', oidc.SSOOIDCClient, oidc.CreateTokenCommand],
+      ['sign-in', signin.SigninClient, signin.CreateOAuth2TokenCommand],
+    ],
+  };
+};
+
 export const loadSpec = async (checkout) => {
   const script = (name) => import(pathToFileURL(join(checkout, 'scripts', name)));
   return {
@@ -31,12 +56,13 @@ export const loadSpec = async (checkout) => {
     ...await script('canonical.mjs'),
     ...await script('checks.mjs'),
     ...await script('portolan.mjs'),
-    aws: createRequire(join(checkout, 'package.json'))('@aws-sdk/client-s3'),
+    ...sdkOf(checkout),
   };
 };
 
-// The hosts a signed request may reach over plain http, this computer and a private IPv4 address, as on the boards
-// (decision 0006). Anyone on the way reads the key id and a session token there.
+// The hosts a request with a credential may reach over plain http, this computer and a private IPv4 address. Anyone on
+// the way reads the key id and a session token there. A board allows the private address only with its http_lan flag
+// (decision 0006). Here the http address the owner typed or configured takes the place of that flag.
 const LAN = new BlockList();
 for (const [net, bits] of [['127.0.0.0', 8], ['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16]]) LAN.addSubnet(net, bits);
 const mayUseHttp = (host) => host === 'localhost' || host === '[::1]' || (isIPv4(host) && LAN.check(host));
@@ -60,12 +86,6 @@ export const addressOf = (text, { endpoint, region, upload }) => {
   if (web && /(^|\.)amazonaws\.com$/.test(web[2])) throw new UsageError('for Amazon S3 give s3://bucket/prefix');
   const host = web ? web[1] : endpoint;
   const anonymous = Boolean(web && !upload);
-  if (host && !anonymous) {
-    const { protocol, hostname } = new URL(host);
-    if (protocol !== 'https:' && !(protocol === 'http:' && mayUseHttp(hostname))) {
-      throw new UsageError('credentials go over https, or over http only to this computer or a private IPv4 address');
-    }
-  }
   return {
     bucket: s3 ? s3[1] : web[3],
     prefix: ((s3 ? s3[2] : web[4]) ?? '').replace(/\/+$/, ''),
@@ -79,21 +99,36 @@ export const addressOf = (text, { endpoint, region, upload }) => {
 
 export const contentTypeOf = (path) => (path.endsWith('.json') ? 'application/json' : 'text/markdown; charset=utf-8');
 
+// The address each client really uses. Besides the typed one the SDK takes AWS_ENDPOINT_URL, its form for one service
+// and endpoint_url of the profile or its services section, and it can put the bucket in front of the host. So the SDK
+// itself is asked. This resolves no credential and sends nothing.
+const checkEndpoints = async (spec, client, { bucket, region }) => {
+  const clients = [['S3', client, spec.aws.PutObjectCommand],
+    ...spec.credentialClients.map(([name, Client, Command]) => [name, new Client({ region: region ?? 'us-east-1' }), Command])];
+  for (const [name, { config }, Command] of clients) {
+    const { protocol, hostname } = (await spec.getEndpointFromInstructions({ Bucket: bucket }, Command, config)).url;
+    if (protocol === 'https:' || (protocol === 'http:' && mayUseHttp(hostname))) continue;
+    throw new UsageError(`${name} would use ${protocol}//${hostname}, and credentials go over https, or over http only to `
+      + 'this computer or a private IPv4 address. Look at the address, --endpoint, AWS_ENDPOINT_URL* and endpoint_url of the profile');
+  }
+};
+
 // The spec's store with a write that also sends Cache-Control. The write holds only while the object is still the
 // one the plan read, or is still missing. The reads, the listing and its paging stay the spec's.
 export const openS3 = async (spec, address) => {
   const { bucket, prefix, endpoint, region, anonymous } = address;
+  // The spec's store makes its own client from the same options, so what is checked here holds for its reads too.
+  const client = new spec.aws.S3Client({
+    requestChecksumCalculation: 'WHEN_REQUIRED',
+    responseChecksumValidation: 'WHEN_REQUIRED',
+    ...(region ? { region } : {}),
+    ...(endpoint ? { endpoint, forcePathStyle: true } : {}),
+  });
+  if (!anonymous) await checkEndpoints(spec, client, address);
   const store = await spec.s3Store(`s3://${bucket}/${prefix}`, { endpoint, region, anonymous });
-  let client;
   return {
     ...store,
     write: async ({ path, body, etag }) => {
-      client ??= new spec.aws.S3Client({
-        requestChecksumCalculation: 'WHEN_REQUIRED',
-        responseChecksumValidation: 'WHEN_REQUIRED',
-        ...(region ? { region } : {}),
-        ...(endpoint ? { endpoint, forcePathStyle: true } : {}),
-      });
       try {
         await client.send(new spec.aws.PutObjectCommand({
           Bucket: bucket,
@@ -111,7 +146,7 @@ export const openS3 = async (spec, address) => {
         if (status === 501) throw new Error(`the store refused a conditional write of ${path}, and the tool writes no other way`);
         throw e;
       }
-      console.log(`uploaded ${path}`);
+      say(`uploaded ${path}`);
     },
   };
 };
@@ -242,10 +277,13 @@ const run = async (checkout, options) => {
   const left = [];
   const plan = await spec.planOf(pairedStore(spec, base, left), host, options);
   const { writes, unchanged, linked, notes, warnings, missing, invalid } = plan;
-  for (const note of [...left, ...notes]) console.log(`note ${note}`);
-  for (const warning of warnings) console.log(`warning ${warning}`);
+  for (const note of [...left, ...notes]) say(`note ${note}`);
+  for (const warning of warnings) say(`warning ${warning}`);
   const errors = planErrors(spec, writes, options.join);
-  if (errors.length > 0) throw new Error(`nothing was written, a document does not follow the profile\n${errors.join('\n')}`);
+  if (errors.length > 0) {
+    errors.forEach(complain);
+    throw new Error('nothing was written, a document does not follow the profile');
+  }
 
   prepareOut(out, address);
   await spec.applyPlan(spec.localStore(out), writes);
@@ -254,11 +292,11 @@ const run = async (checkout, options) => {
   }));
   // Created new, so it never goes through a symlink, and a second run in the same folder stops here.
   writeFileSync(join(out, PLAN_FILE), `${JSON.stringify({ documents }, null, 2)}\n`, { flag: 'wx' });
-  for (const { path, bytes, content_type: type } of documents) console.log(`${upload ? 'will upload' : 'would upload'} ${path}, ${bytes} bytes, ${type}`);
+  for (const { path, bytes, content_type: type } of documents) say(`${upload ? 'will upload' : 'would upload'} ${path}, ${bytes} bytes, ${type}`);
   if (upload) await spec.applyPlan(base, writes);
-  console.log(`${linked} Things linked, ${writes.length} files ${upload ? 'uploaded' : 'to upload'}, ${unchanged} unchanged`);
-  console.log(`Local copy in ${out}`);
-  if (!upload) console.log('Dry run, the store was not changed. Add --upload to change it.');
+  say(`${linked} Things linked, ${writes.length} files ${upload ? 'uploaded' : 'to upload'}, ${unchanged} unchanged`);
+  say(`Local copy in ${out}`);
+  if (!upload) say('Dry run, the store was not changed. Add --upload to change it.');
   if (missing) return 3;
   return invalid ? 4 : 0;
 };
@@ -272,8 +310,13 @@ const main = async ([checkout, ...args]) => {
     }
     return await run(checkout, options);
   } catch (e) {
-    console.error(e instanceof UsageError ? `${e.message}\n${usage}` : `failed, ${e.message}`);
-    return e instanceof UsageError ? 2 : 1;
+    if (!(e instanceof UsageError)) {
+      complain(`failed, ${e.message}`);
+      return 1;
+    }
+    complain(e.message);
+    console.error(usage);
+    return 2;
   }
 };
 

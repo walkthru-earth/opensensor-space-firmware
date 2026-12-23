@@ -280,8 +280,31 @@ fetches that repository and its npm packages into
 
 The store can also be a folder, which is only read, or `s3://bucket/prefix`
 with `--region`, and with `--endpoint` for a store that is not Amazon S3.
-Azure is not supported. Credentials go over https, or over `http://` only to
-this computer or a private IPv4 address.
+Azure is not supported.
+
+Credentials go over https, or over `http://` only to `localhost`, a loopback
+address or a private IPv4 address. The tool asks the SDK which address S3, STS
+and the sign-in services will really use, and stops before the first request
+when one breaks this rule. So it also holds for `AWS_ENDPOINT_URL`, its forms
+for one service such as `AWS_ENDPOINT_URL_S3`, and `endpoint_url` in the profile
+or its `services` section. With these settings the SDK puts the bucket in front of a
+host name, so for a store on this computer give `http://127.0.0.1:<port>`.
+
+Every run lists every object of every Thing, one page of 1000 after the other.
+It reads and writes only the documents that changed. These are the requests of
+one run, the first row measured on a copy of the live store on 2026-12-23 and
+the other two scaled from one Thing with 140,161 objects, which took 142 LIST.
+
+| Store | LIST | GET | PUT |
+| --- | --- | --- | --- |
+| 2 Things, 132 objects, nothing new | 3 | 5 | 0 |
+| 18 Things with 96 pairs a day for 2 years, nothing new | about 2540 | 21 | 0 |
+| The same, one new pair per Thing | about 2540 | about 57 | about 37 |
+
+A page took 0.8 to 1.2 s on source.coop, so a run on the large store takes
+roughly 35 to 50 minutes, close to the hourly run the spec suggests. The next
+step before a store gets that large is to list one month at a time. It is not
+built.
 
 - A File Item is linked only when its name is `data_HHMM.json` or
   `data_HHMM_NN.json` and its Parquet file is there too.

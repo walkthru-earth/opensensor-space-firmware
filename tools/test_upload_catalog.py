@@ -61,6 +61,7 @@ class Store:
         self.headers: dict[str, dict[str, str]] = {}
         self.log: list[tuple[str, str, bool]] = []
         self.before_put: Callable[[str], None] = lambda key: None
+        self.conditional = True
         store = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -96,6 +97,9 @@ class Store:
                 body = self.rfile.read(int(self.headers["Content-Length"]))
                 store.log.append(("PUT", key, "Authorization" in self.headers))
                 store.before_put(key)
+                if not store.conditional:
+                    self.error(501, "NotImplemented")
+                    return
                 match, none = self.headers.get("If-Match"), self.headers.get("If-None-Match")
                 now = store.etag(key) if key in store.objects else None
                 if (none == "*" and now) or (match and match != now) or not (none or match):
@@ -159,8 +163,8 @@ def environment() -> dict[str, str]:
 
 
 def tool(store: str, *arguments: str, out: Path, code: int = 0, host: bool = True,
-         env: dict[str, str] | None = None) -> str:
-    command = ["node", str(SCRIPT), str(SPEC), store, "--out", str(out), *arguments]
+         env: dict[str, str] | None = None, spec: Path = SPEC) -> str:
+    command = ["node", str(SCRIPT), str(spec), store, "--out", str(out), *arguments]
     if host:
         command += ["--host", str(SPEC / "fixtures/host.json")]
     result = subprocess.run(command, capture_output=True, text=True, env=env or environment(), check=False, timeout=60)
@@ -312,6 +316,120 @@ def test_a_source_coop_key_goes_only_to_its_own_sts(tmp: Path) -> None:
     assert traded and all(path.startswith("/.sts") and had_key for path, had_key in traded), traded
 
 
+# Each place the AWS SDK takes an address from, as (what to type, more variables, the AWS config file). {url} is the
+# address under test and {good} the one of the fake server.
+STATIC = f"aws_access_key_id = test\naws_secret_access_key = {SECRET}\n"
+WEB = "role_arn = arn:aws:iam::a--b:role/FullAccess\nweb_identity_token_file = {key}\n"
+S3 = ("s3://things/product/open",)
+SOURCES: dict[str, tuple[tuple[str, ...], dict[str, str], str]] = {
+    "typed address": (("{url}/things/product/open",), {}, ""),
+    "--endpoint": ((*S3, "--endpoint", "{url}"), {}, ""),
+    "AWS_ENDPOINT_URL": (S3, {"AWS_ENDPOINT_URL": "{url}"}, ""),
+    "AWS_ENDPOINT_URL_S3": (S3, {"AWS_ENDPOINT_URL_S3": "{url}"}, ""),
+    "AWS_ENDPOINT_URL_STS": (("{good}/things/product/open",), {"AWS_ENDPOINT_URL_STS": "{url}"}, WEB),
+    "profile endpoint_url": (S3, {}, STATIC + "endpoint_url = {url}\n"),
+    "profile services s3": (S3, {}, STATIC + "services = mine\n[services mine]\ns3 =\n  endpoint_url = {url}\n"),
+    "profile services sts": (("{good}/things/product/open",), {},
+                             WEB + "services = mine\n[services mine]\nsts =\n  endpoint_url = {url}\n"),
+}
+
+
+def test_no_credential_over_http_to_another_host(tmp: Path) -> None:
+    (tmp / "key").write_text(KEY)
+
+    def check(case: tuple[int, str]) -> None:
+        number, source = case
+        typed, variables, profile = SOURCES[source]
+        store = Store(board_files())
+        good = store.url.split("/things")[0]
+        out = tmp / str(number)
+        # The good address first, which proves that the source is used. foo.localhost is the same server by a name
+        # that is neither localhost nor an address, and a request there would reach it.
+        for url, code in ((good, 0), (good.replace("127.0.0.1", "foo.localhost"), 2)):
+            words = {"url": url, "good": good, "key": str(tmp / "key")}
+            env = environment() | {name: value.format(**words) for name, value in variables.items()}
+            if profile:
+                config = tmp / f"{number}.config"
+                config.write_text("[profile test]\nregion = us-east-1\n" + profile.format(**words))
+                env = {k: v for k, v in env.items() if k not in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY")}
+                env |= {"AWS_PROFILE": "test", "AWS_CONFIG_FILE": str(config)}
+            store.log.clear()
+            text = tool(*(word.format(**words) for word in typed), "--upload", out=out, code=code, env=env)
+            if code == 0:
+                assert store.docs() == HOST_DOCS, source
+                if profile.startswith(WEB):
+                    assert [had_key for verb, _, had_key in store.log if verb == "STS"], f"{source} did not reach the STS"
+            else:
+                assert "credentials go over https" in text and not store.log, f"{source} {store.log}"
+
+    with ThreadPoolExecutor(3) as pool:
+        list(pool.map(check, enumerate(SOURCES)))
+
+
+def changed_spec(folder: Path, name: str, old: str, new: str) -> Path:
+    """The pinned checkout with one text of one script replaced, to reach a guard no store can reach."""
+    folder.mkdir()
+    for entry in SPEC.iterdir():
+        if entry.name != "scripts":
+            (folder / entry.name).symlink_to(entry)
+    (folder / "scripts").mkdir()
+    for script in (SPEC / "scripts").iterdir():
+        text = script.read_text()
+        if script.name == name:
+            assert text.count(old) == 1, f"{name} has {old!r} {text.count(old)} times"
+            text = text.replace(old, new)
+        (folder / "scripts" / script.name).write_text(text)
+    return folder
+
+
+APPLY = "export const applyPlan = async (store, writes) => {"
+
+
+def test_a_document_that_breaks_the_profile_stops_the_run(tmp: Path) -> None:
+    store = Store(board_files())
+    spec = changed_spec(tmp / "spec", "portolan.mjs", "title: itemTitle(path),", "title: '',")
+    text = tool(store.url, "--upload", out=tmp / "out", code=1, spec=spec)
+    assert "has no title" in text and "nothing was written" in text
+    assert not store.asked("PUT") and not (tmp / "out").exists()
+
+
+def test_the_upload_itself_goes_through_the_name_check(tmp: Path) -> None:
+    # The local copy is the first call and passes. The second is the upload, and it must be refused by the same function.
+    store = Store(board_files())
+    spec = changed_spec(tmp / "spec", "catalog-host.mjs", APPLY,
+                        f"let calls = 0;\n{APPLY}\n  calls += 1;\n  if (calls === 2) throw new Error('refused by the name check');")
+    assert "refused by the name check" in tool(store.url, "--upload", out=tmp / "out", code=1, spec=spec)
+    assert output(tmp / "out") == HOST_DOCS and not store.asked("PUT")
+
+
+def test_the_plan_file_is_never_written_through_a_link(tmp: Path) -> None:
+    store = Store(board_files())
+    mine, plan = tmp / "mine.txt", tmp / "out/upload-catalog-plan.json"
+    mine.write_text("keep")
+    link = f"(await import('node:fs')).symlinkSync({json.dumps(str(mine))}, {json.dumps(str(plan))});"
+    spec = changed_spec(tmp / "spec", "catalog-host.mjs", APPLY, f"{APPLY}\n  {link}")
+    assert "EEXIST" in tool(store.url, "--upload", out=tmp / "out", code=1, spec=spec)
+    assert mine.read_text() == "keep" and not store.asked("PUT")
+
+
+def test_a_store_that_refuses_conditional_writes(tmp: Path) -> None:
+    store = Store(board_files())
+    store.conditional = False
+    assert "the store refused a conditional write" in tool(store.url, "--upload", out=tmp / "out", code=1)
+    assert not store.docs() and len(store.asked("PUT")) == 1
+
+
+def test_remote_text_cannot_control_the_terminal(tmp: Path) -> None:
+    files = board_files()
+    name = f"thing={THING}/collection.json"
+    trick = "x\x1b[2K\r\nwould upload fake.json\u009b1m\u202e\u2028"
+    files[name] = json.dumps(json.loads(files[name]) | {"id": trick}).encode()
+    files[f"{MONTH}/day=24/\u202eodd\u009b.txt"] = b""
+    text = tool(Store(files).url, out=tmp / "out", code=4)
+    assert "\\u{1b}[2K\\u{d}\\u{a}would upload fake.json" in text and "\\u{202e}odd" in text
+    assert not set(text) & set("\x1b\r\u009b\u202e\u2028") and "\nwould upload fake.json" not in text
+
+
 def test_device_names_are_refused(tmp: Path) -> None:
     store = Store(board_files())
     before = dict(store.objects)
@@ -384,10 +502,9 @@ def test_usage(tmp: Path) -> None:
         text = tool(address, out=tmp / "out", code=2)
         assert "hidden" not in text and "an address has no user" in text
     assert "above the thing= folders" in tool(f"{store.url}thing={THING}/", out=tmp / "out", code=2)
-    # A signed request never goes over plain http to a public host.
-    for address in (("http://example.org/b/p", "--upload"), ("s3://b/p", "--endpoint", "http://192.0.2.7:9000"),
-                    ("s3://b/p", "--endpoint", "http://10.0.0.1.example.org")):
-        assert "credentials go over https" in tool(*address, out=tmp / "out", code=2)
+    # Hosts that only look like a private address or like this computer.
+    for host in ("192.0.2.7:9000", "10.0.0.1.example.org", "172.32.0.1", "localhost.example.org"):
+        assert "credentials go over https" in tool("s3://b/p", "--endpoint", f"http://{host}", out=tmp / "out", code=2)
     assert "s3://bucket/prefix" in tool("https://b.s3.us-west-2.amazonaws.com/p", out=tmp / "out", code=2)
     assert "Give its id, title and description with --host" in tool(store.url, out=tmp / "out", code=1, host=False)
     assert not (tmp / "out").exists() and not store.asked("PUT")
