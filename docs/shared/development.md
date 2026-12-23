@@ -303,10 +303,12 @@ that opens this port with DTR and RTS off restarts the board. The log then shows
 `rst:0x15 (USB_UART_CHIP_RESET)` and `reset=11`. **Every row still in memory is
 lost**, so flush them first, over BLE or with `pixi run parquet-device`.
 
-`pixi run capture` and `pixi run parquet-device` keep both lines on. On
-2026-12-22 a capture opened this way went on in the same boot on both boards, and the
-flush saved all 8 rows. This was seen on macOS only. A new boot number at the start of a
-capture is the sign that the open restarted the board.
+`pixi run capture` without `--reset` and `pixi run parquet-device` keep both lines on.
+`--reset` restarts the board on purpose, so flush before it too. On 2026-12-22 a capture
+without `--reset` went on in the same boot on both boards, and the flush saved all 8 rows.
+Closing the port did not restart them either, since the next start had the next boot
+number. This was seen once per board, on macOS only. A new boot number in the next capture
+is the sign of a restart.
 
 ### C++ dialect
 
