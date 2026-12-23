@@ -11,6 +11,10 @@ registers and AW9523 port return what the test scripted. Every call that reaches
 so the fixture checks that both collects read the buses in the same order.
 The cached accessor `isEnabled` leaves no trace.
 
+`pixi run logger-run-test` compiles the whole CoreS3 `telemetry_logger.cpp`
+against it, so the header also has the register writes and the RTC calls of that
+file.
+
 It proves that rows and read order are byte equal on the host. It does not
 model bus timing, I2C errors inside M5Unified or the real sensors, which need
 board evidence.

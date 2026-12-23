@@ -80,6 +80,7 @@
 2 logger-work-queue-test 0
 2 logger-status-test 3
 2 logger-rotation-test 0
+2 logger-run-test 70
 2 privacy-test 4
 2 logger-live-test 2
 2 notices-test 0

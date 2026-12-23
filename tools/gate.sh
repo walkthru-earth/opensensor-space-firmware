@@ -149,6 +149,7 @@ tasks=(
   "logger-status-test"
   "logger-rotation-test"
   "logger-slot-names-test"
+  "logger-run-test"
   "logger-footer-test"
   "logger-directory-test"
   "logger-list-since-test"

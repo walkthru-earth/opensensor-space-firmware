@@ -396,7 +396,8 @@ Host tests under `tools/` run without a board build. Each `tools/test_*.py`
 passes its own `-I` list to the host `clang++`, and `tools/host_cxx.py` holds
 only the dialect flag. `.clangd` adds `-std=c++23` and the shared include
 folders most tests use. The tests with a fakes folder of their own
-(`wifi_host_fakes`, `sd_memory_host_fakes`, `logger_work_host_fakes`) get the
+(`wifi_host_fakes`, `sd_memory_host_fakes`, `logger_work_host_fakes`,
+`logger_run_fakes`) get the
 exact list their script passes, and `test_h3_polygon.cpp` adds
 `host_fakes/h3_alloc`. `test_stac_item.cpp` and `test_stac_collection.cpp` read the CoreS3 contract,
 `partial_rebuild_fixture.cpp` reads the Waveshare field table and
@@ -753,7 +754,7 @@ job name `CI result` stable. If a merge queue is enabled later, add a
 | Disconnects, LAN rings or BLE policy | `disconnect-test`, `frame-ring-test`, `ble-policy-test`, `ble-advert-test`, `ble-sync-test`, `lan-concurrency-bench` |
 | Settings, time or location | `config-test`, `network-time-test`, `location-test`, `logger-provision-test` |
 | Logs and persistence | `debug-log-test`, `disconnect-test`, `logger-export-test` |
-| Logger queues and lifecycle | `logger-build-test`, `logger-work-queue-test`, `logger-watchdog-test`, `logger-codec-store-test`, `logger-encoding-test`, `logger-rotation-test`, `logger-slot-names-test`, `logger-footer-test`, `logger-directory-test`, `logger-archive-reset-test` |
+| Logger queues and lifecycle | `logger-build-test`, `logger-work-queue-test`, `logger-watchdog-test`, `logger-codec-store-test`, `logger-encoding-test`, `logger-rotation-test`, `logger-slot-names-test`, `logger-run-test`, `logger-footer-test`, `logger-directory-test`, `logger-archive-reset-test` |
 | Storage governor, CRC cache or DMA buffer | `storage-governor-test`, `crc-cache-test`, `sd-transfer-buffer-test` |
 | An e-paper driver or `epaper_ui/frame_stream.h` | `epd-bus-test`, `epaper-ui-test`, both e-paper board builds |
 | Backup tooling | `backup-test` with offline fake esptool |

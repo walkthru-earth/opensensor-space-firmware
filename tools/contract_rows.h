@@ -97,7 +97,8 @@ inline void write(Row &row, std::size_t i, bool located, bool corrected) {
   using namespace telemetry::contract;
   if (located)
     row.location = {0x8828308281fffffULL, 8, "US"};
-  // The production path of collect(), with no receiver fix.
+  // The same calls as collect(), with no receiver fix. The real collect() runs
+  // in logger-run-test.
   const auto chosen =
       opensensor::gnss::select_location(row.location, std::nullopt, 0);
   oslogger::apply_cell(

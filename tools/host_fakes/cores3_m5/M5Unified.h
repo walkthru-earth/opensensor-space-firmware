@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <ctime>
 #include <string>
 
 namespace m5_fake {
@@ -108,6 +109,18 @@ public:
   float temperature = 0;
 };
 
+struct rtc_datetime_t {
+  rtc_datetime_t() = default;
+  explicit rtc_datetime_t(const std::tm &) {}
+  struct {
+    std::int16_t year = 0;
+    std::int8_t month = 0, date = 0;
+  } date;
+  struct {
+    std::int8_t hours = 0, minutes = 0, seconds = 0;
+  } time;
+};
+
 } // namespace m5
 
 namespace m5_fake {
@@ -121,6 +134,7 @@ struct AxpFake {
       out[i] = registers[(reg + i) & 0xFF];
     return true;
   }
+  bool writeRegister8(std::uint8_t, std::uint8_t) { return false; }
   std::array<std::uint8_t, 256> registers{};
   std::array<bool, 256> ok{};
 };
@@ -145,14 +159,27 @@ struct I2cFake {
       out[i] = value;
     return true;
   }
+  bool writeRegister8(std::uint8_t, std::uint8_t, std::uint8_t,
+                      std::uint32_t) const {
+    return ok;
+  }
   bool ok = false;
   std::uint8_t value = 0;
+};
+
+// A CoreS3 whose clock was never set.
+struct RtcFake {
+  bool isEnabled() const { return false; }
+  bool getVoltLow() const { return true; }
+  bool getDateTime(m5::rtc_datetime_t *) const { return false; }
+  bool setDateTime(const m5::rtc_datetime_t &) const { return false; }
 };
 
 struct Device {
   m5::IMU_Class Imu;
   PowerFake Power;
   I2cFake In_I2C;
+  RtcFake Rtc;
 };
 } // namespace m5_fake
 
