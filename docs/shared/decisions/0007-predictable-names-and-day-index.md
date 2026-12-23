@@ -1,8 +1,9 @@
 # 0007 Predictable file names
 
-**Accepted by the owner on 2026-12-22 and built.** No bench test is done yet, so
-no row of [the bench list](#bench-tests-before-it-ships) is proven. A board on an
-older image still writes names with a boot id.
+**Accepted by the owner on 2026-12-22 and built.** One row of
+[the bench list](#bench-tests-before-it-ships) is done, on one board, and three are done in
+part, see [the state on 2026-12-23](#bench-state-on-2026-12-23). A board on an older image
+still writes names with a boot id.
 
 ## The naming rule
 
@@ -323,11 +324,28 @@ the tests the independent reviewer asked for.
 | 7 R | Swap cards in a slot, on a store with create only off and on one with it on | Both files are in the store |
 | 8 | PUT other bytes under the next name first | `taken` in the log, on page 11 and in the app, also after a restart. Not in `done`, and no Item in the store |
 | 9 | FLUSH and restart in one slot | Both files upload after the slot, in number order |
-| 10 | Upload to each supported provider. Only CoreS3 with source.coop has evidence today | A repeated PUT and `Cache-Control` work as `upload-providers.md` says |
+| 10 | Upload to each supported provider | A repeated PUT and `Cache-Control` work as `upload-providers.md` says |
 | 11 | Restart the CrowPanel with several files in one slot | The charts come back |
 | 12 | Sync two days with the same `data_1300` over BLE and LAN | Every file once, in the right day |
 | 13 | Update a board and an app that still hold files with old names | They are not listed or uploaded, and none is changed or gone. The log says `state=none`, then `state=first`, and the first file has a plain name |
 | 14 | Each board for 48 hours, with free memory, stacks and image size | Every `_NN` and missing `sequence` is explained, all limits hold |
+
+### Bench state on 2026-12-23
+
+Main `7a7ab99d` ran on [CoreS3](../../boards/m5stack-cores3/bench-verified.md#2026-12-23-new-names-and-lean-columns-329),
+[ePaper-3.97](../../boards/waveshare-esp32-s3-epaper-397/bench-verified.md#2026-12-23-new-names-lean-columns-and-first-upload-329)
+and [V2](../../boards/waveshare-esp32-s3-sim7670g/bench-verified.md#new-names-and-lean-columns-329-2026-12-23).
+V2 is not set up and made no file. The CrowPanel was not on the bench. A row that is met
+in part stays open.
+
+| # | State | Proven, and where | Open |
+| --- | --- | --- | --- |
+| 1 to 8 | Open | Nothing | All |
+| 9 | Done on ePaper-3.97, once | `data_0300` and `data_0300_02` went up after the slot, in number order | The other boards did not run it |
+| 10 | Open, in part | CoreS3 and ePaper-3.97 uploaded Parquet files and Items to source.coop | A repeated PUT, `Cache-Control` and every other provider |
+| 11, 12 | Open | Nothing | All |
+| 13 | Open, in part | CoreS3 and ePaper-3.97 each ignored one old pair, which is not in the store. The log says `state=none` and the first file has a plain name. CoreS3 also logged `state=first` | Nobody compared the old files on the card byte for byte. The app side, the `state=first` line on ePaper-3.97, and a first file on V2 and the CrowPanel |
+| 14 | Open, in part | About 80 minutes on CoreS3 and ePaper-3.97, no missing `sequence` inside a boot | 48 hours, on every board |
 
 ## What would reopen this
 

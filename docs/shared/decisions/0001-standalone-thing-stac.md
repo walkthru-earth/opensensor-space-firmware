@@ -99,7 +99,7 @@ These come from the analysis below and from the code, and they still hold.
 - The PROFILE says a board uploads each file as soon as its window closes. Every
   board builds this since [#144](https://github.com/walkthru-earth/opensensor-space-firmware/issues/144). It runs after the owner commits a target and
   sets `up.on=1`, and it waits for a network, trusted UTC and a usable card.
-  Only CoreS3 has bench evidence.
+  Only CoreS3 and ePaper-3.97 have bench evidence.
 - The uploader waits for trusted UTC, so only dated files leave the board.
 
 ### Open questions answered

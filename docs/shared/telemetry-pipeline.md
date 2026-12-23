@@ -257,8 +257,10 @@ rules in `firmware/common/upload/AGENTS.md`.
 - The month, year and root Catalogs are the job of a catalog host. That tool
   is not built.
 - CoreS3 uploaded to source.coop on 2026-12-19 (#297) and on 2026-12-20, see
-  the [bench record](../boards/m5stack-cores3/bench-verified.md). No other
-  board or provider has upload evidence.
+  the [bench record](../boards/m5stack-cores3/bench-verified.md). ePaper-3.97
+  uploaded there on 2026-12-23, see its
+  [bench record](../boards/waveshare-esp32-s3-epaper-397/bench-verified.md#2026-12-23-new-names-lean-columns-and-first-upload-329).
+  No other board or provider has upload evidence.
 
 MQTT QoS 1 can carry live gauges, alarms and device health. It is not the durable measurement source because duplicates and reconnect gaps are normal. Deduplicate any live copy by the same row identity.
 
@@ -287,7 +289,7 @@ Card endurance, bit retention, environmental conditions, continuous power, clock
 **Can it sync afterward? Yes.** The files wait on the card. BLE and LAN sync list them later, and a board with an upload target sends the ones its ledger does not record, see [uploader software](#uploader-software-129). These parts are still open.
 
 1. a free-space and deletion policy, nothing is deleted automatically today;
-2. upload bench runs on the three boards other than CoreS3;
+2. upload bench runs on the CrowPanel and the SIM7670G V2;
 3. tests of disconnects, uncertain upload completion, expired credentials, clock changes and power cuts, plus the shared SD, display and radio workload.
 
 Unsynced files must remain explicitly unsynchronized unless a defensible later clock reconstruction exists. Iceberg management and cloud compaction can follow, neither is needed for local Parquet. Long upload runs, long offline soak and card lifetime remain open validation questions.
@@ -370,6 +372,6 @@ Do not use Parquet's deprecated `LZ4` enum, LZ4 Frame payloads, dictionaries, ne
 4. Measure actual memory, bytes/row, encoding time, SD latency and sampling jitter across longer runs and failure cases.
 5. Compare configured LZ4_RAW and UNCOMPRESSED against identical buffered rows, retaining diagnostic copies outside Thing trees. Continue with on-device Snappy/Zstd and longer-run memory/latency qualification; see [compression](../boards/m5stack-cores3/compression-benchmark.md).
 6. Implement the chosen reset-loss policy, adding a recovery spool if needed, and verify controlled reset/power-cut behavior.
-7. **Implemented, bench evidence on CoreS3 only:** HTTPS upload, create only by default, with a ledger on the card. Cloud compaction and Apache Iceberg remain later milestones.
+7. **Implemented, bench evidence on CoreS3 and ePaper-3.97 only:** HTTPS upload, create only by default, with a ledger on the card. Cloud compaction and Apache Iceberg remain later milestones.
 
 Useful primary references: [Parquet file layout and recovery](https://github.com/apache/parquet-format/blob/master/README.md), [Parquet compression rules](https://github.com/apache/parquet-format/blob/master/Compression.md), [ESP-IDF FatFS behavior](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/storage/fatfs.html), [ESP-IDF filesystem resilience guidance](https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-guides/file-system-considerations.html), [ESP32-S3 heap capabilities](https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/api-reference/system/mem_alloc.html), and [Apache Iceberg specification](https://iceberg.apache.org/spec/).
