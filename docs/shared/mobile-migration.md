@@ -20,10 +20,10 @@ so the app changes once. The rule, the ids and what is lost are in
 
 | Board | Schema | Dictionary | `dict` | `desc` |
 | --- | --- | --- | --- | --- |
-| `m5stack-cores3` | `cores3-telemetry-v7` | `cores3-telemetry-v10` | `66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6` | `DESC:m5stack-cores3` |
-| `waveshare-esp32-s3-sim7670g` | `waveshare-sim7670g-telemetry-v8` | `waveshare-sim7670g-telemetry-v11` | `af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c` | `DESC:waveshare-esp32-s3-sim7670g` |
-| `elecrow-crowpanel-epaper-42` | `crowpanel-epaper-telemetry-v2` | `crowpanel-epaper-telemetry-v3` | `4d346d345f8035bdf6e51f88e28e182223ef916e125bb33f7febc8e03907ed12` | `DESC:elecrow-crowpanel-epaper-42` |
-| `waveshare-esp32-s3-epaper-397` | `waveshare-epaper-397-telemetry-v2` | `waveshare-epaper-397-telemetry-v3` | `158c62c61074d1d1cd48622792f693b94f24255b8c3ae8d52e5ac0f9ad923c63` | `DESC:waveshare-esp32-s3-epaper-397` |
+| `m5stack-cores3` | `cores3-telemetry-v7` | `cores3-telemetry-v10` | `66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6` | `8fe6cad169ea26034dbb8daec7ca669b9f3c24d6fd679d50b786ffbdf7a95a13` |
+| `waveshare-esp32-s3-sim7670g` | `waveshare-sim7670g-telemetry-v8` | `waveshare-sim7670g-telemetry-v11` | `af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c` | `00fa3381673873e446264449fed5e9cf1b2006f6ab0726c0f230e648b886af08` |
+| `elecrow-crowpanel-epaper-42` | `crowpanel-epaper-telemetry-v2` | `crowpanel-epaper-telemetry-v3` | `4d346d345f8035bdf6e51f88e28e182223ef916e125bb33f7febc8e03907ed12` | `652a65adab044132ab473c06d4bfa67307c6c2eef73e14064ce8ef11a01a54ae` |
+| `waveshare-esp32-s3-epaper-397` | `waveshare-epaper-397-telemetry-v2` | `waveshare-epaper-397-telemetry-v3` | `158c62c61074d1d1cd48622792f693b94f24255b8c3ae8d52e5ac0f9ad923c63` | `964d137d78e9f055f0cf08824a6e5c83033e02d18bd853ca986cdcd18d09e234` |
 
 **What changed.**
 
