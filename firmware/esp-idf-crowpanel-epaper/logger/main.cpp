@@ -489,7 +489,11 @@ std::int64_t sample_mono_us = 0;
 
 void collect(oslogger::Row &row, std::int64_t now, std::int64_t, void *) {
   board_modules::collect(kModules, row, now);
-  board_modules::each_sensor(snapshot, oslogger::report_sensor);
+  // A lambda, so this is a direct call that the stack check can follow.
+  board_modules::each_sensor(snapshot,
+                             [](const oslogger::SensorReport &sensor) {
+                               oslogger::report_sensor(sensor);
+                             });
   ++row_count;
   sample_pending = true;
   sample_mono_us = now;

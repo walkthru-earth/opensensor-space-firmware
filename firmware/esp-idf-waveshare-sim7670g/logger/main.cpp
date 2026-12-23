@@ -178,8 +178,11 @@ void report_sensors() {
   oslogger::report_sensor_errors({.checksum = latest.checksum_errors,
                                   .length = latest.length_errors,
                                   .last_error = latest.frame.sensor_error});
+  // A lambda, so this is a direct call that the stack check can follow.
   board_modules::each_sensor(latest, sen63c_snapshot, sps30_snapshot,
-                             oslogger::report_sensor);
+                             [](const oslogger::SensorReport &sensor) {
+                               oslogger::report_sensor(sensor);
+                             });
 }
 
 // The deadline of the last sample, for the sensor polls. Board task only.

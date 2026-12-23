@@ -258,6 +258,37 @@ The new members add at most about 400 B of JSON. The footer stays far below
 `kMaxMetadataValue`, 8,192 B. The sizes above include all but `sensor_error` and
 `prefix`. The e-paper boards use all 16 places, so their next column costs 8.
 
+## Measured in the build
+
+Against the branch of record 0007 it was built on, 2026-12-23, host files and
+board builds only. No board ran it yet.
+
+| | CoreS3 | Waveshare V2 | CrowPanel | ePaper-3.97 |
+| --- | --- | --- | --- | --- |
+| File of 90 made-up rows, LZ4, with a place | 19,084 to 12,398 B, 35.0 % less | 18,280 to 11,401 B, 37.6 % less | 9,914 to 5,657 B, 42.9 % less | 10,400 to 6,065 B, 41.7 % less |
+| App image | 27,184 B less, 2,263,296 | 23,776 B less, 2,114,400 | 8,208 B less, 2,148,336 | 10,224 B less, 2,150,368 |
+| Static internal RAM, `.dram0.data` and `.dram0.bss` | 192 B less, 96,269 | 32 B less, 94,332 | 80 B more, 93,641 | 64 B more, 93,296 |
+| Static worst stack of the storage worker | 368 B less, 11,264 | 224 B less, 11,472 | 160 B less, 11,072 | 160 B less, 11,104 |
+| Held row | 202 B | 252 B | 111 B | 111 B |
+| LIVE, widest and all null, of 480 B | 283 and 244 | 330 and 284 | 142 and 109 | 142 and 109 |
+| Largest footer, of 8,192 B | 3,010 B | 3,569 B | 2,744 B | 3,152 B |
+
+The made-up rows do not compress like real ones, so compare the percent and not the
+bytes with the table at the top. The sample queue is on the heap and not in the static
+RAM.
+
+What the text above did not have right.
+
+- The compactor sorts by H3 cell and time first, for the reader, and then by
+  `thing_id`, `boot_id` and `sequence`. The last three are the key.
+- Each queued sample also has the serial the owner typed, 33 B, so a new serial can
+  start a new file. The queue is about 260 B larger for it.
+- The battery classifier still computes the minutes to empty. No column or log uses it.
+- The compactor skips a file with no `boot_id` and says so. It does not read old files.
+- The firmware copies its STAC test fixtures from `main` of stac-opensensor, and the
+  second spec PR takes its templates from the firmware branch. So that spec PR merges
+  before the firmware PR, and its links name a pushed commit of the firmware branch.
+
 ## Files to change in the build
 
 No fallback and no branch for old columns. Search for each dropped name after.
@@ -359,8 +390,8 @@ Every row must pass, with a dated record.
 
 ## What is not proven
 
-- No firmware was built. Sizes come from real rows rewritten by the firmware writer on
-  a computer, memory is arithmetic.
+- No board ran it. Sizes in the first table come from real rows rewritten by the firmware
+  writer on a computer, and free heap and PSRAM are not measured on a board.
 - No real V2 file with 88 columns exists. The V2 list rests on code and 460 older rows.
 - No file of a CrowPanel was measured.
 
