@@ -128,6 +128,18 @@ constexpr bool same_name(const char *text, std::string_view name) {
   return *text == '\0';
 }
 
+// `a` equals `b`, compared from the end. Property ids share a long start, and
+// the check of all pairs of a 128 column board passed the step limit of clang
+// on Linux with a string_view comparison.
+constexpr bool same_from_end(std::string_view a, std::string_view b) {
+  if (a.size() != b.size())
+    return false;
+  for (std::size_t i = a.size(); i > 0; --i)
+    if (a[i - 1] != b[i - 1])
+      return false;
+  return true;
+}
+
 template <typename Fields>
 constexpr bool has_column(const Fields &fields, std::string_view name) {
   for (const auto &field : fields)
@@ -284,9 +296,9 @@ constexpr bool well_formed(const Fields &fields, std::span<const Column> rows) {
   }
   for (std::size_t i = 0; i < rows.size(); ++i)
     for (std::size_t j = i + 1; j < rows.size(); ++j)
-      if (rows[i].property == rows[j].property &&
-          procedure_of(fields, rows[i].name, i) ==
-              procedure_of(fields, rows[j].name, j))
+      if (same_from_end(rows[i].property, rows[j].property) &&
+          same_from_end(procedure_of(fields, rows[i].name, i),
+                        procedure_of(fields, rows[j].name, j)))
         return false;
   return true;
 }
