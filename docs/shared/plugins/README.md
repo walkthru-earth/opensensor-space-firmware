@@ -548,7 +548,9 @@ The gate enforces six rules.
   that carries `"restart": {"reason": "...", "decision": "<record>.md",
   "migration": "<heading>"}` may drop, rename, move and retype any column. The
   record must exist in [decisions](../decisions/README.md) and be accepted, and
-  the migration entry must name the release `dict`. A release is never both a
+  both the record and the migration entry must name the release `dict`. A board
+  uses a record for one restart only, so an old decision never covers a new
+  break. A release is never both a
   baseline and a restart, and the first release cannot be one. Files from
   before a restart never share a table with files after it. The one restart so
   far is [record 0008](../decisions/0008-lean-columns.md).

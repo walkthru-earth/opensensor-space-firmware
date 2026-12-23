@@ -21,10 +21,13 @@ build showed is under [Measured in the build](#measured-in-the-build).
 
 | Board | Columns | Full file of 90 rows | Day of 96 files |
 | --- | --- | --- | --- |
-| CoreS3 | 81 to **38** | 23,012 to 13,682 B, 40.5 % less | 1.31 MB |
-| ePaper-3.97 | 39 to **16** | 12,018 to 6,808 B, 43.4 % less | 0.65 MB |
+| CoreS3 | 81 to **38** | 23,044 to 13,989 B, 39.3 % less | 1.34 MB |
+| ePaper-3.97 | 39 to **16** | 12,390 to 7,442 B, 39.9 % less | 0.71 MB |
 | CrowPanel | 39 to **16** | Not measured, same columns as ePaper-3.97 | |
 | Waveshare V2 | 88 to **50** | About 31 % less, estimated on made-up files | |
+
+CoreS3 and ePaper-3.97 are the rows of 299 and 2,039 real files, with the old and the
+new columns and the same footer text.
 
 ## The columns
 
@@ -291,6 +294,21 @@ What the text above did not have right.
 - The firmware copies its STAC test fixtures from `main` of stac-opensensor, and the
   second spec PR takes its templates from the firmware branch. So that spec PR merges
   before the firmware PR, and its links name a pushed commit of the firmware branch.
+
+## One restart, for this baseline only
+
+The columns break the append only rule of `shipped.lock`, so each board got one
+release with a `restart` that names this record. That permission is used up. The gate
+refuses a second restart on a board that names this record, and it refuses a restart
+whose dict is not here. Another new table needs a new decision of the owner with its
+own record.
+
+| Board | Dict of the restart |
+| --- | --- |
+| CoreS3 | `66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6` |
+| Waveshare V2 | `af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c` |
+| CrowPanel | `4d346d345f8035bdf6e51f88e28e182223ef916e125bb33f7febc8e03907ed12` |
+| ePaper-3.97 | `158c62c61074d1d1cd48622792f693b94f24255b8c3ae8d52e5ac0f9ad923c63` |
 
 ## Files to change in the build
 

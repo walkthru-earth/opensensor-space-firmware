@@ -872,6 +872,11 @@ def main() -> None:
                "a restart whose record does not exist")
         mutate(scratch, replace_text(RECORD, "Accepted", "Proposed"), "is not accepted",
                "a restart whose record is not accepted")
+        # The record covers the four restarts it names, each once.
+        mutate(scratch, edit_json(lock, lambda d: d["releases"].append({**d["releases"][-1], "dict": "7" * 64})),
+               "again", "a second restart for the same record")
+        mutate(scratch, replace_text(RECORD, today["releases"][-1]["dict"], "7" * 64), "never names the dict",
+               "a restart whose record is about other dicts")
         mutate(scratch, newest(lambda n: n["restart"].update(migration="No such heading")), "names no",
                "a restart with no migration entry")
         mutate(scratch, newest(lambda n: n["restart"].pop("decision")), "schema", "a restart that names no record")

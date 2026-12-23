@@ -12,7 +12,8 @@ Newest first. Versions follow section 7 of the [README](README.md).
   `firmware/common/src/column_ids.h` from the list.
 - A lock release can carry `restart`. It starts a new table and may drop,
   rename, move and retype any column. It must name an accepted decision record
-  and a migration entry with the new `dict`. All four boards have one.
+  and a migration entry, both with the new `dict`, and a board can use a record
+  only once. All four boards have one.
 - A segment override can set `opensensor:property`, only together with a new
   `name`. The status of a second sensor is another property than the status of
   the main one.

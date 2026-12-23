@@ -932,19 +932,27 @@ def check_baseline(label: str, older: dict, newer: dict, notes: str) -> None:
                              f"which is not a shipped segment it edits")
 
 
-def check_restart(root: Path, label: str, newer: dict, notes: str) -> None:
+def check_restart(root: Path, label: str, earlier: list[dict], newer: dict, notes: str) -> None:
     """A release that starts a new table (decision 0008). It may drop, rename,
     move and retype any column, so no older file belongs in the same table.
     Only the owner decides one, so it names an accepted decision record, and
-    its migration entry names its dict. Later releases build on it and follow
-    the usual rules.
+    its migration entry names its dict. A record allows one restart per board
+    and only of the dicts it names, so an old decision never covers a new break.
+    Later releases build on it and follow the usual rules.
     """
     short = newer["dict"][:12]
     restart = newer["restart"]
     record = root / DECISIONS / restart["decision"]
     require(record.is_file(), f"{label} {LOCK}: restart {short} names no record {DECISIONS / restart['decision']}")
-    require(re.search(r"^(\*\*Accepted |\| Status \| Accepted )", record.read_text(), re.MULTILINE) is not None,
+    text = record.read_text()
+    require(re.search(r"^(\*\*Accepted |\| Status \| Accepted )", text, re.MULTILINE) is not None,
             f"{label} {LOCK}: the record {restart['decision']} of restart {short} is not accepted")
+    for release in earlier:
+        require(release.get("restart", {}).get("decision") != restart["decision"],
+                f"{label} {LOCK}: restart {short} uses the record {restart['decision']} again, "
+                f"restart {release['dict'][:12]} did before")
+    require(newer["dict"] in text, f"{label} {LOCK}: the record {restart['decision']} never names the dict of "
+                                   f"restart {short}")
     migration_entry(label, "restart", newer, restart["migration"], notes)
 
 
@@ -969,9 +977,9 @@ def check_lock(root: Path, board: Board, raw: bytes, columns: list[Column], rows
     notes = (root / MIGRATION).read_text()
     for kind in ("baseline", "restart"):
         require(kind not in releases[0], f"{label} {LOCK}: the first release cannot be a {kind}")
-    for older, newer in zip(releases, releases[1:]):
+    for index, (older, newer) in enumerate(zip(releases, releases[1:]), 1):
         if "restart" in newer:
-            check_restart(root, label, newer, notes)
+            check_restart(root, label, releases[:index], newer, notes)
             continue
         if "baseline" in newer:
             check_baseline(label, older, newer, notes)
