@@ -117,7 +117,8 @@ in `firmware/common/`. Device protocol and telemetry contracts live in
   [0006](docs/shared/decisions/0006-upload-to-any-object-storage.md)), off by
   default. Every board builds the upload task and takes the `up.` keys (#144),
   and nothing uploads until the owner commits a target and sets `up.on=1`.
-  Only CoreS3 has upload bench evidence (#297).
+  Only CoreS3 (#297) and ePaper-3.97 (2026-12-23) have upload bench evidence,
+  both with source.coop.
 - Keep device PIN, Wi-Fi PSK, LAN bearer token and upload secrets (access
   keys, session tokens, `sck_` keys, SAS strings) out of logs, radio responses,
   captured artifacts and docs. Upload secrets reach the device only over

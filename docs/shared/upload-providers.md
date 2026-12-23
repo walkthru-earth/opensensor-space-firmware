@@ -4,9 +4,11 @@ How to make a bucket and a least privilege key for a Thing to upload into.
 The contract is [decision 0006](decisions/0006-upload-to-any-object-storage.md)
 and [Upload target](ble-sync-protocol.md#upload-target). Every board
 builds the uploader (#144), and it stays off until you set a target and turn
-it on. Only source.coop has uploaded from a real board, a CoreS3, see its
-[bench record](../boards/m5stack-cores3/bench-verified.md). No other provider
-on this page is bench proven. Run the app's test action and keep a dated record before
+it on. Only source.coop has received files from real boards, a CoreS3
+([bench record](../boards/m5stack-cores3/bench-verified.md)) and, since 2026-12-23,
+an ePaper-3.97
+([bench record](../boards/waveshare-esp32-s3-epaper-397/bench-verified.md#2026-12-23-new-names-lean-columns-and-first-upload-329)).
+No other provider on this page is bench proven. Run the app's test action and keep a dated record before
 you rely on a provider, see [bench checklist](#bench-checklist).
 
 The app's preset for each provider fills in the endpoint, region, style and
