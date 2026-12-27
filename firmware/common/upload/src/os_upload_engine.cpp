@@ -502,6 +502,7 @@ Engine::PutResult Engine::put_once(ObjectKind kind, std::string_view key,
       classify_reply(target_.kind, response->status, code, header);
   result.verdict = verdict.verdict;
   result.err = verdict.err;
+  result.answered = true;
   // A gateway can fail after the store took the object. Throttling comes
   // before it, and it has its own class.
   result.maybe_stored = verdict.verdict == Verdict::Failed &&
@@ -849,7 +850,9 @@ void Engine::run_test(const Environment &env) {
     return;
   }
 
-  // Step 2, the create probe, sent exactly like a Parquet.
+  // Step 2, the create probe, sent exactly like a Parquet. Only an answer of
+  // the store to it says something about the header. A refused source.coop key
+  // also gives a 400, and status_.http can be from an older request (#336).
   auto key = probe_key(root, config_.thing, true, config_.boot_id, n, key_);
   if (!key) {
     finish(TestResult::Failed, ErrClass::Config);
@@ -867,7 +870,7 @@ void Engine::run_test(const Environment &env) {
   auto [create, create_code] = probe(ObjectKind::CreateProbe);
   t.code.set(create_code);
   if (create.verdict != Verdict::Created) {
-    if (header && create.verdict == Verdict::Failed &&
+    if (header && create.verdict == Verdict::Failed && create.answered &&
         header_refused(status_.http, create_code)) {
       t.create_only = CreateOnlyResult::Rejected;
       finish(TestResult::Failed, ErrClass::Rejected);
@@ -886,7 +889,7 @@ void Engine::run_test(const Environment &env) {
       t.create_only = CreateOnlyResult::Honoured;
     } else if (again.verdict == Verdict::Created) {
       t.create_only = CreateOnlyResult::Ignored;
-    } else if (header_refused(status_.http, again_code)) {
+    } else if (again.answered && header_refused(status_.http, again_code)) {
       t.create_only = CreateOnlyResult::Rejected;
       finish(TestResult::Failed, ErrClass::Rejected);
       return;

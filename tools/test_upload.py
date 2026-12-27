@@ -451,6 +451,11 @@ MUTATIONS = (
      "  stored_.wipe();\n  creds_.wipe();\n  request_.wipe();", "  stored_.wipe();\n  request_.wipe();"),
     ("a target with a damaged CA is ready", "os_upload_config.cpp",
      "return complete_ ? TargetState::Ready", "return true ? TargetState::Ready"),
+    ("a refused key reads as a refused create only header", "os_upload_engine.cpp",
+     "create.verdict == Verdict::Failed && create.answered &&",
+     "create.verdict == Verdict::Failed &&"),
+    ("a refused session at the second probe reads as a refused header", "os_upload_engine.cpp",
+     "again.answered && header_refused(", "header_refused("),
 )
 
 # The footer thing.board slug in a board's telemetry_contract.h.

@@ -9,6 +9,25 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## A refused key in the upload test (yharby/hosted-thing-board-side, #336)
+
+**All four boards. Page 11 values only.** No column, field id, LIVE key, STATUS
+key, config key, decimals, dictionary, digest, schema string, template, footer
+key, opcode, log line or frame layout changes, and no firmware identity string
+moves. `proto` stays 3.
+
+**What changed.** `up.test` with a source.coop key that ended or was revoked now
+ends with `err` `auth`, `code` `InvalidIdentityToken` and `create_only`
+`untested`. Before, it said `err` `rejected` and `create_only` `rejected`. The
+same goes for a session that source.coop refuses twice, now `sts`, and for a
+probe with no reply after an older HTTP 400, now the class of that error.
+
+**Why.** The store never answered the probe, so the test knows nothing about the
+create only header. The old answer told the owner to turn that header off.
+
+**What the app must do.** Nothing. The note about a refused create only header
+no longer shows for a dead key.
+
 ## Upload checksum and cache headers (yharby/upload-integrity, #144)
 
 **All four boards. No app change.** Firmware moves to

@@ -322,6 +322,9 @@ private:
     std::uint32_t crc = 0;
     // Failed, but the whole body went out and the store may hold it.
     bool maybe_stored = false;
+    // The store itself answered this PUT. False when the key was refused
+    // before it, or when no reply came.
+    bool answered = false;
     std::string_view etag{};
     std::optional<ItemExtent> extent{};
   };

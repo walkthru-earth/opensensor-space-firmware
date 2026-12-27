@@ -111,6 +111,9 @@ glue is `firmware/common/logger/src/os_logger_upload.*` and
   `XAmzContentSHA256Mismatch`) is `io` and backs off, the next try reads the
   file again. `InvalidDigest` and Azure `InvalidMd5` are `rejected` and stop. None
   is ever recorded, and the test never blames the create only header for one.
+- Only an answer of the store to a create probe (`PutResult::answered`) can make
+  `create_only` `rejected`. A refused source.coop key is also a 400, and
+  `status_.http` can be from an older request (#336).
 
 ## Policy, keys and ledger
 
@@ -178,6 +181,11 @@ The gate has two tasks for it, `upload-test` with half of the mutations and
 The logger glue is not built on the host, so `check_glue` reads its guards
 from the source and `GLUE_MUTATIONS` breaks each one and requires
 `check_glue` to fail.
+`Hosted` runs a hosted Thing (#336) in a shared source.coop product with a prefix
+(`kSharedTarget`) and in a product of its own without one (`kHostedTarget`). It
+covers the keys, the glob, the commit, a whole batch, a key that ends, a file sent
+twice and the probes. `kGatewayTarget` pins what an S3 gateway in front of a
+shared product would get. No such gateway exists.
 
 ## Engine (`os_upload_engine.*`)
 

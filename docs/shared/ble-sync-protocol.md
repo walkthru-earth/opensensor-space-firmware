@@ -1296,7 +1296,9 @@ device never deletes probes. The owner may delete `_probe/` at any time.
    refuses the header, so `create_only` is `rejected` and the test ends with
    `failed` and `err` `rejected`. A digest error (`BadDigest`, `InvalidDigest`,
    `XAmzContentSHA256Mismatch`, Azure `Md5Mismatch` or `InvalidMd5`) is not about
-   that header, so `create_only` stays `untested`, or as it was in step 3. Any
+   that header, so `create_only` stays `untested`, or as it was in step 3. The
+   same holds when the store never answered the probe, because no reply came or
+   source.coop refused the key or the session. `err` and `code` then say why. Any
    other answer but 2xx ends the test with `failed` and the error class. A bucket policy that only admits data PUTs
    with the header is tested here too, because the how-to gives the create
    probe the same rule as the data.
