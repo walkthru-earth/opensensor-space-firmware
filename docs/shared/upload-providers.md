@@ -84,7 +84,7 @@ hyphens, with no underscore. Each prefix segment starts with a letter or
 digit and holds only letters, digits, `.`, `_` and `-`, so no `=`.
 
 The host tool that writes the root, year and month Catalogs
-([`pixi run upload-catalog`](development.md#catalog-documents-of-a-store))
+(the [catalog tool of opensensor-registry](https://github.com/walkthru-earth/opensensor-registry/blob/main/docs/store-catalogs.md))
 needs its own key with read, list and write. Keep that key on your computer or
 in CI, never on a board or the phone.
 
