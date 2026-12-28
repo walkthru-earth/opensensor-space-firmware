@@ -9,6 +9,31 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## The public summary covers files the store had before (yharby/taken-files-range, #336)
+
+**All four boards. No new field, the app checks its words.** No column, field id,
+LIVE key, STATUS key, config key, decimals, dictionary, digest, schema string,
+template, footer key, opcode, log line or frame layout changes. Page 11 keeps its
+keys. `proto` stays 3. The firmware strings move when it ships.
+
+**What changed.**
+
+- A board that moves to another address of the same files gets a 412 for each file
+  and counts it in `taken`, as before. The Collection, README.md and AGENTS.md now
+  cover these files. Before, their time range and box started again at the first new
+  file.
+- After the update a board with such files reads their Items from the card. Page 11
+  can then say `uploading` with `queued` 0 until it is done. `taken` keeps its value.
+- The contract no longer says that the store holds *other bytes* under a `taken` name.
+  The board has never compared them.
+
+**Why.** On 2026-12-28 a board moved to the hosted address of its own folder. The next
+summary would have hidden all files since 21 November.
+
+**What the app must do.** Do not say that the files differ, and do not call it an
+error. After a change of the target it is normal. Do not show an `uploading` with
+`queued` 0 as a fault.
+
 ## Public endpoint of an upload target (yharby/public-endpoint, #336)
 
 **All four boards. The app needs a field for it.** The rules are in the spec

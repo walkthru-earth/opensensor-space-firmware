@@ -159,18 +159,50 @@ hides a lost file. The build tells two cases apart. Azure 409
 | Any other name | Ledger etag `taken`, `PARQUET ERROR operation=upload reason=taken`, `last_err` set. **Never counts in `done`**. The upload goes on with the next file, and this one stays on the card |
 
 - **An Item is uploaded only after its Parquet is `sent` or `exists`.** The Item
-  of a `taken` Parquet would describe other bytes, so it stays on the card, out
-  of `queued` and out of the Collection. The planner already sends the Parquet
-  first, but any ledger line lets the Item follow (`plan_next`).
+  of a `taken` Parquet may describe other bytes, so it stays on the card and out
+  of `queued`. Its time range and box still count in the Collection, see
+  [below](#the-summary-covers-a-taken-file-2026-12-28).
 - **Status.** Page 11 gets one key, `taken`, a u32. The archive walk counts it
   like `queued`, null before the first walk, so it is still there after a
   restart. Page 11 grows to at most 467 of 470 bytes, `proto` stays 3.
 - **App.** Above 0, the cloud upload card warns, in both languages, that the
   store already holds these names and the files are still on the card.
 - A false `taken` is possible and loses no rows. A restart can give one, and a
-  card copied without `upload/ledger` gives one per object.
+  card copied without `upload/ledger` gives one per object. So does **a change of
+  the target to another address of the same files**, as the ledger of the new
+  address starts empty. Nobody compares the bytes.
 - **A store with create only off gives no 412**, such as the presets for
   Backblaze B2 and Garage. There the second file replaces the first with no error.
+
+### The summary covers a taken file (2026-12-28)
+
+The first build kept a `taken` file out of the Collection. On 2026-12-28 a board
+moved to the hosted address of the folder it had filled since 21 November. Every
+file was `taken`, so the next Collection would have started on that day. Upload was
+turned off before it went out.
+
+Now the board reads the Item of a `taken` Parquet on its card and writes one ledger
+line for it, etag `unsent`, with the extent. It sends no request for it. An Item that
+met a 412 itself keeps its extent too, as its Parquet is ours. The walk offers every
+such Item before the Collection is due, so no shorter Collection goes out. This holds
+for an old ledger too, whose `taken` lines have nothing beside them.
+
+- **Different bytes under the same name.** Nothing is written over, and the Item does
+  not go up. The name fixes the Thing, the day and the slot, so the range is right to
+  15 minutes. The box is that of the file on the card, so it can miss the public one
+  if the location changed between the two files.
+- **An Item that cannot be read** backs off with `io` and is tried again, and no
+  Collection goes out before that. An Item with no valid extent is recorded without
+  one, as before for a sent one.
+- **Not covered.** A file in the store that is not on this card, and a `taken` Parquet
+  without an Item on the card.
+- **Going back** to an earlier image is safe. It reads `unsent` as an etag of a store
+  and takes the extent from the line.
+
+**Why not ask the store.** A HEAD at `up.public_endpoint` could compare the size and the
+ETag. It needs a new request without a key, a target with a public address and an ETag
+that is an MD5, and one request for each file. It would say if the bytes are the same,
+which the range does not need. It stays possible for that question.
 
 ### The remembered PUT
 
@@ -305,7 +337,7 @@ every board is flashed again.
 - **A failed connect, a TLS failure, a cut body or a refused PUT, then a 412, gives
   `taken`.** It is never in `done` and is still counted after a restart.
 - **The Item goes after `sent` and `exists`, and never after `taken`.** Then it is
-  not in `queued` or in the Collection.
+  not in `queued`, and its extent is in the Collection (since 2026-12-28).
 - A file of a future slot uploads after the clock is right again.
 - **Files with other names stay byte for byte** through LIST, LIST_SINCE,
   crosslink check, flash copy, upload and chart restore, and appear in none.
