@@ -61,6 +61,16 @@ that links back to that page. Without `owner.provider`, without your own link
 when you host the bucket, or for a mirror without a source URL, the Thing
 still uploads its files but publishes no Collection, and the app says why.
 
+If the board uploads to one address and people read at another, for example
+behind a gateway that speaks S3, set the public endpoint
+(`up.public_endpoint`) to the address people read at. It works for a generic S3
+target only. The Collection, README.md and AGENTS.md then name that address and
+not the upload address. It must serve every object under the same bucket and
+key, as `<public endpoint>/<bucket>/<key>`. For a store that people read at
+`https://data.source.coop`, the bucket is the account and the prefix starts with
+the product. The board cannot check the address, so open one uploaded file there
+after the setup.
+
 Bucket and prefix names follow the stac-opensensor profile. A bucket, or a
 source.coop account, is 3 to 63 lower case letters, digits, dots and
 hyphens, with no underscore. Each prefix segment starts with a letter or
