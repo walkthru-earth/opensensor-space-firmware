@@ -1292,20 +1292,26 @@ device never deletes probes. The owner may delete `_probe/` at any time.
    credentials, or reuses fresh ones.
 2. The create probe, sent exactly like a Parquet, with the
    [create only](#create-only) header when the target uses one. When a header
-   is in use and the store answers 400, 501 or `NotImplemented`, the store
+   is in use and the store answers 400, 501 or `NotImplemented` and the
+   [class](#upload-status-page-11) of that answer is `rejected`, the store
    refuses the header, so `create_only` is `rejected` and the test ends with
-   `failed` and `err` `rejected`. A digest error (`BadDigest`, `InvalidDigest`,
+   `failed` and `err` `rejected`. A 400 of another class, such as `region`,
+   `auth` or `throttled`, says nothing about the header. A digest error (`BadDigest`, `InvalidDigest`,
    `XAmzContentSHA256Mismatch`, Azure `Md5Mismatch` or `InvalidMd5`) is not about
-   that header, so `create_only` stays `untested`, or as it was in step 3. Any
+   that header, so `create_only` stays `untested`. The
+   same holds when the store never answered the probe, because no reply came or
+   source.coop refused the key or the session. `err` says why, and `code` can be
+   empty then. Any
    other answer but 2xx ends the test with `failed` and the error class. A bucket policy that only admits data PUTs
    with the header is tested here too, because the how-to gives the create
    probe the same rule as the data.
 3. When a header is in use, the same PUT again. 412 (or Azure 409
    `BlobAlreadyExists`) is `create_only` `honoured`, 2xx is `ignored`, 400,
-   501 or `NotImplemented` is `rejected`, anything else, a digest error too,
-   ends the test with `failed`. With no header it is `off`.
+   501 or `NotImplemented` of the class `rejected` is `rejected`, anything else,
+   a digest error too, ends the test with `failed`. With no header it is `off`.
 4. The overwrite probe, sent twice without a header, like the Collection.
-   2xx both times is `overwrite` `ok`, 401 or 403 is `denied`.
+   2xx both times is `overwrite` `ok`, 401 or 403 of the store is `denied`. A key
+   refused at the source.coop session leaves it `untested`.
 
 `test.result` is `ok` when step 2 passed, `create_only` is `honoured`,
 `ignored` or `off`, and `overwrite` is `ok`. Otherwise it is `failed`, with

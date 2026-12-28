@@ -1271,6 +1271,28 @@ constexpr Target kCoopTarget{.kind = TargetKind::SourceCoop,
 constexpr Target kAzureTarget{
     .kind = TargetKind::AzureSas, .bucket = "opensensor", .account = "acct"};
 
+// A hosted Thing (#336) with a source.coop product of its own, named by its
+// UUID, a service account for that product only and no prefix.
+constexpr std::string_view kHostedServiceAccount =
+    "walkthru-earth--8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10";
+constexpr std::string_view kHostedSourceUrl =
+    "https://source.coop/walkthru-earth/8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10";
+constexpr Target kHostedTarget{.kind = TargetKind::SourceCoop,
+                               .bucket = "walkthru-earth",
+                               .product = kThingId};
+// The shared product of #336, thing=<uuid>/ folders of many Things.
+constexpr Target kSharedTarget{.kind = TargetKind::SourceCoop,
+                               .bucket = "walkthru-earth",
+                               .product = "opensensor-space",
+                               .prefix = "dev"};
+// The same place through a gateway that speaks the S3 PUT (#336, option C2).
+// No such gateway exists, this pins what one would get from the firmware.
+constexpr Target kGatewayTarget{.kind = TargetKind::S3,
+                                .endpoint = "https://upload.example.org",
+                                .region = "us-west-2",
+                                .bucket = "walkthru-earth",
+                                .prefix = "opensensor-space/dev"};
+
 std::optional<TargetError> target_error(const Target &t) {
   const auto r = validate_target(t);
   if (r)
@@ -1741,6 +1763,61 @@ void test_globs_and_hrefs() {
         gcs.title.empty());
   CHECK(storage_fields(resolved(kAwsTarget), "", tiny).error() ==
         TargetError::Overflow);
+}
+
+// The values of a hosted Thing (#336). The glob and the scheme are what
+// canonical.mjs targetOf gives for them, at the commit test_globs_and_hrefs
+// names.
+void test_hosted_target() {
+  static_assert(kHostedTarget.product.size() == 36 &&
+                kHostedServiceAccount.size() == 52 &&
+                kHostedSourceUrl.size() == 71);
+  CHECK(!target_error(kHostedTarget));
+  const ResolvedTarget t = resolved(kHostedTarget);
+  CHECK(t.region == "us-west-2");
+  CHECK(precondition_for(t, ObjectKind::Parquet) == Precondition::IfNoneMatch);
+  CHECK(precondition_for(t, ObjectKind::Sidecar) == Precondition::IfNoneMatch);
+  CHECK(precondition_for(t, ObjectKind::Collection) == Precondition::None);
+
+  // No prefix, so the product is the whole key root and no slash is doubled.
+  std::array<char, kMaxObjectKey> key{};
+  const auto root = key_root(t, key);
+  CHECK(root && std::string_view(key.data(), *root) == kThingId);
+
+  std::array<char, 512> out{};
+  const Destination dest{
+      .tree = Tree::Root, .board = "cores3", .thing = kThingId};
+  const auto glob = glob_location(t, dest, out);
+  CHECK(glob && glob->scheme == "s3" &&
+        std::string_view(out.data(), glob->size) ==
+            "walkthru-earth/" + std::string(kThingId));
+  const auto f = storage_fields(t, "", out);
+  CHECK(f && f->type == "custom-s3" && f->bucket == "walkthru-earth" &&
+        f->region == "us-west-2" && f->platform == "https://data.source.coop" &&
+        f->title == "Source Cooperative" && f->account.empty() &&
+        f->container.empty());
+
+  // In a shared product and through a gateway the glob is the same public
+  // place. The platform of a generic target is its endpoint, so a Collection
+  // written for the gateway names the gateway and not data.source.coop.
+  const std::string shared_glob = "walkthru-earth/opensensor-space/dev";
+  for (const Target &one : {kSharedTarget, kGatewayTarget}) {
+    const auto where = glob_location(resolved(one), dest, out);
+    CHECK(where && where->scheme == "s3" &&
+          std::string_view(out.data(), where->size) == shared_glob);
+  }
+  const auto g = storage_fields(resolved(kGatewayTarget), "us-west-2", out);
+  CHECK(g && g->type == "custom-s3" && g->bucket == "walkthru-earth" &&
+        g->region == "us-west-2" &&
+        g->platform == "https://upload.example.org" &&
+        g->title == "S3 compatible object storage");
+  CHECK(target_ledger(kGatewayTarget) != target_ledger(kSharedTarget));
+
+  // Each product has a ledger of its own, and a new key does not change it.
+  Target other = kHostedTarget;
+  other.product = "7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46";
+  CHECK(target_ledger(other) != target_ledger(kHostedTarget));
+  CHECK(target_ledger(kCoopTarget) != target_ledger(kHostedTarget));
 }
 
 // The SAS rules of the contract (ble-sync-protocol.md, Upload target).
@@ -2258,6 +2335,14 @@ struct FakeCloud final : Transport {
       "cores3/thing%3D";
   // The pinned signatures are for that path only.
   bool pin_signatures = true;
+  // The service account the STS request must name, percent encoded.
+  std::string service_account = "example--board";
+  // The Collection files and the overwrite probe go without If-None-Match.
+  bool allow_overwrite = false;
+  // Every PUT that got an answer, its path and if it was create only.
+  std::vector<std::pair<std::string, bool>> puts;
+  // The next PUT is stored and then the connection breaks.
+  bool lose_reply = false;
   int signatures_checked = 0;
   std::map<std::string, std::string> objects;
   int sts_calls = 0;
@@ -2268,9 +2353,14 @@ struct FakeCloud final : Transport {
   std::string put_body;
   // Answers the next PUTs with put_status, then behaves again.
   int put_status_times = -1;
+  // That many PUTs of this store behave first.
+  int put_status_after = 0;
+  // Those PUTs get no reply at all instead of put_status.
+  bool put_lost = false;
   std::optional<TransportError> fail_transport{};
-  std::function<void()> on_sts{}; // runs while the STS request is open
-  std::vector<std::string> seen;  // every path and header value sent
+  std::function<void()> on_sts{};     // runs while the STS request is open
+  std::function<void()> before_sts{}; // sets what this and later replies are
+  std::vector<std::string> seen;      // every path and header value sent
 
   std::expected<HttpResponse, TransportFailure>
   send(const HttpRequest &r, std::span<char> out) override {
@@ -2302,9 +2392,13 @@ struct FakeCloud final : Transport {
     if (r.method == "POST") {
       ++sts_calls;
       CHECK(r.path == "/.sts");
+      if (before_sts)
+        before_sts();
+      if (fail_transport)
+        return std::unexpected(TransportFailure{*fail_transport});
       CHECK(body.find("WebIdentityToken=%3Csck-key%3E") != std::string::npos);
-      CHECK(body.find("RoleArn=arn%3Aaws%3Aiam%3A%3Aexample--board%3Arole%"
-                      "2FFullAccess") != std::string::npos);
+      CHECK(body.find("RoleArn=arn%3Aaws%3Aiam%3A%3A" + service_account +
+                      "%3Arole%2FFullAccess") != std::string::npos);
       if (on_sts) {
         on_sts();
         // The request reads the engine's own buffer, so this is what is left.
@@ -2321,11 +2415,12 @@ struct FakeCloud final : Transport {
     CHECK(std::string_view(r.path).starts_with(path_prefix));
     bool if_none_match = false;
     bool token = false;
+    std::string_view cache;
     std::string_view date;
     std::string_view auth;
     for (const Header &h : r.headers) {
-      // The request the bench proved, with neither header on data.
-      CHECK(h.name != "content-md5" && h.name != "cache-control");
+      CHECK(h.name != "content-md5");
+      cache = h.name == "cache-control" ? h.value : cache;
       if_none_match |= h.name == "if-none-match" && h.value == "*";
       token |= h.name == "x-amz-security-token" &&
                h.value == "AQoDYXdzEE0a8ANXXXXXXXXNO1ewxE5TijQyp+IEXAMPLE";
@@ -2334,11 +2429,17 @@ struct FakeCloud final : Transport {
       if (h.name == "authorization")
         auth = h.value;
     }
-    CHECK(if_none_match && token);
+    CHECK((if_none_match || allow_overwrite) && token);
+    // The request the bench proved, with neither header on data.
+    CHECK(!if_none_match || cache.empty());
+    puts.emplace_back(r.path, if_none_match);
     // The whole Authorization value is pinned, so any signer change fails.
-    const std::string_view tail = std::string_view(r.path).substr(
-        std::string_view(r.path).find("/day%3D"));
-    const std::string_view signature = expected_signature(tail, date);
+    const std::size_t day = std::string_view(r.path).find("/day%3D");
+    CHECK(!pin_signatures || day != std::string_view::npos);
+    const std::string_view signature =
+        pin_signatures
+            ? expected_signature(std::string_view(r.path).substr(day), date)
+            : std::string_view{};
     CHECK(!pin_signatures || !signature.empty());
     CHECK(!pin_signatures ||
           auth == std::string("AWS4-HMAC-SHA256 Credential="
@@ -2349,14 +2450,20 @@ struct FakeCloud final : Transport {
                               "Signature=") +
                       std::string(signature));
     ++signatures_checked;
-    if (put_status != 0 && put_status_times != 0) {
+    if (put_lost && put_calls > put_status_after)
+      return std::unexpected(TransportFailure{TransportError::Timeout});
+    if (put_status != 0 && put_status_times != 0 &&
+        put_calls > put_status_after) {
       if (put_status_times > 0)
         --put_status_times;
       return reply(put_status, put_body);
     }
-    if (objects.contains(std::string(r.path)))
+    if (if_none_match && objects.contains(std::string(r.path)))
       return reply(412, "<Error><Code>PreconditionFailed</Code></Error>");
     objects[std::string(r.path)] = body;
+    if (std::exchange(lose_reply, false))
+      return std::unexpected(
+          TransportFailure{.error = TransportError::Io, .body_sent = true});
     resp = reply(200, "");
     constexpr std::string_view etag = "\"9b2cf535f27731c974343645a3985328\"";
     std::memcpy(resp.etag.data(), etag.data(), etag.size());
@@ -2396,6 +2503,13 @@ struct RecordingCloud final : Transport {
   // A store that refuses the header (B2 style).
   int header_status = 0;
   std::string header_body;
+  // That many requests with the header pass first.
+  int header_status_after = 0;
+  // The same for a request without the header, or no reply at all.
+  int plain_status = 0;
+  std::string plain_body;
+  bool plain_lost = false;
+  int plain_after = 0;
   // Overwrites refused, a create only key.
   bool deny_overwrite = false;
   int put_status = 0;
@@ -2450,8 +2564,14 @@ struct RecordingCloud final : Transport {
       return reply(put_status, put_body);
     const bool conditional =
         x.header("if-none-match") || x.header("x-goog-if-generation-match");
-    if (conditional && header_status != 0)
+    if (conditional && header_status != 0 && header_status_after-- <= 0)
       return reply(header_status, header_body);
+    if (!conditional && (plain_lost || plain_status != 0) &&
+        plain_after-- <= 0) {
+      if (plain_lost)
+        return std::unexpected(TransportFailure{TransportError::Timeout});
+      return reply(plain_status, plain_body);
+    }
     const std::string where = x.host + x.path;
     if (fail_next || gateway_next != 0) {
       if (stores)
@@ -4688,6 +4808,503 @@ void test_engine_test_probe() {
   CHECK(!probe_key("air", kThingId, true, kBootId, 0, key));
 }
 
+// The source.coop targets of #336 as the engine and the store see them, a
+// shared product with a prefix or one product per Thing without.
+struct Hosted {
+  RefSha256 hash;
+  MemFs fs;
+  FakeCloud cloud;
+  FakeTarget target;
+  FakeStorage storage{fs};
+  Engine engine{kRootConfig, target, hash, cloud, storage};
+  std::uint64_t mono_ms = 1000;
+
+  explicit Hosted(const Target &t = kSharedTarget) {
+    cloud.path_prefix = "/walkthru-earth/" + std::string(t.product) + "/";
+    if (!t.prefix.empty())
+      cloud.path_prefix += std::string(t.prefix) + "/";
+    cloud.pin_signatures = false;
+    cloud.allow_overwrite = true;
+    cloud.service_account = kHostedServiceAccount;
+    target.t = t;
+    target.service_account = kHostedServiceAccount;
+    target.source_url = kHostedSourceUrl;
+    target.host_name = "Walkthru.Earth";
+    target.host_url = "https://walkthru.earth";
+  }
+
+  Environment env() {
+    mono_ms += 1000;
+    Environment e = running(mono_ms);
+    e.owner_provider = "Osu air sensor owner";
+    e.owner_url = {};
+    return e;
+  }
+  // Steps until nothing is left to send or the engine cannot go on.
+  void settle() {
+    for (int i = 0; i < 300; ++i) {
+      const State s = engine.step(env()).state;
+      if (s != State::Uploading)
+        return;
+    }
+    CHECK(false);
+  }
+  TestStatus test() {
+    CHECK(engine.request_test());
+    CHECK(engine.step(env()).tested);
+    CHECK(engine.status().test.state == TestState::Done);
+    return engine.status().test;
+  }
+  // The key ended, was revoked or its service account is disabled. The
+  // source.coop STS has one answer for all of them.
+  void refuse_key() {
+    cloud.sts_status = 400;
+    cloud.sts_body = std::string(kStsDenied);
+  }
+  void accept_key() {
+    cloud.sts_status = 200;
+    cloud.sts_body = std::string(kStsOk);
+  }
+};
+
+void test_engine_hosted_upload(const Target &where) {
+  Hosted h(where);
+  const std::string p = dated(26, 2300);
+  const std::string item = sidecar_of(p);
+  h.fs.card[p] = std::string(100, 'a');
+  h.fs.card[item] = item_json("2026-10-26T23:00:00Z", "2026-10-26T23:14:50Z");
+  h.settle();
+  CHECK(h.engine.status().state == State::Idle);
+  CHECK(h.engine.status().collection == CollectionState::Ok);
+  // Every object is under thing=<uuid>/ below the product and the prefix. Only
+  // the data goes with the create only header.
+  const std::string root =
+      h.cloud.path_prefix + "thing%3D" + std::string(kThingId) + "/";
+  CHECK(h.cloud.puts == (std::vector<std::pair<std::string, bool>>{
+                            {h.cloud.path_prefix + encoded(p), true},
+                            {h.cloud.path_prefix + encoded(item), true},
+                            {root + "README.md", false},
+                            {root + "AGENTS.md", false},
+                            {root + "collection.json", false}}));
+  CHECK(h.cloud.puts[0].first ==
+        root + "year%3D2026/month%3D10/day%3D26/data_2300.parquet");
+  CHECK(h.cloud.sts_calls == 1);
+  // The Collection is a mirror, the host and its via link reach the builder.
+  CHECK(h.storage.host_name == "Walkthru.Earth" &&
+        h.storage.host_url == "https://walkthru.earth" &&
+        h.storage.source_url == kHostedSourceUrl);
+
+  // Without up.source_url the data goes up and the Collection waits.
+  Hosted bare(where);
+  bare.target.source_url.clear();
+  bare.fs.card[p] = "x";
+  bare.settle();
+  CHECK(bare.engine.status().collection == CollectionState::NoSourceUrl);
+  CHECK(bare.cloud.puts.size() == 1 && bare.storage.rendered.empty());
+}
+
+// The key of a hosted Thing ends after one year (#336).
+void test_engine_hosted_key_ends(bool new_key) {
+  Hosted h;
+  const std::string first = dated(26, 2300);
+  h.fs.card[first] = "a";
+  h.settle();
+  CHECK(h.engine.status().state == State::Idle && h.engine.status().done == 4);
+  const std::size_t puts = h.cloud.puts.size();
+
+  // The session of the old key ran out and the key is refused.
+  h.engine.park();
+  h.refuse_key();
+  const std::string second = dated(27, 830), third = dated(27, 845);
+  h.fs.card[second] = "b";
+  h.fs.card[third] = "c";
+  h.storage.planner.changed(second, 1);
+  h.storage.planner.changed(third, 1);
+  h.settle();
+  const Status &s = h.engine.status();
+  CHECK(s.state == State::Stopped && s.err == ErrClass::Auth &&
+        s.code.view() == "InvalidIdentityToken" && s.http == 400);
+  // Ten weeks of steps send nothing more.
+  for (int i = 0; i < 1700; ++i) {
+    h.mono_ms += 3600000;
+    CHECK(h.engine.step(h.env()).state == State::Stopped);
+  }
+  CHECK(h.cloud.sts_calls == 2 && h.cloud.puts.size() == puts);
+  CHECK(!h.engine.has_credentials());
+
+  // A new key is a new commit. The files that waited go up, the first one
+  // does not go again, and the Collection follows. The same key with a later
+  // end has no new commit, up.retry does the same.
+  h.accept_key();
+  if (new_key)
+    ++h.target.gen;
+  else
+    h.engine.request_retry();
+  h.settle();
+  CHECK(s.state == State::Idle && s.err == ErrClass::None && s.queued == 0 &&
+        s.taken == 0);
+  CHECK(h.cloud.puts.size() == puts + 5);
+  CHECK(h.cloud.puts[puts].first == h.cloud.path_prefix + encoded(second) &&
+        h.cloud.puts[puts + 1].first == h.cloud.path_prefix + encoded(third) &&
+        h.cloud.puts.back().first.ends_with("/collection.json"));
+}
+
+// A file sent twice (#336). The bucket keeps the first object each time.
+void test_engine_hosted_sent_again() {
+  const std::string p = dated(26, 2300);
+  {
+    // The reply got lost. The board knows its own PUT and counts it.
+    Hosted h;
+    h.fs.card[p] = "a";
+    h.cloud.lose_reply = true;
+    h.settle();
+    CHECK(h.engine.status().state == State::Backoff);
+    h.mono_ms += 3600000;
+    h.settle();
+    CHECK(h.engine.status().state == State::Idle);
+    CHECK(h.engine.status().taken == 0 && h.engine.status().queued == 0);
+    CHECK(h.cloud.puts[0] == h.cloud.puts[1] && h.cloud.puts[0].second);
+    CHECK(h.fs.ledger_of(p).find(" taken ") == std::string::npos);
+  }
+  {
+    // The card with the ledger was replaced. The name is taken, the object in
+    // the store stays and the board goes on.
+    Hosted h;
+    const std::string where = h.cloud.path_prefix + encoded(p);
+    h.cloud.objects[where] = "first";
+    h.fs.card[p] = "second";
+    h.settle();
+    CHECK(h.engine.status().state == State::Idle);
+    CHECK(h.engine.status().taken == 1 && h.engine.status().queued == 0 &&
+          h.engine.status().err == ErrClass::None);
+    CHECK(h.cloud.objects[where] == "first");
+    CHECK(h.fs.ledger_of(p).find(" taken ") != std::string::npos);
+  }
+}
+
+void test_engine_hosted_test_probe(const Target &where) {
+  const std::string dir = "_probe/thing%3D" + std::string(kThingId) + "/";
+  {
+    Hosted h(where);
+    const TestStatus t = h.test();
+    CHECK(t.result == TestResult::Ok && t.err == ErrClass::None &&
+          t.create_only == CreateOnlyResult::Honoured &&
+          t.overwrite == OverwriteResult::Ok);
+    // Beside thing=<uuid>/ and never below it.
+    const std::string name = std::string(kBootId) + "-1.json";
+    const std::string create = h.cloud.path_prefix + dir + "create/" + name;
+    const std::string over = h.cloud.path_prefix + dir + "overwrite/" + name;
+    CHECK(h.cloud.puts ==
+          (std::vector<std::pair<std::string, bool>>{
+              {create, true}, {create, true}, {over, false}, {over, false}}));
+    // All a probe says, the UUID, the firmware and the time of the test.
+    CHECK(h.cloud.objects[create] ==
+          "{\"probe\":1,\"thing\":\"" + std::string(kThingId) +
+              "\",\"fw\":\"opensensor-space-firmware-0.3\",\"utc_s\":" +
+              std::to_string(kNow) + "}");
+  }
+  {
+    // A refused key is no word about the create only header.
+    Hosted h(where);
+    h.refuse_key();
+    const TestStatus t = h.test();
+    CHECK(t.result == TestResult::Failed && t.err == ErrClass::Auth &&
+          t.create_only == CreateOnlyResult::Untested &&
+          t.overwrite == OverwriteResult::Untested && t.http == 400 &&
+          t.code.view() == "InvalidIdentityToken");
+    CHECK(h.cloud.puts.empty());
+    // Neither is a session that never came.
+    h.accept_key();
+    h.cloud.fail_transport = TransportError::Timeout;
+    const TestStatus lost = h.test();
+    CHECK(lost.err == ErrClass::Timeout &&
+          lost.create_only == CreateOnlyResult::Untested);
+  }
+  // Nor is a session refused twice in a row, at the first create probe or at
+  // the second.
+  for (const int after : {0, 1}) {
+    Hosted h(where);
+    h.cloud.put_status = 400;
+    h.cloud.put_status_after = after;
+    h.cloud.put_body = "<Error><Code>ExpiredToken</Code></Error>";
+    const TestStatus t = h.test();
+    CHECK(h.cloud.put_calls == after + 2);
+    CHECK(t.err == ErrClass::Sts &&
+          t.create_only == CreateOnlyResult::Untested);
+    // A store that does refuse the header still says so.
+    h.cloud.put_body = "<Error><Code>InvalidRequest</Code></Error>";
+    const TestStatus refused = h.test();
+    CHECK(refused.err == ErrClass::Rejected &&
+          refused.create_only == CreateOnlyResult::Rejected);
+  }
+}
+
+// What the test says about the create only header when a store answers a create
+// probe with an error, for every kind of target, at the first probe and at the
+// second (#336). A refused header is always named, and nothing else reads as
+// one.
+void test_engine_test_refusals() {
+  struct Case {
+    int status;
+    std::string_view code;
+    ErrClass err;
+  };
+  constexpr std::array<Case, 9> kCases = {{
+      {400, "", ErrClass::Rejected},
+      {400, "InvalidRequest", ErrClass::Rejected},
+      {501, "", ErrClass::Rejected},
+      {501, "NotImplemented", ErrClass::Rejected},
+      {400, "AuthorizationHeaderMalformed", ErrClass::Region},
+      {400, "ExpiredToken", ErrClass::Auth},
+      {400, "SlowDown", ErrClass::Throttled},
+      {400, "BadDigest", ErrClass::Io},
+      {503, "", ErrClass::Server},
+  }};
+  const auto body = [](std::string_view code) {
+    return code.empty()
+               ? std::string()
+               : "<Error><Code>" + std::string(code) + "</Code></Error>";
+  };
+  const auto check = [](const TestStatus &t, const Case &c, ErrClass err) {
+    CHECK(t.result == TestResult::Failed && t.err == err &&
+          t.http == c.status && t.code.view() == c.code);
+    CHECK(t.create_only == (err == ErrClass::Rejected
+                                ? CreateOnlyResult::Rejected
+                                : CreateOnlyResult::Untested));
+  };
+  const std::string denied = body("AccessDenied");
+  for (const Case &c : kCases) {
+    for (const int after : {0, 1}) {
+      for (const Target &where :
+           {kAwsTarget, kGcsTarget, kGatewayTarget, kAzureTarget}) {
+        RefSha256 hash;
+        MemFs fs;
+        RecordingCloud cloud;
+        cloud.header_status = c.status;
+        cloud.header_body = body(c.code);
+        cloud.header_status_after = after;
+        FakeTarget target = static_target(where);
+        if (where.kind == TargetKind::AzureSas) {
+          target.key_id.clear();
+          target.secret.clear();
+          target.sas = std::string(kSas);
+        }
+        FakeStorage storage(fs);
+        Engine e(kRootConfig, target, hash, cloud, storage);
+        CHECK(e.request_test() && e.step(running()).tested);
+        CHECK(cloud.sent.size() == static_cast<std::size_t>(after) + 1);
+        check(e.status().test, c, c.err);
+        // A probe that got no reply says nothing, whatever came before it.
+        cloud.header_status = 0;
+        cloud.objects.clear();
+        cloud.fail_next = TransportFailure{TransportError::Timeout};
+        CHECK(e.request_test() && e.step(running(2000)).tested);
+        const TestStatus &lost = e.status().test;
+        CHECK(lost.err == ErrClass::Timeout && lost.code.view().empty() &&
+              lost.create_only == CreateOnlyResult::Untested);
+      }
+      if (c.code == "ExpiredToken")
+        continue; // source.coop takes a new session, below
+      Hosted h;
+      h.cloud.put_status = c.status;
+      h.cloud.put_status_after = after;
+      h.cloud.put_body = body(c.code);
+      check(h.test(), c, c.err);
+      CHECK(h.cloud.put_calls == after + 1);
+      // The same answer to the PUT that follows a new session.
+      Hosted again;
+      again.cloud.put_status = 400;
+      again.cloud.put_status_after = after;
+      again.cloud.put_body = body("ExpiredToken");
+      again.cloud.before_sts = [&] {
+        if (again.cloud.sts_calls == 2) {
+          again.cloud.put_status = c.status;
+          again.cloud.put_body = body(c.code);
+        }
+      };
+      check(again.test(), c, c.err);
+      CHECK(again.cloud.put_calls == after + 2 && again.cloud.sts_calls == 2);
+    }
+  }
+  // The session ends at the overwrite probe and the key is refused with a 403.
+  // The store never judged the overwrite.
+  Hosted h;
+  h.cloud.put_status = 400;
+  h.cloud.put_status_after = 2;
+  h.cloud.put_body = body("ExpiredToken");
+  h.cloud.before_sts = [&] {
+    if (h.cloud.sts_calls == 2) {
+      h.cloud.sts_status = 403;
+      h.cloud.sts_body = denied;
+    }
+  };
+  const TestStatus t = h.test();
+  CHECK(t.result == TestResult::Failed && t.err == ErrClass::Auth &&
+        t.http == 403 && t.create_only == CreateOnlyResult::Honoured &&
+        t.overwrite == OverwriteResult::Untested);
+}
+
+// What the test says about the overwrite when the store refuses that probe, for
+// every kind of target, at the first one and at the second (#336). A 401 or 403
+// of the store is `denied`. Nothing else is, and no reply least of all.
+void test_engine_test_overwrite_refusals() {
+  struct Case {
+    int status;
+    std::string_view code;
+    ErrClass err;
+  };
+  constexpr std::array<Case, 7> kCases = {{
+      {401, "", ErrClass::Auth},
+      {401, "Unauthorized", ErrClass::Auth},
+      {403, "", ErrClass::Auth},
+      {403, "AccessDenied", ErrClass::Auth},
+      {400, "InvalidRequest", ErrClass::Rejected},
+      {404, "NoSuchBucket", ErrClass::NotFound},
+      {503, "", ErrClass::Server},
+  }};
+  const auto body = [](std::string_view code) {
+    return code.empty()
+               ? std::string()
+               : "<Error><Code>" + std::string(code) + "</Code></Error>";
+  };
+  const auto check = [](const TestStatus &t, const Case &c) {
+    CHECK(t.result == TestResult::Failed && t.err == c.err &&
+          t.http == c.status && t.code.view() == c.code &&
+          t.create_only == CreateOnlyResult::Honoured);
+    CHECK(t.overwrite == (c.err == ErrClass::Auth ? OverwriteResult::Denied
+                                                  : OverwriteResult::Untested));
+  };
+  const auto untested = [](const TestStatus &t, ErrClass err) {
+    CHECK(t.result == TestResult::Failed && t.err == err &&
+          t.code.view().empty() &&
+          t.create_only == CreateOnlyResult::Honoured &&
+          t.overwrite == OverwriteResult::Untested);
+  };
+  for (const int after : {0, 1}) {
+    for (const Case &c : kCases) {
+      for (const Target &where :
+           {kAwsTarget, kGcsTarget, kGatewayTarget, kAzureTarget}) {
+        RefSha256 hash;
+        MemFs fs;
+        RecordingCloud cloud;
+        cloud.plain_status = c.status;
+        cloud.plain_body = body(c.code);
+        cloud.plain_after = after;
+        FakeTarget target = static_target(where);
+        if (where.kind == TargetKind::AzureSas) {
+          target.key_id.clear();
+          target.secret.clear();
+          target.sas = std::string(kSas);
+        }
+        FakeStorage storage(fs);
+        Engine e(kRootConfig, target, hash, cloud, storage);
+        CHECK(e.request_test() && e.step(running()).tested);
+        CHECK(cloud.sent.size() == static_cast<std::size_t>(after) + 3);
+        check(e.status().test, c);
+        // The next test loses the same probe.
+        cloud.plain_lost = true;
+        cloud.plain_after = after;
+        CHECK(e.request_test() && e.step(running(2000)).tested);
+        CHECK(cloud.sent.size() == 2 * (static_cast<std::size_t>(after) + 3));
+        untested(e.status().test, ErrClass::Timeout);
+      }
+      Hosted h;
+      h.cloud.put_status = c.status;
+      h.cloud.put_status_after = after + 2;
+      h.cloud.put_body = body(c.code);
+      check(h.test(), c);
+      CHECK(h.cloud.put_calls == after + 3);
+      // The same answer to the PUT that follows a new session.
+      Hosted again;
+      again.cloud.put_status = 400;
+      again.cloud.put_status_after = after + 2;
+      again.cloud.put_body = body("ExpiredToken");
+      again.cloud.before_sts = [&] {
+        if (again.cloud.sts_calls == 2) {
+          again.cloud.put_status = c.status;
+          again.cloud.put_body = body(c.code);
+        }
+      };
+      check(again.test(), c);
+      CHECK(again.cloud.put_calls == after + 4 && again.cloud.sts_calls == 2);
+    }
+    // source.coop loses the probe.
+    Hosted lost;
+    lost.cloud.put_lost = true;
+    lost.cloud.put_status_after = after + 2;
+    untested(lost.test(), ErrClass::Timeout);
+    CHECK(lost.cloud.put_calls == after + 3);
+    // An ended session can be a 403 too. The new one is refused as well, or its
+    // request is lost, or the PUT after it is.
+    for (const int broken : {0, 1, 2}) {
+      Hosted ended;
+      ended.cloud.put_status = 403;
+      ended.cloud.put_status_after = after + 2;
+      ended.cloud.put_body = body("ExpiredToken");
+      ended.cloud.before_sts = [&] {
+        if (ended.cloud.sts_calls == 2 && broken == 1)
+          ended.cloud.fail_transport = TransportError::Timeout;
+        ended.cloud.put_lost = ended.cloud.sts_calls == 2 && broken == 2;
+      };
+      untested(ended.test(), broken == 0 ? ErrClass::Sts : ErrClass::Timeout);
+      CHECK(ended.cloud.sts_calls == 2 &&
+            ended.cloud.put_calls == after + (broken == 1 ? 3 : 4));
+    }
+  }
+}
+
+// Every request a gateway for a shared product would get (#336, option C2).
+void test_engine_gateway_requests() {
+  RefSha256 hash;
+  MemFs fs;
+  const std::string p = dated(26, 2300);
+  const std::string item = sidecar_of(p);
+  fs.card[p] = std::string(100, 'a');
+  fs.card[item] = item_json("2026-10-26T23:00:00Z", "2026-10-26T23:14:50Z");
+  RecordingCloud cloud;
+  FakeTarget target = static_target(kGatewayTarget);
+  FakeStorage storage(fs);
+  Engine e(kRootConfig, target, hash, cloud, storage);
+  CHECK(e.request_test());
+  for (int i = 0; i < 50 && e.status().state != State::Idle; ++i)
+    (void)e.step(running(1000 + i));
+  CHECK(e.status().test.result == TestResult::Ok);
+  // Four probes, the Parquet, the Item and the three Collection files.
+  CHECK(cloud.sent.size() == 9);
+  const std::string base = "/walkthru-earth/opensensor-space/dev/";
+  const std::string own = "thing%3D" + std::string(kThingId) + "/";
+  for (std::size_t i = 0; i < cloud.sent.size(); ++i) {
+    const auto &r = cloud.sent[i];
+    CHECK(r.method == "PUT" && r.scheme == Scheme::Https && r.port == 0 &&
+          r.host == "upload.example.org" && r.query.empty());
+    // A rule of thing=<uuid>/ alone would refuse every test.
+    CHECK(r.path.starts_with(base + (i < 4 ? "_probe/" : "") + own));
+    CHECK(r.header("if-none-match").has_value() == (i < 2 || i == 4 || i == 5));
+    // The hash of the whole body is signed, never UNSIGNED-PAYLOAD and never a
+    // chunked signature, and there is no session token.
+    RefSha256 body;
+    Digest digest{};
+    HexDigest hex{};
+    body.begin();
+    body.update(std::span(reinterpret_cast<const std::uint8_t *>(r.body.data()),
+                          r.body.size()));
+    CHECK(body.finish(digest));
+    to_hex(digest, hex);
+    CHECK(r.header("x-amz-content-sha256") ==
+          std::string(hex.data(), hex.size()));
+    CHECK(!r.header("x-amz-security-token"));
+    const std::string auth = r.header("authorization").value_or("");
+    CHECK(auth.starts_with(
+        "AWS4-HMAC-SHA256 Credential=" + std::string(kStaticKeyId) +
+        "/20261027/us-west-2/s3/aws4_request, "
+        "SignedHeaders="));
+    // Each header that goes out is signed, and host.
+    for (const auto &[name, value] : r.headers)
+      CHECK(name == "authorization" || auth.find(name) != std::string::npos);
+    CHECK(auth.find(";host;") != std::string::npos);
+  }
+}
+
 // Page 11 JSON, the reply classes and the worst case size.
 void test_status() {
   Status s;
@@ -6338,6 +6955,46 @@ void test_config_shapes_and_drafts() {
   CHECK(rig.config->load(t).error() == LoadError::NoTarget);
 }
 
+// All keys of a hosted Thing (#336), as the owner types them in the app.
+void test_config_hosted(const Target &where) {
+  Rig rig;
+  rig.host.owner = "Osu air sensor owner";
+  rig.config->boot();
+  const std::string id(where.product);
+  CHECK(ok(rig.set(kBle, "up.kind=sourcecoop\nup.sc.account=walkthru-earth\n"
+                         "up.sc.product=" +
+                             id + "\nup.sc.service_account=" +
+                             std::string(kHostedServiceAccount))));
+  CHECK(ok(rig.set(kBle, "up.prefix=" + std::string(where.prefix))));
+  CHECK(ok(rig.set(kBle, "up.host_name=Walkthru.Earth\n"
+                         "up.host_url=https://walkthru.earth")));
+  CHECK(ok(rig.set(kBle, "up.sc.key=" + std::string(kScKey))));
+  // The host is not the owner, so a mirror needs the page of its source.
+  CHECK(invalid(rig.set(kBle, "up.commit=1"), "up.source_url"));
+  CHECK(ok(rig.set(kBle, "up.source_url=" + std::string(kHostedSourceUrl))));
+  CHECK(ok(rig.set(kBle, "up.commit=1")));
+  CHECK(rig.config->complete() && rig.config->generation() == 1);
+  CHECK(rig.page(8).find("\"sc\":{\"account\":\"walkthru-earth\",\"product\":"
+                         "\"" +
+                         id + "\",\"service_account\":\"" +
+                         std::string(kHostedServiceAccount) +
+                         "\",\"key_set\":1}") != std::string::npos);
+  StoredTarget t;
+  CHECK(rig.config->load(t).has_value());
+  CHECK(t.prefix.view() == where.prefix &&
+        t.source_url.view() == kHostedSourceUrl &&
+        t.host_name.view() == "Walkthru.Earth" &&
+        t.host_url.view() == "https://walkthru.earth");
+  CHECK(target_ledger(t.target()) == target_ledger(where));
+  CHECK(rig.config->collection_state("Osu air sensor owner", "") ==
+        CollectionState::Ok);
+  // The same key again, after its expiry was extended, changes nothing. So it
+  // does not clear a stop, up.retry does.
+  CHECK(ok(rig.set(kBle, "up.sc.key=" + std::string(kScKey))));
+  CHECK(ok(rig.set(kBle, "up.commit=1")));
+  CHECK(rig.config->generation() == 1);
+}
+
 void test_config_generic_az_ca_and_mirror() {
   Rig rig;
   rig.config->boot();
@@ -6972,6 +7629,7 @@ int main(int argc, char **argv) {
   test_board_slugs(argc, argv);
   test_target();
   test_globs_and_hrefs();
+  test_hosted_target();
   test_sas();
   test_requests();
   test_plan();
@@ -7006,6 +7664,16 @@ int main(int argc, char **argv) {
   test_engine_flash_source();
   test_engine_own_thing_only();
   test_engine_test_probe();
+  test_engine_hosted_upload(kSharedTarget);
+  test_engine_hosted_upload(kHostedTarget);
+  test_engine_hosted_key_ends(true);
+  test_engine_hosted_key_ends(false);
+  test_engine_hosted_sent_again();
+  test_engine_hosted_test_probe(kSharedTarget);
+  test_engine_hosted_test_probe(kHostedTarget);
+  test_engine_test_refusals();
+  test_engine_test_overwrite_refusals();
+  test_engine_gateway_requests();
   lifetest::test_when_it_runs();
   lifetest::test_restart();
   lifetest::test_probe();
@@ -7019,6 +7687,8 @@ int main(int argc, char **argv) {
   cfgtest::test_config_empty_and_pages();
   cfgtest::test_config_s3_commit_and_secrets();
   cfgtest::test_config_shapes_and_drafts();
+  cfgtest::test_config_hosted(kSharedTarget);
+  cfgtest::test_config_hosted(kHostedTarget);
   cfgtest::test_config_generic_az_ca_and_mirror();
   cfgtest::test_config_gcs_page();
   cfgtest::test_config_pem_body();

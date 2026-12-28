@@ -304,6 +304,9 @@ role.
 6. Revoking the key stops new sessions within about a minute. Credentials
    already issued live up to one hour. Disabling the service account cuts
    everything within about a minute.
+7. A device whose key was refused stops and does not try again by itself. A new
+   key starts it. When the same key works again, for example because you enabled
+   the service account, send `up.retry=1` or restart the device.
 
 ## Object Lock
 

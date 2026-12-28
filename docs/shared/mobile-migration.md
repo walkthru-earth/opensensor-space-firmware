@@ -9,6 +9,36 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## A refused key in the upload test (yharby/hosted-thing-board-side, #336)
+
+**All four boards. Page 11 values only.** No column, field id, LIVE key, STATUS
+key, config key, decimals, dictionary, digest, schema string, template, footer
+key, opcode, log line or frame layout changes, and no firmware identity string
+moves. `proto` stays 3.
+
+**What changed.** `up.test` with a source.coop key that ended or was revoked now
+ends with `err` `auth`, `code` `InvalidIdentityToken` and `create_only`
+`untested`. Before, it said `err` `rejected` and `create_only` `rejected`, which
+told the owner to turn that header off. These cases read the same way before and
+now have their own class, with `create_only` `untested`.
+
+- An HTTP 400 for a wrong region (`AuthorizationHeaderMalformed`) is `region`, for
+  a busy store (`SlowDown`) `throttled`, on every kind of target. For an ended key
+  (`ExpiredToken`) it is `auth`, but source.coop takes a new session there.
+- A session that source.coop refuses twice with a 400 is `sts`, with an empty
+  `code`.
+- A probe with no reply after an older 400 is the class of that error, with an
+  empty `code`.
+
+A key refused with a 403 at the source.coop session during the overwrite probe
+now leaves `overwrite` `untested`. Before, it said `denied`.
+
+**Why.** None of these answers says anything about the create only header, or
+about the right to overwrite.
+
+**What the app must do.** Nothing. The note about a refused create only header
+no longer shows for these cases.
+
 ## Upload checksum and cache headers (yharby/upload-integrity, #144)
 
 **All four boards. No app change.** Firmware moves to
