@@ -40,10 +40,16 @@ in the footer, the File Item and the Collection. A finished file never changes,
 so a card and a phone still hold files of 0.1.0. The owner decides whether the
 app keeps reading them.
 
-**The order for boards that upload.** The registry checks the newest 24 files of
-a Thing, about 6 hours of data. So a board needs this firmware at least 6 hours
-before the registry moves its pin to 0.2.0. If the pin moves first, the registry
-marks the Thing as failed until enough new files are there.
+**The order for boards that upload.** The refusal goes both ways. A registry
+that checks 0.1.0 marks a Thing with files of 0.2.0, and one that checks 0.2.0
+marks a Thing with files of 0.1.0. It reads the newest 24 files of a Thing, about
+6 hours of data, once a day at 02:41 UTC and after each merge that changes
+`things/`.
+
+1. Put this firmware on every board of the registry right after a daily run.
+2. Wait at least 6 hours, until each board has uploaded 24 new files.
+3. Move the pins of the registry before the next daily run. Merge nothing in
+   `things/` between step 1 and this one.
 
 ## Public endpoint of an upload target (yharby/public-endpoint, #336)
 
