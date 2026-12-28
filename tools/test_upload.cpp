@@ -2355,6 +2355,8 @@ struct FakeCloud final : Transport {
   int put_status_times = -1;
   // That many PUTs of this store behave first.
   int put_status_after = 0;
+  // Those PUTs get no reply at all instead of put_status.
+  bool put_lost = false;
   std::optional<TransportError> fail_transport{};
   std::function<void()> on_sts{};     // runs while the STS request is open
   std::function<void()> before_sts{}; // sets what this and later replies are
@@ -2392,6 +2394,8 @@ struct FakeCloud final : Transport {
       CHECK(r.path == "/.sts");
       if (before_sts)
         before_sts();
+      if (fail_transport)
+        return std::unexpected(TransportFailure{*fail_transport});
       CHECK(body.find("WebIdentityToken=%3Csck-key%3E") != std::string::npos);
       CHECK(body.find("RoleArn=arn%3Aaws%3Aiam%3A%3A" + service_account +
                       "%3Arole%2FFullAccess") != std::string::npos);
@@ -2446,6 +2450,8 @@ struct FakeCloud final : Transport {
                               "Signature=") +
                       std::string(signature));
     ++signatures_checked;
+    if (put_lost && put_calls > put_status_after)
+      return std::unexpected(TransportFailure{TransportError::Timeout});
     if (put_status != 0 && put_status_times != 0 &&
         put_calls > put_status_after) {
       if (put_status_times > 0)
@@ -2499,6 +2505,11 @@ struct RecordingCloud final : Transport {
   std::string header_body;
   // That many requests with the header pass first.
   int header_status_after = 0;
+  // The same for a request without the header, or no reply at all.
+  int plain_status = 0;
+  std::string plain_body;
+  bool plain_lost = false;
+  int plain_after = 0;
   // Overwrites refused, a create only key.
   bool deny_overwrite = false;
   int put_status = 0;
@@ -2555,6 +2566,12 @@ struct RecordingCloud final : Transport {
         x.header("if-none-match") || x.header("x-goog-if-generation-match");
     if (conditional && header_status != 0 && header_status_after-- <= 0)
       return reply(header_status, header_body);
+    if (!conditional && (plain_lost || plain_status != 0) &&
+        plain_after-- <= 0) {
+      if (plain_lost)
+        return std::unexpected(TransportFailure{TransportError::Timeout});
+      return reply(plain_status, plain_body);
+    }
     const std::string where = x.host + x.path;
     if (fail_next || gateway_next != 0) {
       if (stores)
@@ -5127,6 +5144,115 @@ void test_engine_test_refusals() {
         t.overwrite == OverwriteResult::Untested);
 }
 
+// What the test says about the overwrite when the store refuses that probe, for
+// every kind of target, at the first one and at the second (#336). A 401 or 403
+// of the store is `denied`. Nothing else is, and no reply least of all.
+void test_engine_test_overwrite_refusals() {
+  struct Case {
+    int status;
+    std::string_view code;
+    ErrClass err;
+  };
+  constexpr std::array<Case, 7> kCases = {{
+      {401, "", ErrClass::Auth},
+      {401, "Unauthorized", ErrClass::Auth},
+      {403, "", ErrClass::Auth},
+      {403, "AccessDenied", ErrClass::Auth},
+      {400, "InvalidRequest", ErrClass::Rejected},
+      {404, "NoSuchBucket", ErrClass::NotFound},
+      {503, "", ErrClass::Server},
+  }};
+  const auto body = [](std::string_view code) {
+    return code.empty()
+               ? std::string()
+               : "<Error><Code>" + std::string(code) + "</Code></Error>";
+  };
+  const auto check = [](const TestStatus &t, const Case &c) {
+    CHECK(t.result == TestResult::Failed && t.err == c.err &&
+          t.http == c.status && t.code.view() == c.code &&
+          t.create_only == CreateOnlyResult::Honoured);
+    CHECK(t.overwrite == (c.err == ErrClass::Auth ? OverwriteResult::Denied
+                                                  : OverwriteResult::Untested));
+  };
+  const auto untested = [](const TestStatus &t, ErrClass err) {
+    CHECK(t.result == TestResult::Failed && t.err == err &&
+          t.code.view().empty() &&
+          t.create_only == CreateOnlyResult::Honoured &&
+          t.overwrite == OverwriteResult::Untested);
+  };
+  for (const int after : {0, 1}) {
+    for (const Case &c : kCases) {
+      for (const Target &where :
+           {kAwsTarget, kGcsTarget, kGatewayTarget, kAzureTarget}) {
+        RefSha256 hash;
+        MemFs fs;
+        RecordingCloud cloud;
+        cloud.plain_status = c.status;
+        cloud.plain_body = body(c.code);
+        cloud.plain_after = after;
+        FakeTarget target = static_target(where);
+        if (where.kind == TargetKind::AzureSas) {
+          target.key_id.clear();
+          target.secret.clear();
+          target.sas = std::string(kSas);
+        }
+        FakeStorage storage(fs);
+        Engine e(kRootConfig, target, hash, cloud, storage);
+        CHECK(e.request_test() && e.step(running()).tested);
+        CHECK(cloud.sent.size() == static_cast<std::size_t>(after) + 3);
+        check(e.status().test, c);
+        // The next test loses the same probe.
+        cloud.plain_lost = true;
+        cloud.plain_after = after;
+        CHECK(e.request_test() && e.step(running(2000)).tested);
+        CHECK(cloud.sent.size() == 2 * (static_cast<std::size_t>(after) + 3));
+        untested(e.status().test, ErrClass::Timeout);
+      }
+      Hosted h;
+      h.cloud.put_status = c.status;
+      h.cloud.put_status_after = after + 2;
+      h.cloud.put_body = body(c.code);
+      check(h.test(), c);
+      CHECK(h.cloud.put_calls == after + 3);
+      // The same answer to the PUT that follows a new session.
+      Hosted again;
+      again.cloud.put_status = 400;
+      again.cloud.put_status_after = after + 2;
+      again.cloud.put_body = body("ExpiredToken");
+      again.cloud.before_sts = [&] {
+        if (again.cloud.sts_calls == 2) {
+          again.cloud.put_status = c.status;
+          again.cloud.put_body = body(c.code);
+        }
+      };
+      check(again.test(), c);
+      CHECK(again.cloud.put_calls == after + 4 && again.cloud.sts_calls == 2);
+    }
+    // source.coop loses the probe.
+    Hosted lost;
+    lost.cloud.put_lost = true;
+    lost.cloud.put_status_after = after + 2;
+    untested(lost.test(), ErrClass::Timeout);
+    CHECK(lost.cloud.put_calls == after + 3);
+    // An ended session can be a 403 too. The new one is refused as well, or its
+    // request is lost, or the PUT after it is.
+    for (const int broken : {0, 1, 2}) {
+      Hosted ended;
+      ended.cloud.put_status = 403;
+      ended.cloud.put_status_after = after + 2;
+      ended.cloud.put_body = body("ExpiredToken");
+      ended.cloud.before_sts = [&] {
+        if (ended.cloud.sts_calls == 2 && broken == 1)
+          ended.cloud.fail_transport = TransportError::Timeout;
+        ended.cloud.put_lost = ended.cloud.sts_calls == 2 && broken == 2;
+      };
+      untested(ended.test(), broken == 0 ? ErrClass::Sts : ErrClass::Timeout);
+      CHECK(ended.cloud.sts_calls == 2 &&
+            ended.cloud.put_calls == after + (broken == 1 ? 3 : 4));
+    }
+  }
+}
+
 // Every request a gateway for a shared product would get (#336, option C2).
 void test_engine_gateway_requests() {
   RefSha256 hash;
@@ -7546,6 +7672,7 @@ int main(int argc, char **argv) {
   test_engine_hosted_test_probe(kSharedTarget);
   test_engine_hosted_test_probe(kHostedTarget);
   test_engine_test_refusals();
+  test_engine_test_overwrite_refusals();
   test_engine_gateway_requests();
   lifetest::test_when_it_runs();
   lifetest::test_restart();

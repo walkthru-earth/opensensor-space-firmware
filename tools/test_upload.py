@@ -464,6 +464,17 @@ MUTATIONS = (
     ("a refused session reads as a refused overwrite", "os_upload_engine.cpp",
      "if (over.answered && (status_.http == 401 || status_.http == 403))",
      "if (status_.http == 401 || status_.http == 403)"),
+    ("a refused overwrite with a 401 is not seen", "os_upload_engine.cpp",
+     "if (over.answered && (status_.http == 401 || status_.http == 403))", "if (over.answered && status_.http == 403)"),
+    ("a refused overwrite on Azure is not seen", "os_upload_engine.cpp",
+     "if (over.answered && (", "if (target_.kind != TargetKind::AzureSas && over.answered && ("),
+    ("a refused overwrite on Google is not seen", "os_upload_engine.cpp",
+     "if (over.answered && (", "if (target_.flavor != S3Flavor::Gcs && over.answered && ("),
+    ("a refused overwrite on source.coop is not seen", "os_upload_engine.cpp",
+     "if (over.answered && (", "if (target_.kind != TargetKind::SourceCoop && over.answered && ("),
+    ("a refused overwrite after a new session is not seen", "os_upload_engine.cpp",
+     "    if (result.verdict == Verdict::Refresh)\n      result =",
+     "    result.answered = false;\n    if (result.verdict == Verdict::Refresh)\n      result ="),
 )
 
 # The footer thing.board slug in a board's telemetry_contract.h.
