@@ -48,6 +48,11 @@ glue is `firmware/common/logger/src/os_logger_upload.*` and
   path style, SourceCoop is `data.source.coop` and Azure is
   `<account>.blob.core.windows.net`. An endpoint on a fixed kind is
   `FixedEndpoint`, so a key or SAS can never go to another host.
+- Only Generic takes `up.public_endpoint` (at most 96 bytes, #336), the address
+  people read at. `public_endpoint_ok` is stricter than `parse_endpoint`, https
+  only, no IP, two labels or more, never 443. No request goes there, so never
+  put it in `connect_host`. A target that `reads_at_source_coop`, by it or by the
+  endpoint, must have a prefix, whose first segment is the product.
 - `validate_target` runs before every PUT and holds the contract limits.
   Region 1 to 32 of `[a-z0-9-]`. Bucket 3 to 63 per the profile rule.
   source.coop account 3 to 40 of `[a-z0-9-]` without `--`, product 1 to 64.
@@ -64,9 +69,12 @@ glue is `firmware/common/logger/src/os_logger_upload.*` and
   `static_assert`s. The STAC Collection builder's `kMaxPrefixBytes` must
   stay at least `kMaxGlobLocation`, `tools/test_upload.py` checks it.
 - `glob_location`, `storage_scheme_type` and `storage_platform` match
-  stac-opensensor `targetOf` at 3e0b0568, unchanged since 7af9be2. The glob is `s3://<bucket>`,
+  stac-opensensor `targetOf` at a4140af6. The glob is `s3://<bucket>`,
   `gs://<bucket>`, `s3://<account>/<product>` for source.coop or
-  `az://<container>`, then the prefix and tree folder.
+  `az://<container>`, then the prefix and tree folder. A public endpoint is the
+  platform as stored, never with `{bucket}.`, and `https://data.source.coop`
+  gives the region and title of source.coop. The golden targets of the spec are
+  in `tools/stac_opensensor/fixtures/upload-targets.json`.
 - `validate_sas` holds the SAS rules. 1 to 512 bytes of
   `[A-Za-z0-9%&=._~+/:-]`, `name=value` pairs with unique names, `sv` and
   `sig` present, `sr=c`, `sp` one of `w`, `aw`, `cw`, `acw`, `se` in one of
@@ -337,7 +345,7 @@ shared product would get. No such gateway exists.
   LAN, serial or an unauthenticated BLE link erases the stored `key_id` and
   `secret` in the same commit and leaves the target incomplete (lead
   decision 2026-12-17). Authenticated BLE keeps them.
-- NVS namespace `osup`. `put` is the remembered PUT, see Engine. `cfg` (magic `OSUP`, version 1, at most 689 B with a
+- NVS namespace `osup`. `put` is the remembered PUT, see Engine. `cfg` (magic `OSUP`, version 1, at most 780 B with a
   CRC-32) is the commit point and names one of two slot keys per secret and
   one of two CA files `/flash/osup/ca_<a|b>.pem`. Boot erases what `cfg` does
   not name and every `.tmp`. A damaged `cfg` erases nothing and reports
@@ -345,6 +353,10 @@ shared product would get. No such gateway exists.
   while the flash volume of an image that has one is not mounted, so
   `up.forget` answers `nvs` then. Factory reset wipes `osup`
   and `/flash/osup` and restarts the device (#277).
+- `cfg` keeps the version and the bytes of a target without a public endpoint.
+  With one, flag bit 6 is set and the text follows the endpoint. A test holds the
+  bytes of the encoder before the key. A further field needs bit 7 or a new
+  version that still reads version 1.
 - The logger keeps `Config` in PSRAM behind a mutex. Every call but `load()`
   runs on the storage worker, which owns NVS writes and the CA files, and
   `load()` runs on the upload task.
@@ -361,7 +373,7 @@ shared product would get. No such gateway exists.
   port, bucket (source.coop account, Azure container), product, Azure account
   and prefix. The ledger lives at `upload/ledger/<8 hex id>/` on the card, so
   a new destination backfills the whole archive and a switch back finds its
-  old ledger. Region, style, create only and credentials keep the id. Old
+  old ledger. Region, style, create only, the public endpoint and credentials keep the id. Old
   ledger folders stay on the card and are never deleted.
 - `osup/ext` version 2 (57 B) carries the ledger id. The planner census hands
   every recorded File Item extent to a `CensusSink`, so the worker rebuilds

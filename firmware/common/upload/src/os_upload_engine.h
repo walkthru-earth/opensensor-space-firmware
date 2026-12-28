@@ -190,6 +190,7 @@ struct StoredTarget {
   CreateOnlyMode create_only = CreateOnlyMode::Auto;
   bool http_lan = false;
   TargetText<kMaxEndpoint> endpoint;
+  TargetText<kMaxPublicEndpoint> public_endpoint;
   TargetText<kMaxRegion> region;
   // up.s3.bucket, up.sc.account or up.az.container.
   TargetText<kMaxBucket> bucket;

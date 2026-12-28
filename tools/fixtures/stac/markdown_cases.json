@@ -1,6 +1,6 @@
 {
- "source": "stac-opensensor 3e0b05687dfab94c673f75c763667bed745d9a9f scripts/portolan.mjs",
- "portolan_sha256": "27d52fe9d3c0e8f2b5395af8588aa2aaf14b4218b204892814b9e28ec447d4a4",
+ "source": "stac-opensensor a4140af6d04bdbe149dfee002295dde9b6c4754e scripts/portolan.mjs",
+ "portolan_sha256": "f87a8ac6d769d3892e9d604c380e2e4acca2429ec9cca909c7d90c4e6e52b23f",
  "width": 120,
  "cases": [
   {
@@ -9485,7 +9485,2263 @@
     ]
    ],
    "readme": "# Osu air sensor\n\nA fixed Thing, M5Stack CoreS3 with Plantower PMSA003, Bosch Sensortec BMI270 and BMM150, and Lite-On LTR-553ALS-WA. Each\nItem is one Parquet file of 10 second samples.\n\n## Data\n\n- Thing id `3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13`, a fixed Thing with one row every 10 s.\n- Data from 2026-10-24T13:00:00.412305Z on, last updated 2026-10-24T13:14:50.412328Z.\n- Parquet files with a native GEOMETRY point column, in Source Cooperative, at\n  `s3://walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=*/month=*/day=*/*.parquet`.\n- Over https at <https://data.source.coop/walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/>.\n  Each file has a STAC Item beside it with the same name and `.json`.\n- Folders are `year=YYYY/month=MM/day=DD/`, the UTC date of the file window, zero padded.\n- The time column is `event_time_utc_us` and the geometry column is `geometry`.\n\n## Columns\n\n| Column | Type | Unit | Role | Quantity |\n| --- | --- | --- | --- | --- |\n| `event_time_utc_us` | int64 | `us` | coordinate | Time |\n| `boot_id` | int64 | `1` | referenceInformation | Boot identifier |\n| `sequence` | int32 | `{count}` | referenceInformation | Sample sequence number |\n| `time_source` | uint8 | `{code}` | qualityInformation | Time source |\n| `h3_cell_id` | int64 | `{h3_index}` | referenceInformation | H3 cell |\n| `location_source` | uint8 | `{code}` | qualityInformation | Location source |\n| `geometry` | geometry |  | coordinate | Cell centre point |\n| `sensor_status` | uint8 | `{code}` | qualityInformation | Particle sensor status |\n| `pm1_ug_m3` | float | `ug/m3` | physicalMeasurement | PM1 mass concentration |\n| `pm25_ug_m3` | float | `ug/m3` | physicalMeasurement | PM2.5 |\n| `pm10_ug_m3` | float | `ug/m3` | physicalMeasurement | PM10 |\n| `pm1_cf1_ug_m3` | float | `ug/m3` | physicalMeasurement | PM1 mass concentration, CF=1 |\n| `pm25_cf1_ug_m3` | float | `ug/m3` | physicalMeasurement | PM2.5 mass concentration, CF=1 |\n| `pm10_cf1_ug_m3` | float | `ug/m3` | physicalMeasurement | PM10 mass concentration, CF=1 |\n| `particles_gt03_per_01l` | int32 | `{particles}/dL` | physicalMeasurement | Particles larger than 0.3 µm |\n| `particles_gt05_per_01l` | int32 | `{particles}/dL` | physicalMeasurement | Particles larger than 0.5 µm |\n| `particles_gt10_per_01l` | int32 | `{particles}/dL` | physicalMeasurement | Particles larger than 1 µm |\n| `particles_gt25_per_01l` | int32 | `{particles}/dL` | physicalMeasurement | Particles larger than 2.5 µm |\n| `particles_gt50_per_01l` | int32 | `{particles}/dL` | physicalMeasurement | Particles larger than 5 µm |\n| `particles_gt100_per_01l` | int32 | `{particles}/dL` | physicalMeasurement | Particles larger than 10 µm |\n| `accel_x_g` | float | `[g]` | auxiliaryInformation | Acceleration X |\n| `accel_y_g` | float | `[g]` | auxiliaryInformation | Acceleration Y |\n| `accel_z_g` | float | `[g]` | auxiliaryInformation | Acceleration Z |\n| `gyro_x_dps` | float | `deg/s` | auxiliaryInformation | Rotation rate X |\n| `gyro_y_dps` | float | `deg/s` | auxiliaryInformation | Rotation rate Y |\n| `gyro_z_dps` | float | `deg/s` | auxiliaryInformation | Rotation rate Z |\n| `mag_x_raw` | int32 | `{raw_count}` | auxiliaryInformation | Magnetic field X, raw |\n| `mag_y_raw` | int32 | `{raw_count}` | auxiliaryInformation | Magnetic field Y, raw |\n| `mag_z_raw` | int32 | `{raw_count}` | auxiliaryInformation | Magnetic field Z, raw |\n| `imu_temperature_c` | float | `Cel` | auxiliaryInformation | Board temperature |\n| `light_ch0_raw` | int32 | `{raw_count}` | physicalMeasurement | Light, visible and infrared, raw |\n| `light_ch1_raw` | int32 | `{raw_count}` | physicalMeasurement | Light, infrared, raw |\n| `proximity_raw` | int32 | `{raw_count}` | physicalMeasurement | Proximity, raw |\n| `light_status` | uint8 | `{code}` | qualityInformation | Light sensor status |\n| `vbus_mv` | int32 | `mV` | auxiliaryInformation | USB bus voltage |\n| `battery_mv` | int32 | `mV` | auxiliaryInformation | Battery voltage |\n| `battery_percent` | float | `%` | auxiliaryInformation | Battery charge |\n| `charging_status` | uint8 | `{code}` | auxiliaryInformation | Charging status |\n\n## Reading\n\n```sql\nCREATE SECRET (TYPE s3, ENDPOINT 'data.source.coop', URL_STYLE 'path', REGION 'us-west-2');\nSELECT * FROM read_parquet(\n  's3://walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=*/month=*/day=*/*.parquet',\n  hive_partitioning = true,\n  hive_types = {'year': 'INTEGER', 'month': 'INTEGER', 'day': 'INTEGER'},\n  union_by_name = true)\nORDER BY event_time_utc_us;\n```\n\nRead the year, month and day keys as integers and union the files by column name,\nbecause files from older firmware can have other columns.\n\n## License\n\nLicense CC-BY-4.0, <https://creativecommons.org/licenses/by/4.0/>.\nCredit Osu air sensor owner when you use the data.\n\n## Provenance\n\n- Producer Osu air sensor owner. Host Walkthru.Earth, <https://walkthru.earth>.\n- Measured by the board the\n  [board template](https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/2c290185a4db613935b36ff46ba6869b48ce45d7/docs/shared/templates/m5stack-cores3/66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6.json)\n  describes.\n- Columns from the\n  [firmware column dictionary](https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/b7ca67c2cd2f7f5dbec6a555b2b57a4c736af4df/firmware/esp-idf-cores3/bringup/telemetry_fields.inc).\n- The board wrote this README, the [Collection](./collection.json) and every File Item.\n- Locations are H3 resolution 8 cells, never the device position.\n",
-   "agents": "# Osu air sensor, guide for AI agents\n\nThis folder is one OpenSensor Thing, `3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13`. Its metadata is in\n[collection.json](./collection.json).\n\n## Access\n\n- List and read the Parquet files with the glob\n  `s3://walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=*/month=*/day=*/*.parquet`,\n  anonymous read.\n- The store is Source Cooperative, described by `storage:schemes` in collection.json.\n- One file over https is\n  `https://data.source.coop/walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=YYYY/month=MM/day=DD/<file>.parquet`.\n- `<file>` is `data_HHMM`, the UTC start of its 15 minute window. More files of the window are `data_HHMM_02`,\n  `data_HHMM_03` and so on.\n- Without a listing, ask for each `.parquet` in turn and stop after two in a row are missing. This is a quick look.\n  Numbers can be skipped, so it can miss a file. Only a listing finds every file.\n- `updated` in collection.json counts only files with an Item, and a file can arrive weeks late. List the day folders\n  again.\n- Set `hive_types` so the zero padded keys read as integers, and `union_by_name = true`.\n- GDAL opens one file at a time as\n  `/vsis3/walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=YYYY/month=MM/day=DD/<file>.parquet`\n  with `AWS_S3_ENDPOINT=data.source.coop`, `AWS_VIRTUAL_HOSTING=FALSE`, `AWS_REGION=us-west-2` and\n  `AWS_NO_SIGN_REQUEST=YES`.\n- A file with a location has a STAC Item beside it, `<file>.json`, with row count, time range and column statistics.\n\n## Schema\n\n- `event_time_utc_us` is the sample time in UTC microseconds, `TIMESTAMP(MICROS, UTC)`.\n- `geometry` is the centre of the H3 resolution 8 cell, never the device position.\n- Measurement columns are `pm1_ug_m3`, `pm25_ug_m3`, `pm10_ug_m3`, `pm1_cf1_ug_m3`, `pm25_cf1_ug_m3`, `pm10_cf1_ug_m3`,\n  `particles_gt03_per_01l`, `particles_gt05_per_01l`, `particles_gt10_per_01l`, `particles_gt25_per_01l`,\n  `particles_gt50_per_01l`, `particles_gt100_per_01l`, `light_ch0_raw`, `light_ch1_raw` and `proximity_raw`.\n- The main metric is `pm25_ug_m3`.\n- Units are UCUM codes in `unit` of each column in collection.json. `opensensor:property` names the quantity.\n- A null value means no valid reading. A missing reading is never written as zero.\n\n## Quality\n\n- A value counts only when it is not null and passes the `opensensor:valid_when` gate of its column.\n- `opensensor:settle_s` is the warm-up after power on. It removes no row, so skip those seconds yourself when needed.\n- `opensensor:plausible_range` flags suspect values. It does not mark them missing.\n- `opensensor:aggregate` says how a column rolls up over time, such as mean or mode.\n- One window can hold more than one file, after a reboot for example. Read them all.\n- A repeated row has the same Thing, boot id and `sequence`. Drop repeats by those and never by time.\n\n## Queries\n\n```sql\nCREATE SECRET (TYPE s3, ENDPOINT 'data.source.coop', URL_STYLE 'path', REGION 'us-west-2');\nSELECT date_trunc('hour', event_time_utc_us) AS hour,\n  avg(pm25_ug_m3) FILTER (WHERE pms_ok = null) AS mean_pm25_ug_m3\nFROM read_parquet(\n  's3://walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=*/month=*/day=*/*.parquet',\n  hive_partitioning = true,\n  hive_types = {'year': 'INTEGER', 'month': 'INTEGER', 'day': 'INTEGER'},\n  union_by_name = true)\nGROUP BY hour ORDER BY hour;\n```\n\n## Related\n\n- [README.md](./README.md) for people, with license and provenance.\n- The [root catalog](../catalog.json) lists every Thing of this store.\n- The [OpenSensor profile](https://github.com/walkthru-earth/stac-opensensor) defines every `opensensor:` field.\n"
+   "agents": "# Osu air sensor, guide for AI agents\n\nThis folder is one OpenSensor Thing, `3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13`. Its metadata is in\n[collection.json](./collection.json).\n\n## Access\n\n- List and read the Parquet files with the glob\n  `s3://walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=*/month=*/day=*/*.parquet`,\n  anonymous read.\n- The store is Source Cooperative, described by `storage:schemes` in collection.json.\n- One file over https is\n  `https://data.source.coop/walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=YYYY/month=MM/day=DD/<file>.parquet`.\n- `<file>` is `data_HHMM`, the UTC start of its 15 minute window. More files of the window are `data_HHMM_02`,\n  `data_HHMM_03` and so on.\n- Without a listing, ask for each `.parquet` in turn and stop after two in a row are missing. This is a quick look.\n  Numbers can be skipped, so it can miss a file. Only a listing finds every file.\n- `updated` in collection.json counts only files with an Item, and a file can arrive weeks late. List the day folders\n  again.\n- Set `hive_types` so the zero padded keys read as integers, and `union_by_name = true`.\n- GDAL opens one file at a time as\n  `/vsis3/walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=YYYY/month=MM/day=DD/<file>.parquet`\n  with `AWS_S3_ENDPOINT=data.source.coop`, `AWS_VIRTUAL_HOSTING=FALSE`, `AWS_REGION=us-west-2` and\n  `AWS_NO_SIGN_REQUEST=YES`.\n- A file with a location has a STAC Item beside it, `<file>.json`, with row count, time range and column statistics.\n\n## Schema\n\n- `event_time_utc_us` is the sample time in UTC microseconds, `TIMESTAMP(MICROS, UTC)`.\n- `geometry` is the centre of the H3 resolution 8 cell, never the device position.\n- Measurement columns are `pm1_ug_m3`, `pm25_ug_m3`, `pm10_ug_m3`, `pm1_cf1_ug_m3`, `pm25_cf1_ug_m3`, `pm10_cf1_ug_m3`,\n  `particles_gt03_per_01l`, `particles_gt05_per_01l`, `particles_gt10_per_01l`, `particles_gt25_per_01l`,\n  `particles_gt50_per_01l`, `particles_gt100_per_01l`, `light_ch0_raw`, `light_ch1_raw` and `proximity_raw`.\n- The main metric is `pm25_ug_m3`.\n- Units are UCUM codes in `unit` of each column in collection.json. `opensensor:property` names the quantity.\n- A null value means no valid reading. A missing reading is never written as zero.\n\n## Quality\n\n- A value counts only when it is not null and passes the `opensensor:valid_when` gate of its column.\n- `opensensor:settle_s` is the warm-up after power on. It removes no row, so skip those seconds yourself when needed.\n- `opensensor:plausible_range` flags suspect values. It does not mark them missing.\n- `opensensor:aggregate` says how a column rolls up over time, such as mean or mode.\n- One window can hold more than one file, after a reboot for example. Read them all.\n- A repeated row has the same Thing, boot id and `sequence`. Drop repeats by those and never by time.\n\n## Queries\n\n```sql\nCREATE SECRET (TYPE s3, ENDPOINT 'data.source.coop', URL_STYLE 'path', REGION 'us-west-2');\nSELECT date_trunc('hour', event_time_utc_us) AS hour,\n  avg(pm25_ug_m3) FILTER (WHERE pms_ok = 'null') AS mean_pm25_ug_m3\nFROM read_parquet(\n  's3://walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=*/month=*/day=*/*.parquet',\n  hive_partitioning = true,\n  hive_types = {'year': 'INTEGER', 'month': 'INTEGER', 'day': 'INTEGER'},\n  union_by_name = true)\nGROUP BY hour ORDER BY hour;\n```\n\n## Related\n\n- [README.md](./README.md) for people, with license and provenance.\n- The [root catalog](../catalog.json) lists every Thing of this store.\n- The [OpenSensor profile](https://github.com/walkthru-earth/stac-opensensor) defines every `opensensor:` field.\n"
+  },
+  {
+   "name": "names that SQL must quote",
+   "members": [
+    [
+     "type"
+    ],
+    [
+     "stac_version"
+    ],
+    [
+     "stac_extensions"
+    ],
+    [
+     "id"
+    ],
+    [
+     "title"
+    ],
+    [
+     "description"
+    ],
+    [
+     "license"
+    ],
+    [
+     "keywords"
+    ],
+    [
+     "instruments"
+    ],
+    [
+     "providers"
+    ],
+    [
+     "updated"
+    ],
+    [
+     "extent"
+    ],
+    [
+     "opensensor:sample_interval_s"
+    ],
+    [
+     "opensensor:mobility"
+    ],
+    [
+     "opensensor:primary",
+     "2nd pm"
+    ],
+    [
+     "partition:scheme"
+    ],
+    [
+     "partition:strategy"
+    ],
+    [
+     "partition:keys"
+    ],
+    [
+     "partition:glob"
+    ],
+    [
+     "storage:schemes"
+    ],
+    [
+     "opensensor:scales"
+    ],
+    [
+     "assets"
+    ],
+    [
+     "item_assets",
+     {
+      "data": {
+       "type": "application/vnd.apache.parquet",
+       "roles": [
+        "data"
+       ],
+       "table:primary_datetime": "utc-time",
+       "table:primary_geometry": "geometry",
+       "table:columns": [
+        {
+         "name": "event_time_utc_us",
+         "title": "Time",
+         "opensensor:title_i18n": {
+          "ar": "الوقت"
+         },
+         "type": "int64",
+         "unit": "us",
+         "roles": [
+          "coordinate"
+         ],
+         "cf:standard_name": "time",
+         "opensensor:property": "http://vocab.nerc.ac.uk/collection/P07/current/CFSN0115/",
+         "opensensor:procedure": "clock",
+         "opensensor:field_id": 1,
+         "opensensor:aggregate": "point",
+         "opensensor:decimals": 0,
+         "opensensor:group": "time"
+        },
+        {
+         "name": "boot_id",
+         "title": "Boot identifier",
+         "opensensor:title_i18n": {
+          "ar": "معرّف الإقلاع"
+         },
+         "description": "The first 64 bits of the boot_id in the file footer, as a signed number.",
+         "opensensor:description_i18n": {
+          "ar": "أول 64 بت من boot_id في تذييل الملف، كرقم بإشارة."
+         },
+         "type": "int64",
+         "unit": "1",
+         "roles": [
+          "referenceInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:boot_identifier",
+         "opensensor:procedure": "identity",
+         "opensensor:field_id": 2,
+         "opensensor:aggregate": "mode",
+         "opensensor:decimals": 0,
+         "opensensor:group": "device"
+        },
+        {
+         "name": "sequence",
+         "title": "Sample sequence number",
+         "opensensor:title_i18n": {
+          "ar": "رقم تسلسل العينة"
+         },
+         "type": "int32",
+         "unit": "{count}",
+         "roles": [
+          "referenceInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:sample_sequence_number",
+         "opensensor:procedure": "logger",
+         "opensensor:field_id": 3,
+         "opensensor:aggregate": "point",
+         "opensensor:decimals": 0,
+         "opensensor:group": "device"
+        },
+        {
+         "name": "time_source",
+         "title": "Time source",
+         "opensensor:title_i18n": {
+          "ar": "مصدر الوقت"
+         },
+         "type": "uint8",
+         "unit": "{code}",
+         "roles": [
+          "qualityInformation"
+         ],
+         "classification:classes": [
+          {
+           "value": 0,
+           "name": "none"
+          },
+          {
+           "value": 1,
+           "name": "host"
+          },
+          {
+           "value": 2,
+           "name": "rtc"
+          },
+          {
+           "value": 3,
+           "name": "network"
+          }
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:clock_status",
+         "opensensor:procedure": "clock",
+         "opensensor:field_id": 4,
+         "opensensor:aggregate": "mode",
+         "opensensor:decimals": 0,
+         "opensensor:group": "time"
+        },
+        {
+         "name": "h3_cell_id",
+         "title": "H3 cell",
+         "opensensor:title_i18n": {
+          "ar": "خلية H3"
+         },
+         "type": "int64",
+         "unit": "{h3_index}",
+         "roles": [
+          "referenceInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:h3_cell_index",
+         "opensensor:procedure": "h3_grid",
+         "opensensor:field_id": 5,
+         "opensensor:valid_when": {
+          "column": "h3_cell_id",
+          "finite": true
+         },
+         "opensensor:aggregate": "mode",
+         "opensensor:decimals": 0,
+         "opensensor:group": "location"
+        },
+        {
+         "name": "location_source",
+         "title": "Location source",
+         "opensensor:title_i18n": {
+          "ar": "مصدر الموقع"
+         },
+         "type": "uint8",
+         "unit": "{code}",
+         "roles": [
+          "qualityInformation"
+         ],
+         "classification:classes": [
+          {
+           "value": 0,
+           "name": "none",
+           "nodata": true
+          },
+          {
+           "value": 1,
+           "name": "configured"
+          },
+          {
+           "value": 2,
+           "name": "gnss"
+          },
+          {
+           "value": 3,
+           "name": "phone"
+          }
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:location_source",
+         "opensensor:procedure": "h3_grid",
+         "opensensor:field_id": 6,
+         "opensensor:valid_when": {
+          "column": "location_source",
+          "finite": true
+         },
+         "opensensor:aggregate": "mode",
+         "opensensor:decimals": 0,
+         "opensensor:group": "location"
+        },
+        {
+         "name": "geometry",
+         "title": "Cell centre point",
+         "opensensor:title_i18n": {
+          "ar": "نقطة مركز الخلية"
+         },
+         "type": "geometry",
+         "roles": [
+          "coordinate"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:h3_cell_center_point",
+         "opensensor:procedure": "h3_grid_center",
+         "opensensor:field_id": 7,
+         "opensensor:aggregate": "mode",
+         "opensensor:decimals": 0,
+         "opensensor:group": "location"
+        },
+        {
+         "name": "sensor_status",
+         "title": "Particle sensor status",
+         "opensensor:title_i18n": {
+          "ar": "حالة مستشعر الجسيمات"
+         },
+         "type": "uint8",
+         "unit": "{code}",
+         "roles": [
+          "qualityInformation"
+         ],
+         "classification:classes": [
+          {
+           "value": 0,
+           "name": "missing",
+           "nodata": true,
+           "title": "Sensor missing"
+          },
+          {
+           "value": 1,
+           "name": "warming",
+           "title": "Warming up"
+          },
+          {
+           "value": 2,
+           "name": "stale",
+           "title": "No fresh reading"
+          },
+          {
+           "value": 3,
+           "name": "sensor-error",
+           "title": "Sensor error"
+          },
+          {
+           "value": 4,
+           "name": "valid",
+           "title": "Valid"
+          }
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:particle_sensor_status",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 8,
+         "opensensor:aggregate": "mode",
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "pm1_ug_m3",
+         "title": "PM1 mass concentration",
+         "opensensor:title_i18n": {
+          "ar": "تركيز كتلة الجسيمات PM1"
+         },
+         "type": "float",
+         "unit": "ug/m3",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "cf:standard_name": "mass_concentration_of_pm1_ambient_aerosol_particles_in_air",
+         "opensensor:property": "http://vocab.nerc.ac.uk/standard_name/mass_concentration_of_pm1_ambient_aerosol_particles_in_air/",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 9,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          1000
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "2nd pm",
+         "title": "PM2.5",
+         "opensensor:title_i18n": {
+          "ar": "تركيز كتلة الجسيمات PM2.5"
+         },
+         "type": "float",
+         "unit": "ug/m3",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "cf:standard_name": "mass_concentration_of_pm2p5_ambient_aerosol_particles_in_air",
+         "opensensor:property": "http://vocab.nerc.ac.uk/collection/P07/current/YUDG9DXK/",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 10,
+         "opensensor:valid_when": {
+          "column": "pm ok",
+          "equals": 1
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          1000
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate",
+         "opensensor:scale": "who-2021-pm25"
+        },
+        {
+         "name": "pm10_ug_m3",
+         "title": "PM10",
+         "opensensor:title_i18n": {
+          "ar": "تركيز كتلة الجسيمات PM10"
+         },
+         "type": "float",
+         "unit": "ug/m3",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "cf:standard_name": "mass_concentration_of_pm10_ambient_aerosol_particles_in_air",
+         "opensensor:property": "http://vocab.nerc.ac.uk/standard_name/mass_concentration_of_pm10_ambient_aerosol_particles_in_air/",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 11,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          1000
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate",
+         "opensensor:scale": "who-2021-pm10"
+        },
+        {
+         "name": "pm1_cf1_ug_m3",
+         "title": "PM1 mass concentration, CF=1",
+         "opensensor:title_i18n": {
+          "ar": "تركيز كتلة الجسيمات PM1، CF=1"
+         },
+         "type": "float",
+         "unit": "ug/m3",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:pm1_cf1_mass_concentration",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 17,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          1000
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "pm25_cf1_ug_m3",
+         "title": "PM2.5 mass concentration, CF=1",
+         "opensensor:title_i18n": {
+          "ar": "تركيز كتلة الجسيمات PM2.5، CF=1"
+         },
+         "type": "float",
+         "unit": "ug/m3",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:pm25_cf1_mass_concentration",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 18,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          1000
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "pm10_cf1_ug_m3",
+         "title": "PM10 mass concentration, CF=1",
+         "opensensor:title_i18n": {
+          "ar": "تركيز كتلة الجسيمات PM10، CF=1"
+         },
+         "type": "float",
+         "unit": "ug/m3",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:pm10_cf1_mass_concentration",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 19,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          1000
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "particles_gt03_per_01l",
+         "title": "Particles larger than 0.3 µm",
+         "opensensor:title_i18n": {
+          "ar": "الجسيمات الأكبر من 0.3 ميكرومتر"
+         },
+         "type": "int32",
+         "unit": "{particles}/dL",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:particle_count_gt_0p3um",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 20,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          65535
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "particles_gt05_per_01l",
+         "title": "Particles larger than 0.5 µm",
+         "opensensor:title_i18n": {
+          "ar": "الجسيمات الأكبر من 0.5 ميكرومتر"
+         },
+         "type": "int32",
+         "unit": "{particles}/dL",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:particle_count_gt_0p5um",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 21,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          65535
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "particles_gt10_per_01l",
+         "title": "Particles larger than 1 µm",
+         "opensensor:title_i18n": {
+          "ar": "الجسيمات الأكبر من 1 ميكرومتر"
+         },
+         "type": "int32",
+         "unit": "{particles}/dL",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:particle_count_gt_1um",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 22,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          65535
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "particles_gt25_per_01l",
+         "title": "Particles larger than 2.5 µm",
+         "opensensor:title_i18n": {
+          "ar": "الجسيمات الأكبر من 2.5 ميكرومتر"
+         },
+         "type": "int32",
+         "unit": "{particles}/dL",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:particle_count_gt_2p5um",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 23,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          65535
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "particles_gt50_per_01l",
+         "title": "Particles larger than 5 µm",
+         "opensensor:title_i18n": {
+          "ar": "الجسيمات الأكبر من 5 ميكرومتر"
+         },
+         "type": "int32",
+         "unit": "{particles}/dL",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:particle_count_gt_5um",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 24,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          65535
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "particles_gt100_per_01l",
+         "title": "Particles larger than 10 µm",
+         "opensensor:title_i18n": {
+          "ar": "الجسيمات الأكبر من 10 ميكرومتر"
+         },
+         "type": "int32",
+         "unit": "{particles}/dL",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:particle_count_gt_10um",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 25,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          65535
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "accel_x_g",
+         "title": "Acceleration X",
+         "opensensor:title_i18n": {
+          "ar": "التسارع X"
+         },
+         "type": "float",
+         "unit": "[g]",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:acceleration_x",
+         "opensensor:procedure": "m5_imu",
+         "opensensor:field_id": 26,
+         "opensensor:valid_when": {
+          "column": "accel_x_g",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 3,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "accel_y_g",
+         "title": "Acceleration Y",
+         "opensensor:title_i18n": {
+          "ar": "التسارع Y"
+         },
+         "type": "float",
+         "unit": "[g]",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:acceleration_y",
+         "opensensor:procedure": "m5_imu",
+         "opensensor:field_id": 27,
+         "opensensor:valid_when": {
+          "column": "accel_y_g",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 3,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "accel_z_g",
+         "title": "Acceleration Z",
+         "opensensor:title_i18n": {
+          "ar": "التسارع Z"
+         },
+         "type": "float",
+         "unit": "[g]",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:acceleration_z",
+         "opensensor:procedure": "m5_imu",
+         "opensensor:field_id": 28,
+         "opensensor:valid_when": {
+          "column": "accel_z_g",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 3,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "gyro_x_dps",
+         "title": "Rotation rate X",
+         "opensensor:title_i18n": {
+          "ar": "معدل الدوران X"
+         },
+         "type": "float",
+         "unit": "deg/s",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:angular_rate_x",
+         "opensensor:procedure": "m5_imu",
+         "opensensor:field_id": 29,
+         "opensensor:valid_when": {
+          "column": "gyro_x_dps",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 2,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "gyro_y_dps",
+         "title": "Rotation rate Y",
+         "opensensor:title_i18n": {
+          "ar": "معدل الدوران Y"
+         },
+         "type": "float",
+         "unit": "deg/s",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:angular_rate_y",
+         "opensensor:procedure": "m5_imu",
+         "opensensor:field_id": 30,
+         "opensensor:valid_when": {
+          "column": "gyro_y_dps",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 2,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "gyro_z_dps",
+         "title": "Rotation rate Z",
+         "opensensor:title_i18n": {
+          "ar": "معدل الدوران Z"
+         },
+         "type": "float",
+         "unit": "deg/s",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:angular_rate_z",
+         "opensensor:procedure": "m5_imu",
+         "opensensor:field_id": 31,
+         "opensensor:valid_when": {
+          "column": "gyro_z_dps",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 2,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "mag_x_raw",
+         "title": "Magnetic field X, raw",
+         "opensensor:title_i18n": {
+          "ar": "المجال المغناطيسي X، خام"
+         },
+         "type": "int32",
+         "unit": "{raw_count}",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:magnetic_field_x_raw",
+         "opensensor:procedure": "m5_imu_aux",
+         "opensensor:field_id": 32,
+         "opensensor:valid_when": {
+          "column": "mag_x_raw",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 0,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "mag_y_raw",
+         "title": "Magnetic field Y, raw",
+         "opensensor:title_i18n": {
+          "ar": "المجال المغناطيسي Y، خام"
+         },
+         "type": "int32",
+         "unit": "{raw_count}",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:magnetic_field_y_raw",
+         "opensensor:procedure": "m5_imu_aux",
+         "opensensor:field_id": 33,
+         "opensensor:valid_when": {
+          "column": "mag_y_raw",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 0,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "mag_z_raw",
+         "title": "Magnetic field Z, raw",
+         "opensensor:title_i18n": {
+          "ar": "المجال المغناطيسي Z، خام"
+         },
+         "type": "int32",
+         "unit": "{raw_count}",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:magnetic_field_z_raw",
+         "opensensor:procedure": "m5_imu_aux",
+         "opensensor:field_id": 34,
+         "opensensor:valid_when": {
+          "column": "mag_z_raw",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 0,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "imu_temperature_c",
+         "title": "Board temperature",
+         "opensensor:title_i18n": {
+          "ar": "حرارة اللوحة"
+         },
+         "type": "float",
+         "unit": "Cel",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:board_temperature",
+         "opensensor:procedure": "m5_imu",
+         "opensensor:field_id": 35,
+         "opensensor:valid_when": {
+          "column": "imu_temperature_c",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          -40,
+          85
+         ],
+         "opensensor:decimals": 1,
+         "opensensor:group": "device"
+        },
+        {
+         "name": "light_ch0_raw",
+         "title": "Light, visible and infrared, raw",
+         "opensensor:title_i18n": {
+          "ar": "الضوء، المرئي وتحت الأحمر، خام"
+         },
+         "type": "int32",
+         "unit": "{raw_count}",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:ambient_light_visible_and_infrared_raw",
+         "opensensor:procedure": "ltr553",
+         "opensensor:field_id": 36,
+         "opensensor:valid_when": {
+          "column": "light_status",
+          "equals": 3
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          65535
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "light"
+        },
+        {
+         "name": "light_ch1_raw",
+         "title": "Light, infrared, raw",
+         "opensensor:title_i18n": {
+          "ar": "الضوء، تحت الأحمر، خام"
+         },
+         "type": "int32",
+         "unit": "{raw_count}",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:ambient_light_infrared_raw",
+         "opensensor:procedure": "ltr553",
+         "opensensor:field_id": 37,
+         "opensensor:valid_when": {
+          "column": "light_status",
+          "equals": 3
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          65535
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "light"
+        },
+        {
+         "name": "proximity_raw",
+         "title": "Proximity, raw",
+         "opensensor:title_i18n": {
+          "ar": "القرب، خام"
+         },
+         "type": "int32",
+         "unit": "{raw_count}",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:proximity_raw",
+         "opensensor:procedure": "ltr553",
+         "opensensor:field_id": 38,
+         "opensensor:valid_when": {
+          "column": "proximity_raw",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          2047
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "light"
+        },
+        {
+         "name": "light_status",
+         "title": "Light sensor status",
+         "opensensor:title_i18n": {
+          "ar": "حالة مستشعر الضوء"
+         },
+         "type": "uint8",
+         "unit": "{code}",
+         "roles": [
+          "qualityInformation"
+         ],
+         "classification:classes": [
+          {
+           "value": 0,
+           "name": "unavailable",
+           "nodata": true
+          },
+          {
+           "value": 1,
+           "name": "not-fresh"
+          },
+          {
+           "value": 2,
+           "name": "invalid"
+          },
+          {
+           "value": 3,
+           "name": "valid"
+          },
+          {
+           "value": 4,
+           "name": "io-error"
+          }
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:ambient_light_status",
+         "opensensor:procedure": "ltr553",
+         "opensensor:field_id": 39,
+         "opensensor:aggregate": "mode",
+         "opensensor:decimals": 0,
+         "opensensor:group": "light"
+        },
+        {
+         "name": "vbus_mv",
+         "title": "USB bus voltage",
+         "opensensor:title_i18n": {
+          "ar": "جهد ناقل USB"
+         },
+         "type": "int32",
+         "unit": "mV",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:usb_bus_voltage",
+         "opensensor:procedure": "m5_power",
+         "opensensor:field_id": 40,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          5500
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "power"
+        },
+        {
+         "name": "battery_mv",
+         "title": "Battery voltage",
+         "opensensor:title_i18n": {
+          "ar": "جهد البطارية"
+         },
+         "type": "int32",
+         "unit": "mV",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:battery_voltage",
+         "opensensor:procedure": "m5_power",
+         "opensensor:field_id": 41,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          2500,
+          4500
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "power"
+        },
+        {
+         "name": "battery_percent",
+         "title": "Battery charge",
+         "opensensor:title_i18n": {
+          "ar": "نسبة شحن البطارية"
+         },
+         "type": "float",
+         "unit": "%",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:battery_state_of_charge",
+         "opensensor:procedure": "m5_power",
+         "opensensor:field_id": 42,
+         "opensensor:aggregate": "point",
+         "opensensor:plausible_range": [
+          0,
+          100
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "power"
+        },
+        {
+         "name": "charging_status",
+         "title": "Charging status",
+         "opensensor:title_i18n": {
+          "ar": "حالة الشحن"
+         },
+         "type": "uint8",
+         "unit": "{code}",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "classification:classes": [
+          {
+           "value": 0,
+           "name": "discharging"
+          },
+          {
+           "value": 1,
+           "name": "charging"
+          },
+          {
+           "value": 2,
+           "name": "unknown",
+           "nodata": true
+          }
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:battery_charging_status",
+         "opensensor:procedure": "m5_power",
+         "opensensor:field_id": 43,
+         "opensensor:aggregate": "mode",
+         "opensensor:decimals": 0,
+         "opensensor:group": "power"
+        }
+       ]
+      }
+     }
+    ],
+    [
+     "links"
+    ]
+   ],
+   "readme": "# Osu air sensor\n\nA fixed Thing, M5Stack CoreS3 with Plantower PMSA003, Bosch Sensortec BMI270 and BMM150, and Lite-On LTR-553ALS-WA. Each\nItem is one Parquet file of 10 second samples.\n\n## Data\n\n- Thing id `3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13`, a fixed Thing with one row every 10 s.\n- Data from 2026-10-24T13:00:00.412305Z on, last updated 2026-10-24T13:14:50.412328Z.\n- Parquet files with a native GEOMETRY point column, in Source Cooperative, at\n  `s3://walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=*/month=*/day=*/*.parquet`.\n- Over https at <https://data.source.coop/walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/>.\n  Each file has a STAC Item beside it with the same name and `.json`.\n- Folders are `year=YYYY/month=MM/day=DD/`, the UTC date of the file window, zero padded.\n- The time column is `utc-time` and the geometry column is `geometry`.\n\n## Columns\n\n| Column | Type | Unit | Role | Quantity |\n| --- | --- | --- | --- | --- |\n| `event_time_utc_us` | int64 | `us` | coordinate | Time |\n| `boot_id` | int64 | `1` | referenceInformation | Boot identifier |\n| `sequence` | int32 | `{count}` | referenceInformation | Sample sequence number |\n| `time_source` | uint8 | `{code}` | qualityInformation | Time source |\n| `h3_cell_id` | int64 | `{h3_index}` | referenceInformation | H3 cell |\n| `location_source` | uint8 | `{code}` | qualityInformation | Location source |\n| `geometry` | geometry |  | coordinate | Cell centre point |\n| `sensor_status` | uint8 | `{code}` | qualityInformation | Particle sensor status |\n| `pm1_ug_m3` | float | `ug/m3` | physicalMeasurement | PM1 mass concentration |\n| `2nd pm` | float | `ug/m3` | physicalMeasurement | PM2.5 |\n| `pm10_ug_m3` | float | `ug/m3` | physicalMeasurement | PM10 |\n| `pm1_cf1_ug_m3` | float | `ug/m3` | physicalMeasurement | PM1 mass concentration, CF=1 |\n| `pm25_cf1_ug_m3` | float | `ug/m3` | physicalMeasurement | PM2.5 mass concentration, CF=1 |\n| `pm10_cf1_ug_m3` | float | `ug/m3` | physicalMeasurement | PM10 mass concentration, CF=1 |\n| `particles_gt03_per_01l` | int32 | `{particles}/dL` | physicalMeasurement | Particles larger than 0.3 µm |\n| `particles_gt05_per_01l` | int32 | `{particles}/dL` | physicalMeasurement | Particles larger than 0.5 µm |\n| `particles_gt10_per_01l` | int32 | `{particles}/dL` | physicalMeasurement | Particles larger than 1 µm |\n| `particles_gt25_per_01l` | int32 | `{particles}/dL` | physicalMeasurement | Particles larger than 2.5 µm |\n| `particles_gt50_per_01l` | int32 | `{particles}/dL` | physicalMeasurement | Particles larger than 5 µm |\n| `particles_gt100_per_01l` | int32 | `{particles}/dL` | physicalMeasurement | Particles larger than 10 µm |\n| `accel_x_g` | float | `[g]` | auxiliaryInformation | Acceleration X |\n| `accel_y_g` | float | `[g]` | auxiliaryInformation | Acceleration Y |\n| `accel_z_g` | float | `[g]` | auxiliaryInformation | Acceleration Z |\n| `gyro_x_dps` | float | `deg/s` | auxiliaryInformation | Rotation rate X |\n| `gyro_y_dps` | float | `deg/s` | auxiliaryInformation | Rotation rate Y |\n| `gyro_z_dps` | float | `deg/s` | auxiliaryInformation | Rotation rate Z |\n| `mag_x_raw` | int32 | `{raw_count}` | auxiliaryInformation | Magnetic field X, raw |\n| `mag_y_raw` | int32 | `{raw_count}` | auxiliaryInformation | Magnetic field Y, raw |\n| `mag_z_raw` | int32 | `{raw_count}` | auxiliaryInformation | Magnetic field Z, raw |\n| `imu_temperature_c` | float | `Cel` | auxiliaryInformation | Board temperature |\n| `light_ch0_raw` | int32 | `{raw_count}` | physicalMeasurement | Light, visible and infrared, raw |\n| `light_ch1_raw` | int32 | `{raw_count}` | physicalMeasurement | Light, infrared, raw |\n| `proximity_raw` | int32 | `{raw_count}` | physicalMeasurement | Proximity, raw |\n| `light_status` | uint8 | `{code}` | qualityInformation | Light sensor status |\n| `vbus_mv` | int32 | `mV` | auxiliaryInformation | USB bus voltage |\n| `battery_mv` | int32 | `mV` | auxiliaryInformation | Battery voltage |\n| `battery_percent` | float | `%` | auxiliaryInformation | Battery charge |\n| `charging_status` | uint8 | `{code}` | auxiliaryInformation | Charging status |\n\n## Reading\n\n```sql\nCREATE SECRET (TYPE s3, ENDPOINT 'data.source.coop', URL_STYLE 'path', REGION 'us-west-2');\nSELECT * FROM read_parquet(\n  's3://walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=*/month=*/day=*/*.parquet',\n  hive_partitioning = true,\n  hive_types = {'year': 'INTEGER', 'month': 'INTEGER', 'day': 'INTEGER'},\n  union_by_name = true)\nORDER BY \"utc-time\";\n```\n\nRead the year, month and day keys as integers and union the files by column name,\nbecause files from older firmware can have other columns.\n\n## License\n\nLicense CC-BY-4.0, <https://creativecommons.org/licenses/by/4.0/>.\nCredit Osu air sensor owner when you use the data.\n\n## Provenance\n\n- Producer Osu air sensor owner. Host Walkthru.Earth, <https://walkthru.earth>.\n- Measured by the board the\n  [board template](https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/2c290185a4db613935b36ff46ba6869b48ce45d7/docs/shared/templates/m5stack-cores3/66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6.json)\n  describes.\n- Columns from the\n  [firmware column dictionary](https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/b7ca67c2cd2f7f5dbec6a555b2b57a4c736af4df/firmware/esp-idf-cores3/bringup/telemetry_fields.inc).\n- The board wrote this README, the [Collection](./collection.json) and every File Item.\n- Locations are H3 resolution 8 cells, never the device position.\n",
+   "agents": "# Osu air sensor, guide for AI agents\n\nThis folder is one OpenSensor Thing, `3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13`. Its metadata is in\n[collection.json](./collection.json).\n\n## Access\n\n- List and read the Parquet files with the glob\n  `s3://walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=*/month=*/day=*/*.parquet`,\n  anonymous read.\n- The store is Source Cooperative, described by `storage:schemes` in collection.json.\n- One file over https is\n  `https://data.source.coop/walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=YYYY/month=MM/day=DD/<file>.parquet`.\n- `<file>` is `data_HHMM`, the UTC start of its 15 minute window. More files of the window are `data_HHMM_02`,\n  `data_HHMM_03` and so on.\n- Without a listing, ask for each `.parquet` in turn and stop after two in a row are missing. This is a quick look.\n  Numbers can be skipped, so it can miss a file. Only a listing finds every file.\n- `updated` in collection.json counts only files with an Item, and a file can arrive weeks late. List the day folders\n  again.\n- Set `hive_types` so the zero padded keys read as integers, and `union_by_name = true`.\n- GDAL opens one file at a time as\n  `/vsis3/walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=YYYY/month=MM/day=DD/<file>.parquet`\n  with `AWS_S3_ENDPOINT=data.source.coop`, `AWS_VIRTUAL_HOSTING=FALSE`, `AWS_REGION=us-west-2` and\n  `AWS_NO_SIGN_REQUEST=YES`.\n- A file with a location has a STAC Item beside it, `<file>.json`, with row count, time range and column statistics.\n\n## Schema\n\n- `utc-time` is the sample time in UTC microseconds, `TIMESTAMP(MICROS, UTC)`.\n- `geometry` is the centre of the H3 resolution 8 cell, never the device position.\n- Measurement columns are `pm1_ug_m3`, `2nd pm`, `pm10_ug_m3`, `pm1_cf1_ug_m3`, `pm25_cf1_ug_m3`, `pm10_cf1_ug_m3`,\n  `particles_gt03_per_01l`, `particles_gt05_per_01l`, `particles_gt10_per_01l`, `particles_gt25_per_01l`,\n  `particles_gt50_per_01l`, `particles_gt100_per_01l`, `light_ch0_raw`, `light_ch1_raw` and `proximity_raw`.\n- The main metric is `2nd pm`.\n- Units are UCUM codes in `unit` of each column in collection.json. `opensensor:property` names the quantity.\n- A null value means no valid reading. A missing reading is never written as zero.\n\n## Quality\n\n- A value counts only when it is not null and passes the `opensensor:valid_when` gate of its column.\n- `opensensor:settle_s` is the warm-up after power on. It removes no row, so skip those seconds yourself when needed.\n- `opensensor:plausible_range` flags suspect values. It does not mark them missing.\n- `opensensor:aggregate` says how a column rolls up over time, such as mean or mode.\n- One window can hold more than one file, after a reboot for example. Read them all.\n- A repeated row has the same Thing, boot id and `sequence`. Drop repeats by those and never by time.\n\n## Queries\n\n```sql\nCREATE SECRET (TYPE s3, ENDPOINT 'data.source.coop', URL_STYLE 'path', REGION 'us-west-2');\nSELECT date_trunc('hour', \"utc-time\") AS hour,\n  avg(\"2nd pm\") FILTER (WHERE \"pm ok\" = 1) AS \"mean_2nd pm\"\nFROM read_parquet(\n  's3://walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=*/month=*/day=*/*.parquet',\n  hive_partitioning = true,\n  hive_types = {'year': 'INTEGER', 'month': 'INTEGER', 'day': 'INTEGER'},\n  union_by_name = true)\nGROUP BY hour ORDER BY hour;\n```\n\n## Related\n\n- [README.md](./README.md) for people, with license and provenance.\n- The [root catalog](../catalog.json) lists every Thing of this store.\n- The [OpenSensor profile](https://github.com/walkthru-earth/stac-opensensor) defines every `opensensor:` field.\n"
+  },
+  {
+   "name": "finite gate on a name that starts with a digit",
+   "members": [
+    [
+     "type"
+    ],
+    [
+     "stac_version"
+    ],
+    [
+     "stac_extensions"
+    ],
+    [
+     "id"
+    ],
+    [
+     "title"
+    ],
+    [
+     "description"
+    ],
+    [
+     "license"
+    ],
+    [
+     "keywords"
+    ],
+    [
+     "instruments"
+    ],
+    [
+     "providers"
+    ],
+    [
+     "updated"
+    ],
+    [
+     "extent"
+    ],
+    [
+     "opensensor:sample_interval_s"
+    ],
+    [
+     "opensensor:mobility"
+    ],
+    [
+     "opensensor:primary"
+    ],
+    [
+     "partition:scheme"
+    ],
+    [
+     "partition:strategy"
+    ],
+    [
+     "partition:keys"
+    ],
+    [
+     "partition:glob"
+    ],
+    [
+     "storage:schemes"
+    ],
+    [
+     "opensensor:scales"
+    ],
+    [
+     "assets"
+    ],
+    [
+     "item_assets",
+     {
+      "data": {
+       "type": "application/vnd.apache.parquet",
+       "roles": [
+        "data"
+       ],
+       "table:primary_datetime": "event_time_utc_us",
+       "table:primary_geometry": "geometry",
+       "table:columns": [
+        {
+         "name": "event_time_utc_us",
+         "title": "Time",
+         "opensensor:title_i18n": {
+          "ar": "الوقت"
+         },
+         "type": "int64",
+         "unit": "us",
+         "roles": [
+          "coordinate"
+         ],
+         "cf:standard_name": "time",
+         "opensensor:property": "http://vocab.nerc.ac.uk/collection/P07/current/CFSN0115/",
+         "opensensor:procedure": "clock",
+         "opensensor:field_id": 1,
+         "opensensor:aggregate": "point",
+         "opensensor:decimals": 0,
+         "opensensor:group": "time"
+        },
+        {
+         "name": "boot_id",
+         "title": "Boot identifier",
+         "opensensor:title_i18n": {
+          "ar": "معرّف الإقلاع"
+         },
+         "description": "The first 64 bits of the boot_id in the file footer, as a signed number.",
+         "opensensor:description_i18n": {
+          "ar": "أول 64 بت من boot_id في تذييل الملف، كرقم بإشارة."
+         },
+         "type": "int64",
+         "unit": "1",
+         "roles": [
+          "referenceInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:boot_identifier",
+         "opensensor:procedure": "identity",
+         "opensensor:field_id": 2,
+         "opensensor:aggregate": "mode",
+         "opensensor:decimals": 0,
+         "opensensor:group": "device"
+        },
+        {
+         "name": "sequence",
+         "title": "Sample sequence number",
+         "opensensor:title_i18n": {
+          "ar": "رقم تسلسل العينة"
+         },
+         "type": "int32",
+         "unit": "{count}",
+         "roles": [
+          "referenceInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:sample_sequence_number",
+         "opensensor:procedure": "logger",
+         "opensensor:field_id": 3,
+         "opensensor:aggregate": "point",
+         "opensensor:decimals": 0,
+         "opensensor:group": "device"
+        },
+        {
+         "name": "time_source",
+         "title": "Time source",
+         "opensensor:title_i18n": {
+          "ar": "مصدر الوقت"
+         },
+         "type": "uint8",
+         "unit": "{code}",
+         "roles": [
+          "qualityInformation"
+         ],
+         "classification:classes": [
+          {
+           "value": 0,
+           "name": "none"
+          },
+          {
+           "value": 1,
+           "name": "host"
+          },
+          {
+           "value": 2,
+           "name": "rtc"
+          },
+          {
+           "value": 3,
+           "name": "network"
+          }
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:clock_status",
+         "opensensor:procedure": "clock",
+         "opensensor:field_id": 4,
+         "opensensor:aggregate": "mode",
+         "opensensor:decimals": 0,
+         "opensensor:group": "time"
+        },
+        {
+         "name": "h3_cell_id",
+         "title": "H3 cell",
+         "opensensor:title_i18n": {
+          "ar": "خلية H3"
+         },
+         "type": "int64",
+         "unit": "{h3_index}",
+         "roles": [
+          "referenceInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:h3_cell_index",
+         "opensensor:procedure": "h3_grid",
+         "opensensor:field_id": 5,
+         "opensensor:valid_when": {
+          "column": "h3_cell_id",
+          "finite": true
+         },
+         "opensensor:aggregate": "mode",
+         "opensensor:decimals": 0,
+         "opensensor:group": "location"
+        },
+        {
+         "name": "location_source",
+         "title": "Location source",
+         "opensensor:title_i18n": {
+          "ar": "مصدر الموقع"
+         },
+         "type": "uint8",
+         "unit": "{code}",
+         "roles": [
+          "qualityInformation"
+         ],
+         "classification:classes": [
+          {
+           "value": 0,
+           "name": "none",
+           "nodata": true
+          },
+          {
+           "value": 1,
+           "name": "configured"
+          },
+          {
+           "value": 2,
+           "name": "gnss"
+          },
+          {
+           "value": 3,
+           "name": "phone"
+          }
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:location_source",
+         "opensensor:procedure": "h3_grid",
+         "opensensor:field_id": 6,
+         "opensensor:valid_when": {
+          "column": "location_source",
+          "finite": true
+         },
+         "opensensor:aggregate": "mode",
+         "opensensor:decimals": 0,
+         "opensensor:group": "location"
+        },
+        {
+         "name": "geometry",
+         "title": "Cell centre point",
+         "opensensor:title_i18n": {
+          "ar": "نقطة مركز الخلية"
+         },
+         "type": "geometry",
+         "roles": [
+          "coordinate"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:h3_cell_center_point",
+         "opensensor:procedure": "h3_grid_center",
+         "opensensor:field_id": 7,
+         "opensensor:aggregate": "mode",
+         "opensensor:decimals": 0,
+         "opensensor:group": "location"
+        },
+        {
+         "name": "sensor_status",
+         "title": "Particle sensor status",
+         "opensensor:title_i18n": {
+          "ar": "حالة مستشعر الجسيمات"
+         },
+         "type": "uint8",
+         "unit": "{code}",
+         "roles": [
+          "qualityInformation"
+         ],
+         "classification:classes": [
+          {
+           "value": 0,
+           "name": "missing",
+           "nodata": true,
+           "title": "Sensor missing"
+          },
+          {
+           "value": 1,
+           "name": "warming",
+           "title": "Warming up"
+          },
+          {
+           "value": 2,
+           "name": "stale",
+           "title": "No fresh reading"
+          },
+          {
+           "value": 3,
+           "name": "sensor-error",
+           "title": "Sensor error"
+          },
+          {
+           "value": 4,
+           "name": "valid",
+           "title": "Valid"
+          }
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:particle_sensor_status",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 8,
+         "opensensor:aggregate": "mode",
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "pm1_ug_m3",
+         "title": "PM1 mass concentration",
+         "opensensor:title_i18n": {
+          "ar": "تركيز كتلة الجسيمات PM1"
+         },
+         "type": "float",
+         "unit": "ug/m3",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "cf:standard_name": "mass_concentration_of_pm1_ambient_aerosol_particles_in_air",
+         "opensensor:property": "http://vocab.nerc.ac.uk/standard_name/mass_concentration_of_pm1_ambient_aerosol_particles_in_air/",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 9,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          1000
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "pm25_ug_m3",
+         "title": "PM2.5",
+         "opensensor:title_i18n": {
+          "ar": "تركيز كتلة الجسيمات PM2.5"
+         },
+         "type": "float",
+         "unit": "ug/m3",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "cf:standard_name": "mass_concentration_of_pm2p5_ambient_aerosol_particles_in_air",
+         "opensensor:property": "http://vocab.nerc.ac.uk/collection/P07/current/YUDG9DXK/",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 10,
+         "opensensor:valid_when": {
+          "column": "2nd_ok",
+          "finite": true
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          1000
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate",
+         "opensensor:scale": "who-2021-pm25"
+        },
+        {
+         "name": "pm10_ug_m3",
+         "title": "PM10",
+         "opensensor:title_i18n": {
+          "ar": "تركيز كتلة الجسيمات PM10"
+         },
+         "type": "float",
+         "unit": "ug/m3",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "cf:standard_name": "mass_concentration_of_pm10_ambient_aerosol_particles_in_air",
+         "opensensor:property": "http://vocab.nerc.ac.uk/standard_name/mass_concentration_of_pm10_ambient_aerosol_particles_in_air/",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 11,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          1000
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate",
+         "opensensor:scale": "who-2021-pm10"
+        },
+        {
+         "name": "pm1_cf1_ug_m3",
+         "title": "PM1 mass concentration, CF=1",
+         "opensensor:title_i18n": {
+          "ar": "تركيز كتلة الجسيمات PM1، CF=1"
+         },
+         "type": "float",
+         "unit": "ug/m3",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:pm1_cf1_mass_concentration",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 17,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          1000
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "pm25_cf1_ug_m3",
+         "title": "PM2.5 mass concentration, CF=1",
+         "opensensor:title_i18n": {
+          "ar": "تركيز كتلة الجسيمات PM2.5، CF=1"
+         },
+         "type": "float",
+         "unit": "ug/m3",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:pm25_cf1_mass_concentration",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 18,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          1000
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "pm10_cf1_ug_m3",
+         "title": "PM10 mass concentration, CF=1",
+         "opensensor:title_i18n": {
+          "ar": "تركيز كتلة الجسيمات PM10، CF=1"
+         },
+         "type": "float",
+         "unit": "ug/m3",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:pm10_cf1_mass_concentration",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 19,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          1000
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "particles_gt03_per_01l",
+         "title": "Particles larger than 0.3 µm",
+         "opensensor:title_i18n": {
+          "ar": "الجسيمات الأكبر من 0.3 ميكرومتر"
+         },
+         "type": "int32",
+         "unit": "{particles}/dL",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:particle_count_gt_0p3um",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 20,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          65535
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "particles_gt05_per_01l",
+         "title": "Particles larger than 0.5 µm",
+         "opensensor:title_i18n": {
+          "ar": "الجسيمات الأكبر من 0.5 ميكرومتر"
+         },
+         "type": "int32",
+         "unit": "{particles}/dL",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:particle_count_gt_0p5um",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 21,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          65535
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "particles_gt10_per_01l",
+         "title": "Particles larger than 1 µm",
+         "opensensor:title_i18n": {
+          "ar": "الجسيمات الأكبر من 1 ميكرومتر"
+         },
+         "type": "int32",
+         "unit": "{particles}/dL",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:particle_count_gt_1um",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 22,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          65535
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "particles_gt25_per_01l",
+         "title": "Particles larger than 2.5 µm",
+         "opensensor:title_i18n": {
+          "ar": "الجسيمات الأكبر من 2.5 ميكرومتر"
+         },
+         "type": "int32",
+         "unit": "{particles}/dL",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:particle_count_gt_2p5um",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 23,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          65535
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "particles_gt50_per_01l",
+         "title": "Particles larger than 5 µm",
+         "opensensor:title_i18n": {
+          "ar": "الجسيمات الأكبر من 5 ميكرومتر"
+         },
+         "type": "int32",
+         "unit": "{particles}/dL",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:particle_count_gt_5um",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 24,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          65535
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "particles_gt100_per_01l",
+         "title": "Particles larger than 10 µm",
+         "opensensor:title_i18n": {
+          "ar": "الجسيمات الأكبر من 10 ميكرومتر"
+         },
+         "type": "int32",
+         "unit": "{particles}/dL",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:particle_count_gt_10um",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 25,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          65535
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "accel_x_g",
+         "title": "Acceleration X",
+         "opensensor:title_i18n": {
+          "ar": "التسارع X"
+         },
+         "type": "float",
+         "unit": "[g]",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:acceleration_x",
+         "opensensor:procedure": "m5_imu",
+         "opensensor:field_id": 26,
+         "opensensor:valid_when": {
+          "column": "accel_x_g",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 3,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "accel_y_g",
+         "title": "Acceleration Y",
+         "opensensor:title_i18n": {
+          "ar": "التسارع Y"
+         },
+         "type": "float",
+         "unit": "[g]",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:acceleration_y",
+         "opensensor:procedure": "m5_imu",
+         "opensensor:field_id": 27,
+         "opensensor:valid_when": {
+          "column": "accel_y_g",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 3,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "accel_z_g",
+         "title": "Acceleration Z",
+         "opensensor:title_i18n": {
+          "ar": "التسارع Z"
+         },
+         "type": "float",
+         "unit": "[g]",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:acceleration_z",
+         "opensensor:procedure": "m5_imu",
+         "opensensor:field_id": 28,
+         "opensensor:valid_when": {
+          "column": "accel_z_g",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 3,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "gyro_x_dps",
+         "title": "Rotation rate X",
+         "opensensor:title_i18n": {
+          "ar": "معدل الدوران X"
+         },
+         "type": "float",
+         "unit": "deg/s",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:angular_rate_x",
+         "opensensor:procedure": "m5_imu",
+         "opensensor:field_id": 29,
+         "opensensor:valid_when": {
+          "column": "gyro_x_dps",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 2,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "gyro_y_dps",
+         "title": "Rotation rate Y",
+         "opensensor:title_i18n": {
+          "ar": "معدل الدوران Y"
+         },
+         "type": "float",
+         "unit": "deg/s",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:angular_rate_y",
+         "opensensor:procedure": "m5_imu",
+         "opensensor:field_id": 30,
+         "opensensor:valid_when": {
+          "column": "gyro_y_dps",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 2,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "gyro_z_dps",
+         "title": "Rotation rate Z",
+         "opensensor:title_i18n": {
+          "ar": "معدل الدوران Z"
+         },
+         "type": "float",
+         "unit": "deg/s",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:angular_rate_z",
+         "opensensor:procedure": "m5_imu",
+         "opensensor:field_id": 31,
+         "opensensor:valid_when": {
+          "column": "gyro_z_dps",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 2,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "mag_x_raw",
+         "title": "Magnetic field X, raw",
+         "opensensor:title_i18n": {
+          "ar": "المجال المغناطيسي X، خام"
+         },
+         "type": "int32",
+         "unit": "{raw_count}",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:magnetic_field_x_raw",
+         "opensensor:procedure": "m5_imu_aux",
+         "opensensor:field_id": 32,
+         "opensensor:valid_when": {
+          "column": "mag_x_raw",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 0,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "mag_y_raw",
+         "title": "Magnetic field Y, raw",
+         "opensensor:title_i18n": {
+          "ar": "المجال المغناطيسي Y، خام"
+         },
+         "type": "int32",
+         "unit": "{raw_count}",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:magnetic_field_y_raw",
+         "opensensor:procedure": "m5_imu_aux",
+         "opensensor:field_id": 33,
+         "opensensor:valid_when": {
+          "column": "mag_y_raw",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 0,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "mag_z_raw",
+         "title": "Magnetic field Z, raw",
+         "opensensor:title_i18n": {
+          "ar": "المجال المغناطيسي Z، خام"
+         },
+         "type": "int32",
+         "unit": "{raw_count}",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:magnetic_field_z_raw",
+         "opensensor:procedure": "m5_imu_aux",
+         "opensensor:field_id": 34,
+         "opensensor:valid_when": {
+          "column": "mag_z_raw",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 0,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "imu_temperature_c",
+         "title": "Board temperature",
+         "opensensor:title_i18n": {
+          "ar": "حرارة اللوحة"
+         },
+         "type": "float",
+         "unit": "Cel",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:board_temperature",
+         "opensensor:procedure": "m5_imu",
+         "opensensor:field_id": 35,
+         "opensensor:valid_when": {
+          "column": "imu_temperature_c",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          -40,
+          85
+         ],
+         "opensensor:decimals": 1,
+         "opensensor:group": "device"
+        },
+        {
+         "name": "light_ch0_raw",
+         "title": "Light, visible and infrared, raw",
+         "opensensor:title_i18n": {
+          "ar": "الضوء، المرئي وتحت الأحمر، خام"
+         },
+         "type": "int32",
+         "unit": "{raw_count}",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:ambient_light_visible_and_infrared_raw",
+         "opensensor:procedure": "ltr553",
+         "opensensor:field_id": 36,
+         "opensensor:valid_when": {
+          "column": "light_status",
+          "equals": 3
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          65535
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "light"
+        },
+        {
+         "name": "light_ch1_raw",
+         "title": "Light, infrared, raw",
+         "opensensor:title_i18n": {
+          "ar": "الضوء، تحت الأحمر، خام"
+         },
+         "type": "int32",
+         "unit": "{raw_count}",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:ambient_light_infrared_raw",
+         "opensensor:procedure": "ltr553",
+         "opensensor:field_id": 37,
+         "opensensor:valid_when": {
+          "column": "light_status",
+          "equals": 3
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          65535
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "light"
+        },
+        {
+         "name": "proximity_raw",
+         "title": "Proximity, raw",
+         "opensensor:title_i18n": {
+          "ar": "القرب، خام"
+         },
+         "type": "int32",
+         "unit": "{raw_count}",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:proximity_raw",
+         "opensensor:procedure": "ltr553",
+         "opensensor:field_id": 38,
+         "opensensor:valid_when": {
+          "column": "proximity_raw",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          2047
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "light"
+        },
+        {
+         "name": "light_status",
+         "title": "Light sensor status",
+         "opensensor:title_i18n": {
+          "ar": "حالة مستشعر الضوء"
+         },
+         "type": "uint8",
+         "unit": "{code}",
+         "roles": [
+          "qualityInformation"
+         ],
+         "classification:classes": [
+          {
+           "value": 0,
+           "name": "unavailable",
+           "nodata": true
+          },
+          {
+           "value": 1,
+           "name": "not-fresh"
+          },
+          {
+           "value": 2,
+           "name": "invalid"
+          },
+          {
+           "value": 3,
+           "name": "valid"
+          },
+          {
+           "value": 4,
+           "name": "io-error"
+          }
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:ambient_light_status",
+         "opensensor:procedure": "ltr553",
+         "opensensor:field_id": 39,
+         "opensensor:aggregate": "mode",
+         "opensensor:decimals": 0,
+         "opensensor:group": "light"
+        },
+        {
+         "name": "vbus_mv",
+         "title": "USB bus voltage",
+         "opensensor:title_i18n": {
+          "ar": "جهد ناقل USB"
+         },
+         "type": "int32",
+         "unit": "mV",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:usb_bus_voltage",
+         "opensensor:procedure": "m5_power",
+         "opensensor:field_id": 40,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          5500
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "power"
+        },
+        {
+         "name": "battery_mv",
+         "title": "Battery voltage",
+         "opensensor:title_i18n": {
+          "ar": "جهد البطارية"
+         },
+         "type": "int32",
+         "unit": "mV",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:battery_voltage",
+         "opensensor:procedure": "m5_power",
+         "opensensor:field_id": 41,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          2500,
+          4500
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "power"
+        },
+        {
+         "name": "battery_percent",
+         "title": "Battery charge",
+         "opensensor:title_i18n": {
+          "ar": "نسبة شحن البطارية"
+         },
+         "type": "float",
+         "unit": "%",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:battery_state_of_charge",
+         "opensensor:procedure": "m5_power",
+         "opensensor:field_id": 42,
+         "opensensor:aggregate": "point",
+         "opensensor:plausible_range": [
+          0,
+          100
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "power"
+        },
+        {
+         "name": "charging_status",
+         "title": "Charging status",
+         "opensensor:title_i18n": {
+          "ar": "حالة الشحن"
+         },
+         "type": "uint8",
+         "unit": "{code}",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "classification:classes": [
+          {
+           "value": 0,
+           "name": "discharging"
+          },
+          {
+           "value": 1,
+           "name": "charging"
+          },
+          {
+           "value": 2,
+           "name": "unknown",
+           "nodata": true
+          }
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:battery_charging_status",
+         "opensensor:procedure": "m5_power",
+         "opensensor:field_id": 43,
+         "opensensor:aggregate": "mode",
+         "opensensor:decimals": 0,
+         "opensensor:group": "power"
+        }
+       ]
+      }
+     }
+    ],
+    [
+     "links"
+    ]
+   ],
+   "readme": "# Osu air sensor\n\nA fixed Thing, M5Stack CoreS3 with Plantower PMSA003, Bosch Sensortec BMI270 and BMM150, and Lite-On LTR-553ALS-WA. Each\nItem is one Parquet file of 10 second samples.\n\n## Data\n\n- Thing id `3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13`, a fixed Thing with one row every 10 s.\n- Data from 2026-10-24T13:00:00.412305Z on, last updated 2026-10-24T13:14:50.412328Z.\n- Parquet files with a native GEOMETRY point column, in Source Cooperative, at\n  `s3://walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=*/month=*/day=*/*.parquet`.\n- Over https at <https://data.source.coop/walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/>.\n  Each file has a STAC Item beside it with the same name and `.json`.\n- Folders are `year=YYYY/month=MM/day=DD/`, the UTC date of the file window, zero padded.\n- The time column is `event_time_utc_us` and the geometry column is `geometry`.\n\n## Columns\n\n| Column | Type | Unit | Role | Quantity |\n| --- | --- | --- | --- | --- |\n| `event_time_utc_us` | int64 | `us` | coordinate | Time |\n| `boot_id` | int64 | `1` | referenceInformation | Boot identifier |\n| `sequence` | int32 | `{count}` | referenceInformation | Sample sequence number |\n| `time_source` | uint8 | `{code}` | qualityInformation | Time source |\n| `h3_cell_id` | int64 | `{h3_index}` | referenceInformation | H3 cell |\n| `location_source` | uint8 | `{code}` | qualityInformation | Location source |\n| `geometry` | geometry |  | coordinate | Cell centre point |\n| `sensor_status` | uint8 | `{code}` | qualityInformation | Particle sensor status |\n| `pm1_ug_m3` | float | `ug/m3` | physicalMeasurement | PM1 mass concentration |\n| `pm25_ug_m3` | float | `ug/m3` | physicalMeasurement | PM2.5 |\n| `pm10_ug_m3` | float | `ug/m3` | physicalMeasurement | PM10 |\n| `pm1_cf1_ug_m3` | float | `ug/m3` | physicalMeasurement | PM1 mass concentration, CF=1 |\n| `pm25_cf1_ug_m3` | float | `ug/m3` | physicalMeasurement | PM2.5 mass concentration, CF=1 |\n| `pm10_cf1_ug_m3` | float | `ug/m3` | physicalMeasurement | PM10 mass concentration, CF=1 |\n| `particles_gt03_per_01l` | int32 | `{particles}/dL` | physicalMeasurement | Particles larger than 0.3 µm |\n| `particles_gt05_per_01l` | int32 | `{particles}/dL` | physicalMeasurement | Particles larger than 0.5 µm |\n| `particles_gt10_per_01l` | int32 | `{particles}/dL` | physicalMeasurement | Particles larger than 1 µm |\n| `particles_gt25_per_01l` | int32 | `{particles}/dL` | physicalMeasurement | Particles larger than 2.5 µm |\n| `particles_gt50_per_01l` | int32 | `{particles}/dL` | physicalMeasurement | Particles larger than 5 µm |\n| `particles_gt100_per_01l` | int32 | `{particles}/dL` | physicalMeasurement | Particles larger than 10 µm |\n| `accel_x_g` | float | `[g]` | auxiliaryInformation | Acceleration X |\n| `accel_y_g` | float | `[g]` | auxiliaryInformation | Acceleration Y |\n| `accel_z_g` | float | `[g]` | auxiliaryInformation | Acceleration Z |\n| `gyro_x_dps` | float | `deg/s` | auxiliaryInformation | Rotation rate X |\n| `gyro_y_dps` | float | `deg/s` | auxiliaryInformation | Rotation rate Y |\n| `gyro_z_dps` | float | `deg/s` | auxiliaryInformation | Rotation rate Z |\n| `mag_x_raw` | int32 | `{raw_count}` | auxiliaryInformation | Magnetic field X, raw |\n| `mag_y_raw` | int32 | `{raw_count}` | auxiliaryInformation | Magnetic field Y, raw |\n| `mag_z_raw` | int32 | `{raw_count}` | auxiliaryInformation | Magnetic field Z, raw |\n| `imu_temperature_c` | float | `Cel` | auxiliaryInformation | Board temperature |\n| `light_ch0_raw` | int32 | `{raw_count}` | physicalMeasurement | Light, visible and infrared, raw |\n| `light_ch1_raw` | int32 | `{raw_count}` | physicalMeasurement | Light, infrared, raw |\n| `proximity_raw` | int32 | `{raw_count}` | physicalMeasurement | Proximity, raw |\n| `light_status` | uint8 | `{code}` | qualityInformation | Light sensor status |\n| `vbus_mv` | int32 | `mV` | auxiliaryInformation | USB bus voltage |\n| `battery_mv` | int32 | `mV` | auxiliaryInformation | Battery voltage |\n| `battery_percent` | float | `%` | auxiliaryInformation | Battery charge |\n| `charging_status` | uint8 | `{code}` | auxiliaryInformation | Charging status |\n\n## Reading\n\n```sql\nCREATE SECRET (TYPE s3, ENDPOINT 'data.source.coop', URL_STYLE 'path', REGION 'us-west-2');\nSELECT * FROM read_parquet(\n  's3://walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=*/month=*/day=*/*.parquet',\n  hive_partitioning = true,\n  hive_types = {'year': 'INTEGER', 'month': 'INTEGER', 'day': 'INTEGER'},\n  union_by_name = true)\nORDER BY event_time_utc_us;\n```\n\nRead the year, month and day keys as integers and union the files by column name,\nbecause files from older firmware can have other columns.\n\n## License\n\nLicense CC-BY-4.0, <https://creativecommons.org/licenses/by/4.0/>.\nCredit Osu air sensor owner when you use the data.\n\n## Provenance\n\n- Producer Osu air sensor owner. Host Walkthru.Earth, <https://walkthru.earth>.\n- Measured by the board the\n  [board template](https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/2c290185a4db613935b36ff46ba6869b48ce45d7/docs/shared/templates/m5stack-cores3/66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6.json)\n  describes.\n- Columns from the\n  [firmware column dictionary](https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/b7ca67c2cd2f7f5dbec6a555b2b57a4c736af4df/firmware/esp-idf-cores3/bringup/telemetry_fields.inc).\n- The board wrote this README, the [Collection](./collection.json) and every File Item.\n- Locations are H3 resolution 8 cells, never the device position.\n",
+   "agents": "# Osu air sensor, guide for AI agents\n\nThis folder is one OpenSensor Thing, `3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13`. Its metadata is in\n[collection.json](./collection.json).\n\n## Access\n\n- List and read the Parquet files with the glob\n  `s3://walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=*/month=*/day=*/*.parquet`,\n  anonymous read.\n- The store is Source Cooperative, described by `storage:schemes` in collection.json.\n- One file over https is\n  `https://data.source.coop/walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=YYYY/month=MM/day=DD/<file>.parquet`.\n- `<file>` is `data_HHMM`, the UTC start of its 15 minute window. More files of the window are `data_HHMM_02`,\n  `data_HHMM_03` and so on.\n- Without a listing, ask for each `.parquet` in turn and stop after two in a row are missing. This is a quick look.\n  Numbers can be skipped, so it can miss a file. Only a listing finds every file.\n- `updated` in collection.json counts only files with an Item, and a file can arrive weeks late. List the day folders\n  again.\n- Set `hive_types` so the zero padded keys read as integers, and `union_by_name = true`.\n- GDAL opens one file at a time as\n  `/vsis3/walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=YYYY/month=MM/day=DD/<file>.parquet`\n  with `AWS_S3_ENDPOINT=data.source.coop`, `AWS_VIRTUAL_HOSTING=FALSE`, `AWS_REGION=us-west-2` and\n  `AWS_NO_SIGN_REQUEST=YES`.\n- A file with a location has a STAC Item beside it, `<file>.json`, with row count, time range and column statistics.\n\n## Schema\n\n- `event_time_utc_us` is the sample time in UTC microseconds, `TIMESTAMP(MICROS, UTC)`.\n- `geometry` is the centre of the H3 resolution 8 cell, never the device position.\n- Measurement columns are `pm1_ug_m3`, `pm25_ug_m3`, `pm10_ug_m3`, `pm1_cf1_ug_m3`, `pm25_cf1_ug_m3`, `pm10_cf1_ug_m3`,\n  `particles_gt03_per_01l`, `particles_gt05_per_01l`, `particles_gt10_per_01l`, `particles_gt25_per_01l`,\n  `particles_gt50_per_01l`, `particles_gt100_per_01l`, `light_ch0_raw`, `light_ch1_raw` and `proximity_raw`.\n- The main metric is `pm25_ug_m3`.\n- Units are UCUM codes in `unit` of each column in collection.json. `opensensor:property` names the quantity.\n- A null value means no valid reading. A missing reading is never written as zero.\n\n## Quality\n\n- A value counts only when it is not null and passes the `opensensor:valid_when` gate of its column.\n- `opensensor:settle_s` is the warm-up after power on. It removes no row, so skip those seconds yourself when needed.\n- `opensensor:plausible_range` flags suspect values. It does not mark them missing.\n- `opensensor:aggregate` says how a column rolls up over time, such as mean or mode.\n- One window can hold more than one file, after a reboot for example. Read them all.\n- A repeated row has the same Thing, boot id and `sequence`. Drop repeats by those and never by time.\n\n## Queries\n\n```sql\nCREATE SECRET (TYPE s3, ENDPOINT 'data.source.coop', URL_STYLE 'path', REGION 'us-west-2');\nSELECT date_trunc('hour', event_time_utc_us) AS hour,\n  avg(pm25_ug_m3) FILTER (WHERE isfinite(\"2nd_ok\")) AS mean_pm25_ug_m3\nFROM read_parquet(\n  's3://walkthru-earth/opensensor-space/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=*/month=*/day=*/*.parquet',\n  hive_partitioning = true,\n  hive_types = {'year': 'INTEGER', 'month': 'INTEGER', 'day': 'INTEGER'},\n  union_by_name = true)\nGROUP BY hour ORDER BY hour;\n```\n\n## Related\n\n- [README.md](./README.md) for people, with license and provenance.\n- The [root catalog](../catalog.json) lists every Thing of this store.\n- The [OpenSensor profile](https://github.com/walkthru-earth/stac-opensensor) defines every `opensensor:` field.\n"
+  },
+  {
+   "name": "a quote in the values of the store",
+   "members": [
+    [
+     "type"
+    ],
+    [
+     "stac_version"
+    ],
+    [
+     "stac_extensions"
+    ],
+    [
+     "id"
+    ],
+    [
+     "title"
+    ],
+    [
+     "description"
+    ],
+    [
+     "license"
+    ],
+    [
+     "keywords"
+    ],
+    [
+     "instruments"
+    ],
+    [
+     "providers"
+    ],
+    [
+     "updated"
+    ],
+    [
+     "extent"
+    ],
+    [
+     "opensensor:sample_interval_s"
+    ],
+    [
+     "opensensor:mobility"
+    ],
+    [
+     "opensensor:primary"
+    ],
+    [
+     "partition:scheme"
+    ],
+    [
+     "partition:strategy"
+    ],
+    [
+     "partition:keys"
+    ],
+    [
+     "partition:glob",
+     "s3://walkthru-earth/opensensor-space/o'brien/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=*/month=*/day=*/*.parquet"
+    ],
+    [
+     "storage:schemes",
+     {
+      "upload": {
+       "type": "custom-s3",
+       "platform": "https://o'brien.example.org",
+       "bucket": "walkthru-earth",
+       "region": "it's here",
+       "title": "Source Cooperative"
+      }
+     }
+    ],
+    [
+     "opensensor:scales"
+    ],
+    [
+     "assets"
+    ],
+    [
+     "item_assets"
+    ],
+    [
+     "links"
+    ]
+   ],
+   "readme": "# Osu air sensor\n\nA fixed Thing, M5Stack CoreS3 with Plantower PMSA003, Bosch Sensortec BMI270 and BMM150, and Lite-On LTR-553ALS-WA. Each\nItem is one Parquet file of 10 second samples.\n\n## Data\n\n- Thing id `3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13`, a fixed Thing with one row every 10 s.\n- Data from 2026-10-24T13:00:00.412305Z on, last updated 2026-10-24T13:14:50.412328Z.\n- Parquet files with a native GEOMETRY point column, in Source Cooperative, at\n  `s3://walkthru-earth/opensensor-space/o'brien/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=*/month=*/day=*/*.parquet`.\n- Over https at\n  <https://o'brien.example.org/walkthru-earth/opensensor-space/o'brien/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/>.\n  Each file has a STAC Item beside it with the same name and `.json`.\n- Folders are `year=YYYY/month=MM/day=DD/`, the UTC date of the file window, zero padded.\n- The time column is `event_time_utc_us` and the geometry column is `geometry`.\n\n## Columns\n\n| Column | Type | Unit | Role | Quantity |\n| --- | --- | --- | --- | --- |\n| `event_time_utc_us` | int64 | `us` | coordinate | Time |\n| `boot_id` | int64 | `1` | referenceInformation | Boot identifier |\n| `sequence` | int32 | `{count}` | referenceInformation | Sample sequence number |\n| `time_source` | uint8 | `{code}` | qualityInformation | Time source |\n| `h3_cell_id` | int64 | `{h3_index}` | referenceInformation | H3 cell |\n| `location_source` | uint8 | `{code}` | qualityInformation | Location source |\n| `geometry` | geometry |  | coordinate | Cell centre point |\n| `sensor_status` | uint8 | `{code}` | qualityInformation | Particle sensor status |\n| `pm1_ug_m3` | float | `ug/m3` | physicalMeasurement | PM1 mass concentration |\n| `pm25_ug_m3` | float | `ug/m3` | physicalMeasurement | PM2.5 |\n| `pm10_ug_m3` | float | `ug/m3` | physicalMeasurement | PM10 |\n| `pm1_cf1_ug_m3` | float | `ug/m3` | physicalMeasurement | PM1 mass concentration, CF=1 |\n| `pm25_cf1_ug_m3` | float | `ug/m3` | physicalMeasurement | PM2.5 mass concentration, CF=1 |\n| `pm10_cf1_ug_m3` | float | `ug/m3` | physicalMeasurement | PM10 mass concentration, CF=1 |\n| `particles_gt03_per_01l` | int32 | `{particles}/dL` | physicalMeasurement | Particles larger than 0.3 µm |\n| `particles_gt05_per_01l` | int32 | `{particles}/dL` | physicalMeasurement | Particles larger than 0.5 µm |\n| `particles_gt10_per_01l` | int32 | `{particles}/dL` | physicalMeasurement | Particles larger than 1 µm |\n| `particles_gt25_per_01l` | int32 | `{particles}/dL` | physicalMeasurement | Particles larger than 2.5 µm |\n| `particles_gt50_per_01l` | int32 | `{particles}/dL` | physicalMeasurement | Particles larger than 5 µm |\n| `particles_gt100_per_01l` | int32 | `{particles}/dL` | physicalMeasurement | Particles larger than 10 µm |\n| `accel_x_g` | float | `[g]` | auxiliaryInformation | Acceleration X |\n| `accel_y_g` | float | `[g]` | auxiliaryInformation | Acceleration Y |\n| `accel_z_g` | float | `[g]` | auxiliaryInformation | Acceleration Z |\n| `gyro_x_dps` | float | `deg/s` | auxiliaryInformation | Rotation rate X |\n| `gyro_y_dps` | float | `deg/s` | auxiliaryInformation | Rotation rate Y |\n| `gyro_z_dps` | float | `deg/s` | auxiliaryInformation | Rotation rate Z |\n| `mag_x_raw` | int32 | `{raw_count}` | auxiliaryInformation | Magnetic field X, raw |\n| `mag_y_raw` | int32 | `{raw_count}` | auxiliaryInformation | Magnetic field Y, raw |\n| `mag_z_raw` | int32 | `{raw_count}` | auxiliaryInformation | Magnetic field Z, raw |\n| `imu_temperature_c` | float | `Cel` | auxiliaryInformation | Board temperature |\n| `light_ch0_raw` | int32 | `{raw_count}` | physicalMeasurement | Light, visible and infrared, raw |\n| `light_ch1_raw` | int32 | `{raw_count}` | physicalMeasurement | Light, infrared, raw |\n| `proximity_raw` | int32 | `{raw_count}` | physicalMeasurement | Proximity, raw |\n| `light_status` | uint8 | `{code}` | qualityInformation | Light sensor status |\n| `vbus_mv` | int32 | `mV` | auxiliaryInformation | USB bus voltage |\n| `battery_mv` | int32 | `mV` | auxiliaryInformation | Battery voltage |\n| `battery_percent` | float | `%` | auxiliaryInformation | Battery charge |\n| `charging_status` | uint8 | `{code}` | auxiliaryInformation | Charging status |\n\n## Reading\n\n```sql\nCREATE SECRET (TYPE s3, ENDPOINT 'o''brien.example.org', URL_STYLE 'path', REGION 'it''s here');\nSELECT * FROM read_parquet(\n  's3://walkthru-earth/opensensor-space/o''brien/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=*/month=*/day=*/*.parquet',\n  hive_partitioning = true,\n  hive_types = {'year': 'INTEGER', 'month': 'INTEGER', 'day': 'INTEGER'},\n  union_by_name = true)\nORDER BY event_time_utc_us;\n```\n\nRead the year, month and day keys as integers and union the files by column name,\nbecause files from older firmware can have other columns.\n\n## License\n\nLicense CC-BY-4.0, <https://creativecommons.org/licenses/by/4.0/>.\nCredit Osu air sensor owner when you use the data.\n\n## Provenance\n\n- Producer Osu air sensor owner. Host Walkthru.Earth, <https://walkthru.earth>.\n- Measured by the board the\n  [board template](https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/2c290185a4db613935b36ff46ba6869b48ce45d7/docs/shared/templates/m5stack-cores3/66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6.json)\n  describes.\n- Columns from the\n  [firmware column dictionary](https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/b7ca67c2cd2f7f5dbec6a555b2b57a4c736af4df/firmware/esp-idf-cores3/bringup/telemetry_fields.inc).\n- The board wrote this README, the [Collection](./collection.json) and every File Item.\n- Locations are H3 resolution 8 cells, never the device position.\n",
+   "agents": "# Osu air sensor, guide for AI agents\n\nThis folder is one OpenSensor Thing, `3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13`. Its metadata is in\n[collection.json](./collection.json).\n\n## Access\n\n- List and read the Parquet files with the glob\n  `s3://walkthru-earth/opensensor-space/o'brien/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=*/month=*/day=*/*.parquet`,\n  anonymous read.\n- The store is Source Cooperative, described by `storage:schemes` in collection.json.\n- One file over https is\n  `https://o'brien.example.org/walkthru-earth/opensensor-space/o'brien/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=YYYY/month=MM/day=DD/<file>.parquet`.\n- `<file>` is `data_HHMM`, the UTC start of its 15 minute window. More files of the window are `data_HHMM_02`,\n  `data_HHMM_03` and so on.\n- Without a listing, ask for each `.parquet` in turn and stop after two in a row are missing. This is a quick look.\n  Numbers can be skipped, so it can miss a file. Only a listing finds every file.\n- `updated` in collection.json counts only files with an Item, and a file can arrive weeks late. List the day folders\n  again.\n- Set `hive_types` so the zero padded keys read as integers, and `union_by_name = true`.\n- GDAL opens one file at a time as\n  `/vsis3/walkthru-earth/opensensor-space/o'brien/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=YYYY/month=MM/day=DD/<file>.parquet`\n  with `AWS_S3_ENDPOINT=o'brien.example.org`, `AWS_VIRTUAL_HOSTING=FALSE`, `AWS_REGION=it's here` and\n  `AWS_NO_SIGN_REQUEST=YES`.\n- A file with a location has a STAC Item beside it, `<file>.json`, with row count, time range and column statistics.\n\n## Schema\n\n- `event_time_utc_us` is the sample time in UTC microseconds, `TIMESTAMP(MICROS, UTC)`.\n- `geometry` is the centre of the H3 resolution 8 cell, never the device position.\n- Measurement columns are `pm1_ug_m3`, `pm25_ug_m3`, `pm10_ug_m3`, `pm1_cf1_ug_m3`, `pm25_cf1_ug_m3`, `pm10_cf1_ug_m3`,\n  `particles_gt03_per_01l`, `particles_gt05_per_01l`, `particles_gt10_per_01l`, `particles_gt25_per_01l`,\n  `particles_gt50_per_01l`, `particles_gt100_per_01l`, `light_ch0_raw`, `light_ch1_raw` and `proximity_raw`.\n- The main metric is `pm25_ug_m3`.\n- Units are UCUM codes in `unit` of each column in collection.json. `opensensor:property` names the quantity.\n- A null value means no valid reading. A missing reading is never written as zero.\n\n## Quality\n\n- A value counts only when it is not null and passes the `opensensor:valid_when` gate of its column.\n- `opensensor:settle_s` is the warm-up after power on. It removes no row, so skip those seconds yourself when needed.\n- `opensensor:plausible_range` flags suspect values. It does not mark them missing.\n- `opensensor:aggregate` says how a column rolls up over time, such as mean or mode.\n- One window can hold more than one file, after a reboot for example. Read them all.\n- A repeated row has the same Thing, boot id and `sequence`. Drop repeats by those and never by time.\n\n## Queries\n\n```sql\nCREATE SECRET (TYPE s3, ENDPOINT 'o''brien.example.org', URL_STYLE 'path', REGION 'it''s here');\nSELECT date_trunc('hour', event_time_utc_us) AS hour,\n  avg(pm25_ug_m3) FILTER (WHERE sensor_status = 4) AS mean_pm25_ug_m3\nFROM read_parquet(\n  's3://walkthru-earth/opensensor-space/o''brien/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=*/month=*/day=*/*.parquet',\n  hive_partitioning = true,\n  hive_types = {'year': 'INTEGER', 'month': 'INTEGER', 'day': 'INTEGER'},\n  union_by_name = true)\nGROUP BY hour ORDER BY hour;\n```\n\n## Related\n\n- [README.md](./README.md) for people, with license and provenance.\n- The [root catalog](../catalog.json) lists every Thing of this store.\n- The [OpenSensor profile](https://github.com/walkthru-earth/stac-opensensor) defines every `opensensor:` field.\n"
   },
   {
    "name": "primary gate not an object",
@@ -15251,6 +17507,1257 @@
     ]
    ],
    "error": "no-access",
+   "throws": true
+  },
+  {
+   "name": "delete character in the region",
+   "members": [
+    [
+     "type"
+    ],
+    [
+     "stac_version"
+    ],
+    [
+     "stac_extensions"
+    ],
+    [
+     "id"
+    ],
+    [
+     "title"
+    ],
+    [
+     "description"
+    ],
+    [
+     "license"
+    ],
+    [
+     "keywords"
+    ],
+    [
+     "instruments"
+    ],
+    [
+     "providers"
+    ],
+    [
+     "updated"
+    ],
+    [
+     "extent"
+    ],
+    [
+     "opensensor:sample_interval_s"
+    ],
+    [
+     "opensensor:mobility"
+    ],
+    [
+     "opensensor:primary"
+    ],
+    [
+     "partition:scheme"
+    ],
+    [
+     "partition:strategy"
+    ],
+    [
+     "partition:keys"
+    ],
+    [
+     "partition:glob"
+    ],
+    [
+     "storage:schemes",
+     {
+      "upload": {
+       "type": "custom-s3",
+       "platform": "https://data.source.coop",
+       "bucket": "walkthru-earth",
+       "region": "euwest",
+       "title": "Source Cooperative"
+      }
+     }
+    ],
+    [
+     "opensensor:scales"
+    ],
+    [
+     "assets"
+    ],
+    [
+     "item_assets"
+    ],
+    [
+     "links"
+    ]
+   ],
+   "error": "bad-collection",
+   "throws": true
+  },
+  {
+   "name": "control character past ASCII in the glob",
+   "members": [
+    [
+     "type"
+    ],
+    [
+     "stac_version"
+    ],
+    [
+     "stac_extensions"
+    ],
+    [
+     "id"
+    ],
+    [
+     "title"
+    ],
+    [
+     "description"
+    ],
+    [
+     "license"
+    ],
+    [
+     "keywords"
+    ],
+    [
+     "instruments"
+    ],
+    [
+     "providers"
+    ],
+    [
+     "updated"
+    ],
+    [
+     "extent"
+    ],
+    [
+     "opensensor:sample_interval_s"
+    ],
+    [
+     "opensensor:mobility"
+    ],
+    [
+     "opensensor:primary"
+    ],
+    [
+     "partition:scheme"
+    ],
+    [
+     "partition:strategy"
+    ],
+    [
+     "partition:keys"
+    ],
+    [
+     "partition:glob",
+     "s3://walkthru-earth/opensensor-space/ab/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=*/month=*/day=*/*.parquet"
+    ],
+    [
+     "storage:schemes"
+    ],
+    [
+     "opensensor:scales"
+    ],
+    [
+     "assets"
+    ],
+    [
+     "item_assets"
+    ],
+    [
+     "links"
+    ]
+   ],
+   "error": "bad-collection",
+   "throws": true
+  },
+  {
+   "name": "last control character in the primary datetime",
+   "members": [
+    [
+     "type"
+    ],
+    [
+     "stac_version"
+    ],
+    [
+     "stac_extensions"
+    ],
+    [
+     "id"
+    ],
+    [
+     "title"
+    ],
+    [
+     "description"
+    ],
+    [
+     "license"
+    ],
+    [
+     "keywords"
+    ],
+    [
+     "instruments"
+    ],
+    [
+     "providers"
+    ],
+    [
+     "updated"
+    ],
+    [
+     "extent"
+    ],
+    [
+     "opensensor:sample_interval_s"
+    ],
+    [
+     "opensensor:mobility"
+    ],
+    [
+     "opensensor:primary"
+    ],
+    [
+     "partition:scheme"
+    ],
+    [
+     "partition:strategy"
+    ],
+    [
+     "partition:keys"
+    ],
+    [
+     "partition:glob"
+    ],
+    [
+     "storage:schemes"
+    ],
+    [
+     "opensensor:scales"
+    ],
+    [
+     "assets"
+    ],
+    [
+     "item_assets",
+     {
+      "data": {
+       "type": "application/vnd.apache.parquet",
+       "roles": [
+        "data"
+       ],
+       "table:primary_datetime": "utc",
+       "table:primary_geometry": "geometry",
+       "table:columns": [
+        {
+         "name": "event_time_utc_us",
+         "title": "Time",
+         "opensensor:title_i18n": {
+          "ar": "الوقت"
+         },
+         "type": "int64",
+         "unit": "us",
+         "roles": [
+          "coordinate"
+         ],
+         "cf:standard_name": "time",
+         "opensensor:property": "http://vocab.nerc.ac.uk/collection/P07/current/CFSN0115/",
+         "opensensor:procedure": "clock",
+         "opensensor:field_id": 1,
+         "opensensor:aggregate": "point",
+         "opensensor:decimals": 0,
+         "opensensor:group": "time"
+        },
+        {
+         "name": "boot_id",
+         "title": "Boot identifier",
+         "opensensor:title_i18n": {
+          "ar": "معرّف الإقلاع"
+         },
+         "description": "The first 64 bits of the boot_id in the file footer, as a signed number.",
+         "opensensor:description_i18n": {
+          "ar": "أول 64 بت من boot_id في تذييل الملف، كرقم بإشارة."
+         },
+         "type": "int64",
+         "unit": "1",
+         "roles": [
+          "referenceInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:boot_identifier",
+         "opensensor:procedure": "identity",
+         "opensensor:field_id": 2,
+         "opensensor:aggregate": "mode",
+         "opensensor:decimals": 0,
+         "opensensor:group": "device"
+        },
+        {
+         "name": "sequence",
+         "title": "Sample sequence number",
+         "opensensor:title_i18n": {
+          "ar": "رقم تسلسل العينة"
+         },
+         "type": "int32",
+         "unit": "{count}",
+         "roles": [
+          "referenceInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:sample_sequence_number",
+         "opensensor:procedure": "logger",
+         "opensensor:field_id": 3,
+         "opensensor:aggregate": "point",
+         "opensensor:decimals": 0,
+         "opensensor:group": "device"
+        },
+        {
+         "name": "time_source",
+         "title": "Time source",
+         "opensensor:title_i18n": {
+          "ar": "مصدر الوقت"
+         },
+         "type": "uint8",
+         "unit": "{code}",
+         "roles": [
+          "qualityInformation"
+         ],
+         "classification:classes": [
+          {
+           "value": 0,
+           "name": "none"
+          },
+          {
+           "value": 1,
+           "name": "host"
+          },
+          {
+           "value": 2,
+           "name": "rtc"
+          },
+          {
+           "value": 3,
+           "name": "network"
+          }
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:clock_status",
+         "opensensor:procedure": "clock",
+         "opensensor:field_id": 4,
+         "opensensor:aggregate": "mode",
+         "opensensor:decimals": 0,
+         "opensensor:group": "time"
+        },
+        {
+         "name": "h3_cell_id",
+         "title": "H3 cell",
+         "opensensor:title_i18n": {
+          "ar": "خلية H3"
+         },
+         "type": "int64",
+         "unit": "{h3_index}",
+         "roles": [
+          "referenceInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:h3_cell_index",
+         "opensensor:procedure": "h3_grid",
+         "opensensor:field_id": 5,
+         "opensensor:valid_when": {
+          "column": "h3_cell_id",
+          "finite": true
+         },
+         "opensensor:aggregate": "mode",
+         "opensensor:decimals": 0,
+         "opensensor:group": "location"
+        },
+        {
+         "name": "location_source",
+         "title": "Location source",
+         "opensensor:title_i18n": {
+          "ar": "مصدر الموقع"
+         },
+         "type": "uint8",
+         "unit": "{code}",
+         "roles": [
+          "qualityInformation"
+         ],
+         "classification:classes": [
+          {
+           "value": 0,
+           "name": "none",
+           "nodata": true
+          },
+          {
+           "value": 1,
+           "name": "configured"
+          },
+          {
+           "value": 2,
+           "name": "gnss"
+          },
+          {
+           "value": 3,
+           "name": "phone"
+          }
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:location_source",
+         "opensensor:procedure": "h3_grid",
+         "opensensor:field_id": 6,
+         "opensensor:valid_when": {
+          "column": "location_source",
+          "finite": true
+         },
+         "opensensor:aggregate": "mode",
+         "opensensor:decimals": 0,
+         "opensensor:group": "location"
+        },
+        {
+         "name": "geometry",
+         "title": "Cell centre point",
+         "opensensor:title_i18n": {
+          "ar": "نقطة مركز الخلية"
+         },
+         "type": "geometry",
+         "roles": [
+          "coordinate"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:h3_cell_center_point",
+         "opensensor:procedure": "h3_grid_center",
+         "opensensor:field_id": 7,
+         "opensensor:aggregate": "mode",
+         "opensensor:decimals": 0,
+         "opensensor:group": "location"
+        },
+        {
+         "name": "sensor_status",
+         "title": "Particle sensor status",
+         "opensensor:title_i18n": {
+          "ar": "حالة مستشعر الجسيمات"
+         },
+         "type": "uint8",
+         "unit": "{code}",
+         "roles": [
+          "qualityInformation"
+         ],
+         "classification:classes": [
+          {
+           "value": 0,
+           "name": "missing",
+           "nodata": true,
+           "title": "Sensor missing"
+          },
+          {
+           "value": 1,
+           "name": "warming",
+           "title": "Warming up"
+          },
+          {
+           "value": 2,
+           "name": "stale",
+           "title": "No fresh reading"
+          },
+          {
+           "value": 3,
+           "name": "sensor-error",
+           "title": "Sensor error"
+          },
+          {
+           "value": 4,
+           "name": "valid",
+           "title": "Valid"
+          }
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:particle_sensor_status",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 8,
+         "opensensor:aggregate": "mode",
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "pm1_ug_m3",
+         "title": "PM1 mass concentration",
+         "opensensor:title_i18n": {
+          "ar": "تركيز كتلة الجسيمات PM1"
+         },
+         "type": "float",
+         "unit": "ug/m3",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "cf:standard_name": "mass_concentration_of_pm1_ambient_aerosol_particles_in_air",
+         "opensensor:property": "http://vocab.nerc.ac.uk/standard_name/mass_concentration_of_pm1_ambient_aerosol_particles_in_air/",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 9,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          1000
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "pm25_ug_m3",
+         "title": "PM2.5",
+         "opensensor:title_i18n": {
+          "ar": "تركيز كتلة الجسيمات PM2.5"
+         },
+         "type": "float",
+         "unit": "ug/m3",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "cf:standard_name": "mass_concentration_of_pm2p5_ambient_aerosol_particles_in_air",
+         "opensensor:property": "http://vocab.nerc.ac.uk/collection/P07/current/YUDG9DXK/",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 10,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          1000
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate",
+         "opensensor:scale": "who-2021-pm25"
+        },
+        {
+         "name": "pm10_ug_m3",
+         "title": "PM10",
+         "opensensor:title_i18n": {
+          "ar": "تركيز كتلة الجسيمات PM10"
+         },
+         "type": "float",
+         "unit": "ug/m3",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "cf:standard_name": "mass_concentration_of_pm10_ambient_aerosol_particles_in_air",
+         "opensensor:property": "http://vocab.nerc.ac.uk/standard_name/mass_concentration_of_pm10_ambient_aerosol_particles_in_air/",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 11,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          1000
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate",
+         "opensensor:scale": "who-2021-pm10"
+        },
+        {
+         "name": "pm1_cf1_ug_m3",
+         "title": "PM1 mass concentration, CF=1",
+         "opensensor:title_i18n": {
+          "ar": "تركيز كتلة الجسيمات PM1، CF=1"
+         },
+         "type": "float",
+         "unit": "ug/m3",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:pm1_cf1_mass_concentration",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 17,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          1000
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "pm25_cf1_ug_m3",
+         "title": "PM2.5 mass concentration, CF=1",
+         "opensensor:title_i18n": {
+          "ar": "تركيز كتلة الجسيمات PM2.5، CF=1"
+         },
+         "type": "float",
+         "unit": "ug/m3",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:pm25_cf1_mass_concentration",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 18,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          1000
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "pm10_cf1_ug_m3",
+         "title": "PM10 mass concentration, CF=1",
+         "opensensor:title_i18n": {
+          "ar": "تركيز كتلة الجسيمات PM10، CF=1"
+         },
+         "type": "float",
+         "unit": "ug/m3",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:pm10_cf1_mass_concentration",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 19,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          1000
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "particles_gt03_per_01l",
+         "title": "Particles larger than 0.3 µm",
+         "opensensor:title_i18n": {
+          "ar": "الجسيمات الأكبر من 0.3 ميكرومتر"
+         },
+         "type": "int32",
+         "unit": "{particles}/dL",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:particle_count_gt_0p3um",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 20,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          65535
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "particles_gt05_per_01l",
+         "title": "Particles larger than 0.5 µm",
+         "opensensor:title_i18n": {
+          "ar": "الجسيمات الأكبر من 0.5 ميكرومتر"
+         },
+         "type": "int32",
+         "unit": "{particles}/dL",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:particle_count_gt_0p5um",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 21,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          65535
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "particles_gt10_per_01l",
+         "title": "Particles larger than 1 µm",
+         "opensensor:title_i18n": {
+          "ar": "الجسيمات الأكبر من 1 ميكرومتر"
+         },
+         "type": "int32",
+         "unit": "{particles}/dL",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:particle_count_gt_1um",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 22,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          65535
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "particles_gt25_per_01l",
+         "title": "Particles larger than 2.5 µm",
+         "opensensor:title_i18n": {
+          "ar": "الجسيمات الأكبر من 2.5 ميكرومتر"
+         },
+         "type": "int32",
+         "unit": "{particles}/dL",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:particle_count_gt_2p5um",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 23,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          65535
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "particles_gt50_per_01l",
+         "title": "Particles larger than 5 µm",
+         "opensensor:title_i18n": {
+          "ar": "الجسيمات الأكبر من 5 ميكرومتر"
+         },
+         "type": "int32",
+         "unit": "{particles}/dL",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:particle_count_gt_5um",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 24,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          65535
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "particles_gt100_per_01l",
+         "title": "Particles larger than 10 µm",
+         "opensensor:title_i18n": {
+          "ar": "الجسيمات الأكبر من 10 ميكرومتر"
+         },
+         "type": "int32",
+         "unit": "{particles}/dL",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:particle_count_gt_10um",
+         "opensensor:procedure": "pmsa003",
+         "opensensor:field_id": 25,
+         "opensensor:valid_when": {
+          "column": "sensor_status",
+          "equals": 4
+         },
+         "opensensor:settle_s": 180,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          65535
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "particulate"
+        },
+        {
+         "name": "accel_x_g",
+         "title": "Acceleration X",
+         "opensensor:title_i18n": {
+          "ar": "التسارع X"
+         },
+         "type": "float",
+         "unit": "[g]",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:acceleration_x",
+         "opensensor:procedure": "m5_imu",
+         "opensensor:field_id": 26,
+         "opensensor:valid_when": {
+          "column": "accel_x_g",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 3,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "accel_y_g",
+         "title": "Acceleration Y",
+         "opensensor:title_i18n": {
+          "ar": "التسارع Y"
+         },
+         "type": "float",
+         "unit": "[g]",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:acceleration_y",
+         "opensensor:procedure": "m5_imu",
+         "opensensor:field_id": 27,
+         "opensensor:valid_when": {
+          "column": "accel_y_g",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 3,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "accel_z_g",
+         "title": "Acceleration Z",
+         "opensensor:title_i18n": {
+          "ar": "التسارع Z"
+         },
+         "type": "float",
+         "unit": "[g]",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:acceleration_z",
+         "opensensor:procedure": "m5_imu",
+         "opensensor:field_id": 28,
+         "opensensor:valid_when": {
+          "column": "accel_z_g",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 3,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "gyro_x_dps",
+         "title": "Rotation rate X",
+         "opensensor:title_i18n": {
+          "ar": "معدل الدوران X"
+         },
+         "type": "float",
+         "unit": "deg/s",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:angular_rate_x",
+         "opensensor:procedure": "m5_imu",
+         "opensensor:field_id": 29,
+         "opensensor:valid_when": {
+          "column": "gyro_x_dps",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 2,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "gyro_y_dps",
+         "title": "Rotation rate Y",
+         "opensensor:title_i18n": {
+          "ar": "معدل الدوران Y"
+         },
+         "type": "float",
+         "unit": "deg/s",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:angular_rate_y",
+         "opensensor:procedure": "m5_imu",
+         "opensensor:field_id": 30,
+         "opensensor:valid_when": {
+          "column": "gyro_y_dps",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 2,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "gyro_z_dps",
+         "title": "Rotation rate Z",
+         "opensensor:title_i18n": {
+          "ar": "معدل الدوران Z"
+         },
+         "type": "float",
+         "unit": "deg/s",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:angular_rate_z",
+         "opensensor:procedure": "m5_imu",
+         "opensensor:field_id": 31,
+         "opensensor:valid_when": {
+          "column": "gyro_z_dps",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 2,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "mag_x_raw",
+         "title": "Magnetic field X, raw",
+         "opensensor:title_i18n": {
+          "ar": "المجال المغناطيسي X، خام"
+         },
+         "type": "int32",
+         "unit": "{raw_count}",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:magnetic_field_x_raw",
+         "opensensor:procedure": "m5_imu_aux",
+         "opensensor:field_id": 32,
+         "opensensor:valid_when": {
+          "column": "mag_x_raw",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 0,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "mag_y_raw",
+         "title": "Magnetic field Y, raw",
+         "opensensor:title_i18n": {
+          "ar": "المجال المغناطيسي Y، خام"
+         },
+         "type": "int32",
+         "unit": "{raw_count}",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:magnetic_field_y_raw",
+         "opensensor:procedure": "m5_imu_aux",
+         "opensensor:field_id": 33,
+         "opensensor:valid_when": {
+          "column": "mag_y_raw",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 0,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "mag_z_raw",
+         "title": "Magnetic field Z, raw",
+         "opensensor:title_i18n": {
+          "ar": "المجال المغناطيسي Z، خام"
+         },
+         "type": "int32",
+         "unit": "{raw_count}",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:magnetic_field_z_raw",
+         "opensensor:procedure": "m5_imu_aux",
+         "opensensor:field_id": 34,
+         "opensensor:valid_when": {
+          "column": "mag_z_raw",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:decimals": 0,
+         "opensensor:group": "motion"
+        },
+        {
+         "name": "imu_temperature_c",
+         "title": "Board temperature",
+         "opensensor:title_i18n": {
+          "ar": "حرارة اللوحة"
+         },
+         "type": "float",
+         "unit": "Cel",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:board_temperature",
+         "opensensor:procedure": "m5_imu",
+         "opensensor:field_id": 35,
+         "opensensor:valid_when": {
+          "column": "imu_temperature_c",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          -40,
+          85
+         ],
+         "opensensor:decimals": 1,
+         "opensensor:group": "device"
+        },
+        {
+         "name": "light_ch0_raw",
+         "title": "Light, visible and infrared, raw",
+         "opensensor:title_i18n": {
+          "ar": "الضوء، المرئي وتحت الأحمر، خام"
+         },
+         "type": "int32",
+         "unit": "{raw_count}",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:ambient_light_visible_and_infrared_raw",
+         "opensensor:procedure": "ltr553",
+         "opensensor:field_id": 36,
+         "opensensor:valid_when": {
+          "column": "light_status",
+          "equals": 3
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          65535
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "light"
+        },
+        {
+         "name": "light_ch1_raw",
+         "title": "Light, infrared, raw",
+         "opensensor:title_i18n": {
+          "ar": "الضوء، تحت الأحمر، خام"
+         },
+         "type": "int32",
+         "unit": "{raw_count}",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:ambient_light_infrared_raw",
+         "opensensor:procedure": "ltr553",
+         "opensensor:field_id": 37,
+         "opensensor:valid_when": {
+          "column": "light_status",
+          "equals": 3
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          65535
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "light"
+        },
+        {
+         "name": "proximity_raw",
+         "title": "Proximity, raw",
+         "opensensor:title_i18n": {
+          "ar": "القرب، خام"
+         },
+         "type": "int32",
+         "unit": "{raw_count}",
+         "roles": [
+          "physicalMeasurement"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:proximity_raw",
+         "opensensor:procedure": "ltr553",
+         "opensensor:field_id": 38,
+         "opensensor:valid_when": {
+          "column": "proximity_raw",
+          "finite": true
+         },
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          2047
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "light"
+        },
+        {
+         "name": "light_status",
+         "title": "Light sensor status",
+         "opensensor:title_i18n": {
+          "ar": "حالة مستشعر الضوء"
+         },
+         "type": "uint8",
+         "unit": "{code}",
+         "roles": [
+          "qualityInformation"
+         ],
+         "classification:classes": [
+          {
+           "value": 0,
+           "name": "unavailable",
+           "nodata": true
+          },
+          {
+           "value": 1,
+           "name": "not-fresh"
+          },
+          {
+           "value": 2,
+           "name": "invalid"
+          },
+          {
+           "value": 3,
+           "name": "valid"
+          },
+          {
+           "value": 4,
+           "name": "io-error"
+          }
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:ambient_light_status",
+         "opensensor:procedure": "ltr553",
+         "opensensor:field_id": 39,
+         "opensensor:aggregate": "mode",
+         "opensensor:decimals": 0,
+         "opensensor:group": "light"
+        },
+        {
+         "name": "vbus_mv",
+         "title": "USB bus voltage",
+         "opensensor:title_i18n": {
+          "ar": "جهد ناقل USB"
+         },
+         "type": "int32",
+         "unit": "mV",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:usb_bus_voltage",
+         "opensensor:procedure": "m5_power",
+         "opensensor:field_id": 40,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          0,
+          5500
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "power"
+        },
+        {
+         "name": "battery_mv",
+         "title": "Battery voltage",
+         "opensensor:title_i18n": {
+          "ar": "جهد البطارية"
+         },
+         "type": "int32",
+         "unit": "mV",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:battery_voltage",
+         "opensensor:procedure": "m5_power",
+         "opensensor:field_id": 41,
+         "opensensor:aggregate": "mean",
+         "opensensor:plausible_range": [
+          2500,
+          4500
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "power"
+        },
+        {
+         "name": "battery_percent",
+         "title": "Battery charge",
+         "opensensor:title_i18n": {
+          "ar": "نسبة شحن البطارية"
+         },
+         "type": "float",
+         "unit": "%",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:battery_state_of_charge",
+         "opensensor:procedure": "m5_power",
+         "opensensor:field_id": 42,
+         "opensensor:aggregate": "point",
+         "opensensor:plausible_range": [
+          0,
+          100
+         ],
+         "opensensor:decimals": 0,
+         "opensensor:group": "power"
+        },
+        {
+         "name": "charging_status",
+         "title": "Charging status",
+         "opensensor:title_i18n": {
+          "ar": "حالة الشحن"
+         },
+         "type": "uint8",
+         "unit": "{code}",
+         "roles": [
+          "auxiliaryInformation"
+         ],
+         "classification:classes": [
+          {
+           "value": 0,
+           "name": "discharging"
+          },
+          {
+           "value": 1,
+           "name": "charging"
+          },
+          {
+           "value": 2,
+           "name": "unknown",
+           "nodata": true
+          }
+         ],
+         "opensensor:property": "urn:walkthru-earth:property:battery_charging_status",
+         "opensensor:procedure": "m5_power",
+         "opensensor:field_id": 43,
+         "opensensor:aggregate": "mode",
+         "opensensor:decimals": 0,
+         "opensensor:group": "power"
+        }
+       ]
+      }
+     }
+    ],
+    [
+     "links"
+    ]
+   ],
+   "error": "bad-collection",
    "throws": true
   },
   {

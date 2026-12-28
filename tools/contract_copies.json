@@ -2,13 +2,17 @@
   "sources": [
     {
       "repo": "https://github.com/walkthru-earth/stac-opensensor",
-      "commit": "3e0b05687dfab94c673f75c763667bed745d9a9f",
+      "commit": "a4140af6d04bdbe149dfee002295dde9b6c4754e",
       "folder": "tools/stac_opensensor",
       "files": {
         "PROFILE.md": {
           "from": "PROFILE.md",
-          "sha256": "9098ae1782630272c5011dec8f7234e4be1949fe3ff7bdc33ebd13b2eb70ff40",
+          "sha256": "bdd314cde3f33378ad5535563f589dab42fa39ba64f2a531697e1084099eabca",
           "links_rewritten": true
+        },
+        "fixtures/upload-targets.json": {
+          "from": "fixtures/upload-targets.json",
+          "sha256": "cbec02d7ff5a3f69b5e5c7453d2a7f4415232b63dc96dbeba1e196ec3352e3d2"
         },
         "footers/m5stack-cores3.json": {
           "from": "footers/m5stack-cores3.json",
@@ -38,7 +42,7 @@
         },
         "v0.1.0/profile.json": {
           "from": "json-schema/profile.json",
-          "sha256": "2d02758aa0ad1a823ca51908353c550e2f863b69236e72128a1ffaac0f57278c",
+          "sha256": "4d775fd2e2cf9f2d5448f1b7926e75d977550837cfcb667337dd172df9d7d8f6",
           "same_as": [
             "tools/fixtures/stac/json-schema/profile.json"
           ]
@@ -58,7 +62,8 @@
       },
       "named_in": {
         "THIRD_PARTY_NOTICES.md": 1,
-        "docs/shared/ble-sync-protocol.md": 3,
+        "docs/shared/ble-sync-protocol.md": 5,
+        "docs/shared/decisions/0006-upload-to-any-object-storage.md": 1,
         "docs/shared/integrating.md": 3,
         "docs/shared/stac-contract/README.md": 3,
         "docs/shared/table-and-observation-model.md": 1,

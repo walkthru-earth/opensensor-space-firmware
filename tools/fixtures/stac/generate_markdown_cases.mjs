@@ -12,7 +12,7 @@
 // Run with Node from the repo root, against a stac-opensensor checkout at the
 // pinned commit with its npm dependencies installed.
 //   node tools/fixtures/stac/generate_markdown_cases.mjs <stac-opensensor>/scripts/portolan.mjs tools/fixtures/stac > tools/fixtures/stac/markdown_cases.json
-// It refuses any portolan.mjs other than the one at commit 3e0b0568.
+// It refuses any portolan.mjs other than the one at commit a4140af6.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -22,10 +22,10 @@ const [portolanPath, root] = process.argv.slice(2);
 if (!portolanPath || !root)
   throw new Error("usage: generate_markdown_cases.mjs <portolan.mjs> <fixture dir>");
 const PORTOLAN_SHA256 =
-  "27d52fe9d3c0e8f2b5395af8588aa2aaf14b4218b204892814b9e28ec447d4a4";
+  "f87a8ac6d769d3892e9d604c380e2e4acca2429ec9cca909c7d90c4e6e52b23f";
 const actual = createHash("sha256").update(readFileSync(portolanPath)).digest("hex");
 if (actual !== PORTOLAN_SHA256)
-  throw new Error(`portolan.mjs is ${actual}, not the 3e0b0568 bytes`);
+  throw new Error(`portolan.mjs is ${actual}, not the a4140af6 bytes`);
 const portolan = await import(pathToFileURL(resolve(portolanPath)).href);
 
 const collections = JSON.parse(readFileSync(join(root, "collection_cases.json"), "utf8")).collections;
@@ -125,6 +125,21 @@ const EDITS = [
     d["opensensor:primary"] = "pm25_ug_m3";
     column(d, "pm25_ug_m3")["opensensor:valid_when"] = { column: "pms_ok", equals: null };
   }],
+  // The names and values that portolan.mjs sqlName and sqlText quote.
+  ["names that SQL must quote", (d) => {
+    d["opensensor:primary"] = "2nd pm";
+    column(d, "pm25_ug_m3")["opensensor:valid_when"] = { column: "pm ok", equals: 1 };
+    column(d, "pm25_ug_m3").name = "2nd pm";
+    d.item_assets.data["table:primary_datetime"] = "utc-time";
+  }],
+  ["finite gate on a name that starts with a digit", (d) => {
+    d["opensensor:primary"] = "pm25_ug_m3";
+    column(d, "pm25_ug_m3")["opensensor:valid_when"] = { column: "2nd_ok", finite: true };
+  }],
+  ["a quote in the values of the store", (d) => {
+    Object.assign(upload(d), { platform: "https://o'brien.example.org", region: "it's here" });
+    d["partition:glob"] = d["partition:glob"].replace("/thing=", "/o'brien/thing=");
+  }],
   ["primary gate not an object", (d) => {
     d["opensensor:primary"] = "pm25_ug_m3";
     column(d, "pm25_ug_m3")["opensensor:valid_when"] = null;
@@ -195,6 +210,13 @@ const REFUSED = [
   }, "no-access"],
   ["custom-s3 without scheme", (d) => { upload(d).platform = "data.source.coop"; }, "no-access"],
   ["ms-azure for an s3 glob", (d) => { upload(d).type = "ms-azure"; }, "no-access"],
+  ["delete character in the region", (d) => { upload(d).region = "eu\u007fwest"; }, "bad-collection"],
+  ["control character past ASCII in the glob", (d) => {
+    d["partition:glob"] = d["partition:glob"].replace("/thing=", "/a\u0085b/thing=");
+  }, "bad-collection"],
+  ["last control character in the primary datetime", (d) => {
+    d.item_assets.data["table:primary_datetime"] = "utc\u009f";
+  }, "bad-collection"],
   ["no template link", (d) => {
     d.links = d.links.filter((l) => !(l.rel === "describedby" && l.type === "application/json"));
   }, "bad-collection"],
@@ -237,7 +259,7 @@ const refused = REFUSED.map(([name, edit, error]) => {
 });
 
 process.stdout.write(`${JSON.stringify({
-  source: "stac-opensensor 3e0b05687dfab94c673f75c763667bed745d9a9f scripts/portolan.mjs",
+  source: "stac-opensensor a4140af6d04bdbe149dfee002295dde9b6c4754e scripts/portolan.mjs",
   portolan_sha256: PORTOLAN_SHA256,
   width: 120,
   cases,

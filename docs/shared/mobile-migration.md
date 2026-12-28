@@ -9,6 +9,48 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Public endpoint of an upload target (yharby/public-endpoint, #336)
+
+**All four boards. The app needs a field for it.** The rules are in the spec
+since [stac-opensensor#44](https://github.com/walkthru-earth/stac-opensensor/pull/44).
+No column, field id, LIVE key, STATUS key, decimals, dictionary, digest, schema
+string, template, footer key, opcode, log line or frame layout changes. `proto`
+stays 3. The firmware strings move when it ships.
+
+**What changed.**
+
+- New draft key `up.public_endpoint` for `s3` `generic`, the https address people
+  read the bucket at when it is not `up.endpoint`. The form is in its row of
+  [Keys](ble-sync-protocol.md#keys), the meaning in
+  [Public endpoint](ble-sync-protocol.md#public-endpoint). Optional, not a
+  secret, allowed on every link, empty clears.
+- Page 9 is `{"up":{"endpoint":"","public_endpoint":""}}`, at most 267 bytes. Both
+  members are always there.
+- `up.commit` checks it right after `up.endpoint`. A bad value is `ERROR` 12
+  `detail="up.public_endpoint"`. `https://data.source.coop` with an empty prefix
+  is `ERROR` 12 `detail="up.prefix"`, only at `up.commit`. The same holds for that
+  address in `up.endpoint` while the new key is empty.
+- A commit that changes only this key writes the Collection, README.md and
+  AGENTS.md again and sends no data file again.
+
+**Why.** A board can upload to a gateway while people read at the public store.
+Without the key the documents name the gateway.
+
+**What the app must do.** Read `public_endpoint` from page 9. When the member is
+missing, the firmware does not know the key, so do not set up a target that needs
+it there. Show the published address from it. When the owner changes
+`up.endpoint`, send `up.public_endpoint` too, empty when it no longer fits. Test
+with `fixtures/upload-targets.json` of the profile. An empty text there is
+refused as a target field, but on the wire it clears the key. Stored targets stay
+as they are after the update. The one exception is a `generic` target with
+`https://data.source.coop` as `up.endpoint` and an empty prefix. It shows
+`complete` 0 and does not upload, because no such place exists there.
+
+For a hosted Thing send `up.host_name` `Source Cooperative` and `up.host_url`
+`https://source.coop/walkthru-earth/opensensor-space`, because Source
+Cooperative hosts the files. Walkthru.Earth runs the upload service and is not
+the host. The firmware takes any host, so nothing changes on the board.
+
 ## A refused key in the upload test (yharby/hosted-thing-board-side, #336)
 
 **All four boards. Page 11 values only.** No column, field id, LIVE key, STATUS

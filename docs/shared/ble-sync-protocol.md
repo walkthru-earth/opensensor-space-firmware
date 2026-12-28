@@ -617,8 +617,8 @@ malformed credential cannot be echoed into the diagnostic ring.
 
 **Built (#144).** [Decision record 0006](decisions/0006-upload-to-any-object-storage.md)
 fixed it on 2026-12-17. The target model follows the stac-opensensor profile
-[Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/3e0b05687dfab94c673f75c763667bed745d9a9f/PROFILE.md#upload-targets)
-at commit `7af9be2e`. Every board builds with `CONFIG_OS_UPLOAD_ENABLE`, takes
+[Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/PROFILE.md#upload-targets)
+at commit `a4140af6`. Every board builds with `CONFIG_OS_UPLOAD_ENABLE`, takes
 the `up.` keys below and answers `GET_CONFIG` pages 8 to 12. Nothing uploads
 until the owner commits a target and sets `up.on=1`. A build without the
 upload layer answers page 8 with `ERROR` 1 `detail="page"` and refuses every
@@ -722,9 +722,10 @@ change only the open [draft](#drafts-and-commit) until `up.commit`. Kinds are
 | `up.prefix` | all | 0 to 128 bytes. Empty, or segments joined by single `/`, each segment a letter or digit followed by letters, digits, `.`, `_` or `-`. So no `=`, no leading, trailing or double `/`, and no segment that starts with `.` or `_`. Empty puts `thing=<uuid>/` at the bucket root | empty | no | yes |
 | `up.create_only` | all | `auto`, `header` or `off`, see [create only](#create-only) | `auto` | no | yes |
 | `up.endpoint` | `s3` `generic` | `https://` or `http://`, then a host, then an optional `:port` of 1 to 5 digits, 1 to 65535 with no leading zero, nothing after. The host is lower case `[a-z0-9.-]`, labels of 1 to 63 bytes with a letter or digit at each end, or an IPv4 literal of four decimal octets 0 to 255 with no leading zero. A host of only digits and dots must be a whole IPv4 literal. At most 128 bytes, empty clears. Never `{bucket}.`, which `up.s3.style` gives, see [platform](#endpoint-style-and-platform) | empty | no | yes |
+| `up.public_endpoint` | `s3` `generic` | the address people read the bucket at, when it is not `up.endpoint`, see [public endpoint](#public-endpoint). `https://`, then a host, then an optional `:port`, nothing after. The host is a lower case DNS name of two or more labels, each 1 to 63 bytes of `[a-z0-9-]` with a letter or digit at each end, and the last one starts with a letter, so no IP address. The port is 1 to 65535 with no leading zero and never 443. At most 96 bytes. Empty clears | empty | no | yes |
 | `up.source_url` | all | an `https://` page about the Thing, the Collection `via` link of a mirror. At most 96 bytes, the same character and authority rules as `owner.url`. Empty clears | empty | no | yes |
-| `up.host_name` | all | the data host provider name, such as the network that runs the bucket. UTF-8, at most 64 bytes, the same rules as `owner.provider`. Empty means the owner hosts the bucket. See [providers](#providers-and-mirrors) | empty | no | yes |
-| `up.host_url` | all | the data host link, the same rules as `owner.url`, so `https://` only. Required at commit when `up.host_name` is set, because the profile gives the `host` provider a link. Empty clears | empty | no | yes |
+| `up.host_name` | all | the data host, the service that stores the files, such as `Source Cooperative`. It is not whoever runs the upload service or gives the keys. UTF-8, at most 64 bytes, the same rules as `owner.provider`. Empty means the owner hosts the files. See [providers](#providers-and-mirrors) | empty | no | yes |
+| `up.host_url` | all | the data host link, a page of that service about the data. The same rules as `owner.url`, so `https://` only. Required at commit when `up.host_name` is set, because the profile gives the `host` provider a link. Empty clears | empty | no | yes |
 | `up.ca` | `s3` | base64 (RFC 4648, standard alphabet, `=` padding) of a PEM file, at most 256 bytes per line, continued with `up.ca.add`. At most 5464 bytes of base64 in total, at most 4096 bytes decoded, one or two `CERTIFICATE` blocks and nothing else but whitespace, each a parseable X.509 certificate. The blocks follow the pinned mbedtls PEM reader the TLS client uses (#285). A header ends its line, with at most one space and one CR before the LF. In a body lines end in LF or CRLF, and spaces may stand only right before a line end or at the end of the body, so a line of only spaces is a line end. A space followed by base64 data on its line (inside the line or at its start), a tab, a bare CR and any byte outside the base64 alphabet are refused, as are more than two `=`, a digit after `=` and a body that is not whole groups of four. Bits below the last byte are ignored, as mbedtls does. When set, the device trusts only this CA for the target. Empty clears | empty | no | yes |
 | `up.ca.add` | `s3` | 1 to 256 bytes appended to `up.ca`, see [long values](#long-values) | | no | yes |
 | `up.s3.flavor` | `s3` | `generic`, `aws` or `gcs` | `generic` | no | yes |
@@ -779,7 +780,7 @@ a credential belongs to one provider.
 
 The device builds each request URL and the Collection `storage:schemes`
 entry from the same fields, as the profile's
-[Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/3e0b05687dfab94c673f75c763667bed745d9a9f/PROFILE.md#upload-targets)
+[Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/PROFILE.md#upload-targets)
 table asks. `<e>` is `up.endpoint`, `<scheme>` and `<host>` its parts.
 
 | Target | Request URL | `partition:glob` starts | `storage:schemes.upload` |
@@ -799,6 +800,37 @@ no empty segment. The glob always continues with
 for `aws`, `gcs`, `sourcecoop` and `azure_sas`, because their hosts are
 fixed. A board never follows a redirect.
 
+#### Public endpoint
+
+The rules are in the profile,
+[Public endpoint](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/PROFILE.md#public-endpoint).
+
+A `generic` target can upload to one address while people read the same objects
+at another, for example through a gateway that speaks S3. `up.public_endpoint`
+is that second address. Without it nothing changes.
+
+- It is the platform of the table above, as sent, and so the address in the
+  Collection, README.md and AGENTS.md. People read at
+  `<public_endpoint>/<bucket>/<prefix>/thing=<uuid>/`, path style, also when
+  `up.s3.style` is `virtual`. The glob stays as it is. No published file names
+  `up.endpoint` then, unless both are the same address.
+- The board never connects to it, and it cannot tell whether the address is
+  public. Read one uploaded object there after the setup.
+- `up.s3.region` signs the upload and is published. The one exception is
+  `https://data.source.coop`. The entry then has region `us-west-2` and title
+  `Source Cooperative`, so the documents equal those of a `sourcecoop` target
+  for the same place.
+- With `https://data.source.coop` the bucket is the account and the prefix
+  starts with the product. So `up.commit` refuses an empty `up.prefix` with
+  `ERROR` 12 `detail="up.prefix"`. The same holds when `up.endpoint` is that
+  address and `up.public_endpoint` is empty.
+- Every link may change it. It is no secret, and the stored keys do not sign for
+  it, so a change keeps them. A new kind or flavour clears it. A new
+  `up.endpoint` does not, so send both when both move.
+- A commit that changes only this key writes the Collection, README.md and
+  AGENTS.md again. It keeps the [ledger](#ledger-and-destination), so no data
+  file goes up again.
+
 #### Providers and mirrors
 
 The Collection lists the owner (`owner.provider`, `owner.url`) as `producer`
@@ -807,7 +839,11 @@ the Collection is official, and `owner.url` is the host link the profile
 requires. Otherwise a second provider `up.host_name` with `up.host_url` is the
 `host`, listed last. When its name differs from
 `owner.provider`, the Collection is a Portolan mirror and needs
-`up.source_url` for its `via` link. Both names are trimmed as JavaScript
+`up.source_url` for its `via` link. The files of a hosted Thing are hosted by
+Source Cooperative, so there `up.host_name` is `Source Cooperative` and
+`up.host_url` is `https://source.coop/walkthru-earth/opensensor-space`.
+Walkthru.Earth runs the upload service and gives the keys, and is not the
+host. Both names are trimmed as JavaScript
 `String.prototype.trim()` trims (every ECMAScript WhiteSpace and
 LineTerminator, U+3000, U+00A0, U+FEFF and U+2028 among them), as
 stac-opensensor `canonical.mjs` does, and compared with only ASCII letters
@@ -857,7 +893,8 @@ into a draft that `up.commit` saves at once.
 3. `up.commit` checks the draft's kind and flavour, its keys and the `all`
    keys, and nothing else, because every other key holds its default (see
    [kind and flavour](#kind-and-flavour)). The first failure, in the order
-   `up.kind`, `up.s3.flavor`, `up.endpoint`, `up.s3.http_lan`,
+   `up.kind`, `up.s3.flavor`, `up.endpoint`, `up.public_endpoint`,
+   `up.s3.http_lan`,
    `up.s3.region`, `up.s3.bucket`, `up.s3.style`, `up.s3.key_id`,
    `up.s3.secret`, `up.sc.account`, `up.sc.product`,
    `up.sc.service_account`, `up.sc.key`, `up.az.account`, `up.az.container`,
@@ -901,10 +938,21 @@ which is public data, goes in a file on the internal flash volume, so the
 
 **NVS namespace `osup`.**
 
-- `cfg` is one blob of at most 689 bytes. It holds magic `OSUP`, version 1
+- `cfg` is one blob of at most 780 bytes. It holds magic `OSUP`, version 1
   and a CRC-32, `on` and `gen`, then the `all` fields and the non secret
   fields of its kind and flavour only, each with its length. For each secret and the CA it also holds the live slot (`a`,
   `b` or none), the length and the CRC-32. For the CA it adds the SHA-256.
+  `up.public_endpoint` follows the endpoint only when it is set, and bit 6 of the
+  flags byte says so. A target without it has the same bytes as before the key,
+  so an update keeps every stored target. Firmware from before the key reads a
+  target with it as damaged. It then uploads nothing and erases nothing, and a
+  newer image finds the target whole. Up to 689 bytes a new commit or
+  `up.forget` works on that firmware too. A longer record does not fit its
+  buffer, so there `up.commit`, `up.on` and `up.forget` answer `ERROR` 12
+  `detail="nvs"`. Then only a newer image helps, or a
+  [factory reset](security-hardening.md#factory-reset), which erases `osup`
+  without reading `cfg`. That reset also erases every other setting and gives
+  the device a new Thing id.
 - Each secret has two slot keys, one blob each. They are `s3kid_a` and
   `s3kid_b`, `s3sec_a` and `s3sec_b`, `sckey_a` and `sckey_b`, and
   `azsas_a` and `azsas_b`. `cfg` names the live slot of each.
@@ -1015,7 +1063,7 @@ the device put, one folder per destination, at
 lower case hex digits, a CRC-32 over the kind, the flavour, the endpoint
 scheme, host and port, the bucket (the source.coop account or the Azure
 container), the source.coop product, the Azure account and `up.prefix`.
-Region, style, `up.create_only` and the credentials do not change where an
+Region, style, `up.create_only`, `up.public_endpoint` and the credentials do not change where an
 object lands, so a commit that changes only those keeps the ledger.
 
 - A commit that moves the target to another destination starts that
@@ -1036,7 +1084,7 @@ object lands, so a commit that changes only those keeps the ledger.
   earlier build wrote, stay on the card unread.
 - After a firmware update the Thing Collection names the board template of
   the running firmware, which writes the latest file. The profile
-  ([Writers](https://github.com/walkthru-earth/stac-opensensor/blob/3e0b05687dfab94c673f75c763667bed745d9a9f/PROFILE.md#writers))
+  ([Writers](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/PROFILE.md#writers))
   takes the template link from the file with the latest `end_datetime`.
   Each Parquet keeps its own footer `template.href`, so files from an older
   template still name it. Until the first file of the running firmware is
@@ -1096,14 +1144,14 @@ chunk header, in case NVS splits it across two pages.
 | Upload item | Entries |
 | --- | --- |
 | `osup` namespace | 1 |
-| `cfg` at 689 B (`s3` `generic` with every field at its widest) | 25 |
+| `cfg` at 780 B (`s3` `generic` with every field at its widest, 683 B and 25 entries without `up.public_endpoint`) | 28 |
 | An `azure_sas` slot, the 512 B SAS, the largest slot set | 19 |
 | An `s3` slot set, key id and secret of 128 B each | 12 |
 | A `sourcecoop` slot set, the 40 B key | 4 |
 | `ext`, the uploaded extent summary of 57 B, version 2 with its ledger id (#144) | 4 |
 | `put`, the remembered PUT of 24 B, only while a PUT has no answer yet (#145) | 3 |
-| A committed target, its extent and `put`, 1 + 25 + 19 + 4 + 3 | 52 |
-| During a commit, both `cfg` copies, two slot sets, `ext` and `put`, 1 + 2 × 25 + 2 × 19 + 4 + 3 | 96 |
+| A committed target, its extent and `put`, 1 + 28 + 19 + 4 + 3 | 55 |
+| During a commit, both `cfg` copies, two slot sets, `ext` and `put`, 1 + 2 × 28 + 2 × 19 + 4 + 3 | 102 |
 
 The storage worker writes the commit, `ext`, `put` and `parquet/slots`, one at a
 time, so no rewrite of the other three lands inside a commit. The worst moment is a commit in flight while an
@@ -1112,14 +1160,16 @@ same time. That is 91 more.
 
 | Board | Model plus legacy | With a target | During a commit | Commit, `oscfg` rewrite and PHY recalibration | Free of 504 |
 | --- | --- | --- | --- | --- | --- |
-| CoreS3 | 240 + 57 = 297 | 349 | 393 | 484 | 20 |
-| Waveshare ePaper-3.97 | 240 + 48 = 288 | 340 | 384 | 475 | 29 |
-| Waveshare V2 | 240 + 34 = 274 | 326 | 370 | 461 | 43 |
-| CrowPanel | 240 + 1 = 241 | 293 | 337 | 428 | 76 |
+| CoreS3 | 240 + 57 = 297 | 352 | 399 | 490 | 14 |
+| Waveshare ePaper-3.97 | 240 + 48 = 288 | 343 | 390 | 481 | 23 |
+| Waveshare V2 | 240 + 34 = 274 | 329 | 376 | 467 | 37 |
+| CrowPanel | 240 + 1 = 241 | 296 | 343 | 434 | 70 |
 
-So the fullest board, the CoreS3, keeps 20 entries free in the
-worst case, and 155 with a committed target in normal use. This is arithmetic, no
-board was measured. A blob needs its entries in one page, so NVS can refuse a
+So the fullest board, the CoreS3, keeps 14 entries free in the
+worst case, and 152 with a committed target in normal use. This is arithmetic, no
+board was measured. The table takes one widest target that no board can have, the
+`cfg` of `s3` `generic` with the slots of `azure_sas`. Without
+`up.public_endpoint` each worst case has 6 entries more. A blob needs its entries in one page, so NVS can refuse a
 write a little before the last free entry. `slots` and `put` are packed to 6 and
 1 data entries for this reason, one byte more in either costs an entry. A full
 NVS makes the file take a random number, see
@@ -1147,7 +1197,7 @@ erased, before a commit, during it with every field at its widest, and
 after it.
 
 The CA stays out of NVS because a 4096 byte CA in two slots would add about
-262 entries, more than the 155 the CoreS3 has free with a target. A session token for `s3` is
+262 entries, more than the 152 the CoreS3 has free with a target. A session token for `s3` is
 not offered for the same reason and because it cannot last (see
 [0006](decisions/0006-upload-to-any-object-storage.md#options-not-taken)).
 
@@ -1161,7 +1211,7 @@ implementation's host test.
 | Page | JSON |
 | --- | --- |
 | 8 | Target. Always `on`, `kind` (null without a committed target), `complete`, `draft`, `gen`, `create_only`, `ca_set`, `ca_sha256`, then one object for the committed kind, `s3`, `sc` or `az`. 392 bytes at the worst case (`sourcecoop`) |
-| 9 | `{"up":{"endpoint":""}}`, 150 bytes at the worst case |
+| 9 | `{"up":{"endpoint":"","public_endpoint":""}}`, 267 bytes at the worst case. `public_endpoint` is always there, so a page without it is from firmware that does not know the key |
 | 10 | `{"up":{"prefix":"","source_url":""}}`, 260 bytes at the worst case |
 | 11 | Upload status, see [below](#upload-status-page-11), 448 bytes at the worst case |
 | 12 | `{"up":{"host_name":"","host_url":""}}`, 261 bytes at the worst case, with every `host_name` byte escaped |

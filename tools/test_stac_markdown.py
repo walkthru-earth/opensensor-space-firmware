@@ -1,9 +1,9 @@
 """Host gate for the Collection README.md and AGENTS.md renderer in
 firmware/common/stac (#144).
 
-Builds tools/test_stac_markdown.cpp and proves four things.
+Builds tools/test_stac_markdown.cpp and proves five things.
 
-1. The vendored fixtures are the bytes of stac-opensensor commit 3e0b0568
+1. The vendored fixtures are the bytes of stac-opensensor commit a4140af6
    (tools/fixtures/stac/SHA256SUMS), and markdown_cases.json came from
    portolan.mjs at that commit.
 2. render_markdown() gives the bytes of portolan.mjs renderCollectionReadme
@@ -12,7 +12,10 @@ Builds tools/test_stac_markdown.cpp and proves four things.
 3. Each Collection portolan.mjs cannot render gives its own error, and a
    short line buffer, an overflow or a refusing sink sends no byte, or stops
    the document.
-4. Known bugs applied to copies of the source are each caught.
+4. The text of each golden upload target (#336) names the https folder people
+   read at and never the upload endpoint, and a gateway in front of source.coop
+   gives the bytes of a sourcecoop target.
+5. Known bugs applied to copies of the source are each caught.
 
 Host builds prove nothing about SD or upload behavior, and no board calls
 the renderer yet (#144).
@@ -36,7 +39,9 @@ from test_stac_item import FIXTURES, SANITIZE, manifest
 
 ROOT = Path(__file__).resolve().parent.parent
 COMMON = ROOT / "firmware/common"
-PORTOLAN_SHA256 = "27d52fe9d3c0e8f2b5395af8588aa2aaf14b4218b204892814b9e28ec447d4a4"
+GOLDEN_TARGETS = ROOT / "tools/stac_opensensor/fixtures/upload-targets.json"
+SOURCE_COOP = "https://data.source.coop"
+PORTOLAN_SHA256 = "f87a8ac6d769d3892e9d604c380e2e4acca2429ec9cca909c7d90c4e6e52b23f"
 LINE = 4096
 LIMIT = 1 << 20
 CHUNKS = (1, 7, 64, 4096)
@@ -59,7 +64,7 @@ def escape_text(text: str) -> str:
 
 
 def markdown_errors(kind: str, text: str, doc: dict) -> list[str]:
-    """portolan.mjs markdownErrors at 3e0b0568."""
+    """portolan.mjs markdownErrors at a4140af6."""
     errors = []
     lines = text.split("\n")
     first = lines[0] if lines else ""
@@ -189,6 +194,40 @@ def gate_of(doc: dict, gate: object) -> None:
     column["opensensor:valid_when"] = gate
 
 
+def target_problems(executable: Path, directory: Path, bases: list[dict]) -> tuple[list[str], int]:
+    """The documents of the golden upload targets. test_upload.cpp proves that
+    the board gives the glob and the scheme used here."""
+    golden = json.loads(GOLDEN_TARGETS.read_text())
+    accepted = golden["accepted"]
+    problems, gateways, count = [], 0, 0
+
+    def documents(base: dict, glob: str, schemes: dict) -> list[str]:
+        doc = {**base, "storage:schemes": schemes, "partition:glob": glob}
+        return [run(executable, directory, kind, compact(doc)).decode(errors="replace") for kind in KINDS]
+
+    coop = next(case["storage_schemes"]["upload"] for case in accepted if case["target"]["kind"] == "sourcecoop")
+    for base in bases:
+        for case in accepted:
+            target, count = case["target"], count + 1
+            texts = documents(base, case["partition_glob"], case["storage_schemes"])
+            where = f"{case['name']} for {base['id']}"
+            if any(text.count(case["https"]) == 0 for text in texts):
+                problems.append(f"{where} does not name {case['https']}")
+            public = target.get("public_endpoint")
+            if not public:
+                continue
+            upload = re.sub(r"^https?://(\{bucket\}\.)?", "", target["endpoint"])
+            if public != target["endpoint"] and any(upload in text for text in texts):
+                problems.append(f"{where} names the upload endpoint")
+            if public == SOURCE_COOP:
+                gateways += 1
+                direct = {"upload": {**coop, "bucket": target["bucket"]}}
+                if texts != documents(base, case["partition_glob"], direct):
+                    problems.append(f"{where} is not the text of a sourcecoop target")
+    require(gateways == 3 * len(bases), f"{gateways} gateways in front of source.coop, not 3 for each board")
+    return problems, count
+
+
 def error_cases(base: dict) -> list[tuple[str, str, str]]:
     """(name, Collection text, error name) for inputs the renderer refuses
     where portolan.mjs would print `undefined` or other text no reader
@@ -252,7 +291,7 @@ def error_problems(executable: Path, directory: Path, base: dict,
             if first and problems:
                 return problems, count
     # A gate equals that portolan.mjs prints as its JSON text.
-    for equals, want in [(True, "pms = true)"), (None, "pms = null)"), (12, "pms = 12)"),
+    for equals, want in [(True, "pms = true)"), (None, "pms = 'null')"), (12, "pms = 12)"),
                          ("a'b", "pms = 'a''b')")]:
         doc = json.loads(json.dumps(base))
         gate_of(doc, {"column": "pms", "equals": equals})
@@ -262,6 +301,18 @@ def error_problems(executable: Path, directory: Path, base: dict,
             problems.append(f"gate equals {equals!r} gave no FILTER (WHERE {want}")
         if first and problems:
             return problems, count
+    # Only AGENTS.md holds the gate, so only it is refused, as in portolan.mjs.
+    # U+00A0 is the first character after the control characters.
+    for equals, control in [("a\nb", True), ("a\x85b", True), ("a\xa0b", False)]:
+        doc = json.loads(json.dumps(base))
+        gate_of(doc, {"column": "pms", "equals": equals})
+        for kind, refused in [("readme", False), ("agents", control)]:
+            got = run(executable, directory, kind, json.dumps(doc)).decode(errors="replace")
+            count += 1
+            if (got.strip() == "error bad-collection sent 0") != refused:
+                problems.append(f"gate equals {equals!r} gave {got[:80]!r} for {kind}")
+            if first and problems:
+                return problems, count
     # kMarkdownLineBytes fits a description of 2000 bytes that all escape,
     # and refuses one past the buffer.
     for size, want in [(2000, None), (2100, "error line-too-long sent 0")]:
@@ -349,13 +400,21 @@ MUTATIONS = [
     ("wrap a table row", SOURCE, "text.starts_with('|') || ", ""),
     ("wrap a fenced line", SOURCE, "if (fenced_ || fence ||", "if (fence ||"),
     ("skip the pipe escape", SOURCE, "c == '>' || c == '|' ||", "c == '>' ||"),
-    ("keep a single SQL quote", SOURCE, "if (quote == Quote::Sql && c == '\\'')", "if (false)"),
+    ("keep a single SQL quote", SOURCE, "if (c == quote_)", "if (false)"),
+    ("never quote an SQL name", SOURCE, "    return quoted('\"', [&] { raw(before).raw(name); });",
+     "    return raw(before).raw(name);"),
+    ("no quotes for a digit first", SOURCE, "!(first[0] >= '0' && first[0] <= '9') &&", ""),
+    ("no check of the delete character", SOURCE, "b == 0x7F || ", ""),
+    ("no check of a line break", SOURCE, "b < 0x20 || ", ""),
+    ("control characters end one early", SOURCE, "b <= 0x9F", "b < 0x9F"),
+    ("control characters end one late", SOURCE, "b <= 0x9F", "b <= 0xA0"),
+    ("null gate without quotes", SOURCE, 'else if (doc.gate_equals == "null")', "else if (false)"),
     ("drop the surrogate pair", SOURCE, "c = 0x10000 + ((c - 0xD800) << 10) + (low - 0xDC00);", ""),
     ("host name for the store", SOURCE, 'access.store = "Amazon S3";', 'access.store = "S3";'),
     ("custom title ignored", SOURCE, 'access.store = e.title.value_or("S3 compatible object storage");',
      'access.store = "S3 compatible object storage";'),
-    ("path style for a bucket host", SOURCE, 'line.raw("\', URL_STYLE \'").raw(vhost ? "vhost" : "path")',
-     'line.raw("\', URL_STYLE \'").raw("path")'),
+    ("path style for a bucket host", SOURCE, 'line.raw(", URL_STYLE \'").raw(vhost ? "vhost" : "path")',
+     'line.raw(", URL_STYLE \'").raw("path")'),
     ("forget USE_SSL", SOURCE, 'line.raw(", USE_SSL false");', ""),
     ("keep {bucket}. in the host", SOURCE, "line.raw(host.substr(0, at)).raw(host.substr(at + 9));",
      "line.raw(host);"),
@@ -403,7 +462,7 @@ def main() -> None:
     args = parser.parse_args()
     manifest()
     cases = json.loads((FIXTURES / "markdown_cases.json").read_text())
-    require(cases["portolan_sha256"] == PORTOLAN_SHA256, "markdown_cases.json is not from portolan.mjs at 3e0b0568")
+    require(cases["portolan_sha256"] == PORTOLAN_SHA256, "markdown_cases.json is not from portolan.mjs at a4140af6")
     resolve_collections(cases)
     names = [case["name"] for case in cases["cases"]]
     require(len(set(names)) == len(names), "markdown case names repeat")
@@ -418,6 +477,11 @@ def main() -> None:
         require(not problems, "Markdown differs from portolan.mjs\n" + "\n".join(problems[:20]))
         print(f"stac markdown: {count} renders equal portolan.mjs or are refused as it throws, "
               f"and pass markdownErrors")
+        boards = [case["collection"] for case in cases["cases"] if case["name"] in ("cores3", "waveshare", "crowpanel")]
+        require(len(boards) == 3, "a base case of a board is missing")
+        problems, targets = target_problems(executable, directory, boards)
+        require(not problems, "golden upload targets\n" + "\n".join(problems[:20]))
+        print(f"stac markdown: {targets} golden upload targets name the place people read at")
         problems, errors = error_problems(executable, directory, base["collection"])
         require(not problems, "error paths\n" + "\n".join(problems[:20]))
         print(f"stac markdown: {errors} error and edge inputs give their own result")

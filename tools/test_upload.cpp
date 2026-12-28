@@ -35,12 +35,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <random>
 #include <set>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -1213,11 +1215,11 @@ void test_admission() {
 // reads each board's kBoard from its telemetry_contract.h, checks it against
 // board.json and passes the slugs here.
 void test_board_slugs(int argc, char **argv) {
-  CHECK(argc >= 3);
+  CHECK(argc >= 4);
   bool cores3 = false;
   bool waveshare = false;
   const std::string sidecar = sidecar_of(dated(27, 845));
-  for (int i = 1; i < argc; ++i) {
+  for (int i = 2; i < argc; ++i) {
     const std::string slug = argv[i];
     cores3 |= slug == "m5stack-cores3";
     waveshare |= slug == "waveshare-esp32-s3-sim7670g";
@@ -1277,6 +1279,11 @@ constexpr std::string_view kHostedServiceAccount =
     "walkthru-earth--8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10";
 constexpr std::string_view kHostedSourceUrl =
     "https://source.coop/walkthru-earth/8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10";
+// Source Cooperative stores the files, so it is the host and not whoever runs
+// the upload service.
+constexpr std::string_view kHostedHostName = "Source Cooperative";
+constexpr std::string_view kHostedHostUrl =
+    "https://source.coop/walkthru-earth/opensensor-space";
 constexpr Target kHostedTarget{.kind = TargetKind::SourceCoop,
                                .bucket = "walkthru-earth",
                                .product = kThingId};
@@ -1620,7 +1627,7 @@ void test_globs_and_hrefs() {
     return g ? std::string(g->scheme) + "://" + std::string(out.data(), g->size)
              : std::string();
   };
-  // The forms of stac-opensensor canonical.mjs targetOf at 3e0b0568.
+  // The forms of stac-opensensor canonical.mjs targetOf at a4140af6.
   CHECK(glob(kCoopTarget, dev) == "s3://walkthru-earth/opensensor-space/dev/"
                                   "opensensor-space-firmware/cores3");
   CHECK(glob(kAwsTarget, dev) ==
@@ -1727,7 +1734,7 @@ void test_globs_and_hrefs() {
   CHECK(storage_platform(resolved(kAwsTarget), tiny).error() ==
         TargetError::Overflow);
 
-  // Every storage:schemes member, as the 3e0b0568 collection_cases.json
+  // Every storage:schemes member, as the a4140af6 collection_cases.json
   // "s3 aws", "s3 generic with region", "s3 generic bucket host",
   // "sourcecoop with prefix", "azure with prefix" and "s3 gcs" entries.
   const auto fields = [&](const Target &t, std::string_view region) {
@@ -2674,7 +2681,7 @@ struct FakeStorage final : StoragePort {
   std::string readme = "# Thing\n";
   std::string agents = "# Agents\n";
   std::vector<ObjectKind> rendered;
-  std::string host_name, host_url, source_url;
+  std::string host_name, host_url, source_url, platform;
   std::vector<LedgerEntry> entries;
   std::vector<std::string> entry_names;
   int reads = 0;
@@ -2739,6 +2746,9 @@ struct FakeStorage final : StoragePort {
     host_name = context.host_name;
     host_url = context.host_url;
     source_url = context.source_url;
+    std::array<char, 256> scheme{};
+    const auto fields = storage_fields(*context.target, context.region, scheme);
+    platform = fields ? std::string(fields->platform) : std::string();
     if (render_error)
       return std::unexpected(*render_error);
     rendered.push_back(kind);
@@ -2832,12 +2842,13 @@ struct FakeTarget final : TargetSource {
     out.style = t.style;
     out.create_only = t.create_only;
     out.http_lan = t.allow_http_lan;
-    bool ok = out.endpoint.set(t.endpoint) && out.region.set(t.region) &&
-              out.bucket.set(t.bucket) && out.product.set(t.product) &&
-              out.account.set(t.account) && out.prefix.set(t.prefix) &&
-              out.source_url.set(source_url) && out.host_name.set(host_name) &&
-              out.host_url.set(host_url) && out.key_id.set(key_id) &&
-              out.secret.set(secret) &&
+    bool ok = out.endpoint.set(t.endpoint) &&
+              out.public_endpoint.set(t.public_endpoint) &&
+              out.region.set(t.region) && out.bucket.set(t.bucket) &&
+              out.product.set(t.product) && out.account.set(t.account) &&
+              out.prefix.set(t.prefix) && out.source_url.set(source_url) &&
+              out.host_name.set(host_name) && out.host_url.set(host_url) &&
+              out.key_id.set(key_id) && out.secret.set(secret) &&
               out.service_account.set(service_account) &&
               out.sc_key.set(sc_key) && out.sas.set(sas) && out.ca_pem.set(ca);
     CHECK(ok);
@@ -3672,6 +3683,281 @@ void test_engine_render_unavailable() {
   CHECK(cloud.sent.back().path ==
         "/air/thing%3D" + std::string(kThingId) + "/collection.json");
   CHECK(e.status().err == ErrClass::None);
+}
+
+// ---- The public endpoint of a generic target (#336) ----------------------
+
+// One target of upload-targets.json, which test_upload.py writes as one line
+// of key=hex pairs. "endpoint" with "{bucket}." is up.s3.style=virtual.
+struct Golden {
+  std::map<std::string, std::string> fields;
+  bool accepted = false;
+
+  [[nodiscard]] std::string_view get(const std::string &key) const {
+    const auto it = fields.find(key);
+    return it == fields.end() ? std::string_view{}
+                              : std::string_view(it->second);
+  }
+  [[nodiscard]] bool has(const std::string &key) const {
+    return fields.contains(key);
+  }
+  // Views into `endpoint` and this object.
+  [[nodiscard]] Target target(std::string &endpoint) const {
+    Target t;
+    const std::string_view kind = get("kind");
+    const std::string_view flavor = get("flavor");
+    CHECK(kind == "s3" || kind == "sourcecoop" || kind == "azure_sas");
+    t.kind = kind == "s3"           ? TargetKind::S3
+             : kind == "sourcecoop" ? TargetKind::SourceCoop
+                                    : TargetKind::AzureSas;
+    t.flavor = flavor == "aws"   ? S3Flavor::Aws
+               : flavor == "gcs" ? S3Flavor::Gcs
+                                 : S3Flavor::Generic;
+    endpoint = get("endpoint");
+    constexpr std::string_view kBucket = "{bucket}.";
+    if (const auto at = endpoint.find(kBucket); at != std::string::npos) {
+      endpoint.erase(at, kBucket.size());
+      t.style = AddressStyle::VirtualHost;
+    }
+    t.endpoint = endpoint;
+    t.allow_http_lan = endpoint.starts_with("http://");
+    t.public_endpoint = get("public_endpoint");
+    t.region = get("region");
+    t.bucket = kind == "s3"           ? get("bucket")
+               : kind == "sourcecoop" ? get("account")
+                                      : get("container");
+    t.product = get("product");
+    t.account =
+        t.kind == TargetKind::AzureSas ? get("account") : std::string_view{};
+    t.prefix = get("prefix");
+    return t;
+  }
+};
+
+std::vector<Golden> golden_targets;
+
+void read_golden_targets(const char *path) {
+  std::ifstream in(path);
+  const auto digit = [](char c) { return c <= '9' ? c - '0' : c - 'a' + 10; };
+  for (std::string line; std::getline(in, line);) {
+    Golden g;
+    std::istringstream words(line);
+    std::string word;
+    words >> word;
+    CHECK(word == "accepted" || word == "refused");
+    g.accepted = word == "accepted";
+    while (words >> word) {
+      const auto equals = word.find('=');
+      std::string value;
+      for (std::size_t i = equals + 1; i + 1 < word.size(); i += 2)
+        value += static_cast<char>(digit(word[i]) * 16 + digit(word[i + 1]));
+      g.fields[word.substr(0, equals)] = value;
+    }
+    golden_targets.push_back(std::move(g));
+  }
+  // The two refused ones that are no text never reach a board.
+  CHECK(std::ranges::count(golden_targets, true, &Golden::accepted) == 9 &&
+        golden_targets.size() == 9 + 42 - 2);
+}
+
+// What the Collection takes from a target, and so README.md and AGENTS.md,
+// which come from the Collection text.
+struct Published {
+  std::string glob, type, platform, bucket, region, account, container, title;
+  bool operator==(const Published &) const = default;
+};
+Published published(const Target &t) {
+  const ResolvedTarget r = resolved(t);
+  std::array<char, kMaxGlobLocation> location{};
+  std::array<char, 256> platform{};
+  const auto g =
+      glob_location(r, {.tree = Tree::Root, .board = "cores3"}, location);
+  const auto f = storage_fields(r, t.region, platform);
+  CHECK(g.has_value() && f.has_value());
+  if (!g || !f)
+    return {};
+  return {.glob = std::string(g->scheme) + "://" +
+                  std::string(location.data(), g->size),
+          .type = std::string(f->type),
+          .platform = std::string(f->platform),
+          .bucket = std::string(f->bucket),
+          .region = std::string(f->region),
+          .account = std::string(f->account),
+          .container = std::string(f->container),
+          .title = std::string(f->title)};
+}
+
+// The address people read the target at is source.coop.
+bool at_source_coop(const Target &t) {
+  return (t.public_endpoint.empty() ? t.endpoint : t.public_endpoint) ==
+         kSourceCoopUrl;
+}
+
+void test_public_endpoint() {
+  int gateways = 0;
+  int refused = 0;
+  for (const Golden &g : golden_targets) {
+    std::string endpoint;
+    const Target t = g.target(endpoint);
+    if (!g.accepted) {
+      const auto error = target_error(t);
+      if (g.has("public_endpoint") && t.public_endpoint.empty())
+        // The spec refuses an empty text, which is a missing field here.
+        CHECK(!error);
+      else if (t.kind == TargetKind::S3 && t.flavor == S3Flavor::Generic &&
+               t.endpoint.empty())
+        CHECK(error == TargetError::FixedEndpoint);
+      else if (at_source_coop(t))
+        CHECK(error == TargetError::BadPrefix && t.prefix.empty());
+      else
+        CHECK(error == TargetError::BadPublicEndpoint);
+      ++refused;
+      continue;
+    }
+    const Published p = published(t);
+    const std::string folder = "/thing=" + std::string(g.get("thing")) + "/";
+    CHECK(p.glob + folder + "year=*/month=*/day=*/*.parquet" == g.get("glob"));
+    CHECK(p.type == g.get("scheme_type") &&
+          p.platform == g.get("scheme_platform") &&
+          p.bucket == g.get("scheme_bucket") &&
+          p.region == g.get("scheme_region") &&
+          p.title == g.get("scheme_title") && p.account.empty() &&
+          p.container.empty());
+    CHECK(p.platform + "/" + p.glob.substr(5) + folder == g.get("https"));
+    // A gateway in front of source.coop and a sourcecoop target for the same
+    // place publish the same, whatever region signs the upload.
+    if (t.public_endpoint == kSourceCoopUrl) {
+      const std::size_t slash = t.prefix.find('/');
+      CHECK(p == published({.kind = TargetKind::SourceCoop,
+                            .bucket = t.bucket,
+                            .product = t.prefix.substr(0, slash),
+                            .prefix = slash == std::string_view::npos
+                                          ? std::string_view{}
+                                          : t.prefix.substr(slash + 1)}));
+      ++gateways;
+    }
+    // The upload still goes to up.endpoint, and the address people read at
+    // is no part of the destination.
+    if (!t.public_endpoint.empty()) {
+      Target without = t;
+      without.public_endpoint = {};
+      std::array<char, kMaxHost> a{};
+      std::array<char, kMaxHost> b{};
+      const auto x = connect_host(resolved(t), a);
+      const auto y = connect_host(resolved(without), b);
+      CHECK(x && y &&
+            std::string_view(a.data(), *x) == std::string_view(b.data(), *y));
+      CHECK(target_ledger(t) == target_ledger(without));
+      CHECK((published(without) == p) == (t.public_endpoint == t.endpoint));
+    }
+  }
+  CHECK(refused == 42 - 2 && gateways == 3);
+
+  // At source.coop the first segment of the prefix is the product, so an
+  // empty prefix is refused there and nowhere else.
+  Target gateway{.kind = TargetKind::S3,
+                 .endpoint = "https://upload.example.org",
+                 .public_endpoint = "https://data.source.coop",
+                 .bucket = "my-org"};
+  CHECK(target_error(gateway) == TargetError::BadPrefix);
+  gateway.prefix = "air";
+  CHECK(!target_error(gateway));
+  gateway.prefix = "";
+  gateway.public_endpoint = "https://read.example.org";
+  CHECK(!target_error(gateway));
+  // The same holds for source.coop as the endpoint, unless people read
+  // somewhere else.
+  gateway.endpoint = "https://data.source.coop:443";
+  CHECK(!target_error(gateway));
+  gateway.public_endpoint = {};
+  CHECK(target_error(gateway) == TargetError::BadPrefix);
+  gateway.endpoint = "https://data.source.coop:8443";
+  CHECK(!target_error(gateway));
+  gateway.endpoint = "https://store.source.coop";
+  CHECK(!target_error(gateway));
+  // As the endpoint alone it is a generic store in the documents, with the
+  // title and the region of one. Only the public endpoint gives those of
+  // source.coop.
+  Target plain = gateway;
+  plain.endpoint = "https://data.source.coop";
+  plain.region = "auto";
+  plain.prefix = "air/dev";
+  const Published generic = published(plain);
+  CHECK(generic.platform == "https://data.source.coop" &&
+        generic.title == "S3 compatible object storage" &&
+        generic.region == "auto");
+  plain.public_endpoint = "https://data.source.coop";
+  const Published named = published(plain);
+  CHECK(named.platform == generic.platform && named.glob == generic.glob &&
+        named.title == "Source Cooperative" && named.region == "us-west-2");
+
+  // Every other kind refuses it, and so does the validator for a bad one.
+  for (Target t : {kAwsTarget, kGcsTarget, kCoopTarget, kAzureTarget}) {
+    t.public_endpoint = "https://read.example.org";
+    CHECK(target_error(t) == TargetError::BadPublicEndpoint);
+  }
+  // Bounds the golden file does not have.
+  for (const std::string_view good :
+       {"https://read.example.org:1", "https://read.example.org:65535",
+        "https://read.example.org:4430", "https://a.b", "https://1.2.3.4a.x1",
+        "https://xn--bcher-kva.example"})
+    CHECK(public_endpoint_ok(good));
+  for (const std::string_view bad :
+       {"", "https://", "https://read.example.1org", "https://1.2.3",
+        "https://read.example.org:0443", "https://read.example.org:443/",
+        "https://read.example.org:80a", "https://.example.org",
+        "http://192.168.1.20:9000", "http://read.example.org:9000"})
+    CHECK(!public_endpoint_ok(bad));
+}
+
+// A new public endpoint writes README.md, AGENTS.md and the Collection again
+// and sends no data file again.
+void test_engine_public_endpoint_change() {
+  RefSha256 hash;
+  MemFs fs;
+  const std::string p1 = dated(26, 2300);
+  fs.card[p1] = std::string(100, 'a');
+  fs.card[sidecar_of(p1)] =
+      item_json("2026-10-26T23:00:00Z", "2026-10-26T23:59:50Z");
+  RecordingCloud cloud;
+  FakeTarget target = static_target({.kind = TargetKind::S3,
+                                     .endpoint = "https://upload.example.org",
+                                     .region = "us-west-2",
+                                     .bucket = "my-org",
+                                     .prefix = "air/dev"});
+  FakeStorage storage(fs);
+  Engine e(kRootConfig, target, hash, cloud, storage);
+  std::uint64_t mono = 1000;
+  const auto settle = [&] {
+    do
+      (void)e.step(running(++mono));
+    while (e.status().state != State::Idle && mono < 1100);
+    CHECK(e.status().state == State::Idle);
+  };
+  settle();
+  CHECK(cloud.sent.size() == 5 &&
+        storage.platform == "https://upload.example.org");
+  const std::uint32_t ledger = storage.plans_for.back();
+  const std::string folder =
+      "/my-org/air/dev/thing%3D" + std::string(kThingId) + "/";
+  std::size_t sent = cloud.sent.size();
+  for (const std::string_view address :
+       {"https://data.source.coop", "https://read.example.org", ""}) {
+    target.t.public_endpoint = address;
+    ++target.gen;
+    mono = 1000;
+    settle();
+    CHECK(cloud.sent.size() == sent + 3);
+    CHECK(cloud.sent[sent].path == folder + "README.md" &&
+          cloud.sent[sent + 1].path == folder + "AGENTS.md" &&
+          cloud.sent[sent + 2].path == folder + "collection.json");
+    CHECK(cloud.sent[sent].host == "upload.example.org");
+    CHECK(storage.platform ==
+          (address.empty() ? std::string_view("https://upload.example.org")
+                           : address));
+    CHECK(storage.plans_for.back() == ledger && storage.entries.size() == 2);
+    sent = cloud.sent.size();
+  }
 }
 
 // Host names against the owner "Walkthru Earth", and whether the host is the
@@ -4829,8 +5115,8 @@ struct Hosted {
     target.t = t;
     target.service_account = kHostedServiceAccount;
     target.source_url = kHostedSourceUrl;
-    target.host_name = "Walkthru.Earth";
-    target.host_url = "https://walkthru.earth";
+    target.host_name = kHostedHostName;
+    target.host_url = kHostedHostUrl;
   }
 
   Environment env() {
@@ -4890,8 +5176,8 @@ void test_engine_hosted_upload(const Target &where) {
         root + "year%3D2026/month%3D10/day%3D26/data_2300.parquet");
   CHECK(h.cloud.sts_calls == 1);
   // The Collection is a mirror, the host and its via link reach the builder.
-  CHECK(h.storage.host_name == "Walkthru.Earth" &&
-        h.storage.host_url == "https://walkthru.earth" &&
+  CHECK(h.storage.host_name == kHostedHostName &&
+        h.storage.host_url == kHostedHostUrl &&
         h.storage.source_url == kHostedSourceUrl);
 
   // Without up.source_url the data goes up and the Collection waits.
@@ -6786,7 +7072,7 @@ void test_config_empty_and_pages() {
   CHECK(rig.page(8) == "{\"up\":{\"on\":0,\"kind\":null,\"complete\":0,"
                        "\"draft\":0,\"gen\":0,\"create_only\":\"auto\","
                        "\"ca_set\":0,\"ca_sha256\":\"\"}}");
-  CHECK(rig.page(9) == "{\"up\":{\"endpoint\":\"\"}}");
+  CHECK(rig.page(9) == "{\"up\":{\"endpoint\":\"\",\"public_endpoint\":\"\"}}");
   CHECK(rig.page(10) == "{\"up\":{\"prefix\":\"\",\"source_url\":\"\"}}");
   CHECK(rig.page(12) == "{\"up\":{\"host_name\":\"\",\"host_url\":\"\"}}");
   // Page 11 is the task's, and nothing else is a config page.
@@ -6966,8 +7252,8 @@ void test_config_hosted(const Target &where) {
                              id + "\nup.sc.service_account=" +
                              std::string(kHostedServiceAccount))));
   CHECK(ok(rig.set(kBle, "up.prefix=" + std::string(where.prefix))));
-  CHECK(ok(rig.set(kBle, "up.host_name=Walkthru.Earth\n"
-                         "up.host_url=https://walkthru.earth")));
+  CHECK(ok(rig.set(kBle, "up.host_name=" + std::string(kHostedHostName) +
+                             "\nup.host_url=" + std::string(kHostedHostUrl))));
   CHECK(ok(rig.set(kBle, "up.sc.key=" + std::string(kScKey))));
   // The host is not the owner, so a mirror needs the page of its source.
   CHECK(invalid(rig.set(kBle, "up.commit=1"), "up.source_url"));
@@ -6983,8 +7269,8 @@ void test_config_hosted(const Target &where) {
   CHECK(rig.config->load(t).has_value());
   CHECK(t.prefix.view() == where.prefix &&
         t.source_url.view() == kHostedSourceUrl &&
-        t.host_name.view() == "Walkthru.Earth" &&
-        t.host_url.view() == "https://walkthru.earth");
+        t.host_name.view() == kHostedHostName &&
+        t.host_url.view() == kHostedHostUrl);
   CHECK(target_ledger(t.target()) == target_ledger(where));
   CHECK(rig.config->collection_state("Osu air sensor owner", "") ==
         CollectionState::Ok);
@@ -7010,7 +7296,8 @@ void test_config_generic_az_ca_and_mirror() {
   CHECK(invalid(rig.set(kBle, "up.commit=1"), "up.s3.http_lan"));
   CHECK(rig.config->draft_open());
   CHECK(ok(rig.set(kBle, "up.s3.http_lan=1\nup.commit=1")));
-  CHECK(rig.page(9) == "{\"up\":{\"endpoint\":\"http://192.168.1.20:9000\"}}");
+  CHECK(rig.page(9) == "{\"up\":{\"endpoint\":\"http://192.168.1.20:9000\","
+                       "\"public_endpoint\":\"\"}}");
   CHECK(invalid(rig.set(kBle, "up.endpoint=http://192.168.01.20"),
                 "up.endpoint"));
   // Azure with the SAS split over two lines, its se on page 8.
@@ -7349,6 +7636,7 @@ void test_config_persistence() {
   r.plain.create_only = CreateOnlyMode::Off;
   r.plain.http_lan = true;
   CHECK(r.plain.endpoint.set(std::string(kMaxEndpoint, 'e')) &&
+        r.plain.public_endpoint.set(std::string(kMaxPublicEndpoint, 'o')) &&
         r.plain.region.set(std::string(kMaxRegion, 'r')) &&
         r.plain.bucket.set(std::string(kMaxBucket, 'b')) &&
         r.plain.prefix.set(std::string(kMaxTargetPrefix, 'p')) &&
@@ -7359,12 +7647,13 @@ void test_config_persistence() {
   r.ca = {.slot = conf::Slot::A, .size = 4096, .crc = 7, .sha256 = {9}};
   std::array<std::uint8_t, conf::kCfgMax> bytes{};
   const std::size_t n = conf::encode_record(r, bytes);
-  CHECK(n == 683);
+  CHECK(n == 780 && n == conf::kCfgMax);
   conf::Record back{};
   CHECK(conf::decode_record(std::span(bytes).first(n), back));
   CHECK(back.gen == r.gen && back.on && back.plain.style == r.plain.style &&
         back.plain.create_only == CreateOnlyMode::Off && back.plain.http_lan &&
         back.plain.host_url.view() == r.plain.host_url.view() &&
+        back.plain.public_endpoint.view() == r.plain.public_endpoint.view() &&
         back.secrets[0].crc == 0x01020304 && back.ca.sha256[0] == 9);
   bytes[n - 1] ^= 1;
   CHECK(!conf::decode_record(std::span(bytes).first(n), back));
@@ -7572,11 +7861,308 @@ void test_config_values_and_worst_pages() {
   const std::string endpoint = "https://" + std::string(63, 'e') + "." +
                                std::string(kMaxEndpoint - 72, 'f');
   CHECK(endpoint.size() == kMaxEndpoint);
+  const std::string public_endpoint = "https://" + std::string(63, 'e') + "." +
+                                      std::string(kMaxPublicEndpoint - 72, 'f');
+  CHECK(public_endpoint.size() == kMaxPublicEndpoint);
   CHECK(ok(s3.set(kBle, "up.kind=s3\nup.endpoint=" + endpoint +
+                            "\nup.public_endpoint=" + public_endpoint +
                             "\nup.s3.bucket=opensensor\nup.s3.key_id=" +
                             std::string(kKeyId) + "\nup.s3.secret=" +
                             std::string(kSecret) + "\nup.commit=1")));
-  CHECK(s3.page(9).size() == 150);
+  CHECK(s3.page(9).size() == 267);
+}
+
+// up.public_endpoint on the wire, its commit, its storage and page 9 (#336).
+void test_config_public_endpoint() {
+  const std::string keys = "up.s3.key_id=" + std::string(kKeyId) +
+                           "\nup.s3.secret=" + std::string(kSecret) + "\n";
+  const std::string base = "up.kind=s3\nup.endpoint=https://upload.example.org"
+                           "\nup.s3.region=us-west-2\nup.s3.bucket=my-org\n"
+                           "up.prefix=air/dev\n" +
+                           keys;
+  const std::string coop = "up.public_endpoint=https://data.source.coop";
+  const std::string kName = "up.public_endpoint";
+
+  // Every golden target over the wire. An accepted one publishes the same
+  // from the stored target. A refused one names the key.
+  int refused = 0;
+  for (const Golden &g : golden_targets) {
+    std::string endpoint;
+    const Target t = g.target(endpoint);
+    const std::string value = kName + "=" + std::string(t.public_endpoint);
+    const bool generic =
+        t.kind == TargetKind::S3 && t.flavor == S3Flavor::Generic;
+    Rig rig;
+    rig.config->boot();
+    if (!generic) {
+      if (g.accepted)
+        continue;
+      // The key belongs to s3 generic alone.
+      const std::string kind =
+          t.kind == TargetKind::S3
+              ? "s3\nup.s3.flavor=" + std::string(g.get("flavor"))
+              : std::string(g.get("kind"));
+      CHECK(invalid(rig.set(kBle, "up.kind=" + kind + "\n" + value), kName));
+      ++refused;
+      continue;
+    }
+    const std::string body =
+        "up.kind=s3\n" +
+        (endpoint.empty() ? "" : "up.endpoint=" + endpoint + "\n") +
+        "up.s3.bucket=" + std::string(t.bucket) + "\nup.s3.region=" +
+        std::string(t.region.empty() ? "us-east-1" : t.region) +
+        "\nup.prefix=" + std::string(t.prefix) +
+        "\nup.s3.http_lan=" + (t.allow_http_lan ? "1" : "0") +
+        "\nup.s3.style=" +
+        (t.style == AddressStyle::VirtualHost ? "virtual" : "path") + "\n" +
+        keys;
+    const conf::Reply r = rig.set(kBle, body + value + "\nup.commit=1");
+    if (g.accepted) {
+      CHECK(ok(r));
+      rig.reboot();
+      StoredTarget stored;
+      CHECK(rig.config->load(stored).has_value());
+      CHECK(stored.public_endpoint.view() == t.public_endpoint &&
+            published(stored.target()) == published(t));
+    } else if (!at_source_coop(t) && (t.public_endpoint.empty() ||
+                                      t.public_endpoint.ends_with('\n'))) {
+      // An empty value clears the key and a line break ends the line, so
+      // these two texts of the spec cannot be sent.
+      CHECK(ok(r));
+      ++refused;
+    } else {
+      CHECK(invalid(r, endpoint.empty()    ? "up.endpoint"
+                       : at_source_coop(t) ? "up.prefix"
+                                           : kName));
+      CHECK(rig.store.puts == 0);
+      ++refused;
+    }
+  }
+  CHECK(refused == 42 - 2);
+
+  Rig rig;
+  rig.config->boot();
+  CHECK(conf::known_detail(kName));
+  // The line check refuses a bad one in a draft, before any commit.
+  {
+    Rig draft;
+    draft.config->boot();
+    CHECK(ok(draft.set(kBle, "up.kind=s3")));
+    for (const char *bad : {"https://read.example.org/", "http://a.example:80",
+                            "https://192.168.1.20", "read.example.org"})
+      CHECK(invalid(draft.set(kBle, kName + "=" + bad), kName));
+    // A missing product waits for the commit.
+    CHECK(ok(draft.set(kBle, coop)));
+    CHECK(ok(draft.set(kBle, kName + "=")));
+  }
+  // A draft with no kind takes only the keys of every target.
+  CHECK(invalid(rig.set(kLan, coop), kName));
+  // Not required, and a record without it has the bytes it always had.
+  CHECK(ok(rig.set(kBle, base + "up.commit=1\nup.on=1")));
+  CHECK(rig.config->complete());
+  CHECK(rig.page(9) == "{\"up\":{\"endpoint\":\"https://upload.example.org\","
+                       "\"public_endpoint\":\"\"}}");
+  const auto before = rig.store.nvs["cfg"];
+  // No secret and not where the keys sign for, so any link may set it and the
+  // stored keys stay.
+  for (const conf::Caller &caller : {kLan, kConsole, kBleOpen, kBle}) {
+    const std::uint32_t gen = rig.config->generation();
+    CHECK(ok(rig.set(caller, coop + "\nup.commit=1")));
+    CHECK(rig.config->generation() == gen + 1 && rig.config->complete() &&
+          rig.config->on());
+    CHECK(rig.page(9) == "{\"up\":{\"endpoint\":\"https://upload.example.org\","
+                         "\"public_endpoint\":\"https://data.source.coop\"}}");
+    CHECK(rig.store.nvs["cfg"].size() == before.size() + 1 + 24);
+    // The same commit again changes nothing.
+    const int puts = rig.store.puts;
+    CHECK(ok(rig.set(caller, coop + "\nup.commit=1")));
+    CHECK(rig.config->generation() == gen + 1 && rig.store.puts == puts);
+    // An empty value clears it.
+    CHECK(ok(rig.set(caller, kName + "=\nup.commit=1")));
+    CHECK(rig.config->generation() == gen + 2 &&
+          rig.store.nvs["cfg"].size() == before.size());
+  }
+  // At source.coop the prefix starts with the product, so it is not empty. The
+  // key to fix is up.prefix.
+  {
+    const std::uint32_t gen = rig.config->generation();
+    CHECK(invalid(rig.set(kBle, coop + "\nup.prefix=\nup.commit=1"),
+                  "up.prefix"));
+    CHECK(rig.config->generation() == gen && rig.config->complete());
+    // It comes after up.ca and before up.host_url in the commit order.
+    const std::string late = coop + "\nup.prefix=\nup.host_name=Host\n"
+                                    "up.host_url=\nup.commit=1";
+    CHECK(invalid(rig.set(kBle, late), "up.prefix"));
+    CHECK(invalid(rig.set(kBle, "up.ca=AAAA\n" + late), "up.ca"));
+    CHECK(ok(rig.set(kBle, "up.public_endpoint=https://read.example.org\n"
+                           "up.prefix=\nup.commit=1")));
+    CHECK(invalid(rig.set(kBle, coop + "\nup.commit=1"), "up.prefix"));
+    CHECK(ok(rig.set(kBle, kName + "=\nup.prefix=air/dev\nup.commit=1")));
+  }
+  // The commit names it right after up.endpoint and before up.s3.http_lan.
+  // The line check refuses a bad one first, so only a stored record gets here.
+  {
+    conf::Record r{};
+    CHECK(conf::decode_record(rig.store.nvs["cfg"], r));
+    CHECK(r.plain.public_endpoint.set("https://read.example.org:443") &&
+          r.plain.endpoint.set("http://192.168.1.20:9000"));
+    std::array<std::uint8_t, conf::kCfgMax> bytes{};
+    std::size_t n = conf::encode_record(r, bytes);
+    rig.store.nvs["cfg"].assign(bytes.begin(), bytes.begin() + n);
+    rig.reboot();
+    CHECK(!rig.config->complete());
+    CHECK(invalid(rig.set(kBle, "up.prefix=x\nup.commit=1"), kName));
+    CHECK(r.plain.endpoint.set("ftp://x"));
+    n = conf::encode_record(r, bytes);
+    rig.store.nvs["cfg"].assign(bytes.begin(), bytes.begin() + n);
+    rig.reboot();
+    CHECK(invalid(rig.set(kBle, "up.prefix=x\nup.commit=1"), "up.endpoint"));
+  }
+  // A new flavour or kind starts without it.
+  {
+    Rig other;
+    other.config->boot();
+    CHECK(ok(other.set(kBle, base + coop + "\nup.commit=1")));
+    CHECK(ok(other.set(kBle, "up.s3.flavor=aws\nup.s3.bucket=my-org\n" + keys +
+                                 "up.commit=1")));
+    CHECK(other.page(9) ==
+          "{\"up\":{\"endpoint\":\"\",\"public_endpoint\":\"\"}}");
+  }
+}
+
+// The widest target there is goes through a commit and a restart (#336).
+void test_config_widest_target() {
+  const auto address = [](std::size_t size, char last) {
+    return "https://" + std::string(63, 'e') + "." +
+           std::string(size - 72, last);
+  };
+  const std::string endpoint = address(kMaxEndpoint, 'f');
+  const std::string public_endpoint = address(kMaxPublicEndpoint, 'g');
+  const std::string region(kMaxRegion, 'r');
+  const std::string bucket(kMaxBucket, 'b');
+  const std::string prefix =
+      std::string(63, 'p') + "/" + std::string(kMaxTargetPrefix - 64, 'q');
+  const std::string source_url =
+      "https://" + std::string(conf::kMaxSourceUrl - 8, 's');
+  const std::string host_name(conf::kMaxHostName, 'h');
+  const std::string host_url =
+      "https://" + std::string(conf::kMaxHostUrl - 8, 'u');
+  const std::string key_id(128, 'K');
+  const std::string secret(128, 'S');
+  const std::string ca = pem(1, '\x30', 0);
+
+  Rig rig;
+  rig.config->boot();
+  // A request is at most 511 bytes, so the draft takes several.
+  for (const std::string &body :
+       {"up.kind=s3\nup.endpoint=" + endpoint +
+            "\nup.public_endpoint=" + public_endpoint,
+        "up.s3.region=" + region + "\nup.s3.bucket=" + bucket +
+            "\nup.s3.style=virtual\nup.s3.http_lan=1\nup.create_only=off\n"
+            "up.prefix=" +
+            prefix,
+        "up.source_url=" + source_url + "\nup.host_name=" + host_name +
+            "\nup.host_url=" + host_url,
+        "up.s3.key_id=" + key_id + "\nup.s3.secret=" + secret,
+        "up.ca=" + base64(ca) + "\nup.commit=1\nup.on=1"}) {
+    CHECK(body.size() <= 511);
+    CHECK(ok(rig.set(kBle, body)));
+  }
+  CHECK(rig.store.nvs["cfg"].size() == conf::kCfgMax);
+  const std::array pages = {rig.page(8), rig.page(9), rig.page(10),
+                            rig.page(12)};
+  const auto nvs = rig.store.nvs;
+
+  rig.reboot();
+  CHECK(rig.config->complete() && rig.config->on() &&
+        rig.config->generation() == 1);
+  CHECK(rig.config->target_state() == TargetState::Ready);
+  CHECK(pages ==
+        (std::array{rig.page(8), rig.page(9), rig.page(10), rig.page(12)}));
+  // The start erased nothing of it.
+  CHECK(rig.store.nvs == nvs && !rig.store.ca.empty());
+  StoredTarget t;
+  CHECK(rig.config->load(t).has_value());
+  CHECK(t.kind == TargetKind::S3 && t.flavor == S3Flavor::Generic &&
+        t.style == AddressStyle::VirtualHost &&
+        t.create_only == CreateOnlyMode::Off && t.http_lan);
+  CHECK(t.endpoint.view() == endpoint &&
+        t.public_endpoint.view() == public_endpoint &&
+        t.region.view() == region && t.bucket.view() == bucket &&
+        t.prefix.view() == prefix);
+  CHECK(t.source_url.view() == source_url && t.host_name.view() == host_name &&
+        t.host_url.view() == host_url);
+  CHECK(t.key_id.view() == key_id && t.secret.view() == secret &&
+        t.ca_pem.view() == ca);
+  // It can still be changed and forgotten.
+  CHECK(ok(rig.set(kBle, "up.on=0")) && !rig.config->on());
+  CHECK(ok(rig.set(kBle, "up.forget=1")) && rig.store.ca.empty());
+}
+
+// A target stored by the firmware before up.public_endpoint stays complete.
+// These bytes come from encode_record at dc4aa399.
+void test_config_record_before_public_endpoint() {
+  constexpr std::string_view kStored =
+      "4f5355500101070000000108011400e21c27fa02280008600afb00000000000000000000"
+      "00000000000000000000000000000000000000000000000000000000001a68747470733a"
+      "2f2f75706c6f61642e6578616d706c652e6f72670975732d776573742d32066d792d6f72"
+      "67076169722f6465761968747470733a2f2f6578616d706c652e6f72672f7468696e6704"
+      "486f73741868747470733a2f2f686f73742e6578616d706c652e6f7267fe29a6de";
+  std::vector<std::uint8_t> cfg;
+  const auto digit = [](char c) { return c <= '9' ? c - '0' : c - 'a' + 10; };
+  for (std::size_t i = 0; i < kStored.size(); i += 2)
+    cfg.push_back(static_cast<std::uint8_t>(digit(kStored[i]) * 16 +
+                                            digit(kStored[i + 1])));
+  Rig rig;
+  rig.store.nvs["cfg"] = cfg;
+  rig.store.nvs["s3kid_a"] = {kStaticKeyId.begin(), kStaticKeyId.end()};
+  rig.store.nvs["s3sec_b"] = {kStaticSecret.begin(), kStaticSecret.end()};
+  rig.config->boot();
+  CHECK(rig.config->complete() && rig.config->on() &&
+        rig.config->generation() == 7 && rig.store.nvs.size() == 3);
+  StoredTarget t;
+  CHECK(rig.config->load(t).has_value());
+  CHECK(t.endpoint.view() == "https://upload.example.org" &&
+        t.public_endpoint.view().empty() && t.prefix.view() == "air/dev" &&
+        t.create_only == CreateOnlyMode::Header &&
+        t.secret.view() == kStaticSecret);
+  // Written again without the key it is the same bytes, so the firmware
+  // before reads it too.
+  conf::Record r{};
+  CHECK(conf::decode_record(cfg, r));
+  std::array<std::uint8_t, conf::kCfgMax> bytes{};
+  const std::size_t n = conf::encode_record(r, bytes);
+  CHECK(std::ranges::equal(std::span(bytes).first(n), cfg));
+  // With the key it has flag bit 6, which that firmware refuses as damaged,
+  // and it erases nothing then.
+  constexpr std::size_t kFlags = 11;
+  CHECK((bytes[kFlags] & 0xc0) == 0);
+  CHECK(r.plain.public_endpoint.set("https://data.source.coop"));
+  const std::size_t with = conf::encode_record(r, bytes);
+  CHECK(with == n + 25 && (bytes[kFlags] & 0xc0) == 0x40);
+  // The bit alone, on another flavour, or with an empty text is damage.
+  const auto damaged = [&](std::span<const std::uint8_t> body) {
+    std::vector<std::uint8_t> raw(body.begin(), body.end());
+    const std::uint32_t sum = opensensor::crc::crc32_finish(
+        opensensor::crc::crc32_update(opensensor::crc::kCrc32Init, raw));
+    for (int shift = 0; shift < 32; shift += 8)
+      raw.push_back(static_cast<std::uint8_t>(sum >> shift));
+    conf::Record out{};
+    return !conf::decode_record(raw, out);
+  };
+  std::vector<std::uint8_t> body(bytes.begin(), bytes.begin() + with - 4);
+  CHECK(!damaged(body));
+  body[kFlags] ^= 0x80;
+  CHECK(damaged(body));
+  body[kFlags] ^= 0x80 | 0x01; // aws
+  CHECK(damaged(body));
+  body[kFlags] ^= 0x01;
+  const auto at =
+      std::ranges::search(body, std::string_view("https://data.source.coop"))
+          .begin();
+  body.erase(at, at + 24);
+  *(at - 1) = 0;
+  CHECK(damaged(body));
 }
 
 // The ledger id names the destination, never a secret (decision 0006).
@@ -7615,6 +8201,8 @@ void test_ledger_id() {
 } // namespace cfgtest
 
 int main(int argc, char **argv) {
+  CHECK(argc >= 2);
+  read_golden_targets(argv[1]);
   test_header_safe();
   test_scratch_wipe();
   test_sha256_and_hmac();
@@ -7629,6 +8217,7 @@ int main(int argc, char **argv) {
   test_board_slugs(argc, argv);
   test_target();
   test_globs_and_hrefs();
+  test_public_endpoint();
   test_hosted_target();
   test_sas();
   test_requests();
@@ -7658,6 +8247,7 @@ int main(int argc, char **argv) {
   test_engine_static_keys();
   test_engine_azure();
   test_engine_items_and_collection();
+  test_engine_public_endpoint_change();
   test_engine_render_unavailable();
   test_engine_collection_state();
   test_engine_power_loss();
@@ -7694,6 +8284,9 @@ int main(int argc, char **argv) {
   cfgtest::test_config_pem_body();
   cfgtest::test_config_persistence();
   cfgtest::test_config_review_284();
+  cfgtest::test_config_public_endpoint();
+  cfgtest::test_config_widest_target();
+  cfgtest::test_config_record_before_public_endpoint();
   cfgtest::test_config_values_and_worst_pages();
   cfgtest::test_ledger_id();
   std::printf("upload: %d checks passed\n", checks);

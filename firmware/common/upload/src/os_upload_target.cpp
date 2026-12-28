@@ -319,6 +319,25 @@ std::expected<Endpoint, TargetError> parse_endpoint(std::string_view url) {
   return e;
 }
 
+bool public_endpoint_ok(std::string_view url) {
+  const auto e = parse_endpoint(url);
+  if (!e || url.size() > kMaxPublicEndpoint || e->scheme != Scheme::Https)
+    return false;
+  // parse_endpoint reads a written 443 as port 0.
+  if (e->port == 0 && url.size() != kHttps.size() + e->host.size())
+    return false;
+  const std::size_t dot = e->host.rfind('.');
+  return dot != std::string_view::npos && text::is_lower(e->host[dot + 1]);
+}
+
+bool reads_at_source_coop(std::string_view public_endpoint,
+                          const Endpoint &endpoint) {
+  if (!public_endpoint.empty())
+    return public_endpoint == kSourceCoopUrl;
+  return endpoint.scheme == Scheme::Https && endpoint.port == 0 &&
+         endpoint.host == kSourceCoopHost;
+}
+
 bool target_prefix_ok(std::string_view prefix) {
   return prefix.empty() ||
          (prefix.size() <= kMaxTargetPrefix && segments_ok(prefix));
@@ -339,6 +358,7 @@ validate_target(const Target &target) {
   r.account = target.account;
   r.prefix = target.prefix;
   r.public_url_base = target.public_url_base;
+  r.public_endpoint = target.public_endpoint;
   if (!target_prefix_ok(target.prefix))
     return std::unexpected(TargetError::BadPrefix);
   if (!public_url_ok(target.public_url_base))
@@ -350,6 +370,9 @@ validate_target(const Target &target) {
   // somewhere else.
   if (!generic && !target.endpoint.empty())
     return std::unexpected(TargetError::FixedEndpoint);
+  if (!target.public_endpoint.empty() &&
+      (!generic || !public_endpoint_ok(target.public_endpoint)))
+    return std::unexpected(TargetError::BadPublicEndpoint);
   if (!generic && target.allow_http_lan)
     return std::unexpected(TargetError::HttpRefused);
   if (target.kind != TargetKind::S3 && target.flavor != S3Flavor::Generic)
@@ -392,6 +415,9 @@ validate_target(const Target &target) {
       if (!e)
         return std::unexpected(e.error());
       r.endpoint = *e;
+      if (target.prefix.empty() &&
+          reads_at_source_coop(target.public_endpoint, r.endpoint))
+        return std::unexpected(TargetError::BadPrefix);
     }
     if (r.endpoint.scheme == Scheme::Http &&
         (!target.allow_http_lan || !rfc1918_ipv4(r.endpoint.host)))
@@ -551,8 +577,7 @@ storage_platform(const ResolvedTarget &target, std::span<char> out) {
   text::Writer w(out);
   switch (target.kind) {
   case TargetKind::SourceCoop:
-    w.put(kHttps);
-    w.put(kSourceCoopHost);
+    w.put(kSourceCoopUrl);
     break;
   case TargetKind::AzureSas:
     w.put("https://{account}");
@@ -563,6 +588,10 @@ storage_platform(const ResolvedTarget &target, std::span<char> out) {
       return std::unexpected(TargetError::BadFlavor);
     if (target.flavor == S3Flavor::Aws) {
       w.put("https://{bucket}.s3.{region}.amazonaws.com");
+      break;
+    }
+    if (!target.public_endpoint.empty()) {
+      w.put(target.public_endpoint);
       break;
     }
     w.put(target.endpoint.scheme == Scheme::Http ? kHttp : kHttps);
@@ -612,6 +641,10 @@ storage_fields(const ResolvedTarget &target, std::string_view region,
     if (target.flavor == S3Flavor::Aws) {
       f.region = target.region;
       f.title = "Amazon S3";
+    } else if (target.public_endpoint == kSourceCoopUrl) {
+      // The region people read with, whatever region the upload signs for.
+      f.region = kSourceCoopRegion;
+      f.title = "Source Cooperative";
     } else {
       f.region = region;
       f.title = "S3 compatible object storage";

@@ -54,12 +54,29 @@ there.
 The Thing Collection names you, from `owner.provider` and `owner.url`, as
 the producer. If you run the bucket yourself, leave the data host empty in
 the app and set your own link (`owner.url`), and the Collection is the
-official copy. If a network or another organisation runs the bucket, enter
-its name and https link as the data host, both are needed, and give a source
-URL, an https page about the Thing. The Collection is then a Portolan mirror
-that links back to that page. Without `owner.provider`, without your own link
+official copy. If another service stores the files, enter its name and https
+link as the data host, both are needed, and give a source URL, an https page
+about the Thing. The Collection is then a Portolan mirror that links back to
+that page. The data host is the service that stores the files, not whoever
+runs the upload service or gives you the key. Without `owner.provider`, without your own link
 when you host the bucket, or for a mirror without a source URL, the Thing
 still uploads its files but publishes no Collection, and the app says why.
+
+The files of a hosted Thing are hosted by
+[Source Cooperative](https://source.coop/walkthru-earth/opensensor-space). So
+its data host is `Source Cooperative` with that link. Walkthru.Earth runs the
+shared place there and the upload service, and is who to ask for a key or a
+removal. The upload service is not running yet.
+
+If the board uploads to one address and people read at another, for example
+behind a gateway that speaks S3, set the public endpoint
+(`up.public_endpoint`) to the address people read at. It works for a generic S3
+target only. The Collection, README.md and AGENTS.md then name that address and
+not the upload address. It must serve every object under the same bucket and
+key, as `<public endpoint>/<bucket>/<key>`. For a store that people read at
+`https://data.source.coop`, the bucket is the account and the prefix starts with
+the product. The board cannot check the address, so open one uploaded file there
+after the setup.
 
 Bucket and prefix names follow the stac-opensensor profile. A bucket, or a
 source.coop account, is 3 to 63 lower case letters, digits, dots and
