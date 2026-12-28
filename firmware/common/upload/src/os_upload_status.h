@@ -133,7 +133,8 @@ struct Status {
   // Meaningful only while state is Backoff, at most 3600.
   std::uint32_t retry_s = 0;
   std::uint32_t queued = kQueuedUnknown;
-  // Names the store already had with other bytes (0007), counted like queued.
+  // Names the store already had (0007), counted like queued. Nobody compared
+  // the bytes.
   std::uint32_t taken = kQueuedUnknown;
   std::uint32_t done = 0;
   std::uint32_t kib = 0;
@@ -161,7 +162,8 @@ enum class Verdict : std::uint8_t {
   // header. The engine keeps it for its own remembered PUT, recorded like a
   // success, and turns every other one into Taken (0007).
   Exists,
-  // Other bytes hold the name. Only the engine says so.
+  // The store had the name before, with the same bytes or others. Only the
+  // engine says so.
   Taken,
   // source.coop ExpiredToken. New STS credentials, then the same PUT. Not an
   // error.
