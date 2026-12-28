@@ -942,8 +942,14 @@ which is public data, goes in a file on the internal flash volume, so the
   `up.public_endpoint` follows the endpoint only when it is set, and bit 6 of the
   flags byte says so. A target without it has the same bytes as before the key,
   so an update keeps every stored target. Firmware from before the key reads a
-  target with it as damaged. It then uploads nothing and erases nothing, until a
-  newer image or a new commit.
+  target with it as damaged. It then uploads nothing and erases nothing, and a
+  newer image finds the target whole. Up to 689 bytes a new commit or
+  `up.forget` works on that firmware too. A longer record does not fit its
+  buffer, so there `up.commit`, `up.on` and `up.forget` answer `ERROR` 12
+  `detail="nvs"`. Then only a newer image helps, or a
+  [factory reset](security-hardening.md#factory-reset), which erases `osup`
+  without reading `cfg`. That reset also erases every other setting and gives
+  the device a new Thing id.
 - Each secret has two slot keys, one blob each. They are `s3kid_a` and
   `s3kid_b`, `s3sec_a` and `s3sec_b`, `sckey_a` and `sckey_b`, and
   `azsas_a` and `azsas_b`. `cfg` names the live slot of each.

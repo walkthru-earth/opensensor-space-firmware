@@ -3750,6 +3750,21 @@ void test_public_endpoint() {
   CHECK(!target_error(gateway));
   gateway.endpoint = "https://store.source.coop";
   CHECK(!target_error(gateway));
+  // As the endpoint alone it is a generic store in the documents, with the
+  // title and the region of one. Only the public endpoint gives those of
+  // source.coop.
+  Target plain = gateway;
+  plain.endpoint = "https://data.source.coop";
+  plain.region = "auto";
+  plain.prefix = "air/dev";
+  const Published generic = published(plain);
+  CHECK(generic.platform == "https://data.source.coop" &&
+        generic.title == "S3 compatible object storage" &&
+        generic.region == "auto");
+  plain.public_endpoint = "https://data.source.coop";
+  const Published named = published(plain);
+  CHECK(named.platform == generic.platform && named.glob == generic.glob &&
+        named.title == "Source Cooperative" && named.region == "us-west-2");
 
   // Every other kind refuses it, and so does the validator for a bad one.
   for (Target t : {kAwsTarget, kGcsTarget, kCoopTarget, kAzureTarget}) {
@@ -7353,6 +7368,75 @@ void test_config_public_endpoint() {
   }
 }
 
+// The widest target there is goes through a commit and a restart (#336).
+void test_config_widest_target() {
+  const auto address = [](std::size_t size, char last) {
+    return "https://" + std::string(63, 'e') + "." +
+           std::string(size - 72, last);
+  };
+  const std::string endpoint = address(kMaxEndpoint, 'f');
+  const std::string public_endpoint = address(kMaxPublicEndpoint, 'g');
+  const std::string region(kMaxRegion, 'r');
+  const std::string bucket(kMaxBucket, 'b');
+  const std::string prefix =
+      std::string(63, 'p') + "/" + std::string(kMaxTargetPrefix - 64, 'q');
+  const std::string source_url =
+      "https://" + std::string(conf::kMaxSourceUrl - 8, 's');
+  const std::string host_name(conf::kMaxHostName, 'h');
+  const std::string host_url =
+      "https://" + std::string(conf::kMaxHostUrl - 8, 'u');
+  const std::string key_id(128, 'K');
+  const std::string secret(128, 'S');
+  const std::string ca = pem(1, '\x30', 0);
+
+  Rig rig;
+  rig.config->boot();
+  // A request is at most 511 bytes, so the draft takes several.
+  for (const std::string &body :
+       {"up.kind=s3\nup.endpoint=" + endpoint +
+            "\nup.public_endpoint=" + public_endpoint,
+        "up.s3.region=" + region + "\nup.s3.bucket=" + bucket +
+            "\nup.s3.style=virtual\nup.s3.http_lan=1\nup.create_only=off\n"
+            "up.prefix=" +
+            prefix,
+        "up.source_url=" + source_url + "\nup.host_name=" + host_name +
+            "\nup.host_url=" + host_url,
+        "up.s3.key_id=" + key_id + "\nup.s3.secret=" + secret,
+        "up.ca=" + base64(ca) + "\nup.commit=1\nup.on=1"}) {
+    CHECK(body.size() <= 511);
+    CHECK(ok(rig.set(kBle, body)));
+  }
+  CHECK(rig.store.nvs["cfg"].size() == conf::kCfgMax);
+  const std::array pages = {rig.page(8), rig.page(9), rig.page(10),
+                            rig.page(12)};
+  const auto nvs = rig.store.nvs;
+
+  rig.reboot();
+  CHECK(rig.config->complete() && rig.config->on() &&
+        rig.config->generation() == 1);
+  CHECK(rig.config->target_state() == TargetState::Ready);
+  CHECK(pages ==
+        (std::array{rig.page(8), rig.page(9), rig.page(10), rig.page(12)}));
+  // The start erased nothing of it.
+  CHECK(rig.store.nvs == nvs && !rig.store.ca.empty());
+  StoredTarget t;
+  CHECK(rig.config->load(t).has_value());
+  CHECK(t.kind == TargetKind::S3 && t.flavor == S3Flavor::Generic &&
+        t.style == AddressStyle::VirtualHost &&
+        t.create_only == CreateOnlyMode::Off && t.http_lan);
+  CHECK(t.endpoint.view() == endpoint &&
+        t.public_endpoint.view() == public_endpoint &&
+        t.region.view() == region && t.bucket.view() == bucket &&
+        t.prefix.view() == prefix);
+  CHECK(t.source_url.view() == source_url && t.host_name.view() == host_name &&
+        t.host_url.view() == host_url);
+  CHECK(t.key_id.view() == key_id && t.secret.view() == secret &&
+        t.ca_pem.view() == ca);
+  // It can still be changed and forgotten.
+  CHECK(ok(rig.set(kBle, "up.on=0")) && !rig.config->on());
+  CHECK(ok(rig.set(kBle, "up.forget=1")) && rig.store.ca.empty());
+}
+
 // A target stored by the firmware before up.public_endpoint stays complete.
 // These bytes come from encode_record at dc4aa399.
 void test_config_record_before_public_endpoint() {
@@ -7526,6 +7610,7 @@ int main(int argc, char **argv) {
   cfgtest::test_config_persistence();
   cfgtest::test_config_review_284();
   cfgtest::test_config_public_endpoint();
+  cfgtest::test_config_widest_target();
   cfgtest::test_config_record_before_public_endpoint();
   cfgtest::test_config_values_and_worst_pages();
   cfgtest::test_ledger_id();
