@@ -724,8 +724,8 @@ change only the open [draft](#drafts-and-commit) until `up.commit`. Kinds are
 | `up.endpoint` | `s3` `generic` | `https://` or `http://`, then a host, then an optional `:port` of 1 to 5 digits, 1 to 65535 with no leading zero, nothing after. The host is lower case `[a-z0-9.-]`, labels of 1 to 63 bytes with a letter or digit at each end, or an IPv4 literal of four decimal octets 0 to 255 with no leading zero. A host of only digits and dots must be a whole IPv4 literal. At most 128 bytes, empty clears. Never `{bucket}.`, which `up.s3.style` gives, see [platform](#endpoint-style-and-platform) | empty | no | yes |
 | `up.public_endpoint` | `s3` `generic` | the address people read the bucket at, when it is not `up.endpoint`, see [public endpoint](#public-endpoint). `https://`, then a host, then an optional `:port`, nothing after. The host is a lower case DNS name of two or more labels, each 1 to 63 bytes of `[a-z0-9-]` with a letter or digit at each end, and the last one starts with a letter, so no IP address. The port is 1 to 65535 with no leading zero and never 443. At most 96 bytes. Empty clears | empty | no | yes |
 | `up.source_url` | all | an `https://` page about the Thing, the Collection `via` link of a mirror. At most 96 bytes, the same character and authority rules as `owner.url`. Empty clears | empty | no | yes |
-| `up.host_name` | all | the data host provider name, such as the network that runs the bucket. UTF-8, at most 64 bytes, the same rules as `owner.provider`. Empty means the owner hosts the bucket. See [providers](#providers-and-mirrors) | empty | no | yes |
-| `up.host_url` | all | the data host link, the same rules as `owner.url`, so `https://` only. Required at commit when `up.host_name` is set, because the profile gives the `host` provider a link. Empty clears | empty | no | yes |
+| `up.host_name` | all | the data host, the service that stores the files, such as `Source Cooperative`. It is not whoever runs the upload service or gives the keys. UTF-8, at most 64 bytes, the same rules as `owner.provider`. Empty means the owner hosts the files. See [providers](#providers-and-mirrors) | empty | no | yes |
+| `up.host_url` | all | the data host link, a page of that service about the data. The same rules as `owner.url`, so `https://` only. Required at commit when `up.host_name` is set, because the profile gives the `host` provider a link. Empty clears | empty | no | yes |
 | `up.ca` | `s3` | base64 (RFC 4648, standard alphabet, `=` padding) of a PEM file, at most 256 bytes per line, continued with `up.ca.add`. At most 5464 bytes of base64 in total, at most 4096 bytes decoded, one or two `CERTIFICATE` blocks and nothing else but whitespace, each a parseable X.509 certificate. The blocks follow the pinned mbedtls PEM reader the TLS client uses (#285). A header ends its line, with at most one space and one CR before the LF. In a body lines end in LF or CRLF, and spaces may stand only right before a line end or at the end of the body, so a line of only spaces is a line end. A space followed by base64 data on its line (inside the line or at its start), a tab, a bare CR and any byte outside the base64 alphabet are refused, as are more than two `=`, a digit after `=` and a body that is not whole groups of four. Bits below the last byte are ignored, as mbedtls does. When set, the device trusts only this CA for the target. Empty clears | empty | no | yes |
 | `up.ca.add` | `s3` | 1 to 256 bytes appended to `up.ca`, see [long values](#long-values) | | no | yes |
 | `up.s3.flavor` | `s3` | `generic`, `aws` or `gcs` | `generic` | no | yes |
@@ -839,7 +839,11 @@ the Collection is official, and `owner.url` is the host link the profile
 requires. Otherwise a second provider `up.host_name` with `up.host_url` is the
 `host`, listed last. When its name differs from
 `owner.provider`, the Collection is a Portolan mirror and needs
-`up.source_url` for its `via` link. Both names are trimmed as JavaScript
+`up.source_url` for its `via` link. The files of a hosted Thing are hosted by
+Source Cooperative, so there `up.host_name` is `Source Cooperative` and
+`up.host_url` is `https://source.coop/walkthru-earth/opensensor-space`.
+Walkthru.Earth runs the upload service and gives the keys, and is not the
+host. Both names are trimmed as JavaScript
 `String.prototype.trim()` trims (every ECMAScript WhiteSpace and
 LineTerminator, U+3000, U+00A0, U+FEFF and U+2028 among them), as
 stac-opensensor `canonical.mjs` does, and compared with only ASCII letters

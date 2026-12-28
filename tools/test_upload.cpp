@@ -1279,6 +1279,11 @@ constexpr std::string_view kHostedServiceAccount =
     "walkthru-earth--8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10";
 constexpr std::string_view kHostedSourceUrl =
     "https://source.coop/walkthru-earth/8d5b4f8e-0f6b-4b3e-9c55-2b8d0e7c1a10";
+// Source Cooperative stores the files, so it is the host and not whoever runs
+// the upload service.
+constexpr std::string_view kHostedHostName = "Source Cooperative";
+constexpr std::string_view kHostedHostUrl =
+    "https://source.coop/walkthru-earth/opensensor-space";
 constexpr Target kHostedTarget{.kind = TargetKind::SourceCoop,
                                .bucket = "walkthru-earth",
                                .product = kThingId};
@@ -5110,8 +5115,8 @@ struct Hosted {
     target.t = t;
     target.service_account = kHostedServiceAccount;
     target.source_url = kHostedSourceUrl;
-    target.host_name = "Walkthru.Earth";
-    target.host_url = "https://walkthru.earth";
+    target.host_name = kHostedHostName;
+    target.host_url = kHostedHostUrl;
   }
 
   Environment env() {
@@ -5171,8 +5176,8 @@ void test_engine_hosted_upload(const Target &where) {
         root + "year%3D2026/month%3D10/day%3D26/data_2300.parquet");
   CHECK(h.cloud.sts_calls == 1);
   // The Collection is a mirror, the host and its via link reach the builder.
-  CHECK(h.storage.host_name == "Walkthru.Earth" &&
-        h.storage.host_url == "https://walkthru.earth" &&
+  CHECK(h.storage.host_name == kHostedHostName &&
+        h.storage.host_url == kHostedHostUrl &&
         h.storage.source_url == kHostedSourceUrl);
 
   // Without up.source_url the data goes up and the Collection waits.
@@ -7247,8 +7252,8 @@ void test_config_hosted(const Target &where) {
                              id + "\nup.sc.service_account=" +
                              std::string(kHostedServiceAccount))));
   CHECK(ok(rig.set(kBle, "up.prefix=" + std::string(where.prefix))));
-  CHECK(ok(rig.set(kBle, "up.host_name=Walkthru.Earth\n"
-                         "up.host_url=https://walkthru.earth")));
+  CHECK(ok(rig.set(kBle, "up.host_name=" + std::string(kHostedHostName) +
+                             "\nup.host_url=" + std::string(kHostedHostUrl))));
   CHECK(ok(rig.set(kBle, "up.sc.key=" + std::string(kScKey))));
   // The host is not the owner, so a mirror needs the page of its source.
   CHECK(invalid(rig.set(kBle, "up.commit=1"), "up.source_url"));
@@ -7264,8 +7269,8 @@ void test_config_hosted(const Target &where) {
   CHECK(rig.config->load(t).has_value());
   CHECK(t.prefix.view() == where.prefix &&
         t.source_url.view() == kHostedSourceUrl &&
-        t.host_name.view() == "Walkthru.Earth" &&
-        t.host_url.view() == "https://walkthru.earth");
+        t.host_name.view() == kHostedHostName &&
+        t.host_url.view() == kHostedHostUrl);
   CHECK(target_ledger(t.target()) == target_ledger(where));
   CHECK(rig.config->collection_state("Osu air sensor owner", "") ==
         CollectionState::Ok);

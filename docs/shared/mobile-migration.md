@@ -46,6 +46,11 @@ as they are after the update. The one exception is a `generic` target with
 `https://data.source.coop` as `up.endpoint` and an empty prefix. It shows
 `complete` 0 and does not upload, because no such place exists there.
 
+For a hosted Thing send `up.host_name` `Source Cooperative` and `up.host_url`
+`https://source.coop/walkthru-earth/opensensor-space`, because Source
+Cooperative hosts the files. Walkthru.Earth runs the upload service and is not
+the host. The firmware takes any host, so nothing changes on the board.
+
 ## A refused key in the upload test (yharby/hosted-thing-board-side, #336)
 
 **All four boards. Page 11 values only.** No column, field id, LIVE key, STATUS
