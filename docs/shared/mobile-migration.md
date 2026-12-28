@@ -28,7 +28,7 @@ keys. `proto` stays 3. The firmware strings move when it ships.
   The board has never compared them.
 
 **Why.** On 2026-12-28 a board moved to the hosted address of its own folder. The next
-summary would have hidden all files since 21 November.
+summary would have hidden all files from before the move.
 
 **What the app must do.** Do not say that the files differ, and do not call it an
 error. After a change of the target it is normal. Do not show an `uploading` with

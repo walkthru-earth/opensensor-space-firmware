@@ -177,7 +177,7 @@ hides a lost file. The build tells two cases apart. Azure 409
 ### The summary covers a taken file (2026-12-28)
 
 The first build kept a `taken` file out of the Collection. On 2026-12-28 a board
-moved to the hosted address of the folder it had filled since 21 November. Every
+moved to the hosted address of the folder it had filled with a key of its own. Every
 file was `taken`, so the next Collection would have started on that day. Upload was
 turned off before it went out.
 
