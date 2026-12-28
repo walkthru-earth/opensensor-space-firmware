@@ -467,8 +467,11 @@ MUTATIONS = (
      "      (!generic || !public_endpoint_ok(target.public_endpoint)))",
      "      !public_endpoint_ok(target.public_endpoint))"),
     ("source.coop as public endpoint with no product", "os_upload_target.cpp",
-     "  if (target.public_endpoint == kSourceCoopUrl && target.prefix.empty())\n"
-     "    return std::unexpected(TargetError::BadPrefix);\n", ""),
+     "      if (target.prefix.empty() &&\n          reads_at_source_coop(", "      if (false &&\n          reads_at_source_coop("),
+    ("source.coop as endpoint with no product", "os_upload_target.cpp",
+     "         endpoint.host == kSourceCoopHost;", "         false;"),
+    ("a commit with source.coop and no product", "os_upload_config.cpp",
+     "      (p.prefix.size == 0 &&\n       reads_at", "      (false &&\n       reads_at"),
     ("the documents name the upload endpoint", "os_upload_target.cpp",
      "    if (!target.public_endpoint.empty()) {\n      w.put(", "    if (false) {\n      w.put("),
     ("source.coop behind a gateway has the signing region", "os_upload_target.cpp",

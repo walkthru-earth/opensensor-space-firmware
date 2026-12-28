@@ -611,6 +611,16 @@
       }
     },
     {
+      "name": "Source Cooperative as the endpoint and no prefix",
+      "target": {
+        "kind": "s3",
+        "flavor": "generic",
+        "bucket": "my-org",
+        "endpoint": "https://data.source.coop",
+        "region": "us-west-2"
+      }
+    },
+    {
       "name": "a public endpoint on Amazon S3",
       "target": {
         "kind": "s3",

@@ -3632,7 +3632,7 @@ void read_golden_targets(const char *path) {
   }
   // The two refused ones that are no text never reach a board.
   CHECK(std::ranges::count(golden_targets, true, &Golden::accepted) == 9 &&
-        golden_targets.size() == 9 + 41 - 2);
+        golden_targets.size() == 9 + 42 - 2);
 }
 
 // What the Collection takes from a target, and so README.md and AGENTS.md,
@@ -3662,6 +3662,12 @@ Published published(const Target &t) {
           .title = std::string(f->title)};
 }
 
+// The address people read the target at is source.coop.
+bool at_source_coop(const Target &t) {
+  return (t.public_endpoint.empty() ? t.endpoint : t.public_endpoint) ==
+         kSourceCoopUrl;
+}
+
 void test_public_endpoint() {
   int gateways = 0;
   int refused = 0;
@@ -3676,7 +3682,7 @@ void test_public_endpoint() {
       else if (t.kind == TargetKind::S3 && t.flavor == S3Flavor::Generic &&
                t.endpoint.empty())
         CHECK(error == TargetError::FixedEndpoint);
-      else if (t.public_endpoint == kSourceCoopUrl)
+      else if (at_source_coop(t))
         CHECK(error == TargetError::BadPrefix && t.prefix.empty());
       else
         CHECK(error == TargetError::BadPublicEndpoint);
@@ -3720,7 +3726,7 @@ void test_public_endpoint() {
       CHECK((published(without) == p) == (t.public_endpoint == t.endpoint));
     }
   }
-  CHECK(refused == 41 - 2 && gateways == 3);
+  CHECK(refused == 42 - 2 && gateways == 3);
 
   // At source.coop the first segment of the prefix is the product, so an
   // empty prefix is refused there and nowhere else.
@@ -3733,6 +3739,16 @@ void test_public_endpoint() {
   CHECK(!target_error(gateway));
   gateway.prefix = "";
   gateway.public_endpoint = "https://read.example.org";
+  CHECK(!target_error(gateway));
+  // The same holds for source.coop as the endpoint, unless people read
+  // somewhere else.
+  gateway.endpoint = "https://data.source.coop:443";
+  CHECK(!target_error(gateway));
+  gateway.public_endpoint = {};
+  CHECK(target_error(gateway) == TargetError::BadPrefix);
+  gateway.endpoint = "https://data.source.coop:8443";
+  CHECK(!target_error(gateway));
+  gateway.endpoint = "https://store.source.coop";
   CHECK(!target_error(gateway));
 
   // Every other kind refuses it, and so does the validator for a bad one.
@@ -7231,24 +7247,37 @@ void test_config_public_endpoint() {
       CHECK(rig.config->load(stored).has_value());
       CHECK(stored.public_endpoint.view() == t.public_endpoint &&
             published(stored.target()) == published(t));
-    } else if (t.public_endpoint.empty() || t.public_endpoint.ends_with('\n')) {
+    } else if (!at_source_coop(t) && (t.public_endpoint.empty() ||
+                                      t.public_endpoint.ends_with('\n'))) {
       // An empty value clears the key and a line break ends the line, so
       // these two texts of the spec cannot be sent.
       CHECK(ok(r));
       ++refused;
     } else {
-      CHECK(invalid(r, endpoint.empty()                      ? "up.endpoint"
-                       : t.public_endpoint == kSourceCoopUrl ? "up.prefix"
-                                                             : kName));
+      CHECK(invalid(r, endpoint.empty()    ? "up.endpoint"
+                       : at_source_coop(t) ? "up.prefix"
+                                           : kName));
       CHECK(rig.store.puts == 0);
       ++refused;
     }
   }
-  CHECK(refused == 41 - 2);
+  CHECK(refused == 42 - 2);
 
   Rig rig;
   rig.config->boot();
   CHECK(conf::known_detail(kName));
+  // The line check refuses a bad one in a draft, before any commit.
+  {
+    Rig draft;
+    draft.config->boot();
+    CHECK(ok(draft.set(kBle, "up.kind=s3")));
+    for (const char *bad : {"https://read.example.org/", "http://a.example:80",
+                            "https://192.168.1.20", "read.example.org"})
+      CHECK(invalid(draft.set(kBle, kName + "=" + bad), kName));
+    // A missing product waits for the commit.
+    CHECK(ok(draft.set(kBle, coop)));
+    CHECK(ok(draft.set(kBle, kName + "=")));
+  }
   // A draft with no kind takes only the keys of every target.
   CHECK(invalid(rig.set(kLan, coop), kName));
   // Not required, and a record without it has the bytes it always had.

@@ -330,6 +330,14 @@ bool public_endpoint_ok(std::string_view url) {
   return dot != std::string_view::npos && text::is_lower(e->host[dot + 1]);
 }
 
+bool reads_at_source_coop(std::string_view public_endpoint,
+                          const Endpoint &endpoint) {
+  if (!public_endpoint.empty())
+    return public_endpoint == kSourceCoopUrl;
+  return endpoint.scheme == Scheme::Https && endpoint.port == 0 &&
+         endpoint.host == kSourceCoopHost;
+}
+
 bool target_prefix_ok(std::string_view prefix) {
   return prefix.empty() ||
          (prefix.size() <= kMaxTargetPrefix && segments_ok(prefix));
@@ -365,8 +373,6 @@ validate_target(const Target &target) {
   if (!target.public_endpoint.empty() &&
       (!generic || !public_endpoint_ok(target.public_endpoint)))
     return std::unexpected(TargetError::BadPublicEndpoint);
-  if (target.public_endpoint == kSourceCoopUrl && target.prefix.empty())
-    return std::unexpected(TargetError::BadPrefix);
   if (!generic && target.allow_http_lan)
     return std::unexpected(TargetError::HttpRefused);
   if (target.kind != TargetKind::S3 && target.flavor != S3Flavor::Generic)
@@ -409,6 +415,9 @@ validate_target(const Target &target) {
       if (!e)
         return std::unexpected(e.error());
       r.endpoint = *e;
+      if (target.prefix.empty() &&
+          reads_at_source_coop(target.public_endpoint, r.endpoint))
+        return std::unexpected(TargetError::BadPrefix);
     }
     if (r.endpoint.scheme == Scheme::Http &&
         (!target.allow_http_lan || !rfc1918_ipv4(r.endpoint.host)))

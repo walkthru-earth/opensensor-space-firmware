@@ -164,8 +164,8 @@ enum class [[nodiscard]] TargetError : std::uint8_t {
   // SourceCoop, AzureSas), with a dotted bucket (the TLS wildcard would not
   // match), on an IPv4 host or over 253 bytes.
   BadStyle,
-  // The prefix breaks target_prefix_ok, or it is empty where the public
-  // endpoint is source.coop, whose product is the first segment.
+  // The prefix breaks target_prefix_ok, or it is empty on a target that
+  // reads_at_source_coop.
   BadPrefix,
   BadPublicUrl,
   // The SAS breaks the SAS rules, see validate_sas.
@@ -184,6 +184,12 @@ parse_endpoint(std::string_view url);
 // letter, so no IP address. The port is 1 to 65535 and never 443, so one
 // address has one form.
 [[nodiscard]] bool public_endpoint_ok(std::string_view url);
+
+// Whether people read a Generic target at source.coop, by its public endpoint
+// or by its endpoint when it has none. The first segment of the prefix is the
+// product there, so the prefix must not be empty.
+[[nodiscard]] bool reads_at_source_coop(std::string_view public_endpoint,
+                                        const Endpoint &endpoint);
 
 // Four decimal octets of 0 to 255 without leading zeros.
 [[nodiscard]] bool ipv4_literal(std::string_view host);

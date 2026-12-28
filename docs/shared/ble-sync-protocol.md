@@ -823,7 +823,8 @@ is that second address. Without it nothing changes.
   for the same place.
 - With `https://data.source.coop` the bucket is the account and the prefix
   starts with the product. So `up.commit` refuses an empty `up.prefix` with
-  `ERROR` 12 `detail="up.prefix"`.
+  `ERROR` 12 `detail="up.prefix"`. The same holds when `up.endpoint` is that
+  address and `up.public_endpoint` is empty.
 - Every link may change it. It is no secret, and the stored keys do not sign for
   it, so a change keeps them. A new kind or flavour clears it. A new
   `up.endpoint` does not, so send both when both move.

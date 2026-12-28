@@ -51,8 +51,8 @@ glue is `firmware/common/logger/src/os_logger_upload.*` and
 - Only Generic takes `up.public_endpoint` (at most 96 bytes, #336), the address
   people read at. `public_endpoint_ok` is stricter than `parse_endpoint`, https
   only, no IP, two labels or more, never 443. No request goes there, so never
-  put it in `connect_host`. With `https://data.source.coop` the prefix must not
-  be empty, its first segment is the product.
+  put it in `connect_host`. A target that `reads_at_source_coop`, by it or by the
+  endpoint, must have a prefix, whose first segment is the product.
 - `validate_target` runs before every PUT and holds the contract limits.
   Region 1 to 32 of `[a-z0-9-]`. Bucket 3 to 63 per the profile rule.
   source.coop account 3 to 40 of `[a-z0-9-]` without `--`, product 1 to 64.

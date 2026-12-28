@@ -1167,7 +1167,8 @@ std::optional<std::string_view> Config::check(Draft &w, bool at_commit,
   }
   // At source.coop the first segment of the prefix is the product.
   if (!target_prefix_ok(p.prefix.view()) ||
-      (p.public_endpoint.view() == kSourceCoopUrl && p.prefix.size == 0))
+      (p.prefix.size == 0 &&
+       reads_at_source_coop(p.public_endpoint.view(), endpoint)))
     return bad(K::Prefix);
   if (p.host_name.size != 0 && !host_.provider_ok(p.host_name.view()))
     return bad(K::HostName);

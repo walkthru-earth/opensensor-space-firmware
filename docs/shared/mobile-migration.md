@@ -28,7 +28,8 @@ stays 3. The firmware strings move when it ships.
   members are always there.
 - `up.commit` checks it right after `up.endpoint`. A bad value is `ERROR` 12
   `detail="up.public_endpoint"`. `https://data.source.coop` with an empty prefix
-  is `ERROR` 12 `detail="up.prefix"`, only at `up.commit`.
+  is `ERROR` 12 `detail="up.prefix"`, only at `up.commit`. The same holds for that
+  address in `up.endpoint` while the new key is empty.
 - A commit that changes only this key writes the Collection, README.md and
   AGENTS.md again and sends no data file again.
 
@@ -41,7 +42,9 @@ it there. Show the published address from it. When the owner changes
 `up.endpoint`, send `up.public_endpoint` too, empty when it no longer fits. Test
 with `fixtures/upload-targets.json` of the profile. An empty text there is
 refused as a target field, but on the wire it clears the key. Stored targets stay
-as they are after the update.
+as they are after the update. The one exception is a `generic` target with
+`https://data.source.coop` as `up.endpoint` and an empty prefix. It shows
+`complete` 0 and does not upload, because no such place exists there.
 
 ## Upload checksum and cache headers (yharby/upload-integrity, #144)
 
