@@ -23,7 +23,7 @@
       "items": {
         "type": "object",
         "required": ["id"],
-        "properties": {"id": {"$ref": "#/definitions/stepId"}, "req": {"type": "boolean"}, "label": {"$ref": "#/definitions/stepLabel"}, "label_i18n": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/schema.json#/definitions/i18n"}, "keys": {"$ref": "#/definitions/stepKeys"}},
+        "properties": {"id": {"$ref": "#/definitions/stepId"}, "req": {"type": "boolean"}, "label": {"$ref": "#/definitions/stepLabel"}, "label_i18n": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/schema.json#/definitions/i18n"}, "keys": {"$ref": "#/definitions/stepKeys"}},
         "additionalProperties": false
       }
     },
@@ -34,7 +34,7 @@
       "items": {
         "type": "object",
         "required": ["id"],
-        "properties": {"id": {"$ref": "#/definitions/stepId"}, "label": {"$ref": "#/definitions/stepLabel"}, "label_i18n": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/schema.json#/definitions/i18n"}, "keys": {"$ref": "#/definitions/stepKeys"}},
+        "properties": {"id": {"$ref": "#/definitions/stepId"}, "label": {"$ref": "#/definitions/stepLabel"}, "label_i18n": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/schema.json#/definitions/i18n"}, "keys": {"$ref": "#/definitions/stepKeys"}},
         "additionalProperties": false
       }
     },
@@ -106,7 +106,7 @@
         "name": {"$ref": "module.json#/definitions/name"},
         "live_key": {"$ref": "module.json#/definitions/firmware/properties/live_key"},
         "title": {"type": "string", "minLength": 1},
-        "opensensor:title_i18n": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/schema.json#/definitions/i18n"},
+        "opensensor:title_i18n": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/schema.json#/definitions/i18n"},
         "opensensor:property": {"type": "string", "format": "uri"}
       },
       "dependencies": {"opensensor:property": ["name"]},
@@ -129,7 +129,7 @@
         "applies": {"enum": ["immediately", "next sample", "next boot", "action"]},
         "page": {"const": 7},
         "label": {"type": "string", "minLength": 1},
-        "label_i18n": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/schema.json#/definitions/i18n"}
+        "label_i18n": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/schema.json#/definitions/i18n"}
       },
       "additionalProperties": false,
       "allOf": [

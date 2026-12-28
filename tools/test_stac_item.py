@@ -15,7 +15,7 @@ semantics tables, and proves six things.
    gives the Item or the no Item reason canonical.mjs gave.
 5. Every Item the board builds validates against profile.json at a4140af6
    (tools/fixtures/stac/json-schema) and the OpenSensor extension schema.json
-   (tools/stac_opensensor/v0.1.0, the same bytes at a4140af6). The core
+   (tools/stac_opensensor/v0.2.0, the same bytes at a4140af6). The core
    STAC and the table, file, grid and anonymized-location schemas are remote
    and not vendored. stac-opensensor CI validates the two examples against
    them, and point 4 proves the board Items equal those examples.
@@ -50,7 +50,7 @@ import sensor_codecs_library
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tools/fixtures/stac"
-SCHEMAS = ROOT / "tools/stac_opensensor/v0.1.0"
+SCHEMAS = ROOT / "tools/stac_opensensor/v0.2.0"
 # profile.json of the pinned builders. The board template and footer gates
 # keep their own copy in SCHEMAS.
 PROFILE = FIXTURES / "json-schema/profile.json"

@@ -50,9 +50,9 @@ inline constexpr std::string_view kGridExtension =
 inline constexpr std::string_view kAnonExtension =
     "https://stac-extensions.github.io/anonymized-location/v1.0.0/schema.json";
 inline constexpr std::string_view kOpensensorExtension =
-    "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/schema.json";
+    "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/schema.json";
 inline constexpr std::string_view kProfileSchema =
-    "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/profile.json";
+    "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/profile.json";
 inline constexpr double kAnonSize = 0.01;
 inline constexpr std::string_view kFixedWarning =
     "The geometry is the H3 cell chosen by the owner, not the device position.";

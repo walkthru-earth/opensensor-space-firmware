@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/profile.json#",
+  "$id": "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/profile.json#",
   "title": "OpenSensor Thing Profile",
   "description": "Rules on top of STAC core and the OpenSensor extension for Thing Collections and file Items.",
   "type": "object",
@@ -628,12 +628,12 @@
     },
     "hasOpenSensor": {
       "contains": {
-        "const": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/schema.json"
+        "const": "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/schema.json"
       }
     },
     "hasProfile": {
       "contains": {
-        "const": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/profile.json"
+        "const": "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/profile.json"
       }
     },
     "hasPartition": {

@@ -70,8 +70,8 @@ def new_folder(root: Path) -> None:
 def check_mutations() -> None:
     old = manifest(lambda d: d["sources"][0].update(commit="0" * 40))
     mutations = {
-        "a changed copy": (append(f"{gate.STAC}/v0.1.0/template.json"), "listed as"),
-        "a missing copy": (lambda r: (r / gate.STAC / "v0.1.0/schema.json").unlink(), "is missing"),
+        "a changed copy": (append(f"{gate.STAC}/v0.2.0/template.json"), "listed as"),
+        "a missing copy": (lambda r: (r / gate.STAC / "v0.2.0/schema.json").unlink(), "is missing"),
         "an extra file": (lambda r: (r / gate.STAC / "new.json").write_text("{}"), "is not listed"),
         "a new folder": (new_folder, "v3.0.0/schema.json is not listed"),
         "a removed source": (manifest(lambda d: d["sources"].pop()), "is not listed"),

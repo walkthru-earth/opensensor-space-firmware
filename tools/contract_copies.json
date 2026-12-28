@@ -36,28 +36,28 @@
             "tools/fixtures/stac/registry/scales.json"
           ]
         },
-        "v0.1.0/footer.json": {
+        "v0.2.0/footer.json": {
           "from": "json-schema/footer.json",
-          "sha256": "384f0855216902ba0be460145d1ed741d6fc2bafd559efbbde2e4d51be1686c5"
+          "sha256": "7757e4759b8d828d2a2984284190faa34a1fab05fa37c7b6d383e242ac7c824d"
         },
-        "v0.1.0/profile.json": {
+        "v0.2.0/profile.json": {
           "from": "json-schema/profile.json",
-          "sha256": "4d775fd2e2cf9f2d5448f1b7926e75d977550837cfcb667337dd172df9d7d8f6",
+          "sha256": "2a46366b5d2721b35237f508ba7060fd6ee847991f1685d718fe4ce81905952a",
           "same_as": [
             "tools/fixtures/stac/json-schema/profile.json"
           ]
         },
-        "v0.1.0/registry.json": {
+        "v0.2.0/registry.json": {
           "from": "json-schema/registry.json",
-          "sha256": "7d2621bf719f6b184a014237c17caac706a9e3fb7708ad5cd31fcc93a20dec98"
+          "sha256": "a08a6c76e17bb6d5d10d88006b919e41a90cde012b9ed3eb975a5eeb91bdb72b"
         },
-        "v0.1.0/schema.json": {
+        "v0.2.0/schema.json": {
           "from": "json-schema/schema.json",
-          "sha256": "948c0e9054f50711e9cf79568c4dd15c3f415488eaad86f404fb5ebb93b4f9b7"
+          "sha256": "d3d395678ca08069118dc9566db748f02db0f3856b82554288573926559ed126"
         },
-        "v0.1.0/template.json": {
+        "v0.2.0/template.json": {
           "from": "json-schema/template.json",
-          "sha256": "d89848f44251089e7c94064da15a2e89e49c0059ee54c9a74cda2a07bbe6df4a"
+          "sha256": "ea927766e639ee8a6b4c7197c205dcb420c2afaefed6449f22b3a2576909b6e2"
         }
       },
       "named_in": {

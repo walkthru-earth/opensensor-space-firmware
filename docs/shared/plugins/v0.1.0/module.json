@@ -2,15 +2,15 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://walkthru-earth.github.io/opensensor-space-firmware/plugins/v0.1.0/module.json#",
   "title": "OpenSensor Sensor Module Manifest",
-  "description": "One sensor module, its default procedure and identity, and its named column segments. Columns are stac-opensensor v0.1.0 columns plus a firmware member.",
+  "description": "One sensor module, its default procedure and identity, and its named column segments. Columns are stac-opensensor v0.2.0 columns plus a firmware member.",
   "type": "object",
   "required": ["type", "module_version", "stac_opensensor", "id", "procedure", "buses", "segments"],
   "properties": {
     "type": {"const": "OpenSensorModule"},
     "module_version": {"const": "0.1.0"},
-    "stac_opensensor": {"const": "0.1.0"},
+    "stac_opensensor": {"const": "0.2.0"},
     "id": {"$ref": "#/definitions/id"},
-    "procedure": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/schema.json#/definitions/column/properties/opensensor:procedure"},
+    "procedure": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/schema.json#/definitions/column/properties/opensensor:procedure"},
     "vendor": {"type": "string"},
     "model": {"type": "string"},
     "buses": {
@@ -28,7 +28,7 @@
       },
       "additionalProperties": false
     },
-    "settle_s": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/schema.json#/definitions/column/properties/opensensor:settle_s"},
+    "settle_s": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/schema.json#/definitions/column/properties/opensensor:settle_s"},
     "init_errors": {
       "type": "array",
       "uniqueItems": true,
@@ -54,7 +54,7 @@
     "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"},
     "column": {
       "allOf": [
-        {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/schema.json#/definitions/column"},
+        {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/schema.json#/definitions/column"},
         {
           "required": ["name", "roles", "opensensor:property", "opensensor:aggregate", "firmware"],
           "not": {"anyOf": [
@@ -66,7 +66,7 @@
             "title": {"type": "string", "minLength": 1},
             "description": {"type": "string", "minLength": 1},
             "unit": {"type": "string", "minLength": 1},
-            "roles": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/profile.json#/definitions/column/properties/roles"},
+            "roles": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/profile.json#/definitions/column/properties/roles"},
             "cf:standard_name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
             "classification:classes": {
               "type": "array",
@@ -80,7 +80,7 @@
                   "nodata": {"const": true},
                   "title": {"type": "string", "minLength": 1},
                   "description": {"type": "string", "minLength": 1},
-                  "color_hint": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/schema.json#/definitions/colorHint"}
+                  "color_hint": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/schema.json#/definitions/colorHint"}
                 },
                 "additionalProperties": false
               }
@@ -88,7 +88,7 @@
             "classification:bitfields": {
               "type": "array",
               "minItems": 1,
-              "items": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/profile.json#/definitions/bitfield"}
+              "items": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/profile.json#/definitions/bitfield"}
             },
             "firmware": {"$ref": "#/definitions/firmware"}
           },
@@ -109,7 +109,7 @@
         "model": {"type": "string", "pattern": "^[^\"\\\\]*$"},
         "live_key": {"anyOf": [
           {"const": ""},
-          {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/template.json#/properties/firmware/properties/live_keys/additionalProperties"}
+          {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/template.json#/properties/firmware/properties/live_keys/additionalProperties"}
         ]},
         "decimals": {"type": "integer", "minimum": 0, "maximum": 9}
       },

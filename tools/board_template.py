@@ -6,7 +6,7 @@ check() fails when the checked-in headers are stale, and write() regenerates
 them. run() adds the display hints and the setup manifest (#184) to what the
 host fixture prints, and also writes or checks the published copy in
 docs/shared/templates (#86). desc is the SHA-256 of the exact embedded bytes, never a re-serialized
-copy. validate() runs the pinned stac-opensensor v0.1.0 schemas and the
+copy. validate() runs the pinned stac-opensensor v0.2.0 schemas and the
 profile rules a schema cannot express.
 """
 
@@ -20,7 +20,7 @@ import re
 from jsonschema import Draft7Validator, FormatChecker
 from referencing import Registry, Resource
 
-SCHEMAS = Path(__file__).resolve().parent / "stac_opensensor/v0.1.0"
+SCHEMAS = Path(__file__).resolve().parent / "stac_opensensor/v0.2.0"
 SPEC = "https://github.com/walkthru-earth/stac-opensensor (a4140af6d04bdbe149dfee002295dde9b6c4754e)"
 CHUNK = 74
 
@@ -51,7 +51,7 @@ def template_header(raw: bytes, regenerate: str) -> str:
 
 // GENERATED, do not edit. Regenerate with
 // {regenerate}
-// The stac-opensensor v0.1.0 board template (#85), built by
+// The stac-opensensor v0.2.0 board template (#85), built by
 // tools/board_template.h from telemetry_fields.inc, telemetry_semantics.inc,
 // telemetry_classes.inc and the board constants in telemetry_contract.h, with
 // the display hints and setup manifest of the module and board manifests
@@ -242,5 +242,5 @@ def run(executable: Path, firmware: Path, dictionary: dict, board_sources: list[
     require(published.is_file() and published.read_bytes() == embedded,
             f"stale {published.relative_to(published_templates.ROOT)}, run {regenerate}")
     validate(json.loads(published.read_bytes()), dictionary, dictionary["uri"])
-    print(f"PASS board template {len(embedded)} bytes, valid v0.1.0, desc {desc}", flush=True)
+    print(f"PASS board template {len(embedded)} bytes, valid v0.2.0, desc {desc}", flush=True)
     return desc

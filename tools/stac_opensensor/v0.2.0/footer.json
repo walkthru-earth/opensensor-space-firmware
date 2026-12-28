@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/footer.json#",
+  "$id": "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/footer.json#",
   "title": "OpenSensor Parquet footer",
   "description": "Value of the single `opensensor` key in a Parquet file's key-value metadata, as compact UTF-8 JSON. Modelled on the GeoParquet `geo` key. Holds no location, the rows and the standard `geo` key carry it. Not a STAC document. Every object stays open to new members, and readers ignore members they do not know.",
   "type": "object",
@@ -9,7 +9,7 @@
     "version": {
       "description": "Version of this footer contract, the same as the profile version. Readers compare major and minor, so any 0.1 patch passes.",
       "type": "string",
-      "pattern": "^0\\.1\\.[0-9]+$"
+      "pattern": "^0\\.2\\.[0-9]+$"
     },
     "thing": {
       "type": "object",
