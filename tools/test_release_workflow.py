@@ -203,6 +203,10 @@ def check(text: str) -> list[str]:
     for flag in ("--draft", "--verify-tag"):
         if not re.search(rf"^\s*{flag} \\$", release_run, re.M):
             found.append(f"gh release create must pass {flag}")
+    # An unmarked v0.1.0-rc.1 would show as the latest release once published.
+    blocks = if_blocks(release_run, re.compile(r'^if \[\[ "\$\{TAG\}" == \*-\* \]\]; then$'))
+    if blocks != [["prerelease=(--prerelease)"]] or not re.search(r'^\s*"\$\{prerelease\[@\]\}" \\$', release_run, re.M):
+        found.append("gh release create must mark a pre-release tag with --prerelease")
     if "--draft=false" in text or "--latest" in text or re.search(r"\bdraft\W{0,3}false", text):
         found.append("the workflow must never publish")
     # gh api and curl could patch or publish a release behind gh release.
@@ -281,6 +285,8 @@ MUTATIONS = [
     ("release gate widened", f"    if: {RELEASE_IF}\n", "    if: github.ref_type == 'tag'\n"),
     ("draft removed", "            --draft \\\n", ""),
     ("verify-tag removed", "            --verify-tag \\\n", ""),
+    ("pre-release mark removed", '            "${prerelease[@]}" \\\n', ""),
+    ("pre-release mark on no tag", '"${TAG}" == *-* ]]', '"${TAG}" == "" ]]'),
     ("tag regex weakened", f'=~ {TAG_PATTERN} ]]', '=~ ^v ]]'),
     ("tag regex back to any text", f'=~ {TAG_PATTERN} ]]', '=~ ^v[0-9A-Za-z._-]+$ ]]'),
     ("build describe check dropped", f' || [[ "${{REF_NAME}}" =~ {DESCRIBE_PATTERN} ]]', ""),
