@@ -1051,6 +1051,8 @@ commits after a shorter tag or drops it, see
 refuse any other tag before they build or upload. `release-workflow-test` runs
 the workflow's own check line in bash against good and bad tags, and the OTA
 host test parses the same good tags.
+A tag with a pre-release part, such as `v0.0.1-rc.1`, gives a draft marked as a
+pre-release, so GitHub never shows it as the latest release.
 
 `pixi run release-identity` then fails the board leg unless the app image
 names the tag as its app version (not `-dirty`), its project name matches the
@@ -1159,7 +1161,19 @@ Run these from the repository root, with `v1.2.0` standing for the new tag.
      exports/release-v1.2.0/SHA256SUMS
    ```
 
-6. Review the draft on GitHub, then publish it.
+6. Put the text for people above the table of the draft. It is in
+   [release-notes.md](release-notes.md). Check each sentence against this
+   release first. The `sed` leaves out its title and the draft note.
+
+   ```sh
+   gh release view v1.2.0 --json body --jq .body > exports/release-v1.2.0/table.md
+   { sed -n '/^This is the/,$p' docs/shared/release-notes.md; echo; cat exports/release-v1.2.0/table.md; } \
+     > exports/release-v1.2.0/notes.md
+   gh release edit v1.2.0 --notes-file exports/release-v1.2.0/notes.md
+   ```
+
+7. Review the draft on GitHub, then publish it. A published release and its tag
+   cannot be changed later, only its title and text can.
 
    ```sh
    gh release edit v1.2.0 --draft=false
