@@ -216,6 +216,20 @@ refuses any other commit, but it cannot check what `npm ci` installed.
 To check that the copies are still right, run step 3 with the current commit
 from `pixi run contract-copies`. It must say that nothing changed.
 
+`tools/stac_opensensor_draft` is not part of the command either. It holds
+`fixtures/upload-targets.json` of the open draft
+[stac-opensensor#44](https://github.com/walkthru-earth/stac-opensensor/pull/44),
+which proposes `up.public_endpoint` (#336). A pull request with a file in that
+folder must not merge. When the draft is on main there
+
+1. run the update above with the new commit of main,
+2. copy `fixtures/upload-targets.json` of that commit to
+   `tools/stac_opensensor/fixtures/`, list it under the first source in
+   `contract_copies.json` and point `GOLDEN_TARGETS` of `test_upload.py` and
+   `test_stac_markdown.py` there,
+3. delete the draft folder, its source and `DRAFT` in
+   `check_contract_copies.py`.
+
 When you add the commit to another file, add the file and the number of
 mentions to `named_in` in `contract_copies.json`. The GeoParquet copy is not
 part of the command. Copy that file, its commit and its hash by hand.

@@ -52,6 +52,9 @@ enum class Precondition : std::uint8_t {
 };
 
 inline constexpr std::string_view kSourceCoopHost = "data.source.coop";
+// The storage:schemes platform of source.coop. The one public endpoint the
+// profile knows by its value.
+inline constexpr std::string_view kSourceCoopUrl = "https://data.source.coop";
 inline constexpr std::string_view kSourceCoopRegion = "us-west-2";
 // The Azure public cloud blob host suffix, the only one the storage scheme
 // of the Collection can name (stac-opensensor canonical.mjs targetOf).
@@ -63,6 +66,7 @@ inline constexpr std::string_view kGcsRegion = "auto";
 
 // Contract limits (ble-sync-protocol.md, Upload target, Keys).
 inline constexpr std::size_t kMaxEndpoint = 128;
+inline constexpr std::size_t kMaxPublicEndpoint = 96;
 inline constexpr std::size_t kMaxHost = 253;
 inline constexpr std::size_t kMaxRegion = 32;
 inline constexpr std::size_t kMaxBucket = 63;
@@ -99,6 +103,10 @@ struct Target {
   // "http://a.b.c.d[:port]", at most 128 bytes. No path, query, fragment or
   // user info. Must be empty for every other kind and flavour.
   std::string_view endpoint{};
+  // up.public_endpoint, Generic only. The https address people read the
+  // bucket at, path style, when it is not the endpoint. See
+  // public_endpoint_ok. Only the documents name it, no request goes there.
+  std::string_view public_endpoint{};
   // up.s3.region, S3 only. 1 to 32 of [a-z0-9-]. Empty means us-east-1, or
   // auto for Gcs. Must be empty for SourceCoop (us-west-2) and AzureSas.
   std::string_view region{};
@@ -140,6 +148,9 @@ enum class [[nodiscard]] TargetError : std::uint8_t {
   // An endpoint on a kind or flavour whose host is fixed (Aws, Gcs,
   // SourceCoop, AzureSas), or no endpoint on Generic.
   FixedEndpoint,
+  // A public endpoint that breaks public_endpoint_ok, or one on a target
+  // that is not Generic.
+  BadPublicEndpoint,
   // A flavour other than Generic on SourceCoop or AzureSas.
   BadFlavor,
   BadRegion,
@@ -153,6 +164,8 @@ enum class [[nodiscard]] TargetError : std::uint8_t {
   // SourceCoop, AzureSas), with a dotted bucket (the TLS wildcard would not
   // match), on an IPv4 host or over 253 bytes.
   BadStyle,
+  // The prefix breaks target_prefix_ok, or it is empty where the public
+  // endpoint is source.coop, whose product is the first segment.
   BadPrefix,
   BadPublicUrl,
   // The SAS breaks the SAS rules, see validate_sas.
@@ -165,6 +178,12 @@ enum class [[nodiscard]] TargetError : std::uint8_t {
 // the http rule.
 [[nodiscard]] std::expected<Endpoint, TargetError>
 parse_endpoint(std::string_view url);
+
+// up.public_endpoint, "https://host[:port]" of at most 96 bytes. The host is a
+// lower case DNS name of two or more labels whose last one starts with a
+// letter, so no IP address. The port is 1 to 65535 and never 443, so one
+// address has one form.
+[[nodiscard]] bool public_endpoint_ok(std::string_view url);
 
 // Four decimal octets of 0 to 255 without leading zeros.
 [[nodiscard]] bool ipv4_literal(std::string_view host);
@@ -209,6 +228,8 @@ struct ResolvedTarget {
   TargetKind kind = TargetKind::S3;
   S3Flavor flavor = S3Flavor::Generic;
   Endpoint endpoint;
+  // As stored, empty when people read at the endpoint.
+  std::string_view public_endpoint{};
   std::string_view region{};
   std::string_view bucket{};
   std::string_view product{};
@@ -313,7 +334,8 @@ object_href(const ResolvedTarget &target, std::string_view key,
 [[nodiscard]] std::string_view
 storage_scheme_type(const ResolvedTarget &target);
 // The scheme platform. "https://{bucket}.s3.{region}.amazonaws.com" for
-// Aws, the endpoint for Generic ("scheme://[{bucket}.]host[:port]"),
+// Aws, for Generic the public endpoint, else the endpoint
+// ("scheme://[{bucket}.]host[:port]"),
 // "https://data.source.coop" for SourceCoop and
 // "https://{account}.blob.core.windows.net" for AzureSas. Gcs has none, so
 // it gives BadFlavor.
@@ -327,7 +349,9 @@ storage_platform(const ResolvedTarget &target, std::span<char> out);
 // at 3e0b0568 write it. Empty members are left out. Gcs has none, so every
 // member is empty. `region` is up.s3.region as stored, written only for a
 // Generic target that has one, while Aws writes the region it signs with
-// and SourceCoop us-west-2. `platform` is a view into the caller's buffer.
+// and SourceCoop us-west-2. A Generic target whose public endpoint is
+// source.coop has the region and title of SourceCoop (#336, proposed in
+// stac-opensensor#44). `platform` is a view into the caller's buffer.
 struct StorageFields {
   std::string_view type;
   std::string_view platform;
@@ -346,8 +370,8 @@ storage_fields(const ResolvedTarget &target, std::string_view region,
 // (source.coop account, Azure container), the product, the Azure account and
 // the prefix, each followed by a 0 byte. A switch to another bucket or
 // prefix starts a fresh ledger, and a switch back finds its old one. Region,
-// style, create only and the credentials do not change where an object
-// lands, so they keep the ledger.
+// style, create only, the public endpoint and the credentials do not change
+// where an object lands, so they keep the ledger.
 [[nodiscard]] std::uint32_t ledger_id(const ResolvedTarget &target);
 
 // What a container SAS says about itself.

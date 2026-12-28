@@ -50,7 +50,7 @@ inline constexpr std::size_t kMinServiceAccountPart = 2;
 inline constexpr std::size_t kScKeyBytes = 40;
 inline constexpr std::size_t kMinSecret = 8;
 // NVS osup/cfg at its largest, an s3 target with every field at its widest.
-inline constexpr std::size_t kCfgMax = 689;
+inline constexpr std::size_t kCfgMax = 780;
 // A draft with no up. request from its link for this long is dropped.
 inline constexpr std::uint64_t kDraftIdleUs = 300'000'000;
 // The GET_CONFIG page cap (ble::kMaxJson).
@@ -186,6 +186,7 @@ struct Plain {
   CreateOnlyMode create_only = CreateOnlyMode::Auto;
   bool http_lan = false;
   TargetText<kMaxEndpoint> endpoint;
+  TargetText<kMaxPublicEndpoint> public_endpoint;
   TargetText<kMaxRegion> region;
   TargetText<kMaxBucket> bucket;
   TargetText<kMaxProduct> product;
@@ -226,7 +227,8 @@ struct Record {
 };
 
 // Encodes `record` as osup/cfg, little endian with a CRC-32 at the end. The
-// bytes written, at most kCfgMax.
+// bytes written, at most kCfgMax. A record without a public endpoint has the
+// bytes it had before that key, so an update and a step back both keep it.
 [[nodiscard]] std::size_t encode_record(const Record &record,
                                         std::span<std::uint8_t, kCfgMax> out);
 // False for a bad magic, version, length, value or CRC.

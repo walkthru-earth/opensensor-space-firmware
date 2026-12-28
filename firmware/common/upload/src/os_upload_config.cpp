@@ -22,6 +22,7 @@ enum class K : std::uint8_t {
   Prefix,
   CreateOnly,
   Endpoint,
+  PublicEndpoint,
   SourceUrl,
   HostName,
   HostUrl,
@@ -61,12 +62,14 @@ struct Row {
   bool secret{};
 };
 
-constexpr std::array<Row, 30> kRows = {{
+constexpr std::array<Row, 31> kRows = {{
     {"up.on", K::On, Use::All, Role::On, false},
     {"up.kind", K::Kind, Use::All, Role::Draft, false},
     {"up.prefix", K::Prefix, Use::All, Role::Draft, false},
     {"up.create_only", K::CreateOnly, Use::All, Role::Draft, false},
     {"up.endpoint", K::Endpoint, Use::S3Generic, Role::Draft, false},
+    {"up.public_endpoint", K::PublicEndpoint, Use::S3Generic, Role::Draft,
+     false},
     {"up.source_url", K::SourceUrl, Use::All, Role::Draft, false},
     {"up.host_name", K::HostName, Use::All, Role::Draft, false},
     {"up.host_url", K::HostUrl, Use::All, Role::Draft, false},
@@ -316,6 +319,10 @@ std::expected<std::size_t, StoreError> decode64(std::string_view in,
 
 constexpr std::array<std::uint8_t, 4> kMagic = {'O', 'S', 'U', 'P'};
 constexpr std::uint8_t kCfgVersion = 1;
+// Flag bit of an s3 generic record whose endpoint is followed by a public
+// endpoint. Firmware before up.public_endpoint refuses the bit, so it calls
+// the record damaged and erases nothing.
+constexpr std::uint8_t kHasPublicEndpoint = 0x40;
 
 class Out {
 public:
@@ -426,15 +433,15 @@ constexpr std::size_t kCaMetaBytes = kMeta + kSha256Bytes;
 constexpr std::size_t kAll = (1 + kMaxTargetPrefix) + (1 + kMaxSourceUrl) +
                              (1 + kMaxHostName) + (1 + kMaxHostUrl);
 constexpr std::size_t kS3Max = kHeader + 2 * kMeta + kCaMetaBytes +
-                               (1 + kMaxEndpoint) + (1 + kMaxRegion) +
-                               (1 + kMaxBucket) + kAll + 4;
+                               (1 + kMaxEndpoint) + (1 + kMaxPublicEndpoint) +
+                               (1 + kMaxRegion) + (1 + kMaxBucket) + kAll + 4;
 constexpr std::size_t kScMax = kHeader + kMeta + (1 + kMaxScAccount) +
                                (1 + kMaxProduct) + (1 + kMaxServiceAccount) +
                                kAll + 4;
 constexpr std::size_t kAzMax =
     kHeader + kMeta + 8 + (1 + kMaxAzureAccount) + (1 + kMaxBucket) + kAll + 4;
 static_assert(kS3Max <= kCfgMax && kScMax <= kCfgMax && kAzMax <= kCfgMax);
-static_assert(kS3Max == 683 && kScMax == 600 && kAzMax == 508);
+static_assert(kS3Max == 780 && kScMax == 600 && kAzMax == 508);
 
 } // namespace
 
@@ -448,11 +455,13 @@ std::size_t encode_record(const Record &r,
   o.u8(r.on ? 1 : 0);
   o.u32(r.gen);
   const Plain &p = r.plain;
+  const bool public_endpoint = p.public_endpoint.size != 0;
   o.u8(static_cast<std::uint8_t>(p.kind));
   o.u8(static_cast<std::uint8_t>(
       static_cast<unsigned>(p.flavor) |
       (p.style == AddressStyle::VirtualHost ? 0x04U : 0U) |
-      (static_cast<unsigned>(p.create_only) << 3) | (p.http_lan ? 0x20U : 0U)));
+      (static_cast<unsigned>(p.create_only) << 3) | (p.http_lan ? 0x20U : 0U) |
+      (public_endpoint ? kHasPublicEndpoint : 0U)));
   const auto all = [&] {
     o.text(p.prefix.view());
     o.text(p.source_url.view());
@@ -469,6 +478,8 @@ std::size_t encode_record(const Record &r,
     o.secret({.slot = r.ca.slot, .size = r.ca.size, .crc = r.ca.crc});
     o.bytes(r.ca.sha256);
     o.text(p.endpoint.view());
+    if (public_endpoint)
+      o.text(p.public_endpoint.view());
     o.text(p.region.view());
     o.text(p.bucket.view());
     all();
@@ -518,14 +529,17 @@ bool decode_record(std::span<const std::uint8_t> in, Record &out) {
   const std::uint8_t kind = i.u8();
   const std::uint8_t flags = i.u8();
   if (on > 1 || kind > 3 || (flags & 0x03U) > 2 || ((flags >> 3) & 0x03U) > 2 ||
-      (flags & 0xc0U) != 0)
+      (flags & 0x80U) != 0)
     return false;
+  const bool public_endpoint = (flags & kHasPublicEndpoint) != 0;
   Plain &p = out.plain;
   p.kind = static_cast<Kind>(kind);
   p.flavor = static_cast<S3Flavor>(flags & 0x03U);
   p.style = (flags & 0x04U) ? AddressStyle::VirtualHost : AddressStyle::Path;
   p.create_only = static_cast<CreateOnlyMode>((flags >> 3) & 0x03U);
   p.http_lan = (flags & 0x20U) != 0;
+  if (public_endpoint && (p.kind != Kind::S3 || p.flavor != S3Flavor::Generic))
+    return false;
   const auto all = [&] {
     i.text(p.prefix);
     i.text(p.source_url);
@@ -544,6 +558,11 @@ bool decode_record(std::span<const std::uint8_t> in, Record &out) {
     out.ca = {.slot = ca.slot, .size = ca.size, .crc = ca.crc, .sha256 = {}};
     std::ranges::generate(out.ca.sha256, [&] { return i.u8(); });
     i.text(p.endpoint);
+    if (public_endpoint) {
+      i.text(p.public_endpoint);
+      if (p.public_endpoint.size == 0)
+        i.fail();
+    }
     i.text(p.region);
     i.text(p.bucket);
     all();
@@ -850,9 +869,11 @@ std::expected<void, LoadError> Config::load(StoredTarget &out) {
   out.create_only = p.create_only;
   out.http_lan = p.http_lan;
   bool ok =
-      out.endpoint.set(p.endpoint.view()) && out.region.set(p.region.view()) &&
-      out.bucket.set(p.bucket.view()) && out.product.set(p.product.view()) &&
-      out.account.set(p.account.view()) && out.prefix.set(p.prefix.view()) &&
+      out.endpoint.set(p.endpoint.view()) &&
+      out.public_endpoint.set(p.public_endpoint.view()) &&
+      out.region.set(p.region.view()) && out.bucket.set(p.bucket.view()) &&
+      out.product.set(p.product.view()) && out.account.set(p.account.view()) &&
+      out.prefix.set(p.prefix.view()) &&
       out.source_url.set(p.source_url.view()) &&
       out.host_name.set(p.host_name.view()) &&
       out.host_url.set(p.host_url.view()) &&
@@ -948,6 +969,8 @@ Reply Config::apply_line(Draft &w, std::string_view key,
   case K::Endpoint:
     return store(p.endpoint,
                  value.empty() || parse_endpoint(value).has_value());
+  case K::PublicEndpoint:
+    return store(p.public_endpoint, value.empty() || public_endpoint_ok(value));
   case K::SourceUrl:
     return store(p.source_url,
                  value.empty() ||
@@ -1091,6 +1114,9 @@ std::optional<std::string_view> Config::check(Draft &w, bool at_commit,
     if (p.endpoint.size == 0 || !e)
       return bad(K::Endpoint);
     endpoint = *e;
+    if (p.public_endpoint.size != 0 &&
+        !public_endpoint_ok(p.public_endpoint.view()))
+      return bad(K::PublicEndpoint);
     if (endpoint.scheme == Scheme::Http &&
         (!p.http_lan || !rfc1918_ipv4(endpoint.host)))
       return bad(K::HttpLan);
@@ -1139,7 +1165,9 @@ std::optional<std::string_view> Config::check(Draft &w, bool at_commit,
       return bad(K::Ca);
     }
   }
-  if (!target_prefix_ok(p.prefix.view()))
+  // At source.coop the first segment of the prefix is the product.
+  if (!target_prefix_ok(p.prefix.view()) ||
+      (p.public_endpoint.view() == kSourceCoopUrl && p.prefix.size == 0))
     return bad(K::Prefix);
   if (p.host_name.size != 0 && !host_.provider_ok(p.host_name.view()))
     return bad(K::HostName);
@@ -1164,6 +1192,7 @@ std::optional<std::string_view> Config::check(Draft &w, bool at_commit,
                                                       : TargetKind::AzureSas,
                  .flavor = p.flavor,
                  .endpoint = p.endpoint.view(),
+                 .public_endpoint = p.public_endpoint.view(),
                  .region = p.region.view(),
                  .bucket = p.bucket.view(),
                  .product = p.product.view(),
@@ -1177,6 +1206,8 @@ std::optional<std::string_view> Config::check(Draft &w, bool at_commit,
     switch (resolved.error()) {
     case TargetError::HttpRefused:
       return bad(K::HttpLan);
+    case TargetError::BadPublicEndpoint:
+      return bad(K::PublicEndpoint);
     case TargetError::BadRegion:
       return bad(K::Region);
     case TargetError::BadStyle:
@@ -1706,6 +1737,8 @@ std::size_t Config::page(std::uint8_t number, std::span<char> out,
   }
   case 9:
     w.text("endpoint", target ? p.endpoint.view() : std::string_view{});
+    w.text("public_endpoint",
+           target ? p.public_endpoint.view() : std::string_view{});
     break;
   case 10:
     w.text("prefix", target ? p.prefix.view() : std::string_view{});

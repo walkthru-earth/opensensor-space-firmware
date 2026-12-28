@@ -1,7 +1,7 @@
 """Host gate for the Collection README.md and AGENTS.md renderer in
 firmware/common/stac (#144).
 
-Builds tools/test_stac_markdown.cpp and proves four things.
+Builds tools/test_stac_markdown.cpp and proves five things.
 
 1. The vendored fixtures are the bytes of stac-opensensor commit 3e0b0568
    (tools/fixtures/stac/SHA256SUMS), and markdown_cases.json came from
@@ -12,7 +12,10 @@ Builds tools/test_stac_markdown.cpp and proves four things.
 3. Each Collection portolan.mjs cannot render gives its own error, and a
    short line buffer, an overflow or a refusing sink sends no byte, or stops
    the document.
-4. Known bugs applied to copies of the source are each caught.
+4. The text of each golden upload target (#336) names the https folder people
+   read at and never the upload endpoint, and a gateway in front of source.coop
+   gives the bytes of a sourcecoop target.
+5. Known bugs applied to copies of the source are each caught.
 
 Host builds prove nothing about SD or upload behavior, and no board calls
 the renderer yet (#144).
@@ -36,6 +39,9 @@ from test_stac_item import FIXTURES, SANITIZE, manifest
 
 ROOT = Path(__file__).resolve().parent.parent
 COMMON = ROOT / "firmware/common"
+# A draft copy, see tools/AGENTS.md "Update the stac-opensensor copies".
+GOLDEN_TARGETS = ROOT / "tools/stac_opensensor_draft/upload-targets.json"
+SOURCE_COOP = "https://data.source.coop"
 PORTOLAN_SHA256 = "27d52fe9d3c0e8f2b5395af8588aa2aaf14b4218b204892814b9e28ec447d4a4"
 LINE = 4096
 LIMIT = 1 << 20
@@ -187,6 +193,40 @@ def gate_of(doc: dict, gate: object) -> None:
     doc["opensensor:primary"] = "pm25_ug_m3"
     column = next(c for c in doc["item_assets"]["data"]["table:columns"] if c["name"] == "pm25_ug_m3")
     column["opensensor:valid_when"] = gate
+
+
+def target_problems(executable: Path, directory: Path, bases: list[dict]) -> tuple[list[str], int]:
+    """The documents of the golden upload targets. test_upload.cpp proves that
+    the board gives the glob and the scheme used here."""
+    golden = json.loads(GOLDEN_TARGETS.read_text())
+    accepted = golden["accepted"]
+    problems, gateways, count = [], 0, 0
+
+    def documents(base: dict, glob: str, schemes: dict) -> list[str]:
+        doc = {**base, "storage:schemes": schemes, "partition:glob": glob}
+        return [run(executable, directory, kind, compact(doc)).decode(errors="replace") for kind in KINDS]
+
+    coop = next(case["storage_schemes"]["upload"] for case in accepted if case["target"]["kind"] == "sourcecoop")
+    for base in bases:
+        for case in accepted:
+            target, count = case["target"], count + 1
+            texts = documents(base, case["partition_glob"], case["storage_schemes"])
+            where = f"{case['name']} for {base['id']}"
+            if any(text.count(case["https"]) == 0 for text in texts):
+                problems.append(f"{where} does not name {case['https']}")
+            public = target.get("public_endpoint")
+            if not public:
+                continue
+            upload = re.sub(r"^https?://(\{bucket\}\.)?", "", target["endpoint"])
+            if public != target["endpoint"] and any(upload in text for text in texts):
+                problems.append(f"{where} names the upload endpoint")
+            if public == SOURCE_COOP:
+                gateways += 1
+                direct = {"upload": {**coop, "bucket": target["bucket"]}}
+                if texts != documents(base, case["partition_glob"], direct):
+                    problems.append(f"{where} is not the text of a sourcecoop target")
+    require(gateways == 3 * len(bases), f"{gateways} gateways in front of source.coop, not 3 for each board")
+    return problems, count
 
 
 def error_cases(base: dict) -> list[tuple[str, str, str]]:
@@ -418,6 +458,11 @@ def main() -> None:
         require(not problems, "Markdown differs from portolan.mjs\n" + "\n".join(problems[:20]))
         print(f"stac markdown: {count} renders equal portolan.mjs or are refused as it throws, "
               f"and pass markdownErrors")
+        boards = [case["collection"] for case in cases["cases"] if case["name"] in ("cores3", "waveshare", "crowpanel")]
+        require(len(boards) == 3, "a base case of a board is missing")
+        problems, targets = target_problems(executable, directory, boards)
+        require(not problems, "golden upload targets\n" + "\n".join(problems[:20]))
+        print(f"stac markdown: {targets} golden upload targets name the place people read at")
         problems, errors = error_problems(executable, directory, base["collection"])
         require(not problems, "error paths\n" + "\n".join(problems[:20]))
         print(f"stac markdown: {errors} error and edge inputs give their own result")

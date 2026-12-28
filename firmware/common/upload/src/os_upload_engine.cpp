@@ -113,6 +113,7 @@ Target StoredTarget::target() const {
   return {.kind = kind,
           .flavor = flavor,
           .endpoint = endpoint.view(),
+          .public_endpoint = public_endpoint.view(),
           .region = region.view(),
           .bucket = bucket.view(),
           .product = product.view(),
@@ -126,6 +127,7 @@ Target StoredTarget::target() const {
 
 void StoredTarget::wipe() {
   endpoint.wipe();
+  public_endpoint.wipe();
   region.wipe();
   bucket.wipe();
   product.wipe();

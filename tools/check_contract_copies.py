@@ -28,9 +28,11 @@ import re
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = Path("tools/contract_copies.json")
 STAC = "tools/stac_opensensor"
+# Copies of a stac-opensensor draft that is not merged yet. Empty in a release.
+DRAFT = "tools/stac_opensensor_draft"
 FIXTURES = "tools/fixtures/stac"
 # Folders that hold only copies. Every file below them needs an entry.
-FOLDERS = (STAC, "tools/geoparquet")
+FOLDERS = (STAC, DRAFT, "tools/geoparquet")
 
 
 def load(root: Path) -> dict:

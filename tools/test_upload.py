@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import json
 import os
 from pathlib import Path
 import re
@@ -449,9 +450,80 @@ MUTATIONS = (
      "return largest_bytes >= kStartBlockBytes;", "return largest_bytes >= 0;"),
     ("park() keeps the source.coop session", "os_upload_engine.cpp",
      "  stored_.wipe();\n  creds_.wipe();\n  request_.wipe();", "  stored_.wipe();\n  request_.wipe();"),
+    # The public endpoint of a generic target (#336).
+    ("a public endpoint over http", "os_upload_target.cpp",
+     " || e->scheme != Scheme::Https)\n    return false;", ")\n    return false;"),
+    ("a public endpoint past 96 bytes", "os_upload_target.cpp",
+     "!e || url.size() > kMaxPublicEndpoint ||", "!e ||"),
+    ("a public endpoint with port 443", "os_upload_target.cpp",
+     "  if (e->port == 0 && url.size() != kHttps.size() + e->host.size())\n    return false;\n", ""),
+    ("a public endpoint of one label", "os_upload_target.cpp",
+     "return dot != std::string_view::npos && text::is_lower(e->host[dot + 1]);",
+     "return dot == std::string_view::npos || text::is_lower(e->host[dot + 1]);"),
+    ("a public endpoint that is an IP address", "os_upload_target.cpp",
+     "return dot != std::string_view::npos && text::is_lower(e->host[dot + 1]);",
+     "return dot != std::string_view::npos;"),
+    ("a public endpoint on a fixed host", "os_upload_target.cpp",
+     "      (!generic || !public_endpoint_ok(target.public_endpoint)))",
+     "      !public_endpoint_ok(target.public_endpoint))"),
+    ("source.coop as public endpoint with no product", "os_upload_target.cpp",
+     "  if (target.public_endpoint == kSourceCoopUrl && target.prefix.empty())\n"
+     "    return std::unexpected(TargetError::BadPrefix);\n", ""),
+    ("the documents name the upload endpoint", "os_upload_target.cpp",
+     "    if (!target.public_endpoint.empty()) {\n      w.put(", "    if (false) {\n      w.put("),
+    ("source.coop behind a gateway has the signing region", "os_upload_target.cpp",
+     "    } else if (target.public_endpoint == kSourceCoopUrl) {", "    } else if (false) {"),
+    ("a new public endpoint starts a new ledger", "os_upload_target.cpp",
+     "  feed(target.endpoint.host);\n", "  feed(target.endpoint.host);\n  feed(target.public_endpoint);\n"),
+    ("up.public_endpoint takes any text", "os_upload_config.cpp",
+     "value.empty() || public_endpoint_ok(value));", "true);"),
+    ("up.public_endpoint for every kind", "os_upload_config.cpp",
+     'K::PublicEndpoint, Use::S3Generic,', 'K::PublicEndpoint, Use::All,'),
+    ("the commit skips a stored public endpoint", "os_upload_config.cpp",
+     "    if (p.public_endpoint.size != 0 &&\n", "    if (false && p.public_endpoint.size != 0 &&\n"),
+    ("a record without a public endpoint changes its bytes", "os_upload_config.cpp",
+     "  const bool public_endpoint = p.public_endpoint.size != 0;",
+     "  const bool public_endpoint = p.kind == Kind::S3;"),
+    ("a public endpoint in the record of another flavour", "os_upload_config.cpp",
+     "  if (public_endpoint && (p.kind != Kind::S3 || p.flavor != S3Flavor::Generic))\n    return false;\n", ""),
+    ("an empty public endpoint in a record", "os_upload_config.cpp",
+     "      if (p.public_endpoint.size == 0)\n        i.fail();\n", ""),
+    ("the engine never sees the public endpoint", "os_upload_config.cpp",
+     "      out.public_endpoint.set(p.public_endpoint.view()) &&\n", ""),
+    ("the engine drops the public endpoint", "os_upload_engine.cpp",
+     "          .public_endpoint = public_endpoint.view(),\n", ""),
+    ("page 9 without the public endpoint", "os_upload_config.cpp",
+     '    w.text("public_endpoint",\n           target ? p.public_endpoint.view() : std::string_view{});\n', ""),
     ("a target with a damaged CA is ready", "os_upload_config.cpp",
      "return complete_ ? TargetState::Ready", "return true ? TargetState::Ready"),
 )
+
+# The golden upload targets of stac-opensensor. A copy of its draft for now, see
+# tools/AGENTS.md "Update the stac-opensensor copies".
+GOLDEN_TARGETS = Path("tools/stac_opensensor_draft/upload-targets.json")
+
+
+def golden_lines(root: Path) -> str:
+    """The golden targets for test_upload.cpp, one line of key=hex each. A
+    public endpoint that is no text is left out, an up. key is always text."""
+    golden = json.loads((root / GOLDEN_TARGETS).read_text(encoding="utf-8"))
+    lines = []
+    left_out = []
+    for word in ("accepted", "refused"):
+        for case in golden[word]:
+            fields = {"thing": golden["thing"], **case["target"]}
+            if not all(isinstance(value, str) for value in fields.values()):
+                left_out.append(case["name"])
+                continue
+            if word == "accepted":
+                scheme = case["storage_schemes"]["upload"]
+                fields |= {"glob": case["partition_glob"], "https": case["https"],
+                           **{f"scheme_{key}": value for key, value in scheme.items()}}
+            lines.append(" ".join([word, *(f"{key}={value.encode().hex()}" for key, value in fields.items())]))
+    if left_out != ["null", "a list"]:
+        raise SystemExit(f"the golden targets {left_out} are no text, only null and a list were expected")
+    return "\n".join(lines) + "\n"
+
 
 # The footer thing.board slug in a board's telemetry_contract.h.
 FOOTER_BOARD = re.compile(r'^constexpr const char \*kBoard = "([^"]*)";$', re.MULTILINE)
@@ -1062,7 +1134,7 @@ def build(root: Path, tests: Path, upload: Path, executable: Path, sanitize: boo
     subprocess.run(command, check=True)
 
 
-def mutation_proofs(root: Path, directory: Path, slugs: list[str], mutations: tuple) -> None:
+def mutation_proofs(root: Path, directory: Path, arguments: list[str], mutations: tuple) -> None:
     """Each guard in `mutations` is load bearing, the tests fail without it."""
     upload = root / "firmware/common/upload/src"
     # Objects once, with -O1 because every mutant runs them. A .cpp mutant
@@ -1117,7 +1189,7 @@ def mutation_proofs(root: Path, directory: Path, slugs: list[str], mutations: tu
             subprocess.run([*compile_flags(root), "-include-pch", str(precompiled),
                             "-c", str(source), "-o", str(linked[unit])], check=True)
         subprocess.run(["clang++", *map(str, linked.values()), "-o", str(executable)], check=True)
-        result = subprocess.run([str(executable), *slugs], capture_output=True, text=True)
+        result = subprocess.run([str(executable), *arguments], capture_output=True, text=True)
         if result.returncode == 0:
             raise SystemExit(f"mutation '{name}' was not caught")
         failed = result.stderr.strip().splitlines()
@@ -1148,7 +1220,9 @@ def main() -> None:
     slugs = footer_slugs(root)
     if args.half == 2:
         with tempfile.TemporaryDirectory(prefix="os-upload-") as directory:
-            mutation_proofs(root, Path(directory), slugs, mutations)
+            targets = Path(directory) / "targets.txt"
+            targets.write_text(golden_lines(root), encoding="utf-8")
+            mutation_proofs(root, Path(directory), [str(targets), *slugs], mutations)
         print(f"upload mutations, half 2, {len(mutations)} of {len(MUTATIONS)} caught")
         return
     check_header_guard(root)
@@ -1160,10 +1234,13 @@ def main() -> None:
         seek_tree_proofs(Path(directory))
         executable = Path(directory) / "upload-test"
         build(root, root / "tools/test_upload.cpp", upload, executable, args.sanitize)
-        subprocess.run([str(executable), *slugs], check=True)
+        targets = Path(directory) / "targets.txt"
+        targets.write_text(golden_lines(root), encoding="utf-8")
+        arguments = [str(targets), *slugs]
+        subprocess.run([str(executable), *arguments], check=True)
         if not args.skip_mutations:
             glue_mutation_proofs(root, Path(directory))
-            mutation_proofs(root, Path(directory), slugs, mutations)
+            mutation_proofs(root, Path(directory), arguments, mutations)
     print("upload SigV4 vectors, STS body and parser, policy, admission, order, "
           "targets, requests, ledger, status, extent, planner and engine passed, dev keys for "
           f"{len(slugs)} footer slugs"

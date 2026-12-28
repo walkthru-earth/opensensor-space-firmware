@@ -87,6 +87,18 @@
       }
     },
     {
+      "repo": "https://github.com/walkthru-earth/stac-opensensor",
+      "commit": "c509fdb686bbb16abf948eda803057b7699979b8",
+      "folder": "tools/stac_opensensor_draft",
+      "files": {
+        "upload-targets.json": {
+          "from": "fixtures/upload-targets.json",
+          "sha256": "bba8e8b3e8f6eda5bed1cf08877a13708399156ead2fdbf74381cd06fe52829e"
+        }
+      },
+      "named_in": {}
+    },
+    {
       "repo": "https://github.com/opengeospatial/geoparquet",
       "commit": "1edd56fb020a188fcb35fd8babe89c41e241288e",
       "folder": "tools/geoparquet/v2.0.0",
