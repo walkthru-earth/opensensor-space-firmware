@@ -11,8 +11,8 @@ owner wipes them and starts again.
 
 ## Public endpoint of an upload target (yharby/public-endpoint, #336)
 
-**All four boards. The app needs a field for it.** Draft, it waits for
-[stac-opensensor#44](https://github.com/walkthru-earth/stac-opensensor/pull/44).
+**All four boards. The app needs a field for it.** The rules are in the spec
+since [stac-opensensor#44](https://github.com/walkthru-earth/stac-opensensor/pull/44).
 No column, field id, LIVE key, STATUS key, decimals, dictionary, digest, schema
 string, template, footer key, opcode, log line or frame layout changes. `proto`
 stays 3. The firmware strings move when it ships.

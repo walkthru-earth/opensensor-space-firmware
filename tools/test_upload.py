@@ -531,9 +531,9 @@ MUTATIONS = (
      "    result.answered = false;\n    if (result.verdict == Verdict::Refresh)\n      result ="),
 )
 
-# The golden upload targets of stac-opensensor. A copy of its draft for now, see
-# tools/AGENTS.md "Update the stac-opensensor copies".
-GOLDEN_TARGETS = Path("tools/stac_opensensor_draft/upload-targets.json")
+# The golden upload targets of stac-opensensor, see tools/AGENTS.md "Update the
+# stac-opensensor copies".
+GOLDEN_TARGETS = Path("tools/stac_opensensor/fixtures/upload-targets.json")
 
 
 def golden_lines(root: Path) -> str:

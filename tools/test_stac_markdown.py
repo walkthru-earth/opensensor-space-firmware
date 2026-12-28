@@ -3,7 +3,7 @@ firmware/common/stac (#144).
 
 Builds tools/test_stac_markdown.cpp and proves five things.
 
-1. The vendored fixtures are the bytes of stac-opensensor commit 3e0b0568
+1. The vendored fixtures are the bytes of stac-opensensor commit a4140af6
    (tools/fixtures/stac/SHA256SUMS), and markdown_cases.json came from
    portolan.mjs at that commit.
 2. render_markdown() gives the bytes of portolan.mjs renderCollectionReadme
@@ -39,10 +39,9 @@ from test_stac_item import FIXTURES, SANITIZE, manifest
 
 ROOT = Path(__file__).resolve().parent.parent
 COMMON = ROOT / "firmware/common"
-# A draft copy, see tools/AGENTS.md "Update the stac-opensensor copies".
-GOLDEN_TARGETS = ROOT / "tools/stac_opensensor_draft/upload-targets.json"
+GOLDEN_TARGETS = ROOT / "tools/stac_opensensor/fixtures/upload-targets.json"
 SOURCE_COOP = "https://data.source.coop"
-PORTOLAN_SHA256 = "27d52fe9d3c0e8f2b5395af8588aa2aaf14b4218b204892814b9e28ec447d4a4"
+PORTOLAN_SHA256 = "f87a8ac6d769d3892e9d604c380e2e4acca2429ec9cca909c7d90c4e6e52b23f"
 LINE = 4096
 LIMIT = 1 << 20
 CHUNKS = (1, 7, 64, 4096)
@@ -65,7 +64,7 @@ def escape_text(text: str) -> str:
 
 
 def markdown_errors(kind: str, text: str, doc: dict) -> list[str]:
-    """portolan.mjs markdownErrors at 3e0b0568."""
+    """portolan.mjs markdownErrors at a4140af6."""
     errors = []
     lines = text.split("\n")
     first = lines[0] if lines else ""
@@ -292,7 +291,7 @@ def error_problems(executable: Path, directory: Path, base: dict,
             if first and problems:
                 return problems, count
     # A gate equals that portolan.mjs prints as its JSON text.
-    for equals, want in [(True, "pms = true)"), (None, "pms = null)"), (12, "pms = 12)"),
+    for equals, want in [(True, "pms = true)"), (None, "pms = 'null')"), (12, "pms = 12)"),
                          ("a'b", "pms = 'a''b')")]:
         doc = json.loads(json.dumps(base))
         gate_of(doc, {"column": "pms", "equals": equals})
@@ -302,6 +301,18 @@ def error_problems(executable: Path, directory: Path, base: dict,
             problems.append(f"gate equals {equals!r} gave no FILTER (WHERE {want}")
         if first and problems:
             return problems, count
+    # Only AGENTS.md holds the gate, so only it is refused, as in portolan.mjs.
+    # U+00A0 is the first character after the control characters.
+    for equals, control in [("a\nb", True), ("a\x85b", True), ("a\xa0b", False)]:
+        doc = json.loads(json.dumps(base))
+        gate_of(doc, {"column": "pms", "equals": equals})
+        for kind, refused in [("readme", False), ("agents", control)]:
+            got = run(executable, directory, kind, json.dumps(doc)).decode(errors="replace")
+            count += 1
+            if (got.strip() == "error bad-collection sent 0") != refused:
+                problems.append(f"gate equals {equals!r} gave {got[:80]!r} for {kind}")
+            if first and problems:
+                return problems, count
     # kMarkdownLineBytes fits a description of 2000 bytes that all escape,
     # and refuses one past the buffer.
     for size, want in [(2000, None), (2100, "error line-too-long sent 0")]:
@@ -389,13 +400,21 @@ MUTATIONS = [
     ("wrap a table row", SOURCE, "text.starts_with('|') || ", ""),
     ("wrap a fenced line", SOURCE, "if (fenced_ || fence ||", "if (fence ||"),
     ("skip the pipe escape", SOURCE, "c == '>' || c == '|' ||", "c == '>' ||"),
-    ("keep a single SQL quote", SOURCE, "if (quote == Quote::Sql && c == '\\'')", "if (false)"),
+    ("keep a single SQL quote", SOURCE, "if (c == quote_)", "if (false)"),
+    ("never quote an SQL name", SOURCE, "    return quoted('\"', [&] { raw(before).raw(name); });",
+     "    return raw(before).raw(name);"),
+    ("no quotes for a digit first", SOURCE, "!(first[0] >= '0' && first[0] <= '9') &&", ""),
+    ("no check of the delete character", SOURCE, "b == 0x7F || ", ""),
+    ("no check of a line break", SOURCE, "b < 0x20 || ", ""),
+    ("control characters end one early", SOURCE, "b <= 0x9F", "b < 0x9F"),
+    ("control characters end one late", SOURCE, "b <= 0x9F", "b <= 0xA0"),
+    ("null gate without quotes", SOURCE, 'else if (doc.gate_equals == "null")', "else if (false)"),
     ("drop the surrogate pair", SOURCE, "c = 0x10000 + ((c - 0xD800) << 10) + (low - 0xDC00);", ""),
     ("host name for the store", SOURCE, 'access.store = "Amazon S3";', 'access.store = "S3";'),
     ("custom title ignored", SOURCE, 'access.store = e.title.value_or("S3 compatible object storage");',
      'access.store = "S3 compatible object storage";'),
-    ("path style for a bucket host", SOURCE, 'line.raw("\', URL_STYLE \'").raw(vhost ? "vhost" : "path")',
-     'line.raw("\', URL_STYLE \'").raw("path")'),
+    ("path style for a bucket host", SOURCE, 'line.raw(", URL_STYLE \'").raw(vhost ? "vhost" : "path")',
+     'line.raw(", URL_STYLE \'").raw("path")'),
     ("forget USE_SSL", SOURCE, 'line.raw(", USE_SSL false");', ""),
     ("keep {bucket}. in the host", SOURCE, "line.raw(host.substr(0, at)).raw(host.substr(at + 9));",
      "line.raw(host);"),
@@ -443,7 +462,7 @@ def main() -> None:
     args = parser.parse_args()
     manifest()
     cases = json.loads((FIXTURES / "markdown_cases.json").read_text())
-    require(cases["portolan_sha256"] == PORTOLAN_SHA256, "markdown_cases.json is not from portolan.mjs at 3e0b0568")
+    require(cases["portolan_sha256"] == PORTOLAN_SHA256, "markdown_cases.json is not from portolan.mjs at a4140af6")
     resolve_collections(cases)
     names = [case["name"] for case in cases["cases"]]
     require(len(set(names)) == len(names), "markdown case names repeat")

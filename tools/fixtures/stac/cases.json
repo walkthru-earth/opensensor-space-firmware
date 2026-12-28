@@ -1,6 +1,6 @@
 {
-"source": "stac-opensensor 3e0b05687dfab94c673f75c763667bed745d9a9f scripts/canonical.mjs",
-"canonical_sha256": "b473dfbe1ae4d364205ace78da50d039abc785880485803807e57bf6440f9688",
+"source": "stac-opensensor a4140af6d04bdbe149dfee002295dde9b6c4754e scripts/canonical.mjs",
+"canonical_sha256": "7b3fad20e89476aed106d54bedf1263864fd3ddd7c8f71fa0db37561ea1a7ddb",
 "h3_js": "4.5.0",
 "cases": [
 {"name":"cores3-resolution-9","base":"cores3","ops":[{"op":"set","column":"h3_cell_id","rows":[7],"value":"897576970afffff"}],"expect":{"none":"a cell is not resolution 8"}},

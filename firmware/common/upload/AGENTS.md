@@ -69,13 +69,12 @@ glue is `firmware/common/logger/src/os_logger_upload.*` and
   `static_assert`s. The STAC Collection builder's `kMaxPrefixBytes` must
   stay at least `kMaxGlobLocation`, `tools/test_upload.py` checks it.
 - `glob_location`, `storage_scheme_type` and `storage_platform` match
-  stac-opensensor `targetOf` at 3e0b0568, unchanged since 7af9be2. The glob is `s3://<bucket>`,
+  stac-opensensor `targetOf` at a4140af6. The glob is `s3://<bucket>`,
   `gs://<bucket>`, `s3://<account>/<product>` for source.coop or
-  `az://<container>`, then the prefix and tree folder. The public endpoint is
-  not in that commit. It follows the draft stac-opensensor#44, whose golden
-  targets are in `tools/stac_opensensor_draft/`. It is the platform as stored,
-  never with `{bucket}.`, and `https://data.source.coop` gives the region and
-  title of source.coop.
+  `az://<container>`, then the prefix and tree folder. A public endpoint is the
+  platform as stored, never with `{bucket}.`, and `https://data.source.coop`
+  gives the region and title of source.coop. The golden targets of the spec are
+  in `tools/stac_opensensor/fixtures/upload-targets.json`.
 - `validate_sas` holds the SAS rules. 1 to 512 bytes of
   `[A-Za-z0-9%&=._~+/:-]`, `name=value` pairs with unique names, `sv` and
   `sig` present, `sr=c`, `sp` one of `w`, `aw`, `cw`, `acw`, `se` in one of

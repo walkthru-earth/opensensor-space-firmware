@@ -10,7 +10,7 @@
 
 // README.md and AGENTS.md of a Thing Collection (#144), the text of
 // scripts/portolan.mjs renderCollectionReadme and renderCollectionAgents at
-// stac-opensensor commit 3e0b05687dfab94c673f75c763667bed745d9a9f, byte for
+// stac-opensensor commit a4140af6d04bdbe149dfee002295dde9b6c4754e, byte for
 // byte. The host gate stac-markdown-test proves the output equal to that
 // script and clean under its markdownErrors rules.
 //
@@ -43,8 +43,9 @@ enum class MarkdownKind : std::uint8_t {
 enum class [[nodiscard]] MarkdownError : std::uint8_t {
   BadCollection, // not one JSON value, a key named twice in one object, or
                  // a member the renderer reads is missing, of another type,
-                 // escaped where a plain text is needed, or a number that
-                 // JavaScript would print another way
+                 // escaped where a plain text is needed, a number that
+                 // JavaScript would print another way, or a control
+                 // character in a value of the DuckDB query
   NoAccess,      // portolan.mjs accessOf gives no store, the glob is not of
                  // the profile form or no storage:schemes entry fits it
   LineTooLong,   // one line does not fit the line buffer

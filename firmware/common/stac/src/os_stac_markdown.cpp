@@ -485,11 +485,17 @@ unsigned hex4(std::string_view t) {
   return v;
 }
 
-enum class Quote : std::uint8_t { None, Markdown, Sql };
+enum class Quote : std::uint8_t { None, Markdown };
 
 // The characters portolan.mjs escapeText puts a backslash before.
 constexpr bool markdown_special(char c) {
   return c == '<' || c == '>' || c == '|' || c == '[' || c == ']' || c == '\\';
+}
+
+// A byte of a name that SQL reads without quotes.
+constexpr bool sql_word(char c) {
+  return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+         (c >= '0' && c <= '9');
 }
 
 // One Markdown line before the wrap.
@@ -499,6 +505,7 @@ public:
   void clear() {
     size_ = 0;
     over_ = false;
+    control_ = false;
   }
   Line &raw(std::string_view bytes) {
     for (const char c : bytes)
@@ -515,14 +522,12 @@ public:
     return *this;
   }
   // The text of a JSON string value, its escapes decoded, then escaped for
-  // Markdown (escapeText) or with each ' doubled for SQL (literal). A lone
-  // surrogate becomes U+FFFD, as Node writes it to UTF-8.
+  // Markdown (escapeText). A lone surrogate becomes U+FFFD, as Node writes it
+  // to UTF-8.
   Line &text(std::string_view value, Quote quote = Quote::None) {
     const auto emit = [&](char c) {
       if (quote == Quote::Markdown && markdown_special(c))
         put('\\');
-      if (quote == Quote::Sql && c == '\'')
-        put('\'');
       put(c);
     };
     const auto body = value.substr(1, value.size() - 2);
@@ -570,13 +575,50 @@ public:
     }
     return *this;
   }
+  // What `write` puts, between two `quote`, with each one inside doubled.
+  template <typename Write> Line &quoted(char quote, Write &&write) {
+    put(quote);
+    quote_ = quote;
+    write();
+    quote_ = '\0';
+    put(quote);
+    return *this;
+  }
+  // portolan.mjs sqlText.
+  Line &sql_text(std::string_view value) {
+    return quoted('\'', [&] { raw(value); });
+  }
+  // portolan.mjs sqlName of `before` and `name` together. Only a name of
+  // letters, digits and _ with no digit first stays without quotes.
+  Line &sql_name(std::string_view name, std::string_view before = "") {
+    const auto first = before.empty() ? name : before;
+    if (!first.empty() && !(first[0] >= '0' && first[0] <= '9') &&
+        std::ranges::all_of(before, sql_word) &&
+        std::ranges::all_of(name, sql_word))
+      return raw(before).raw(name);
+    return quoted('"', [&] { raw(before).raw(name); });
+  }
   [[nodiscard]] std::string_view view() const {
     return {buffer_.data(), size_};
   }
   [[nodiscard]] bool over() const { return over_; }
+  // A control character is between quotes, where portolan.mjs sqlSafe throws.
+  [[nodiscard]] bool control() const { return control_; }
 
 private:
   void put(char c) {
+    if (quote_ != '\0') {
+      // U+0000 to U+001F, U+007F, and U+0080 to U+009F as C2 80 to C2 9F.
+      const auto b = static_cast<unsigned char>(c);
+      if (b < 0x20 || b == 0x7F || (last_ == 0xC2 && b >= 0x80 && b <= 0x9F))
+        control_ = true;
+      if (c == quote_)
+        store(c);
+    }
+    last_ = static_cast<unsigned char>(c);
+    store(c);
+  }
+  void store(char c) {
     if (size_ < buffer_.size())
       buffer_[size_++] = c;
     else
@@ -586,6 +628,9 @@ private:
   std::span<char> buffer_;
   std::size_t size_ = 0;
   bool over_ = false;
+  bool control_ = false;
+  char quote_ = '\0';
+  unsigned char last_ = 0;
 };
 
 // JavaScript String.length of UTF-8 text, two code units past U+FFFF.
@@ -612,6 +657,10 @@ public:
   void end() {
     if (line_.over()) {
       out_.fail(MarkdownError::LineTooLong);
+      return;
+    }
+    if (line_.control()) {
+      out_.fail(MarkdownError::BadCollection);
       return;
     }
     const auto text = line_.view();
@@ -747,20 +796,20 @@ void secret(Markdown &md, const Access &a) {
     return;
   auto &line = md.line();
   if (a.scheme == "az") {
-    line.raw("CREATE SECRET (TYPE azure, ACCOUNT_NAME '").raw(e.account);
-    line.raw("');");
+    line.raw("CREATE SECRET (TYPE azure, ACCOUNT_NAME ").sql_text(e.account);
+    line.raw(");");
   } else if (e.type == "custom-s3") {
     const bool vhost = e.platform.contains("{bucket}");
-    line.raw("CREATE SECRET (TYPE s3, ENDPOINT '");
-    custom_host(line, e.platform);
-    line.raw("', URL_STYLE '").raw(vhost ? "vhost" : "path").raw("'");
+    line.raw("CREATE SECRET (TYPE s3, ENDPOINT ");
+    line.quoted('\'', [&] { custom_host(line, e.platform); });
+    line.raw(", URL_STYLE '").raw(vhost ? "vhost" : "path").raw("'");
     if (!e.region.empty())
-      line.raw(", REGION '").raw(e.region).raw("'");
+      line.raw(", REGION ").sql_text(e.region);
     if (e.platform.starts_with("http://"))
       line.raw(", USE_SSL false");
     line.raw(");");
   } else {
-    line.raw("CREATE SECRET (TYPE s3, REGION '").raw(e.region).raw("');");
+    line.raw("CREATE SECRET (TYPE s3, REGION ").sql_text(e.region).raw(");");
   }
   md.end();
 }
@@ -812,7 +861,7 @@ void gdal(Line &line, const Access &a) {
 
 void read_parquet(Markdown &md, std::string_view glob) {
   md.put("SELECT * FROM read_parquet(");
-  md.line().raw("  '").raw(glob).raw("',");
+  md.line().raw("  ").sql_text(glob).raw(",");
   md.end();
   md.put("  hive_partitioning = true,");
   md.put(kHiveTypes);
@@ -895,7 +944,7 @@ void readme(Markdown &md, const Doc &doc) {
   md.put("```sql");
   secret(md, a);
   read_parquet(md, doc.glob);
-  md.line().raw("ORDER BY ").raw(doc.datetime).raw(";");
+  md.line().raw("ORDER BY ").sql_name(doc.datetime).raw(";");
   md.end();
   md.put("```");
   md.put("");
@@ -936,18 +985,20 @@ void readme(Markdown &md, const Doc &doc) {
 }
 
 // The FILTER of the hourly mean, the valid_when gate of the primary column
-// (portolan.mjs renderCollectionAgents). literal() quotes a string with each
-// ' doubled and prints any other value as String(v) does.
+// (portolan.mjs renderCollectionAgents). literal() prints a number, true and
+// false as they are, and quotes any other value. Here that is a string or null.
 void gate(Line &line, const Doc &doc) {
   if (doc.gate_column.empty())
     return;
   line.raw(" FILTER (WHERE ");
   if (doc.gate_finite) {
-    line.raw("isfinite(").raw(doc.gate_column).raw(")");
+    line.raw("isfinite(").sql_name(doc.gate_column).raw(")");
   } else {
-    line.raw(doc.gate_column).raw(" = ");
+    line.sql_name(doc.gate_column).raw(" = ");
     if (is_string(doc.gate_equals))
-      line.raw("'").text(doc.gate_equals, Quote::Sql).raw("'");
+      line.quoted('\'', [&] { line.text(doc.gate_equals); });
+    else if (doc.gate_equals == "null")
+      line.sql_text(doc.gate_equals);
     else
       line.raw(doc.gate_equals);
   }
@@ -1054,19 +1105,19 @@ void agents(Markdown &md, const Doc &doc) {
   md.put("");
   md.put("```sql");
   secret(md, a);
-  md.line().raw("SELECT date_trunc('hour', ").raw(doc.datetime);
+  md.line().raw("SELECT date_trunc('hour', ").sql_name(doc.datetime);
   md.more().raw(") AS hour,");
   md.end();
   if (doc.primary.empty()) {
     md.put("  count(*) AS rows");
   } else {
-    md.line().raw("  avg(").raw(doc.primary).raw(")");
+    md.line().raw("  avg(").sql_name(doc.primary).raw(")");
     gate(md.more(), doc);
-    md.more().raw(" AS mean_").raw(doc.primary);
+    md.more().raw(" AS ").sql_name(doc.primary, "mean_");
     md.end();
   }
   md.put("FROM read_parquet(");
-  md.line().raw("  '").raw(doc.glob).raw("',");
+  md.line().raw("  ").sql_text(doc.glob).raw(",");
   md.end();
   md.put("  hive_partitioning = true,");
   md.put(kHiveTypes);
