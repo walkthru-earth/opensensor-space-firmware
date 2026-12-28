@@ -7312,6 +7312,11 @@ void test_config_public_endpoint() {
     CHECK(invalid(rig.set(kBle, coop + "\nup.prefix=\nup.commit=1"),
                   "up.prefix"));
     CHECK(rig.config->generation() == gen && rig.config->complete());
+    // It comes after up.ca and before up.host_url in the commit order.
+    const std::string late = coop + "\nup.prefix=\nup.host_name=Host\n"
+                                    "up.host_url=\nup.commit=1";
+    CHECK(invalid(rig.set(kBle, late), "up.prefix"));
+    CHECK(invalid(rig.set(kBle, "up.ca=AAAA\n" + late), "up.ca"));
     CHECK(ok(rig.set(kBle, "up.public_endpoint=https://read.example.org\n"
                            "up.prefix=\nup.commit=1")));
     CHECK(invalid(rig.set(kBle, coop + "\nup.commit=1"), "up.prefix"));
