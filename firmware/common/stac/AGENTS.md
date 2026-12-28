@@ -4,7 +4,7 @@
 next to each finalized dated Parquet file (#142). It follows the canonical form
 of stac-opensensor commit `a4140af6d04bdbe149dfee002295dde9b6c4754e`
 (`PROFILE.md` "Canonical File Item" and `scripts/canonical.mjs` `buildItem`).
-The extension and profile URLs stay `/v0.1.0/` (stac-opensensor OD-2026-12-17-2).
+The extension and profile URLs name `/v0.2.0/` (stac-opensensor OD-2026-12-28-4).
 The HHMM of the file name must be the start of the 15 minute window that holds
 the earliest row. The Item id is `YYYY-MM-DD_data_HHMM[_NN]`, and the name holds
 only the time, so the Item carries `opensensor:boot_id`,

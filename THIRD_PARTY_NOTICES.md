@@ -169,7 +169,7 @@ PyPI. The ESP-IDF Python venv is a separate hashed lock in
 
 The JSON Schemas `template.json`, `profile.json`, `schema.json`,
 `registry.json` and `footer.json` in
-[`tools/stac_opensensor/v0.1.0`](tools/stac_opensensor/v0.1.0), the registries
+[`tools/stac_opensensor/v0.2.0`](tools/stac_opensensor/v0.2.0), the registries
 [`tools/stac_opensensor/registry/properties.json`](tools/stac_opensensor/registry/properties.json)
 and
 [`tools/stac_opensensor/registry/scales.json`](tools/stac_opensensor/registry/scales.json),

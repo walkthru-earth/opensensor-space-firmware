@@ -9,6 +9,42 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Version 0.2.0 of the spec (yharby/spec-0.2.0, stac-opensensor#47)
+
+**All four boards. The app must change with it.** Firmware moves to
+`idf-cores3-parquet-v6.49`, `idf-waveshare-parquet-v2.43`,
+`idf-crowpanel-parquet-v0.19` and `idf-epaper397-parquet-v0.19`. `proto` stays 3.
+No column, field id, LIVE key, STATUS key, config key, decimals, dictionary,
+`dict`, schema string, opcode, log line or frame layout changes.
+
+**What changed.** Every place that names the version of stac-opensensor says
+0.2.0 now, and nothing else moves.
+
+- The footer `version` and the `template_version` of the board template are
+  `0.2.0`.
+- The File Item and the Collection name `/v0.2.0/schema.json` and
+  `/v0.2.0/profile.json`.
+- Each board has a new `desc`, so page 1 and the footer name a new template.
+
+| Board | `dict`, as before | New `desc` |
+| --- | --- | --- |
+| `m5stack-cores3` | `66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6` | `e5df3fbdd5296f2249354b94f70983085bff161a5d0881a1748a91183748c425` |
+| `waveshare-esp32-s3-sim7670g` | `af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c` | `19eaf306ba90f8e204f666c1180ca25585d4a8872b965dbc2b894de5cf8af40f` |
+| `elecrow-crowpanel-epaper-42` | `4d346d345f8035bdf6e51f88e28e182223ef916e125bb33f7febc8e03907ed12` | `70026c8c0f79b2fbce6d01e95e02851408d4c3119df7a9876287f76b2088b75e` |
+| `waveshare-esp32-s3-epaper-397` | `158c62c61074d1d1cd48622792f693b94f24255b8c3ae8d52e5ac0f9ad923c63` | `e419f1ddbe5f356d06ffb74eea094989d0a639d4647058606a1d292edeef23ae` |
+
+**Why.** The changes of the spec since 0.1.0 break it, so it needs a new minor.
+
+**What the app must do.** Bundle the four new templates. Write and accept 0.2.0
+in the footer, the File Item and the Collection. A finished file never changes,
+so a card and a phone still hold files of 0.1.0. The owner decides whether the
+app keeps reading them.
+
+**The order for boards that upload.** The registry checks the newest 24 files of
+a Thing, about 6 hours of data. So a board needs this firmware at least 6 hours
+before the registry moves its pin to 0.2.0. If the pin moves first, the registry
+marks the Thing as failed until enough new files are there.
+
 ## Public endpoint of an upload target (yharby/public-endpoint, #336)
 
 **All four boards. The app needs a field for it.** The rules are in the spec

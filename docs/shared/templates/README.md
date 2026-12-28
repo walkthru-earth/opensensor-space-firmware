@@ -1,6 +1,6 @@
 # Published board templates
 
-Each board publishes its stac-opensensor v0.1.0 board template here, one file
+Each board publishes its stac-opensensor v0.2.0 board template here, one file
 per board for the current dictionary digest (`dict`).
 
 | Board | Template |

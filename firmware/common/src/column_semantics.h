@@ -3,7 +3,7 @@
 // Column semantics that sit next to a board's FIELD table (issue #84). Each
 // board keeps a telemetry_semantics.inc beside telemetry_fields.inc with one
 // SEM row per FIELD row, in the same order. The rows feed the stac-opensensor
-// v0.1.0 board template that the host generator builds (#85). They are not
+// v0.2.0 board template that the host generator builds (#85). They are not
 // part of the dict digest, which hashes only the raw telemetry_fields.inc.
 //
 // Everything here is constexpr and is only read by static_assert, so a board
@@ -283,7 +283,7 @@ constexpr std::string_view procedure_of(const Fields &fields,
   return {};
 }
 
-// Per row rules from the stac-opensensor v0.1.0 profile and issue #84. Every
+// Per row rules from the stac-opensensor v0.2.0 profile and issue #84. Every
 // column but `geometry` has a UCUM code, and every column a board neutral
 // property id. Sensors of different models may measure one property on one
 // board, one column each, so a property repeats only across the procedures of
