@@ -1766,7 +1766,8 @@ void test_globs_and_hrefs() {
 }
 
 // The values of a hosted Thing (#336). The glob and the scheme are what
-// canonical.mjs targetOf of stac-opensensor 3e0b0568 gives for them.
+// canonical.mjs targetOf gives for them, at the commit test_globs_and_hrefs
+// names.
 void test_hosted_target() {
   static_assert(kHostedTarget.product.size() == 36 &&
                 kHostedServiceAccount.size() == 52 &&
