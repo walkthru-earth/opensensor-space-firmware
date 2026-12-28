@@ -63,6 +63,7 @@
       "named_in": {
         "THIRD_PARTY_NOTICES.md": 1,
         "docs/shared/ble-sync-protocol.md": 5,
+        "docs/shared/decisions/0006-upload-to-any-object-storage.md": 1,
         "docs/shared/integrating.md": 3,
         "docs/shared/stac-contract/README.md": 3,
         "docs/shared/table-and-observation-model.md": 1,

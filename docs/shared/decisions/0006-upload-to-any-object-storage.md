@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Status | Accepted (owner 2026-12-17). Built on every board (#281, #284) and off until the owner sets a target. CoreS3 (#297) and ePaper-3.97 (2026-12-23) have bench evidence with source.coop, the other boards have none |
-| Date | 2026-12-17 |
+| Date | 2026-12-17. Changed 2026-12-28 for hosted Things only, see source.coop scope in the [threat model](#threat-model) |
 | Issue | [#81](https://github.com/walkthru-earth/opensensor-space-firmware/issues/81), [#144](https://github.com/walkthru-earth/opensensor-space-firmware/issues/144), [#261](https://github.com/walkthru-earth/opensensor-space-firmware/issues/261), mobile [#181](https://github.com/walkthru-earth/opensensor-space-mobile/issues/181) |
 | Code | `firmware/common/upload/`, `firmware/common/logger/src/os_logger_upload*` |
 | Contract | [Upload target](../ble-sync-protocol.md#upload-target) in the sync protocol, [provider how-to](../upload-providers.md), [mobile migration entry](../mobile-migration.md) |
@@ -298,7 +298,7 @@ used for upload in this round.
 | Logs and replies | | No log line, `LOG_TAIL`, page, ERROR detail or core dump field names a secret or a SAS URL. ERROR details are key names or fixed words (#220) |
 | LAN sniffing | LAN sync is plain TCP with a bearer token | Secrets are refused over LAN, so a LAN observer never sees one |
 | Azure Shared Key | Would put a key with full control of every container in the account on the board | Not supported. A container SAS can only add, create and write blobs in one container and cannot read, list or delete |
-| source.coop scope | A write grant covers the whole product, with no prefix scope and no delete split | Boards write to a private intake product and an OIDC Action copies to the public one (#81 H8) |
+| source.coop scope | A write grant covers the whole product, with no prefix scope and no delete split | Boards write to a private intake product and an OIDC Action copies to the public one (#81 H8). For a hosted Thing only, [OD-2026-12-28-2](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/docs/decisions.md#owner-decisions-of-2026-12-28) replaces the intake. Its board writes to the public store through a gateway that speaks S3, as a `generic` target with a [public endpoint](../ble-sync-protocol.md#public-endpoint). The gateway holds the key of the store, and each Thing has a key of its own that reaches only its own folders. The gateway is not deployed yet |
 | Revocation windows | source.coop stops new STS exchanges and writes within about a minute of a key revoke or account disable, already issued credentials live up to 1 h. An Azure SAS dies when its stored access policy is deleted. An S3 static key dies when the provider deletes it | The owner revokes at the provider. The device stops on the next 401 or 403 and waits for a new key or `up.retry` |
 | Overwrite of finalized files | A stolen key can overwrite or delete wherever the provider allows | Create only headers, versioning or object lock at the provider ([steps and limits](../upload-providers.md#object-lock), not bench tested), AWS policy conditions on `s3:if-none-match`, write only keys where the provider has them |
 | TLS downgrade | | Verification always on, no redirects, http only to a private IPv4 literal behind an explicit flag |
