@@ -111,9 +111,10 @@ glue is `firmware/common/logger/src/os_logger_upload.*` and
   `XAmzContentSHA256Mismatch`) is `io` and backs off, the next try reads the
   file again. `InvalidDigest` and Azure `InvalidMd5` are `rejected` and stop. None
   is ever recorded, and the test never blames the create only header for one.
-- Only an answer of the store to a create probe (`PutResult::answered`) can make
-  `create_only` `rejected`. A refused source.coop key is also a 400, and
-  `status_.http` can be from an older request (#336).
+- Only the class `Rejected` of a create probe can make `create_only`
+  `rejected`. A wrong region, an ended key and a busy store can be a 400 too, and
+  `status_.http` can be from an older request (#336). For the same reason only an
+  answer of the store (`PutResult::answered`) makes `overwrite` `denied`.
 
 ## Policy, keys and ledger
 

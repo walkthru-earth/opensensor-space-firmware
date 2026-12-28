@@ -84,10 +84,14 @@ bool thing_uuid_char(char c) {
   return text::is_lower(c) || text::is_digit(c) || c == '-' || c == '_';
 }
 
-// 400, 501 or NotImplemented, a store that refuses the create only header. A
-// digest error is about Content-MD5 or the body, not about that header.
-bool header_refused(int status, std::string_view code) {
-  if (digest_mismatch(code) || code == "InvalidDigest" || code == "InvalidMd5")
+// 400, 501 or NotImplemented, a store that refuses the create only header. Only
+// the class Rejected can say so. A wrong region, an ended key and a busy store
+// can be a 400 too, a refused key or a lost request has no answer of the store,
+// and `status` can then be from an older request (#336). A digest error is
+// about Content-MD5 or the body.
+bool header_refused(ErrClass err, int status, std::string_view code) {
+  if (err != ErrClass::Rejected || code == "InvalidDigest" ||
+      code == "InvalidMd5")
     return false;
   return status == 400 || status == 501 || code == "NotImplemented";
 }
@@ -850,9 +854,7 @@ void Engine::run_test(const Environment &env) {
     return;
   }
 
-  // Step 2, the create probe, sent exactly like a Parquet. Only an answer of
-  // the store to it says something about the header. A refused source.coop key
-  // also gives a 400, and status_.http can be from an older request (#336).
+  // Step 2, the create probe, sent exactly like a Parquet.
   auto key = probe_key(root, config_.thing, true, config_.boot_id, n, key_);
   if (!key) {
     finish(TestResult::Failed, ErrClass::Config);
@@ -870,8 +872,8 @@ void Engine::run_test(const Environment &env) {
   auto [create, create_code] = probe(ObjectKind::CreateProbe);
   t.code.set(create_code);
   if (create.verdict != Verdict::Created) {
-    if (header && create.verdict == Verdict::Failed && create.answered &&
-        header_refused(status_.http, create_code)) {
+    if (header && create.verdict == Verdict::Failed &&
+        header_refused(create.err, status_.http, create_code)) {
       t.create_only = CreateOnlyResult::Rejected;
       finish(TestResult::Failed, ErrClass::Rejected);
       return;
@@ -889,7 +891,7 @@ void Engine::run_test(const Environment &env) {
       t.create_only = CreateOnlyResult::Honoured;
     } else if (again.verdict == Verdict::Created) {
       t.create_only = CreateOnlyResult::Ignored;
-    } else if (again.answered && header_refused(status_.http, again_code)) {
+    } else if (header_refused(again.err, status_.http, again_code)) {
       t.create_only = CreateOnlyResult::Rejected;
       finish(TestResult::Failed, ErrClass::Rejected);
       return;
@@ -911,7 +913,8 @@ void Engine::run_test(const Environment &env) {
     auto [over, over_code] = probe(ObjectKind::OverwriteProbe);
     t.code.set(over_code);
     if (over.verdict != Verdict::Created) {
-      if (status_.http == 401 || status_.http == 403) {
+      // A key refused at the session is no word about the overwrite.
+      if (over.answered && (status_.http == 401 || status_.http == 403)) {
         t.overwrite = OverwriteResult::Denied;
         finish(TestResult::Failed, ErrClass::Auth);
         return;
