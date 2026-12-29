@@ -15,8 +15,9 @@
 // After a reset (boot, card mount) the first walk is a census. It counts the
 // Parquet files and File Items still pending, day by day, and returns no
 // object, so page 11 `queued` has a value once the walk ends. It also counts
-// the names the ledger holds as `taken` (0007). Then the upload
-// walk starts at the oldest day with something pending and moves on only
+// the names the ledger holds as `taken` (0007). The File Item of such a name is
+// offered to be read and not to be put, and it is in neither count. Then the
+// upload walk starts at the oldest day with something pending and moves on only
 // when that day is done. A file finalized or copied back lowers the cursor
 // to its day again. Files of the slot in use wait (0007). The walk passes
 // them, keeps them in `queued` and comes back to their day after its end.
@@ -99,7 +100,8 @@ struct PlannerBuffers {
   std::span<char> names;
   std::span<char> ledger;
   std::span<std::string_view> recorded;
-  // 1 beside each `recorded` name whose line says `taken`.
+  // Flags beside each `recorded` name, if its line says `taken` and if its Item
+  // is still to be read.
   std::span<std::uint8_t> taken;
 };
 
@@ -120,9 +122,9 @@ public:
   // `new_objects` adds to `queued` once it is known, 2 for a Parquet with
   // its File Item, 0 for a copy back.
   void changed(std::string_view name, std::uint32_t new_objects);
-  // One more Parquet or File Item is in the ledger. A `taken` Parquet takes its
-  // File Item out of `queued` with it.
-  void recorded(std::string_view name, bool name_taken);
+  // One more line is in the ledger. A `taken` Parquet takes its File Item out
+  // of `queued` with it, so an `unsent` Item changes no count.
+  void recorded(const LedgerEntry &entry);
 
   [[nodiscard]] std::uint32_t queued() const { return queued_; }
   [[nodiscard]] std::uint32_t taken() const { return taken_; }

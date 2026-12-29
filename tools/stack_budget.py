@@ -12,7 +12,8 @@ The ROM frames come from the ROM ELF of the pinned SDK tools.
 objdump decodes bytes after a jump from the first byte, so its calls are taken
 only where the decode is in step with the code the function entry reaches,
 and a stretch it decoded out of step is decoded again from the branch target
-(`in_step`, #277).
+(`in_step`, #277). The arms of a `switch` are found through its table of
+addresses in the ELF (`table_arms`, #336).
 
 The ELF symbols say which function a call by name reaches (`link_symbols`).
 GCC puts the file path in front of a weak function's node, so the name alone
@@ -125,6 +126,7 @@ CALL_RE = re.compile(r"\tcall(0|4|8|12)\t[0-9a-f]+ <([^>+]+)>$")
 CALLX_RE = re.compile(r"\tcallx(0|4|8|12)\t(a\d+)$")
 LITERAL_RE = re.compile(r"\tl32r\t(a\d+), .*\((?!0 )[0-9a-f]+ <([^>+]+)>\)$")
 # A weak function no image defines is null. objdump prints any symbol at 0.
+VALUE_RE = re.compile(r"\tl32r\ta\d+, .*\(([0-9a-f]+)(?: <[^>]+>)?\)$")
 NULL_RE = re.compile(r"\tl32r\t(a\d+), .*\(0 <[^>]+>\)$")
 JUMP_RE = re.compile(r"\tjx\t(a\d+)$")
 INSN_RE = re.compile(r"^([0-9a-f]{8}):\t(\S+)")
@@ -259,6 +261,8 @@ Line = tuple[int, str, str]
 # Decodes `objdump -d` again from a start address up to a stop address, with
 # the same tool and flags as the full listing.
 Redecode = Callable[[int, int], str]
+# The word the image holds at an address, None where it holds none.
+Word = Callable[[int], int | None]
 
 
 # No fall-through after these, the next bytes are reached only by a branch,
@@ -285,8 +289,22 @@ class Step(NamedTuple):
     complete: bool  # no jump table and no gap, so nothing else can run
 
 
+def table_arms(entry: int, last: int, code: list[str], word: Word) -> set[int]:
+    """Where the jump tables of a function lead. The code loads the address of
+    a table, and each word in it is an address inside the function. A word
+    equal to the entry is a function pointer, so it ends the table."""
+    arms: set[int] = set()
+    for line in code:
+        if match := VALUE_RE.search(line):
+            at = int(match.group(1), 16)
+            while (target := word(at)) is not None and entry < target <= last:
+                arms.add(target)
+                at += 4
+    return arms
+
+
 def in_step(entry: int, lines: list[Line], redecode: Redecode | None,
-            no_return: frozenset[str] = frozenset()) -> Step:
+            no_return: frozenset[str] = frozenset(), word: Word | None = None) -> Step:
     """The code of a prebuilt function.
     Bytes after an unconditional jump are reached only through a branch, and
     objdump decodes them from the first byte, out of step when padding or data
@@ -299,7 +317,10 @@ def in_step(entry: int, lines: list[Line], redecode: Redecode | None,
     and an in-step call the listing lacks is added. A branch decoded out of
     step proves nothing, so it never starts a decode. A call the entry does
     not reach stays as objdump listed it when a jump table (`jx`) could lead
-    there. With every branch known nothing can."""
+    there. With every branch known nothing can. With `word` the tables are
+    read from the image, so their arms are in step too. Newlib's _strerror_r
+    has a byte of padding before its last arms, and the calls decoded from it
+    hit two function starts on CrowPanel (#336)."""
     if not lines:
         return Step(set(), [], {}, {}, False)
     # In-step code ends with the last listed instruction. A fall-through past
@@ -317,8 +338,16 @@ def in_step(entry: int, lines: list[Line], redecode: Redecode | None,
     reached: set[int] = set()
     onward: dict[int, list[int]] = {}
     complete = True
+    jumps: list[int] = []
     pending = [entry]
-    while pending:
+    while pending or jumps:
+        if not pending:
+            # Every way without a table is followed, so its load is known.
+            arms = table_arms(entry, last, [decoded[address][1] for address in reached], word) if word else set()
+            onward.update({address: sorted(arms) for address in jumps})
+            pending = sorted(arms - reached)
+            if not pending:
+                break
         address = pending.pop()
         if address in reached or not entry <= address <= last:
             continue
@@ -337,7 +366,9 @@ def in_step(entry: int, lines: list[Line], redecode: Redecode | None,
             goes.append(int(match.group(1), 16))
         onward[address] = goes
         pending += goes
-        complete &= mnemonic != "jx"
+        if mnemonic == "jx":
+            complete = False
+            jumps.append(address)
     spans = sorted((address, decoded[address][2]) for address in reached)
     starts = [start for start, _ in spans]
 
@@ -550,7 +581,8 @@ def exported(symbols: Symbols, name: str) -> tuple[int, str] | None:
 
 
 def add_disassembly(graph: Graph, listing: str, redecode: Redecode | None = None,
-                    symbols: Symbols | None = None, no_return: frozenset[str] = frozenset()) -> None:
+                    symbols: Symbols | None = None, no_return: frozenset[str] = frozenset(),
+                    word: Word | None = None) -> None:
     """Frames and calls for linked code that has no .ci, from `objdump -d`.
     GCC titles a static function and one declared weak `path:symbol`. A strong
     symbol is neither, so one with only such a node is prebuilt code that
@@ -586,7 +618,7 @@ def add_disassembly(graph: Graph, listing: str, redecode: Redecode | None = None
             listed[-1][2].append((int(match.group(1), 16), match.group(2), line))
     # Each decode again is its own objdump run, so the functions go in parallel.
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
-        steps = list(pool.map(lambda item: in_step(item[1], item[2], redecode, no_return), listed))
+        steps = list(pool.map(lambda item: in_step(item[1], item[2], redecode, no_return, word), listed))
     for (function, entry, lines), step in zip(listed, steps, strict=True):
         read_frame(function, step, lines)
         if function.source == "assembler" and entry in undecoded:
@@ -1239,6 +1271,21 @@ def elf_sections(path: Path) -> dict[str, int]:
     return sections
 
 
+def elf_word(path: Path) -> Word:
+    """Reads the words of the sections the image holds."""
+    data = path.read_bytes()
+    offset = struct.unpack_from("<I", data, 0x20)[0]
+    size, count = struct.unpack_from("<HH", data, 0x2E)
+    headers = [struct.unpack_from("<10I", data, offset + index * size) for index in range(count)]
+    held = [(header[3], header[5], header[4]) for header in headers if header[1] == 1 and header[2] & 2]
+
+    def word(address: int) -> int | None:
+        return next((struct.unpack_from("<I", data, at + address - start)[0] for start, length, at in held
+                     if start <= address <= start + length - 4), None)
+
+    return word
+
+
 def elf_symbols(path: Path) -> Symbols:
     data = path.read_bytes()
     offset = struct.unpack_from("<I", data, 0x20)[0]
@@ -1595,7 +1642,7 @@ def measure_image(name: str, spec: dict, budgets: dict, require_objdump: bool,
             listing = decode_marked_data(disassemble(tool, elf), unmarked)
             source = plain if plain.is_file() else elf
             add_disassembly(graph, listing, lambda start, stop: disassemble(tool, source, start, stop), symbols,
-                            frozenset(budgets.get("no_return", {})))
+                            frozenset(budgets.get("no_return", {})), elf_word(elf))
             place_prebuilt(graph, symbols, elf.with_suffix(".map"))
             no_return = no_return_findings(listing, list(budgets.get("no_return", {})),
                                            lambda start, stop: disassemble(tool, source, start, stop))

@@ -352,8 +352,6 @@ std::optional<NextObject> plan_next(const LedgerView &ledger,
         kind == ObjectKind::Sidecar
             ? std::string_view(stem.data(), a->stem_size)
             : c.name;
-    if (slot_in_use(a->time, in.utc_s))
-      continue;
     const std::uint32_t order = a->time.order();
     // Same file, same key. Only one of the pair can be pending at a time.
     if (best && !before(order, stem_parquet, key))
@@ -361,14 +359,18 @@ std::optional<NextObject> plan_next(const LedgerView &ledger,
     // The ledger is asked only about a better candidate.
     if (ledger.contains(c.name))
       continue;
-    if (kind == ObjectKind::Sidecar &&
-        (!ledger.contains(stem_parquet) || ledger.taken(stem_parquet)))
+    if (kind == ObjectKind::Sidecar && !ledger.contains(stem_parquet))
+      continue;
+    const bool read_only = kind == ObjectKind::Sidecar &&
+                           (ledger.taken(stem_parquet) || ledger.taken(c.name));
+    if (!read_only && slot_in_use(a->time, in.utc_s))
       continue;
     best = NextObject{.name = c.name,
                       .bytes = c.bytes,
                       .kind = kind,
                       .if_none_match = create_only(kind),
-                      .content_type = content_type_of(kind)};
+                      .content_type = content_type_of(kind),
+                      .read_only = read_only};
     key.order = order;
     std::ranges::copy(stem_parquet, key.parquet.begin());
     key.size = stem_parquet.size();

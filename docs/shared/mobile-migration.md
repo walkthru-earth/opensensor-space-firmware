@@ -43,13 +43,40 @@ app keeps reading them.
 **The order for boards that upload.** The refusal goes both ways. A registry
 that checks 0.1.0 marks a Thing with files of 0.2.0, and one that checks 0.2.0
 marks a Thing with files of 0.1.0. It reads the newest 24 files of a Thing, about
-6 hours of data, once a day at 02:41 UTC and after each merge that changes
-`things/`.
+6 hours of data, once a day and after each merge that changes `things/`. The
+daily run is planned for 02:41 UTC, but GitHub can start it hours later. It was
+10:23 on 2026-12-28 and 10:00 on 2026-12-29. So look at the time of the last run
+in the Actions tab and do not go by the clock.
 
 1. Put this firmware on every board of the registry right after a daily run.
 2. Wait at least 6 hours, until each board has uploaded 24 new files.
 3. Move the pins of the registry before the next daily run. Merge nothing in
    `things/` between step 1 and this one.
+
+## The public summary covers files the store had before (yharby/taken-files-range, #336)
+
+**All four boards. No new field, the app checks its words.** No column, field id,
+LIVE key, STATUS key, config key, decimals, dictionary, digest, schema string,
+template, footer key, opcode, log line or frame layout changes. Page 11 keeps its
+keys. `proto` stays 3. The firmware strings move when it ships.
+
+**What changed.**
+
+- A board that moves to another address of the same files gets a 412 for each file
+  and counts it in `taken`, as before. The Collection, README.md and AGENTS.md now
+  cover these files. Before, their time range and box started again at the first new
+  file.
+- After the update a board with such files reads their Items from the card. Page 11
+  can then say `uploading` with `queued` 0 until it is done. `taken` keeps its value.
+- The contract no longer says that the store holds *other bytes* under a `taken` name.
+  The board has never compared them.
+
+**Why.** On 2026-12-28 a board moved to the hosted address of its own folder. The next
+summary would have hidden all files from before the move.
+
+**What the app must do.** Do not say that the files differ, and do not call it an
+error. After a change of the target it is normal. Do not show an `uploading` with
+`queued` 0 as a fault.
 
 ## Public endpoint of an upload target (yharby/public-endpoint, #336)
 

@@ -58,7 +58,8 @@ canonical form of `scripts/canonical.mjs` `buildCollection`, `latestFile` and
 `compareFiles` at the same stac-opensensor commit. The storage worker calls
 it for the uploader (#144) in `logger/src/os_logger_upload_render.cpp`, with
 the NVS extent record `osup/ext` as one `FileSummary`, so the start, the end
-and the box are the union of every uploaded File Item.
+and the box are the union of every uploaded File Item and of the Items of `taken`
+files, which were only read.
 
 - Pure and board neutral, like the Item builder. `write_collection()` takes a
   `CollectionInputs` of views (the board template JSON, the template href and
