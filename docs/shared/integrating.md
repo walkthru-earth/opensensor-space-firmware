@@ -24,7 +24,7 @@ network, and can upload them to one bucket its owner picks.
 | Upload from the board to the owner's bucket | Built on all four boards, off until the owner sets a target. Bench evidence exists for source.coop only, from CoreS3 ([#297](https://github.com/walkthru-earth/opensensor-space-firmware/issues/297)) and [ePaper-3.97](../boards/waveshare-esp32-s3-epaper-397/bench-verified.md#2026-12-23-new-names-lean-columns-and-first-upload-329) |
 | STAC File Item beside a Parquet file | Built. A file with no valid location cell, among other [cases](telemetry-pipeline.md#parquet-file-lifecycle-and-optional-recovery-spool), gets no Item and still uploads |
 | Thing Collection, `README.md` and `AGENTS.md` | Built. They need the owner fields in [step 5](#join-with-a-supported-board) |
-| Year, month and root Catalogs | Built in opensensor-registry ([how to run it](https://github.com/walkthru-earth/opensensor-registry/blob/main/docs/store-catalogs.md)), which runs the job of stac-opensensor ([guide](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/docs/catalog-host.md)). The bucket owner runs it, so a bucket without it has none. A new Thing with no `collection.json` is not linked, and a published link stays until the owner drops it |
+| Year, month and root Catalogs | Built in opensensor-registry ([how to run it](https://github.com/walkthru-earth/opensensor-registry/blob/main/docs/store-catalogs.md)), which runs the job of stac-opensensor ([guide](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/docs/catalog-host.md)). The bucket owner runs it, so a bucket without it has none. A new Thing with no `collection.json` is not linked, and a published link stays until the owner drops it |
 | File names you can work out from the time | Built on all four boards, most bench tests still open ([how it works](#find-a-file-from-the-time), [record 0007](decisions/0007-predictable-names-and-day-index.md)). A board on older firmware still writes names with a boot id, and readers ignore those |
 | The same column names on every board | Built on all four boards, bench tests still open ([record 0008](decisions/0008-lean-columns.md)). Files from older firmware keep their old names |
 | A public network catalog that lists every Thing | Planned, same issue. Today you need the bucket address from the owner |
@@ -36,7 +36,7 @@ network, and can upload them to one bucket its owner picks.
 ## Use the data
 
 The layout and every field are defined by the stac-opensensor
-[PROFILE](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/PROFILE.md).
+[PROFILE](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/PROFILE.md).
 Under the owner's prefix a Thing writes the tree below.
 
 ```text
@@ -52,7 +52,7 @@ SET TimeZone = 'UTC';
 SELECT date_trunc('hour', event_time_utc_us) AS hour,
        count(*) AS samples,
        avg(pm25_ug_m3) FILTER (WHERE sensor_status = 4) AS pm25_ug_m3
-FROM read_parquet('https://raw.githubusercontent.com/walkthru-earth/stac-opensensor/a4140af6d04bdbe149dfee002295dde9b6c4754e/fixtures/golden/m5stack-cores3/data_1300.parquet')
+FROM read_parquet('https://raw.githubusercontent.com/walkthru-earth/stac-opensensor/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/fixtures/golden/m5stack-cores3/data_1300.parquet')
 GROUP BY hour ORDER BY hour;
 ```
 

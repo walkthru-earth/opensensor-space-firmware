@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/registry.json#",
+  "$id": "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/registry.json#",
   "title": "OpenSensor registries",
   "description": "The property registry, the scale registry, the board registry and the column registry. Not STAC documents. A client reads them to label, round, group and judge any column by its opensensor:property, including a column of a board it has never seen. Published at registry/properties.json and registry/scales.json next to the schemas. The board registry lists every board slug, at registry/boards.json. The column registry gives every column name its one type, unit, property and Parquet field_id, at registry/columns.json.",
   "type": "object",

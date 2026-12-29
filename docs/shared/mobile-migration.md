@@ -9,6 +9,72 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Version 0.2.0 of the spec (yharby/spec-0.2.0, stac-opensensor#47)
+
+**All four boards. The app must change with it.** Firmware moves to
+`idf-cores3-parquet-v6.49`, `idf-waveshare-parquet-v2.43`,
+`idf-crowpanel-parquet-v0.19` and `idf-epaper397-parquet-v0.19`. `proto` stays 3.
+No column, field id, LIVE key, STATUS key, config key, decimals, dictionary,
+`dict`, schema string, opcode, log line or frame layout changes.
+
+**What changed.** Every place that names the version of stac-opensensor says
+0.2.0 now, and nothing else moves.
+
+- The footer `version` and the `template_version` of the board template are
+  `0.2.0`.
+- The File Item and the Collection name `/v0.2.0/schema.json` and
+  `/v0.2.0/profile.json`.
+- Each board has a new `desc`, so page 1 and the footer name a new template.
+
+| Board | `dict`, as before | New `desc` |
+| --- | --- | --- |
+| `m5stack-cores3` | `66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6` | `e5df3fbdd5296f2249354b94f70983085bff161a5d0881a1748a91183748c425` |
+| `waveshare-esp32-s3-sim7670g` | `af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c` | `19eaf306ba90f8e204f666c1180ca25585d4a8872b965dbc2b894de5cf8af40f` |
+| `elecrow-crowpanel-epaper-42` | `4d346d345f8035bdf6e51f88e28e182223ef916e125bb33f7febc8e03907ed12` | `70026c8c0f79b2fbce6d01e95e02851408d4c3119df7a9876287f76b2088b75e` |
+| `waveshare-esp32-s3-epaper-397` | `158c62c61074d1d1cd48622792f693b94f24255b8c3ae8d52e5ac0f9ad923c63` | `e419f1ddbe5f356d06ffb74eea094989d0a639d4647058606a1d292edeef23ae` |
+
+**Why.** The changes of the spec since 0.1.0 break it, so it needs a new minor.
+
+**What the app must do.** Bundle the four new templates. Write and accept 0.2.0
+in the footer, the File Item and the Collection, and only that. The owner decided
+on 2026-12-29 that the app does not need to read 0.1.0. A finished file never
+changes, so a card and a phone can still hold files of 0.1.0 that the new app
+refuses. This is no order to delete them.
+
+**The order for boards that upload.** The refusal goes both ways. A registry
+that checks 0.1.0 marks a Thing with files of 0.2.0, and one that checks 0.2.0
+marks a Thing with files of 0.1.0. It reads the newest 24 files of a Thing, about
+6 hours of data, once a day and after each merge that changes `things/`. The app
+is the same. One that reads 0.1.0 refuses the files of an updated board, and one
+that reads 0.2.0 refuses the files of a board that is not updated.
+
+Before the day of the switch.
+
+1. The first real upload with the firmware of before has worked.
+2. stac-opensensor#47 is merged, then #343 here, then the validator.
+3. The spec release v0.2.0 is published. Until then the addresses under
+   `/v0.2.0/` answer 404, and a new board writes links to them.
+4. The firmware has its tag.
+
+On the day, in this order.
+
+5. The daily run of the registry has **finished**. It is planned for 02:41 UTC, but
+   GitHub can start it hours later. It was 10:23 on 2026-12-28 and 10:00 on
+   2026-12-29. So look at the Actions tab and do not go by the clock. No board has
+   waiting files at that moment, also none of the first real upload.
+6. The app that reads 0.2.0 goes out, and every board of the registry gets this
+   firmware by a normal update. No factory reset, since that makes a new Thing id,
+   PIN and token and erases the Wi-Fi and the upload target.
+7. The store has 24 new files of each Thing, and no board has files that wait. Count
+   the 6 hours from the first new file and not from the update. A board sends its
+   oldest waiting files first and its Collection last.
+8. The registry moves its pins before its next daily run. No board has waiting
+   files at that moment or when the next run starts.
+
+From step 5 to the end of step 8 nobody changes the upload target of a board, since
+a new target gets the whole archive again. Nothing in `things/` is merged, and
+nobody starts a daily run by hand.
+
 ## The public summary covers files the store had before (yharby/taken-files-range, #336)
 
 **All four boards. No new field, the app checks its words.** No column, field id,

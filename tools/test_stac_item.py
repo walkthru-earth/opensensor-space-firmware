@@ -5,7 +5,7 @@ semantics tables, and proves six things.
 
 1. The vendored stac-opensensor fixtures are the bytes of their pinned commit
    (tools/fixtures/stac/SHA256SUMS and its README), and cases.json came from
-   canonical.mjs at a4140af6.
+   canonical.mjs at 770f0886.
 2. The board statistics table equals the measurement columns of the board's
    published template, with the same opensensor:valid_when gates.
 3. round2, rfc3339 and the Item id match canonical.mjs, and every board error
@@ -13,9 +13,9 @@ semantics tables, and proves six things.
 4. The Item for each fixture file equals the example under the canonical.mjs
    `differences` rules, with the same key order, and each case in cases.json
    gives the Item or the no Item reason canonical.mjs gave.
-5. Every Item the board builds validates against profile.json at a4140af6
+5. Every Item the board builds validates against profile.json at 770f0886
    (tools/fixtures/stac/json-schema) and the OpenSensor extension schema.json
-   (tools/stac_opensensor/v0.1.0, the same bytes at a4140af6). The core
+   (tools/stac_opensensor/v0.2.0, the same bytes at 770f0886). The core
    STAC and the table, file, grid and anonymized-location schemas are remote
    and not vendored. stac-opensensor CI validates the two examples against
    them, and point 4 proves the board Items equal those examples.
@@ -50,11 +50,11 @@ import sensor_codecs_library
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tools/fixtures/stac"
-SCHEMAS = ROOT / "tools/stac_opensensor/v0.1.0"
+SCHEMAS = ROOT / "tools/stac_opensensor/v0.2.0"
 # profile.json of the pinned builders. The board template and footer gates
 # keep their own copy in SCHEMAS.
 PROFILE = FIXTURES / "json-schema/profile.json"
-CANONICAL_SHA256 = "7b3fad20e89476aed106d54bedf1263864fd3ddd7c8f71fa0db37561ea1a7ddb"
+CANONICAL_SHA256 = "1e001568d9054765f26e30f2bb8d8d23c197e1d6375e8ccec8a12904282bbfbd"
 COMMON = ROOT / "firmware/common"
 # The stac-opensensor fixture file of each board, keyed by its board.json alias
 # (#141). The app directory and the template slug come from the registry.
@@ -644,7 +644,7 @@ def main() -> None:
     registry_proofs()
     logger_sidecar_proofs()
     cases = json.loads((FIXTURES / "cases.json").read_text())
-    require(cases["canonical_sha256"] == CANONICAL_SHA256, "cases.json is not from canonical.mjs at a4140af6")
+    require(cases["canonical_sha256"] == CANONICAL_SHA256, "cases.json is not from canonical.mjs at 770f0886")
     require(cases["h3_js"] == "4.5.0", "cases.json is not from h3-js 4.5.0")
     comparator_proofs(json.loads((FIXTURES / BOARDS["cores3"]["example"]).read_text()))
     validators = schema_validators()

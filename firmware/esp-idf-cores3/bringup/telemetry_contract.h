@@ -31,7 +31,7 @@ namespace contract {
 constexpr std::int32_t kSchemaVersion = 7;
 constexpr const char *kSchemaName = "cores3-telemetry-v7";
 constexpr const char *kDictionaryVersion = "cores3-telemetry-v10";
-constexpr const char *kFirmware = "idf-cores3-parquet-v6.48";
+constexpr const char *kFirmware = "idf-cores3-parquet-v6.49";
 constexpr const char *kCreatedBy = "opensensor-space-firmware version 0.3";
 // Raw telemetry_fields.inc at a pinned commit on main (#89), so the bytes at
 // the URI hash to kDictionarySha256. It is also the template describedby href.
@@ -364,7 +364,7 @@ static constexpr std::string_view kTemplateKeywords[] = {
 constexpr const char *kTemplateHref =
     "https://raw.githubusercontent.com/walkthru-earth/"
     "opensensor-space-firmware/"
-    "2c290185a4db613935b36ff46ba6869b48ce45d7/"
+    "d0b1ae8b018d7f68b57044978b5bea94c6fcad3b/"
     "docs/shared/templates/m5stack-cores3/"
     "66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6.json";
 static_assert(opensensor::pinned::names_template(kTemplateHref,

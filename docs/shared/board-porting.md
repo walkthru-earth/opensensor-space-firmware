@@ -259,7 +259,7 @@ Use the Waveshare V2 files as the example.
 
 1. Board slug. Pick one lowercase slug that matches `^[a-z0-9]+(-[a-z0-9]+)*$`,
    vendor first, such as `m5stack-cores3`. The vendored stac-opensensor
-   `tools/stac_opensensor/v0.1.0/footer.json` enforces the pattern.
+   `tools/stac_opensensor/v0.2.0/footer.json` enforces the pattern.
    `docs/shared/plugins/v0.1.0/board.json` and `tools/footer_contract.py` check
    it too, and `pixi run plugin-contract` refuses a slug another board already
    uses. The same slug names the footer `thing.board`, the folder in

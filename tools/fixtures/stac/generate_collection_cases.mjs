@@ -12,7 +12,7 @@
 // Run with Node from the repo root, against a stac-opensensor checkout at the
 // pinned commit with its npm dependencies installed.
 //   node tools/fixtures/stac/generate_collection_cases.mjs <stac-opensensor>/scripts/canonical.mjs tools/fixtures/stac > tools/fixtures/stac/collection_cases.json
-// It refuses any canonical.mjs other than the one at commit a4140af6.
+// It refuses any canonical.mjs other than the one at commit 770f0886.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -22,10 +22,10 @@ const [canonicalPath, root] = process.argv.slice(2);
 if (!canonicalPath || !root)
   throw new Error("usage: generate_collection_cases.mjs <canonical.mjs> <fixture dir>");
 const CANONICAL_SHA256 =
-  "7b3fad20e89476aed106d54bedf1263864fd3ddd7c8f71fa0db37561ea1a7ddb";
+  "1e001568d9054765f26e30f2bb8d8d23c197e1d6375e8ccec8a12904282bbfbd";
 const actual = createHash("sha256").update(readFileSync(canonicalPath)).digest("hex");
 if (actual !== CANONICAL_SHA256)
-  throw new Error(`canonical.mjs is ${actual}, not the a4140af6 bytes`);
+  throw new Error(`canonical.mjs is ${actual}, not the 770f0886 bytes`);
 const canonical = await import(pathToFileURL(resolve(canonicalPath)).href);
 
 const read = (path) => JSON.parse(readFileSync(join(root, path), "utf8"));

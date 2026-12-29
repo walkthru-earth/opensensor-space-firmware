@@ -1,5 +1,5 @@
 {
-  "version": "0.1.0",
+  "version": "0.2.0",
   "thing": {
     "id": "7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46",
     "device_id": "a4cf12b07e3d",
@@ -18,8 +18,8 @@
     "uri": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/b7ca67c2cd2f7f5dbec6a555b2b57a4c736af4df/firmware/esp-idf-waveshare-sim7670g/logger/telemetry_fields.inc"
   },
   "template": {
-    "href": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/2c290185a4db613935b36ff46ba6869b48ce45d7/docs/shared/templates/waveshare-esp32-s3-sim7670g/af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c.json",
-    "sha256": "00fa3381673873e446264449fed5e9cf1b2006f6ab0726c0f230e648b886af08"
+    "href": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/d0b1ae8b018d7f68b57044978b5bea94c6fcad3b/docs/shared/templates/waveshare-esp32-s3-sim7670g/af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c.json",
+    "sha256": "19eaf306ba90f8e204f666c1180ca25585d4a8872b965dbc2b894de5cf8af40f"
   },
   "acquisition": {
     "sample_interval_ms": 10000,

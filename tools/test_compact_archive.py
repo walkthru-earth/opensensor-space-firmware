@@ -91,7 +91,7 @@ def build_tree(work: Path, fixtures: dict[str, Path]) -> tuple[Path, int]:
     for i, (thing, board, codec, boot, start, files, rotation, cell) in enumerate(THINGS):
         footer = work / f"footer-{i}.json"
         footer.write_text(json.dumps({
-            "version": "0.1.0",
+            "version": "0.2.0",
             "thing": {"id": thing, "device_id": f"{74886896839488 + i:012x}", "board": BOARDS[board][1]},
             "dictionary": {"sha256": "fixture"}, "template": {"sha256": "fixture"},
         }), encoding="utf-8")
@@ -285,7 +285,7 @@ def check_wide(work: Path, sanitize: bool) -> None:
     compile_fixture(app / "telemetry_fields.inc", executable, sanitize, app / "wide_ids.h")
     thing, _, _, boot, start, _, rotation, cell = THINGS[0]
     footer = work / "footer-wide.json"
-    footer.write_text(json.dumps({"version": "0.1.0", "thing": {"id": thing, "device_id": f"{74886896839488:012x}",
+    footer.write_text(json.dumps({"version": "0.2.0", "thing": {"id": thing, "device_id": f"{74886896839488:012x}",
                                                                 "board": "wide-board"},
                                   "dictionary": {"sha256": "fixture"}, "template": {"sha256": "fixture"}}))
     raw = work / "raw-wide"

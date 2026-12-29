@@ -2,7 +2,7 @@
 
 // GENERATED, do not edit. Regenerate with
 // pixi run python tools/test_crowpanel_contract.py --write-template
-// The stac-opensensor v0.1.0 board template (#85), built by
+// The stac-opensensor v0.2.0 board template (#85), built by
 // tools/board_template.h from telemetry_fields.inc, telemetry_semantics.inc,
 // telemetry_classes.inc and the board constants in telemetry_contract.h, with
 // the display hints and setup manifest of the module and board manifests
@@ -14,7 +14,7 @@ namespace telemetry {
 namespace contract {
 // clang-format off
 inline constexpr char kTemplateJson[] =
-    "{\"type\":\"OpenSensorTemplate\",\"template_version\":\"0.1.0\",\"id\":\"c"
+    "{\"type\":\"OpenSensorTemplate\",\"template_version\":\"0.2.0\",\"id\":\"c"
     "rowpanel-epaper-telemetry-v2\",\"title\":\"ELECROW CrowPanel ESP32-S3 4.2 "
     "inch E-paper HMI v1.2 with Sensirion SEN63C\",\"keywords\":[\"air quality"
     "\",\"particulate matter\",\"PM2.5\",\"carbon dioxide\",\"air temperature\""

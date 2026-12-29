@@ -6,7 +6,7 @@ These files feed `pixi run stac-item-test` (#142),
 STAC File Item builder in `firmware/common/stac` equal to the stac-opensensor
 reference script, under that script's own `differences` rules. It also
 validates every Item the board builds against the pinned `profile.json` and
-extension `schema.json` in `tools/stac_opensensor/v0.1.0`. The second proves
+extension `schema.json` in `tools/stac_opensensor/v0.2.0`. The second proves
 the Thing Collection builder equal to `buildCollection` and `latestFile` of
 the same script, valid against the same schemas, and clean under the
 `hintErrors`, `columnErrors` and `portolanErrors` rules of `scripts/checks.mjs`.
@@ -18,9 +18,9 @@ and clean under its `markdownErrors`.
 
 Every file in `examples/`, `fixtures/`, `footers/`, `json-schema/`, `registry/` and `templates/` is a byte
 copy from [walkthru-earth/stac-opensensor](https://github.com/walkthru-earth/stac-opensensor)
-at commit `a4140af6d04bdbe149dfee002295dde9b6c4754e`, at the same path.
+at commit `770f0886eb8c72a7b3a3abd609f17c245ea10ec0`, at the same path.
 `json-schema/profile.json` is the profile schema of that commit, used only by the
-STAC tests. The board template and footer gates read `tools/stac_opensensor/v0.1.0`,
+STAC tests. The board template and footer gates read `tools/stac_opensensor/v0.2.0`,
 and `contract-copies-test` keeps both folders at one commit.
 Those files are CC-BY-4.0, Copyright (c) 2025-2026 Walkthru.Earth, the license of
 that repository. Never edit them here. Copy them again from a new pinned commit.
@@ -76,7 +76,7 @@ node tools/fixtures/stac/generate_markdown_cases.mjs \
   > tools/fixtures/stac/markdown_cases.json
 ```
 
-The first two scripts refuse any `canonical.mjs` other than the a4140af6
+The first two scripts refuse any `canonical.mjs` other than the 770f0886
 bytes, and the third any `portolan.mjs` other than them. `generate_cases.mjs`
 also refuses any h3-js other than 4.5.0. The output is the same bytes on every run.
 

@@ -158,7 +158,7 @@ def list_columns(root: Path, board_json: Path) -> None:
 COLOCATION = Path("firmware/esp-idf-example-colocation/app")
 AR = {"ar": "\u0642\u064a\u0645\u0629"}
 CMP_MODULE = {
-    "type": "OpenSensorModule", "module_version": "0.1.0", "stac_opensensor": "0.1.0", "id": "cmp",
+    "type": "OpenSensorModule", "module_version": "0.1.0", "stac_opensensor": "0.2.0", "id": "cmp",
     "procedure": "cmp", "vendor": "Example", "model": "CMP1", "buses": ["i2c"], "status": {"column": "cmp_status"},
     "segments": {"core": [
         {"name": "cmp_status", "title": "Status", "opensensor:title_i18n": AR, "unit": "{code}",

@@ -15,9 +15,9 @@ The settled contract of each built part lives in `table-and-observation-model.md
 
 ## Field names are superseded
 
-The two audits are dated and propose draft field names. Their findings still stand, but the names were replaced by the released extension [stac-opensensor v0.1.0](https://github.com/walkthru-earth/stac-opensensor). Read the audits for evidence and use the extension for names.
+The two audits are dated and propose draft field names. Their findings still stand, but the names were replaced by the released extension [stac-opensensor v0.1.0](https://github.com/walkthru-earth/stac-opensensor). Read the audits for evidence and use the extension for names. This page is history and tells about v0.1.0. The present version is v0.2.0.
 
-v0.1.0 splits the metadata into three layers, as its [PROFILE.md](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/PROFILE.md) defines.
+The extension splits the metadata into three layers, as its [PROFILE.md](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/PROFILE.md) defines.
 
 1. Board template. The firmware build generates one per schema, plain JSON with `"type": "OpenSensorTemplate"`, not STAC and not a profile Collection. It holds the public columns in `item_assets.data.table:columns` (core `unit`, core `roles`, the `opensensor:` column fields and the display hints of [decision 0003](../decisions/0003-metadata-driven-apps.md), built in #184, per column `title` with `opensensor:title_i18n`, `description`, `opensensor:decimals`, `opensensor:group`, a default `opensensor:scale` and `classification:bitfields`), `instruments`, `opensensor:sample_interval_s`, `opensensor:primary`, `opensensor:scales`, and a `firmware` block with `schema`, `proto_min`, `dict`, `live_keys`, `unit_labels` and the board's `setup` steps, `settings` sections and typed `config_keys`. Its SHA-256 is the `desc` digest and `GET_DESCRIPTOR` streams it. The dictionary digest reaches it as `file:checksum` on a `describedby` link to `telemetry_fields.inc`. There is no `cube:dimensions`.
 2. Thing Collection. [Decision 0001](../decisions/0001-standalone-thing-stac.md) gives it to the board. The builder in `firmware/common/stac` is built and runs for the uploader. It copies the template columns and adds extent, license and a second `describedby` link to the template with `file:checksum` set to `1220` plus the full 64 hex `desc` digest, the same value as the footer `template.sha256` (the `info` JSON carries only its first 16 hex). Column `title`, `opensensor:scale` and the other display hints come with the template hints of decision 0003, the owner config may override any of the seven check-profile hints when the owner sets them, and `opensensor:scales` appears only when a column names a scale ([#145](https://github.com/walkthru-earth/opensensor-space-firmware/issues/145)). Setup and settings never reach the Collection or an Item.
@@ -41,7 +41,7 @@ v0.1.0 splits the metadata into three layers, as its [PROFILE.md](https://github
 | Role values (measurement, quality, state and others) | Core `roles` with ACDD values `physicalMeasurement`, `auxiliaryInformation`, `qualityInformation`, `referenceInformation`, `coordinate`, and `modelResult` for derived columns |
 | `cube:dimensions`, `cube:variables` | Not used. Cadence is `opensensor:sample_interval_s` |
 | Shared `urn:opensensor:property:<id>` | `opensensor:property` with a shared URI such as NERC P07 where one fits, otherwise a per board URI |
-| Footer `stac:collection_href`, `stac:descriptor_sha256`, `urn:opensensor:collection:` | One `opensensor` footer key whose `template` group holds `href` and `sha256`, per stac-opensensor `footer.json` v0.1.0 (now commit `a4140af6d04bdbe149dfee002295dde9b6c4754e`, #88, #83) |
+| Footer `stac:collection_href`, `stac:descriptor_sha256`, `urn:opensensor:collection:` | One `opensensor` footer key whose `template` group holds `href` and `sha256`, per stac-opensensor `footer.json` (now v0.2.0 at commit `770f0886eb8c72a7b3a3abd609f17c245ea10ec0`, #88, #83) |
 | `opensensor:field_id`, `opensensor:procedure`, `opensensor:property` | Unchanged |
 
 `opensensor:settle_s` and `opensensor:derived` are new in v0.1.0. Upstream proposals may move some fields later, see stac-extensions/table#16 (`field_id`), table#17 (common metadata in columns), classification#55 (classes in table columns) and cf#11 (CF fields in table columns).
@@ -57,5 +57,5 @@ The owner decided these points after both audits were written. They supersede th
 - The footer keys were frozen as `opensensor:template_href` and `opensensor:template_sha256` (#88). The owner then superseded this with stac-opensensor a56dfb0. Each file the firmware finalizes now has one `opensensor` key holding versioned JSON, and the template link and digest sit in its `template` group. A partial file rebuilt by `tools/rebuild_partial.py` has no `opensensor` key (see the #88 entry in `../mobile-migration.md`).
 - Station becomes Thing with a required `mobility`, and the location moves to a
   native `geometry` column with a `geo` footer key (#83, bridge decisions 31 to
-  35). The firmware follows stac-opensensor commit `a4140af6d04bdbe149dfee002295dde9b6c4754e`. See the
+  35). The firmware follows stac-opensensor commit `770f0886eb8c72a7b3a3abd609f17c245ea10ec0`. See the
   Thing entry in `../mobile-migration.md`.

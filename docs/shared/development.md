@@ -254,6 +254,9 @@ These points are not in the guide.
 - A new Thing with no valid `collection.json` gets no link and no Catalogs, and
   the root `README.md` names it. Set the owner fields in the app, and the first
   run after the board uploaded its Collection links it.
+- A File Item is linked only when its name is `data_HHMM.json` or
+  `data_HHMM_NN.json`. Files with other names are ignored, and the run prints a
+  note about them.
 - A document is written before the one that links it and the root last, so a run
   that stops in the middle leaves no dead link. Run it again to finish. A
   document with the same bytes is not written again.
@@ -263,8 +266,11 @@ These points are not in the guide.
   puts the bucket in front of a host name. For a store on this computer give
   `http://127.0.0.1:<port>` there.
 - It makes no `thumbnail.png` and no `items.parquet`, and it does not run rashid.
-- The number of requests of one run, measured on 2026-12-23, is in the
+- The number of requests of one run is in a table in the
   [older text of this section](https://github.com/walkthru-earth/opensensor-space-firmware/blob/490e214d7b92556aff9d00f33c600e9ec91d9af4/docs/shared/development.md#catalog-documents-of-a-store).
+  Only its first row was measured, on 2026-12-23 on a copy of the live store.
+  The other two rows are scaled from one Thing. The guide replaces the steps
+  and the command in that text.
 
 ### LAN OTA and core dump readback
 

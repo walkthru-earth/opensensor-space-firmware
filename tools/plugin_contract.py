@@ -3,7 +3,7 @@
 
 Module and board manifests describe each board's columns as ordered module
 segments. This gate validates every manifest against the plugin v0.1.0
-schemas, which resolve offline against the vendored stac-opensensor v0.1.0
+schemas, which resolve offline against the vendored stac-opensensor v0.2.0
 schemas. It then expands each board's segments and requires (Option A) that
 
 - the rendered FIELD rows equal the board telemetry_fields.inc FIELD rows in
@@ -65,7 +65,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PLUGINS = Path("docs/shared/plugins")
 SCHEMAS = PLUGINS / "v0.1.0"
 EXAMPLES = PLUGINS / "examples"
-STAC = Path("tools/stac_opensensor/v0.1.0")
+STAC = Path("tools/stac_opensensor/v0.2.0")
 SCALES = Path("tools/stac_opensensor/registry/scales.json")
 COLUMNS = Path("tools/stac_opensensor/registry/columns.json")
 COLUMN_IDS = Path("firmware/common/src/column_ids.h")

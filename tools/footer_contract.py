@@ -6,8 +6,8 @@ entries, `opensensor` then `geo`. A file without one, such as the soil fixture,
 carries only `opensensor`.
 
 `opensensor` is compact UTF-8 JSON valid against the pinned stac-opensensor
-json-schema/footer.json v0.1.0 (commit a4140af6d04bdbe149dfee002295dde9b6c4754e)
-in tools/stac_opensensor/v0.1.0. The
+json-schema/footer.json v0.2.0 (commit 770f0886eb8c72a7b3a3abd609f17c245ea10ec0)
+in tools/stac_opensensor/v0.2.0. The
 schema sets no additionalProperties, so problems() also holds every object to
 the schema's members in the schema's order, with at least the members of the
 pinned example footers/m5stack-cores3.json. Only the three `sensor_` counters
@@ -18,8 +18,9 @@ also makes thing.board the board slug and firmware.boot_id 32 hex.
 
 `geo` is GeoParquet 2.0.0 file metadata valid against the GeoParquet
 schema.json pinned in tools/geoparquet/v2.0.0 (opengeospatial/geoparquet
-1edd56f, blob 99b8312), for the one native GEOMETRY column `geometry` with
-2D Points, no crs (OGC:CRS84) and a bbox only when a row has a location.
+1edd56f, blob 99b8312) and the PROJJSON schema it refers to, pinned beside it,
+for the one native GEOMETRY column `geometry` with 2D Points, no crs
+(OGC:CRS84) and a bbox only when a row has a location.
 
 mutation_proof() shows each rule fails on a broken footer.
 """
@@ -35,17 +36,21 @@ import struct
 import duckdb
 from jsonschema import Draft7Validator, FormatChecker
 import pyarrow.parquet as pq
+from referencing import Registry, Resource
 
+from no_network import no_network
 import parquet_footer
 
 PINNED = Path(__file__).resolve().parent / "stac_opensensor"
-SCHEMA = PINNED / "v0.1.0/footer.json"
+SCHEMA = PINNED / "v0.2.0/footer.json"
 EXAMPLE = PINNED / "footers/m5stack-cores3.json"
-SPEC = "https://github.com/walkthru-earth/stac-opensensor (a4140af6d04bdbe149dfee002295dde9b6c4754e)"
+SPEC = "https://github.com/walkthru-earth/stac-opensensor (770f0886eb8c72a7b3a3abd609f17c245ea10ec0)"
 KEY = "opensensor"
 GEO_KEY = "geo"
 GEO_SCHEMA = PINNED.parent / "geoparquet/v2.0.0/schema.json"
 GEO_SPEC = "https://github.com/opengeospatial/geoparquet (1edd56f, schema.json 2.0.0)"
+# The schema of a `crs`, which GEO_SCHEMA names by its proj.org URL.
+PROJJSON_SCHEMA = GEO_SCHEMA.with_name("projjson.schema.json")
 GEOMETRY = "geometry"
 # The `geo` value a board writes before any row has a location.
 GEO_NO_BBOX = ('{"version":"2.0.0","primary_column":"geometry","columns":'
@@ -74,7 +79,11 @@ def validator() -> Draft7Validator:
 
 
 def geo_validator() -> Draft7Validator:
-    return Draft7Validator(json.loads(GEO_SCHEMA.read_text()))
+    """With a registry of its own, jsonschema downloads no $ref. One that is not
+    in the registry is an error."""
+    projjson = json.loads(PROJJSON_SCHEMA.read_text())
+    registry = Registry().with_resource(projjson["$id"], Resource.from_contents(projjson))
+    return Draft7Validator(json.loads(GEO_SCHEMA.read_text()), registry=registry)
 
 
 def geo_problems(text: str, bbox: list[float] | None = None) -> list[str]:
@@ -276,6 +285,7 @@ def check_file(path: Path, *, dict_sha: str, desc: str, geometry: bool = True,
     return json.loads(kv[KEY])
 
 
+@no_network()
 def mutation_proof(text: str, *, dict_sha: str, desc: str, geo: str = GEO_NO_BBOX) -> list[str]:
     """Break a valid footer one rule at a time and require each to fail."""
     require(not kv_problems({KEY: text, GEO_KEY: geo}, dict_sha=dict_sha, desc=desc),

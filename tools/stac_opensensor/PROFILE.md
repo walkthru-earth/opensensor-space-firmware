@@ -3,12 +3,12 @@
 | Item | Value |
 | --- | --- |
 | Title | OpenSensor Thing Profile |
-| Profile schema | <https://walkthru-earth.github.io/stac-opensensor/v0.1.0/profile.json> |
-| Template schema | <https://walkthru-earth.github.io/stac-opensensor/v0.1.0/template.json> |
-| Footer schema | <https://walkthru-earth.github.io/stac-opensensor/v0.1.0/footer.json> |
-| Version | 0.1.0 |
+| Profile schema | <https://walkthru-earth.github.io/stac-opensensor/v0.2.0/profile.json> |
+| Template schema | <https://walkthru-earth.github.io/stac-opensensor/v0.2.0/template.json> |
+| Footer schema | <https://walkthru-earth.github.io/stac-opensensor/v0.2.0/footer.json> |
+| Version | 0.2.0 |
 
-The [extension](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/README.md) defines fields. This profile fixes how a whole catalog of Things uses them,
+The [extension](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/README.md) defines fields. This profile fixes how a whole catalog of Things uses them,
 so any client can read any Thing without guessing.
 A Thing is the OGC SensorThings term for a device that carries sensors. It is fixed in one place or moving.
 The profile says which extensions each document must declare, which fields each column must carry and which vocabularies to use.
@@ -17,15 +17,15 @@ A document follows the profile when it lists the profile schema in `stac_extensi
 STAC validators then check the profile like any other extension.
 
 - [Full example](#full-example)
-- [Profile schema](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/json-schema/profile.json)
-- [Template schema](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/json-schema/template.json)
-- [Footer schema](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/json-schema/footer.json)
-- [Registry schema](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/json-schema/registry.json), [property registry](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/registry/properties.json), [scale registry](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/registry/scales.json) and [board registry](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/registry/boards.json)
-- [Decision register](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/docs/decisions.md)
+- [Profile schema](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/json-schema/profile.json)
+- [Template schema](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/json-schema/template.json)
+- [Footer schema](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/json-schema/footer.json)
+- [Registry schema](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/json-schema/registry.json), [property registry](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/registry/properties.json), [scale registry](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/registry/scales.json) and [board registry](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/registry/boards.json)
+- [Decision register](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/docs/decisions.md)
 
 ## Versioning
 
-The extension schema, the profile schema, the template schema and the footer share one version, now 0.1.0.
+The extension schema, the profile schema, the template schema and the footer share one version, now 0.2.0.
 The template carries it as `template_version` and the footer as `version`.
 While the version is 0.x, a minor bump is a breaking change.
 Readers compare the major and minor parts and refuse a pair they do not know. A patch bump never breaks a reader.
@@ -41,7 +41,7 @@ One Thing is described by three layers. Each layer has one owner.
 | --- | --- | --- | --- |
 | Board template | Firmware build | Firmware repo, `docs/shared/templates/<board>/<dict>.json` at a pinned commit | Columns and their meaning, sample interval, instruments, LIVE keys, protocol floor |
 | Thing Collection | The board, see [Writers](#writers) | `thing=<uuid>/collection.json` | Template columns, mobility, location extent, partitions, license and links |
-| Display hints | Template, owner config, [property registry](https://github.com/walkthru-earth/stac-opensensor/tree/a4140af6d04bdbe149dfee002295dde9b6c4754e/registry) | Column fields, `opensensor:primary`, `registry/` | Column titles in each language, decimals, group, main metric, health scale |
+| Display hints | Template, owner config, [property registry](https://github.com/walkthru-earth/stac-opensensor/tree/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/registry) | Column fields, `opensensor:primary`, `registry/` | Column titles in each language, decimals, group, main metric, health scale |
 
 The board template is plain JSON, not STAC. A firmware build generates it, and its SHA-256 is the descriptor digest.
 A device can serve it over BLE or LAN. A Thing Collection is the template's columns with facts about the Thing added.
@@ -84,8 +84,8 @@ catalog host writes the same link.
 The earliest row is the one with the smallest `event_time_utc_us`, so rows need not be stored in time order.
 The window start is floor(earliest row seconds ÷ 900) × 900.
 A board that boots at 13:07 writes `data_1300` whose earliest row is 13:07.
-`<board>` is the board slug, such as `m5stack-cores3`. Every slug is listed in [registry/boards.json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/registry/boards.json),
-and [CONTRIBUTING.md](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/CONTRIBUTING.md#1-claim-a-board-slug) says how a new board claims one.
+`<board>` is the board slug, such as `m5stack-cores3`. Every slug is listed in [registry/boards.json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/registry/boards.json),
+and [CONTRIBUTING.md](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/CONTRIBUTING.md#1-claim-a-board-slug) says how a new board claims one.
 `<dict>` is the 64 hex digest of the firmware dictionary. The footer holds it as `dictionary.sha256` and the template as `firmware.dict`.
 A template is keyed by `<dict>` because one schema can ship with several dictionaries.
 
@@ -272,7 +272,7 @@ SELECT *, sensor_status = 4 AND since_boot_s >= 180 AS settled FROM samples;
   count `opensensor:settle_s` from the first of those rows.
 
 A tool that must also know units, gates and columns of other boards maps them by `opensensor:property`,
-as [query-by-property.sql](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/docs/examples/query-by-property.sql) does.
+as [query-by-property.sql](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/docs/examples/query-by-property.sql) does.
 
 Without `hive_types`, DuckDB reads `month=09` as the text `09` and `month = 9` matches nothing.
 
@@ -337,17 +337,17 @@ Two writers that follow these rules produce equal documents.
 Equal means the same JSON value. Key order and white space do not matter, array order does.
 Numbers compare as IEEE 754 doubles, so any printing that reads back to the same double is fine, such as C `%.17g`.
 Geometry coordinates, `bbox` and the Collection `extent.spatial` compare within 1e-9 degrees.
-[scripts/canonical.mjs](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/scripts/canonical.mjs) is the reference builder, and `npm run check-profile` rebuilds every example from its rows.
+[scripts/canonical.mjs](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/scripts/canonical.mjs) is the reference builder, and `npm run check-profile` rebuilds every example from its rows.
 `npm run --silent canonical -- item <file.parquet>` reads a data file, finds its template in `templates/` by the footer
 `template.sha256` and prints the canonical File Item. `--silent` keeps npm's banner out of the JSON.
 `--templates <dir>` searches another folder, and `--template <file.json>` names one file, whose bytes must hash to the same digest.
 `--expect <item.json>` prints the differences instead, and `npm run --silent canonical -- compare <a.json> <b.json>` compares two documents.
 The command exits 0 when equal, 1 on a difference, 2 on bad input and 3 when the file gets no Item.
 Bad input is a file it cannot read, an empty option, a template of another digest or a footer it cannot build from.
-[fixtures/golden/](https://github.com/walkthru-earth/stac-opensensor/tree/a4140af6d04bdbe149dfee002295dde9b6c4754e/fixtures/golden) holds one Parquet data file per board with the board's column types,
+[fixtures/golden/](https://github.com/walkthru-earth/stac-opensensor/tree/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/fixtures/golden) holds one Parquet data file per board with the board's column types,
 its `opensensor` and `geo` keys, and its expected Item beside it as `<file>.json`.
 `npm test` builds the Item of each committed file and compares it with the expected one.
-[scripts/make-golden.mjs](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/scripts/make-golden.mjs) writes them from `fixtures/`, uncompressed, since the JavaScript writer has no LZ4.
+[scripts/make-golden.mjs](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/scripts/make-golden.mjs) writes them from `fixtures/`, uncompressed, since the JavaScript writer has no LZ4.
 `npm test` does not rerun it, so a change to `fixtures/` needs it run and its diff committed.
 Files written by a board join the set once captured.
 A firmware or mobile writer test loads these files at a full 40 character commit of this repo and expects the same Item.
@@ -416,7 +416,7 @@ A null or zero `h3_cell_id` is not located.
 | Columns equal the template's columns in template order, apart from the [display hints](#display-hints) | MUST |
 | `opensensor:scales` holds every scale a column points at | MUST |
 | `opensensor:primary`, when set, names a column | MUST |
-| A scale whose id is in the [scale registry](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/registry/scales.json) equals that registry entry | MUST |
+| A scale whose id is in the [scale registry](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/registry/scales.json) equals that registry entry | MUST |
 | `root`, `parent` and `child` links are relative | MUST |
 | No `item` links on the Collection. The month Catalogs link each Item, and readers also use the glob or `items.parquet` | SHOULD |
 | The rules in [Portolan](#portolan) hold | MUST |
@@ -446,6 +446,7 @@ The v0.4.0 draft has the same rules and no published schema yet, so this profile
 | An `s3` glob has an `aws-s3` or `custom-s3` scheme whose `bucket` is the glob bucket, an `az` glob an `ms-azure` scheme whose `container` is the glob container | MUST |
 | The Storage extension v2.0.0 is listed exactly when `storage:schemes` is set | MUST |
 | The `platform` of every `custom-s3` scheme is `http://` or `https://`, a host and an optional port of 1 to 5 digits, with nothing after it, see [Platform](#platform) | MUST |
+| The `region` of every scheme that has one is 1 to 32 lower case letters, digits and hyphens | MUST |
 | Every File Item is linked by an `item` link of its month Catalog, and every `item` link names a File Item in the store | MUST |
 
 ### Upload targets
@@ -470,6 +471,10 @@ Source Cooperative serves objects path style at `https://data.source.coop/<accou
 and follows the bucket rule below.
 A `bucket` and a Source Cooperative `account` are 3 to 63 lower case letters, digits, dots and hyphens,
 starting and ending with a letter or digit. Google Cloud Storage also allows underscores, but this profile does not.
+A `region` is 1 to 32 lower case letters, digits and hyphens, such as `eu-west-1` or `auto`. Amazon S3 needs one.
+A generic target with no `region` or an empty one publishes none, unless its `public_endpoint` is
+`https://data.source.coop`, see [Public endpoint](#public-endpoint).
+Any other text is refused, also behind a `public_endpoint`.
 A store in virtual host style, an `endpoint` starting `{bucket}.`, is read in DuckDB with that endpoint less `{bucket}.`
 and `URL_STYLE 'vhost'`, since DuckDB puts the bucket in front itself.
 A target the board cannot map gives no Collection, and the board reports it at setup.
@@ -523,8 +528,9 @@ store behind it. Source Cooperative is the one public store this profile knows. 
 has the `region` `us-west-2` and the `title` `Source Cooperative`, whatever `region` the upload signs for.
 The documents then equal those of a `sourcecoop` target for the same place, byte for byte.
 The provider with the role `host` does not come from the target and stays what the owner config says.
+For files at source.coop that is Source Cooperative, see [Providers and mirrors](#providers-and-mirrors).
 
-[fixtures/upload-targets.json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/fixtures/upload-targets.json) holds accepted targets with their glob, scheme and https folder,
+[fixtures/upload-targets.json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/fixtures/upload-targets.json) holds accepted targets with their glob, scheme and https folder,
 and targets that MUST be refused, for the tests of the board and the app.
 
 ### README.md and AGENTS.md
@@ -534,7 +540,7 @@ They are plain Markdown with no HTML, in UTF-8. Owner text, a title, a descripti
 `<`, `>`, `|`, `[`, `]` and `\` escaped by a backslash, so it never turns into HTML, a link or a broken table row.
 The board renders the Collection pair from its Collection each time it writes it and uploads the three files together.
 The catalog host renders the pair of each Catalog it writes.
-[scripts/portolan.mjs](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/scripts/portolan.mjs) holds the reference renderers. Another writer MAY word the text differently,
+[scripts/portolan.mjs](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/scripts/portolan.mjs) holds the reference renderers. Another writer MAY word the text differently,
 but it MUST keep the sections below as level 2 headings in this order. More sections MAY follow them.
 The files never hold a secret, a Wi-Fi name, a device PIN or a position finer than the H3 cell.
 
@@ -554,9 +560,20 @@ since GDAL takes no glob. The README column table names each quantity by its CF 
 
 ### Providers and mirrors
 
+The provider with the role `host` is, in the words of STAC, "the actual provider offering the data on their storage".
+It is not who runs an upload service, gives the keys or does removals. It is not the cloud company under a bucket either,
+so an owner who publishes from a bucket of their own is the host.
+
+Source Cooperative is the host of every Thing whose files are at source.coop, whoever has the account there and whether the board
+uploads directly or through a gateway. The owner config then gives the provider `Source Cooperative` with the role `host`,
+and its `url` is the page of the product, `https://source.coop/<account>/<product>`.
+For the shared place that is `https://source.coop/walkthru-earth/opensensor-space`.
+Walkthru.Earth runs that place and its upload service, and is who to ask for a key or a removal. It does not host the files.
+
 Portolan calls a Collection a mirror when no `producer` provider has the host's name, compared trimmed and case folded.
-A Thing whose owner also hosts the bucket lists one provider with the roles `producer`, `licensor` and `host` and is official.
-A Thing uploaded to a host such as Walkthru.Earth or a community network is a mirror.
+A Thing whose owner is also the host lists one provider with the roles `producer`, `licensor` and `host` and is official.
+A Thing with another host, such as Source Cooperative or a community network, is a mirror.
+Its owner stays the `producer` and `licensor`.
 A mirror MUST link its source with `via`, so the owner config then MUST give `source_url`, an https page about the Thing.
 A board with no `source_url` for a mirror publishes no Collection and reports it at setup.
 
@@ -595,14 +612,14 @@ The thumbnail is a PNG of the union of the Thing's Item geometries.
 The Collection names it without `file:size` and `file:checksum`, since the board cannot know the bytes.
 Portolan reports that as a warning. A standalone owner bucket with no catalog host still needs these documents,
 so the owner runs the host tool on it.
-[scripts/catalog-host.mjs](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/scripts/catalog-host.mjs) is that tool. It writes all of them but the thumbnail,
-and [docs/catalog-host.md](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/docs/catalog-host.md) says how to run it.
+[scripts/catalog-host.mjs](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/scripts/catalog-host.mjs) is that tool. It writes all of them but the thumbnail,
+and [docs/catalog-host.md](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/docs/catalog-host.md) says how to run it.
 Portolan core names a collection folder by its id. Here the folder is `thing=<uuid>`, the hive key the glob reads,
 and the id is the bare `<uuid>`. rashid does not flag the difference.
 
 ### Validation
 
-`npm run check-profile` rebuilds every file of `examples/` with [scripts/make-examples.mjs](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/scripts/make-examples.mjs),
+`npm run check-profile` rebuilds every file of `examples/` with [scripts/make-examples.mjs](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/scripts/make-examples.mjs),
 checks every README.md and AGENTS.md, builds a Collection for each upload target and rejects broken Portolan documents.
 The examples were also checked with the Portolan validator rashid 0.4.0 at commit `382f355`, which applies profile v0.3.0.
 It reports no error. It warns that a Thing id, a UUID, can start with a digit and that the thumbnail has no size or checksum.
@@ -646,7 +663,7 @@ so a reader never rolls a `circular_mean` column up from it.
 
 ### Shared columns
 
-[registry/columns.json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/registry/columns.json) lists every column name with its one type, unit, property and Parquet `field_id`,
+[registry/columns.json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/registry/columns.json) lists every column name with its one type, unit, property and Parquet `field_id`,
 and the columns of each board. This list is the contract, and a board template follows it (OD-2026-12-22-2).
 
 | Rule | Level |
@@ -730,7 +747,7 @@ A user's own overrides, such as a renamed card or a hidden column, stay in the a
 
 ### Property registry
 
-[registry/properties.json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/registry/properties.json) holds one entry per `opensensor:property` URI that a bundled template uses,
+[registry/properties.json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/registry/properties.json) holds one entry per `opensensor:property` URI that a bundled template uses,
 and entries for common measurements a new board may use, such as air pressure and NO2.
 Each entry has a `label` and `definition` in English, and may have a `short_label`.
 Measurements a card shows, such as temperature, PM2.5, CO2 and battery charge, also have Arabic.
@@ -738,9 +755,9 @@ A newer entry, such as the particle number concentrations, stays English until a
 A client falls back to the English text when a label lacks the user's language.
 Diagnostic and device labels stay English.
 It also has an optional `symbol`, the `group`, an optional ASCII UCUM `unit` the templates use, default `decimals` and an optional default `scale`.
-[registry/scales.json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/registry/scales.json) holds the shared scales by id.
-Both validate against [json-schema/registry.json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/json-schema/registry.json).
-The [Publish JSON Schema](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/.github/workflows/publish.yaml) workflow serves them beside the schemas,
+[registry/scales.json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/registry/scales.json) holds the shared scales by id.
+Both validate against [json-schema/registry.json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/json-schema/registry.json).
+The [Publish JSON Schema](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/.github/workflows/publish.yaml) workflow serves them beside the schemas,
 at `https://walkthru-earth.github.io/stac-opensensor/<tag>/registry/properties.json` and `.../scales.json`.
 
 `npm run check-profile` fails when a template column names a property the registry lacks or a unit that differs from the registry's.
@@ -897,10 +914,10 @@ These choices hold for every Thing.
 | Code meanings | `classification:classes` on the column, `nodata` on the missing value |
 | CF names | `cf:standard_name` only where the CF definition matches exactly, never on CF=1 particle columns |
 | Property URIs | Board neutral. A NERC P07 term first, then `http://vocab.nerc.ac.uk/standard_name/<cf name>/` for an exact CF match, else `urn:walkthru-earth:property:<quantity>`. Board and sensor go in `opensensor:procedure`, never in the property |
-| Column ids | `opensensor:field_id` comes from [registry/columns.json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/registry/columns.json), one list for every board, append only. OD-2026-12-22-2 is a fresh baseline. An id of an older file has another meaning, so never put older files in the same Iceberg table |
+| Column ids | `opensensor:field_id` comes from [registry/columns.json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/registry/columns.json), one list for every board, append only. OD-2026-12-22-2 is a fresh baseline. An id of an older file has another meaning, so never put older files in the same Iceberg table |
 | Time | `event_time_utc_us`, int64 microseconds since the Unix epoch, as `table:primary_datetime` |
 | Location | H3 cell per row, resolution 8 for fixed and moving Things alike, see [Location](#location) |
-| Health scales | WHO 2021 24-hour guideline and interim targets for PM2.5 and PM10 in [registry/scales.json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/registry/scales.json), `period` `P1D`, labels in English and Arabic, `color_hint` per step. PM1, PM4 and CO2 have none yet |
+| Health scales | WHO 2021 24-hour guideline and interim targets for PM2.5 and PM10 in [registry/scales.json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/registry/scales.json), `period` `P1D`, labels in English and Arabic, `color_hint` per step. PM1, PM4 and CO2 have none yet |
 | Checksums | SHA-256 multihash in `file:checksum`, the `1220` prefix then 64 hex characters |
 | License | CC BY 4.0 |
 | Firmware facts | LIVE keys, protocol floor and unit labels stay in the template under `firmware` |
@@ -926,13 +943,13 @@ The profile reuses the SensorThings words so a SensorThings client maps it witho
 
 Every data file carries one key of ours, `opensensor`, in its Parquet key-value metadata, modelled on the GeoParquet `geo` key.
 The standard `geo` key sits beside it, see [Location](#location).
-The value is compact UTF-8 JSON that validates against [json-schema/footer.json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/json-schema/footer.json).
+The value is compact UTF-8 JSON that validates against [json-schema/footer.json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/json-schema/footer.json).
 No other key of ours is part of the contract.
 A file stands alone, so a writer can build its Thing Collection and Item from the footer, the rows and the template it names.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| version | string | **REQUIRED**. The shared version, `0.1.` then the patch, such as `"0.1.0"`, see [Versioning](#versioning) |
+| version | string | **REQUIRED**. The shared version, `0.2.` then the patch, such as `"0.2.0"`, see [Versioning](#versioning) |
 | thing | object | **REQUIRED**. `id` (the Thing UUID), `device_id`, `board` (the slug used in template paths), `mobility` (`fixed` or `moving`), and optional `deployment_id` |
 | firmware | object | **REQUIRED**. `version`, `schema` and `boot_id` (32 hex characters) |
 | dictionary | object | **REQUIRED**. `sha256` equals `firmware.dict` in the template, plus optional `version` and `uri` |
@@ -982,9 +999,9 @@ The Item takes its interval from the footer and the Collection from the template
 `npm run check-profile` warns when they differ, and never fails.
 Code meanings, such as clock quality codes, belong in the template, not in the footer.
 DuckDB reads it with `SELECT value::JSON FROM parquet_kv_metadata('file.parquet') WHERE key = 'opensensor'`.
-Examples [footers/m5stack-cores3.json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/footers/m5stack-cores3.json),
-[footers/waveshare-esp32-s3-sim7670g.json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/footers/waveshare-esp32-s3-sim7670g.json) and
-[footers/elecrow-crowpanel-epaper-42.json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/footers/elecrow-crowpanel-epaper-42.json).
+Examples [footers/m5stack-cores3.json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/footers/m5stack-cores3.json),
+[footers/waveshare-esp32-s3-sim7670g.json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/footers/waveshare-esp32-s3-sim7670g.json) and
+[footers/elecrow-crowpanel-epaper-42.json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/footers/elecrow-crowpanel-epaper-42.json).
 Firmware and app docs cite this profile by its full 40 character commit.
 
 ## Board template
@@ -992,7 +1009,7 @@ Firmware and app docs cite this profile by its full 40 character commit.
 | Field | Type | Description |
 | --- | --- | --- |
 | type | `"OpenSensorTemplate"` | **REQUIRED** |
-| template_version | string | **REQUIRED**. `0.1.` then the patch, such as `"0.1.0"` |
+| template_version | string | **REQUIRED**. `0.2.` then the patch, such as `"0.2.0"` |
 | id | string | **REQUIRED**. Firmware schema name, such as `cores3-telemetry-v7` |
 | title | string | Board and sensor names |
 | keywords | \[string] | Search terms, copied to the Collection |
@@ -1097,31 +1114,31 @@ They share one root Catalog here to keep the example small. In a real store the 
 
 | File | Layer |
 | --- | --- |
-| [templates/m5stack-cores3/66a8ddb5….json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/templates/m5stack-cores3/66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6.json) | CoreS3 template, `cores3-telemetry-v7`, 38 columns |
-| [templates/waveshare-esp32-s3-sim7670g/af5cb12e….json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/templates/waveshare-esp32-s3-sim7670g/af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c.json) | Waveshare template, `waveshare-sim7670g-telemetry-v8`, 50 columns, three particle sensors |
-| [templates/elecrow-crowpanel-epaper-42/4d346d34….json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/templates/elecrow-crowpanel-epaper-42/4d346d345f8035bdf6e51f88e28e182223ef916e125bb33f7febc8e03907ed12.json) | CrowPanel template, `crowpanel-epaper-telemetry-v2`, 16 columns |
-| [templates/waveshare-esp32-s3-epaper-397/158c62c6….json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/templates/waveshare-esp32-s3-epaper-397/158c62c61074d1d1cd48622792f693b94f24255b8c3ae8d52e5ac0f9ad923c63.json) | Waveshare ePaper-3.97 template, `waveshare-epaper-397-telemetry-v2`, 16 columns, with no example Thing |
-| [examples/catalog.json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/examples/catalog.json), [README.md](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/examples/README.md), [AGENTS.md](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/examples/AGENTS.md) | Root Catalog of the catalog host with its README and agent guide |
-| [examples/thing=3f2b9c1e…/README.md](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/examples/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/README.md) | README of the fixed Thing on Source Cooperative, a mirror hosted by Walkthru.Earth |
-| [examples/thing=3f2b9c1e…/AGENTS.md](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/examples/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/AGENTS.md) | Its guide for AI agents |
-| [examples/thing=3f2b9c1e…/year=2026/month=10/catalog.json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/examples/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=2026/month=10/catalog.json) | Month Catalog that links its File Items |
-| [examples/thing=7c1e4b9a…/README.md](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/examples/thing=7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46/README.md) | README of the moving Thing in the owner's own Amazon S3 bucket, official |
-| [examples/thing=b4d9e2a7…/README.md](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/examples/thing=b4d9e2a7-5c31-4f08-9e6a-1a7c3f2d8e54/README.md) | README of the CrowPanel Thing in Azure Blob Storage, a mirror hosted by a community network |
-| [examples/thing=3f2b9c1e…/collection.json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/examples/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/collection.json) | Fixed Thing Collection |
-| [examples/thing=3f2b9c1e…/…/data_1300.json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/examples/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=2026/month=10/day=24/data_1300.json) | Fixed File Item, one 900 s window |
-| [examples/thing=7c1e4b9a…/collection.json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/examples/thing=7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46/collection.json) | Moving Thing Collection |
-| [examples/thing=7c1e4b9a…/…/data_0815.json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/examples/thing=7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46/year=2026/month=10/day=24/data_0815.json) | Moving File Item, three cells, earliest row 08:17:20 in the 08:15 window |
-| [examples/thing=b4d9e2a7…/collection.json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/examples/thing=b4d9e2a7-5c31-4f08-9e6a-1a7c3f2d8e54/collection.json) | Fixed CrowPanel Collection with display hints and a main metric |
-| [examples/thing=b4d9e2a7…/…/data_0900.json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/examples/thing=b4d9e2a7-5c31-4f08-9e6a-1a7c3f2d8e54/year=2026/month=11/day=14/data_0900.json) | CrowPanel File Item, the first rows still warming up |
-| [footers/m5stack-cores3.json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/footers/m5stack-cores3.json) | CoreS3 footer of the fixed Item's file |
-| [footers/waveshare-esp32-s3-sim7670g.json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/footers/waveshare-esp32-s3-sim7670g.json) | Waveshare footer of the moving Item's file |
-| [footers/elecrow-crowpanel-epaper-42.json](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/footers/elecrow-crowpanel-epaper-42.json) | CrowPanel footer of its Item's file |
-| [footers/](https://github.com/walkthru-earth/stac-opensensor/tree/a4140af6d04bdbe149dfee002295dde9b6c4754e/footers) `*.geo.json` | GeoParquet `geo` keys of the same files |
-| [registry/](https://github.com/walkthru-earth/stac-opensensor/tree/a4140af6d04bdbe149dfee002295dde9b6c4754e/registry) | Property and scale registries every template is checked against |
-| [fixtures/](https://github.com/walkthru-earth/stac-opensensor/tree/a4140af6d04bdbe149dfee002295dde9b6c4754e/fixtures) | The rows of each example file, each Thing's owner config with its upload target and the host config, the input of the rebuild |
+| [templates/m5stack-cores3/66a8ddb5….json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/templates/m5stack-cores3/66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6.json) | CoreS3 template, `cores3-telemetry-v7`, 38 columns |
+| [templates/waveshare-esp32-s3-sim7670g/af5cb12e….json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/templates/waveshare-esp32-s3-sim7670g/af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c.json) | Waveshare template, `waveshare-sim7670g-telemetry-v8`, 50 columns, three particle sensors |
+| [templates/elecrow-crowpanel-epaper-42/4d346d34….json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/templates/elecrow-crowpanel-epaper-42/4d346d345f8035bdf6e51f88e28e182223ef916e125bb33f7febc8e03907ed12.json) | CrowPanel template, `crowpanel-epaper-telemetry-v2`, 16 columns |
+| [templates/waveshare-esp32-s3-epaper-397/158c62c6….json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/templates/waveshare-esp32-s3-epaper-397/158c62c61074d1d1cd48622792f693b94f24255b8c3ae8d52e5ac0f9ad923c63.json) | Waveshare ePaper-3.97 template, `waveshare-epaper-397-telemetry-v2`, 16 columns, with no example Thing |
+| [examples/catalog.json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/examples/catalog.json), [README.md](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/examples/README.md), [AGENTS.md](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/examples/AGENTS.md) | Root Catalog of the catalog host with its README and agent guide |
+| [examples/thing=3f2b9c1e…/README.md](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/examples/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/README.md) | README of the fixed Thing on Source Cooperative, a mirror hosted by Source Cooperative |
+| [examples/thing=3f2b9c1e…/AGENTS.md](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/examples/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/AGENTS.md) | Its guide for AI agents |
+| [examples/thing=3f2b9c1e…/year=2026/month=10/catalog.json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/examples/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=2026/month=10/catalog.json) | Month Catalog that links its File Items |
+| [examples/thing=7c1e4b9a…/README.md](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/examples/thing=7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46/README.md) | README of the moving Thing in the owner's own Amazon S3 bucket, official |
+| [examples/thing=b4d9e2a7…/README.md](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/examples/thing=b4d9e2a7-5c31-4f08-9e6a-1a7c3f2d8e54/README.md) | README of the CrowPanel Thing in Azure Blob Storage, a mirror hosted by a community network |
+| [examples/thing=3f2b9c1e…/collection.json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/examples/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/collection.json) | Fixed Thing Collection |
+| [examples/thing=3f2b9c1e…/…/data_1300.json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/examples/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=2026/month=10/day=24/data_1300.json) | Fixed File Item, one 900 s window |
+| [examples/thing=7c1e4b9a…/collection.json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/examples/thing=7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46/collection.json) | Moving Thing Collection |
+| [examples/thing=7c1e4b9a…/…/data_0815.json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/examples/thing=7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46/year=2026/month=10/day=24/data_0815.json) | Moving File Item, three cells, earliest row 08:17:20 in the 08:15 window |
+| [examples/thing=b4d9e2a7…/collection.json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/examples/thing=b4d9e2a7-5c31-4f08-9e6a-1a7c3f2d8e54/collection.json) | Fixed CrowPanel Collection with display hints and a main metric |
+| [examples/thing=b4d9e2a7…/…/data_0900.json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/examples/thing=b4d9e2a7-5c31-4f08-9e6a-1a7c3f2d8e54/year=2026/month=11/day=14/data_0900.json) | CrowPanel File Item, the first rows still warming up |
+| [footers/m5stack-cores3.json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/footers/m5stack-cores3.json) | CoreS3 footer of the fixed Item's file |
+| [footers/waveshare-esp32-s3-sim7670g.json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/footers/waveshare-esp32-s3-sim7670g.json) | Waveshare footer of the moving Item's file |
+| [footers/elecrow-crowpanel-epaper-42.json](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/footers/elecrow-crowpanel-epaper-42.json) | CrowPanel footer of its Item's file |
+| [footers/](https://github.com/walkthru-earth/stac-opensensor/tree/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/footers) `*.geo.json` | GeoParquet `geo` keys of the same files |
+| [registry/](https://github.com/walkthru-earth/stac-opensensor/tree/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/registry) | Property and scale registries every template is checked against |
+| [fixtures/](https://github.com/walkthru-earth/stac-opensensor/tree/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/fixtures) | The rows of each example file, each Thing's owner config with its upload target and the host config, the input of the rebuild |
 
 `npm run check-profile` validates all of them.
-It rebuilds each Item and Collection with [scripts/canonical.mjs](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/scripts/canonical.mjs) and compares them with the examples.
+It rebuilds each Item and Collection with [scripts/canonical.mjs](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/scripts/canonical.mjs) and compares them with the examples.
 It checks the file name, HHMM and partition against the rotation window, the cells and the location columns of the rows,
 the Catalog child links, each footer and `geo` key against its template, Collection and rows,
 every template column against the property registry,
