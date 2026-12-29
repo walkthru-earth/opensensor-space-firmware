@@ -1,7 +1,7 @@
 # Release notes of the next release
 
 > Draft. Nothing is released yet. The text assumes that version 0.2.0 of the
-> spec is merged. Its links are full addresses, because the text goes to the
+> spec is published. Its links are full addresses, because the text goes to the
 > release page on GitHub. The steps are in
 > [Cutting a release](development.md#cutting-a-release).
 >
@@ -26,18 +26,18 @@ ESP32-S3 board into an air quality sensor that keeps its own data.
 
 ## Which boards
 
-**No board has run the firmware of this release yet.** The tests below ran on
-older versions.
+This release has v6.49 for the CoreS3, v0.19 for the ePaper-3.97, v2.43 for the
+SIM7670G and v0.19 for the CrowPanel. **No board has run these versions yet.** The
+tests below ran on older ones.
 
 | Board | Sensor | Last test on a real board | What we saw |
 | --- | --- | --- | --- |
 | M5Stack CoreS3 | PMSA003, optional | v6.47 on 2026-12-23 | Readings, files and uploads for 82 minutes |
-| Waveshare ESP32-S3-ePaper-3.97 | SEN63C | v0.17 on 2026-12-23 | Readings, files and uploads for 80 minutes |
+| Waveshare ESP32-S3-ePaper-3.97 | SEN63C | v0.18 on 2026-12-29 | Readings, files and uploads. It sent 93 waiting files in 30 minutes and then each new file by itself |
 | Waveshare ESP32-S3-SIM7670G-4G V2 | PMS5003T | v2.41 on 2026-12-23 | It starts. No stored readings with a recent version |
 | ELECROW CrowPanel 4.2" E-paper | SEN63C | 2026-11-21, an old build | It starts and takes readings. Nothing newer was tested |
 
-**OPEN, the first real upload with a newer version.** Add the board, the version,
-the date and the kind of storage once it has worked.
+Both uploads went to Source Cooperative.
 
 The exact versions and the test records are in the
 [status table](https://github.com/walkthru-earth/opensensor-space-firmware/blob/main/README.md#status).

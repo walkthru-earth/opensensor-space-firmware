@@ -522,3 +522,31 @@ factory reset, the keys, rotation and the picture on the glass. The log line
 `state=first` is in no saved log. The old pair on the card was not compared byte for
 byte after the update. Logs are in ignored
 `firmware/esp-idf-waveshare-epaper-397/artifacts/2026-12-23-switch/`.
+
+## 2026-12-29, first upload through the hosted target (#336)
+
+**Image.** `idf-epaper397-parquet-v0.18`, App version
+`v0.0.1-rc.1-136-g490e214d`, app image SHA-256
+`4a100ce737332850c6e7ad2af072d61c427c9689b72b994aa1f63099c9635dec`. Flashed at
+10:23 UTC by a normal update after a full backup of 16,777,216 bytes. The boot
+said `SELFTEST result=healthy`, found 611 files on the card, formatted nothing
+and kept the Thing id, the pairing and the upload target.
+
+**Setup.** Target hosted by source.coop through Walkthru.Earth, on USB power and
+the owner's Wi-Fi. The owner agreed to publish, and upload was turned on in the
+app at 12:33:57 UTC. Serial was read from 11:53 to 13:33 UTC.
+
+| Check | Result |
+| --- | --- |
+| Waiting files | 93 data files with their Items, 8,059 rows, all sent by 13:03:42 UTC. SHA-256 and size in each Item fit the public file |
+| Names already in the store | 529, all skipped as `taken`. No data file or Item that was there before changed |
+| Regular files | the two after the backlog, 13:00 and 13:15, went up by themselves |
+| Public time range | starts at 2026-12-23T03:08:52.580126Z, before it was 2026-11-21T21:42:05Z (#346) |
+| Addresses | `collection.json`, `README.md` and `AGENTS.md` name `data.source.coop`, and no public file names the gateway |
+| Rows | sequence 537 to 1134 with no gap, `dropped=0` |
+| Errors | none but the `reason=taken` lines, no crash and no restart |
+| Lowest free memory | `internal_min=21600`, `dma_min=13812` bytes |
+
+**Limits.** The log does not print the upload host, the target was read back in
+the app. One board, one network and one hour of upload. A lost connection, a
+restart during an upload and battery power were not tried. No board has run v0.19.

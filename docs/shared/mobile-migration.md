@@ -69,7 +69,9 @@ On the day, in this order.
    the 6 hours from the first new file and not from the update. A board sends its
    oldest waiting files first and its Collection last.
 8. The registry moves its pins before its next daily run. No board has waiting
-   files at that moment or when the next run starts.
+   files at that moment or when the next run starts. In the check of that change
+   each Thing is `valid`, with no warning that its store was not checked, or not in
+   full.
 
 From step 5 to the end of step 8 nobody changes the upload target of a board, since
 a new target gets the whole archive again. Nothing in `things/` is merged, and
