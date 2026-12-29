@@ -7,7 +7,7 @@ C++ contract tests and cannot prove behavior on a physical board.
 | Need | Tool / gate |
 | --- | --- |
 | Parquet footer/writer and reader compatibility | `parquet-test --sanitize`, `inspect_parquet.py` |
-| Native GEOMETRY column and the `geo` footer key through the real writer, read by PyArrow and DuckDB | `geoparquet-test` |
+| Native GEOMETRY column and the `geo` footer key through the real writer, read by PyArrow and DuckDB. The schemas come from `tools/geoparquet`, and `no_network.py` fails the test when Python reaches for the network | `geoparquet-test` |
 | Footer reader and Iceberg DataFile metrics | `reader-test` (ASan + UBSan, crafted footers, fuzz loop) |
 | File size, footer share and host encoding or compaction variants | `size-survey`, `size-survey-test` |
 | Host compactor prototype (#136). Reads the dated Hive tree with explicit `hive_types`, writes one sorted LZ4_RAW Parquet V2 file per board and month or day under a separate prefix with the device field ids, a `thing_id` column (field id 1001) and UTC kept as `TIMESTAMP(MICROS, UTC)`, checks rows, content hashes, types and codecs, never overwrites and never touches sources. `measure` is the raw against compacted reader benchmark, `ducklake` runs DuckLake on copies in scratch and needs the network once | `compact compact|verify|measure|ducklake`, `compact-test --sanitize` |
@@ -68,7 +68,7 @@ C++ contract tests and cannot prove behavior on a physical board.
 | desc pre-build header check and post-build check that the app image holds the template bytes and their NUL, run by `build-idf-board.sh` | `check_board_template.py <board dir> [--build <dir>]`, `board-template-check-test` |
 | Column semantics, classes and derived tables against the FIELD tables, each defect proved by a negative case | `column-semantics-test` |
 | Formatting and static diagnostics, no board-name `#if` in `firmware/common` (`check_board_conditionals.py`), no product BLE name prefix literal in shared code or host tools (`check_name_prefix.py`), no hook in the allocations of other tasks (`check_allocation_hooks.py`), no retired AQ wire, NVS, Kconfig, serial, CMake, build variable, manifest, SDK cache, pixi, board component, logger source or common source file name outside history (`check_retired_names.py`, #93, #111) | `fmt-check`, `lint`, `board-conditionals-test`, `retired-names-test` |
-| Copies of outside contracts (stac-opensensor and GeoParquet). `contract_copies.json` names each copy, its commit and its SHA-256. The check fails on a changed, missing or unlisted copy, a `PROFILE.md` link at another commit, a listed document that does not name the commit as often as its entry says, or a STAC fixture that differs from the same contract file. No network, so it cannot see that upstream moved. Move the copies with `contract-copies-update`, see [the steps](#update-the-stac-opensensor-copies) | `contract-copies-test` (`contract-copies` prints the list) |
+| Copies of outside contracts (stac-opensensor, GeoParquet and PROJJSON). `contract_copies.json` names each copy, its commit and its SHA-256. The check fails on a changed, missing or unlisted copy, a `PROFILE.md` link at another commit, a listed document that does not name the commit as often as its entry says, or a STAC fixture that differs from the same contract file. No network, so it cannot see that upstream moved. Move the copies with `contract-copies-update`, see [the steps](#update-the-stac-opensensor-copies) | `contract-copies-test` (`contract-copies` prints the list) |
 | Versions in current docs match the code (#111). The root README status table has one row per board with its `kFirmware` version, `kSchemaName`, `kDictionaryVersion` and FIELD count. In the root README and AGENTS.md, `docs/README.md`, `development.md`, the common README and each board's app README, app AGENTS.md and `docs/boards/<slug>/README.md`, every firmware identity, schema or dictionary name, column count, ESP-IDF version and bold M5Unified, M5GFX, mDNS, led_strip, embedded-h3-location or LZ4 version matches its source. Dated history is never read. Each claim kind is proved by mutation | `version-drift`, `version-drift-test` |
 | Sign app images with the owner key in `secrets/` (owner machine only, never CI), verify them and write SHA256SUMS. Tests use throwaway keys in a temp dir | `release-sign --out <dir> <app.bin>`, `release-sign-test` |
 | Tag release workflow keeps least privilege per job, no credentials, cache or secrets, the push tag gate, `--draft`, the existing release guard, the tag pattern, `SOURCE_DATE_EPOCH` and the identity check per board, each rule proved by mutation | `release-workflow-test` |
@@ -217,5 +217,6 @@ To check that the copies are still right, run step 3 with the current commit
 from `pixi run contract-copies`. It must say that nothing changed.
 
 When you add the commit to another file, add the file and the number of
-mentions to `named_in` in `contract_copies.json`. The GeoParquet copy is not
-part of the command. Copy that file, its commit and its hash by hand.
+mentions to `named_in` in `contract_copies.json`. The GeoParquet and PROJJSON
+copies are not part of the command. Copy those files, their commits and their
+hashes by hand.

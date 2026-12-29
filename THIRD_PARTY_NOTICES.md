@@ -203,6 +203,35 @@ Copyright the GeoParquet contributors, licensed
 it to validate the `geo` Parquet footer each board writes. It is not in any
 firmware image.
 
+The PROJJSON v0.7 schema
+[`tools/geoparquet/v2.0.0/projjson.schema.json`](tools/geoparquet/v2.0.0/projjson.schema.json),
+which the GeoParquet schema refers to, is an unmodified copy of
+`schemas/v0.7/projjson.schema.json` from
+[OSGeo/PROJ](https://github.com/OSGeo/PROJ) at commit
+`6e2704671063e8a6a1efa8b230f5e5c4c08f8990`, the same bytes as
+<https://proj.org/schemas/v0.7/projjson.schema.json> on 2026-12-29. Copyright
+Even Rouault and PROJ contributors, 2019-2023, licensed MIT. The host tests use
+it so that they need no network. It is not in any firmware image. The license
+text from the `COPYING` file of PROJ is
+
+> Permission is hereby granted, free of charge, to any person obtaining a
+> copy of this software and associated documentation files (the "Software"),
+> to deal in the Software without restriction, including without limitation
+> the rights to use, copy, modify, merge, publish, distribute, sublicense,
+> and/or sell copies of the Software, and to permit persons to whom the
+> Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included
+> in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+> OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+> THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+> FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+> DEALINGS IN THE SOFTWARE.
+
 The four SigV4 test vectors in [`tools/test_upload.cpp`](tools/test_upload.cpp)
 (their canonical requests, strings to sign and signatures) are test data from
 the AWS signing test suite `tests/aws-signing-test-suite/v4` in

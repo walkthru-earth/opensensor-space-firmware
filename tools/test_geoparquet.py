@@ -20,7 +20,8 @@ proves for all three
   WKT without the spatial extension,
 - the `geo` value validates against the GeoParquet 2.0.0 schema.json pinned in
   tools/geoparquet/v2.0.0 (opengeospatial/geoparquet 1edd56f, blob 99b8312),
-  and its bbox is the rows' bbox, left out when no row has a location.
+  with the PROJJSON schema beside it and no network (#338), and its bbox is
+  the rows' bbox, left out when no row has a location.
 """
 
 from __future__ import annotations
@@ -32,8 +33,10 @@ import struct
 import subprocess
 import sys
 import tempfile
+import traceback
 
 import duckdb
+from jsonschema import Draft7Validator
 import pyarrow as pa
 import pyarrow.parquet as pq
 
@@ -41,6 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import footer_contract  # noqa: E402
 import parquet_footer as footer  # noqa: E402
 from host_cxx import CXX_STD  # noqa: E402
+from no_network import no_network  # noqa: E402
 
 GROUP_ROWS = 30
 GROUPS = {"with": 2, "none": 2, "mixed": 3}
@@ -196,6 +200,38 @@ def mutation_proof() -> None:
         print(f"PASS mutation geo {name}: fails")
 
 
+# PROJJSON of a CRS, which a board never writes. It makes the schema follow its
+# $ref to projjson.schema.json.
+WGS84 = {"type": "GeographicCRS", "name": "WGS 84",
+         "datum": {"type": "GeodeticReferenceFrame", "name": "World Geodetic System 1984",
+                   "ellipsoid": {"name": "WGS 84", "semi_major_axis": 6378137,
+                                 "inverse_flattening": 298.257223563}}}
+
+
+@no_network()
+def crs_without_network() -> None:
+    """The crs rule comes from the pinned PROJJSON schema, never from proj.org (#338)."""
+    def with_crs(crs: object) -> dict:
+        document = json.loads(footer_contract.GEO_NO_BBOX)
+        document["columns"]["geometry"]["crs"] = crs
+        return document
+
+    validator = footer_contract.geo_validator()
+    assert validator.is_valid(with_crs(WGS84)), "a PROJJSON crs is valid"
+    assert validator.is_valid(with_crs(None)), "a null crs is valid"
+    for name, crs in {"text": "OGC:CRS84", "unknown type": WGS84 | {"type": "FlatCRS"},
+                      "no name": {k: v for k, v in WGS84.items() if k != "name"}}.items():
+        assert not validator.is_valid(with_crs(crs)), f"mutation not caught: crs {name}"
+    # Without the pinned copy the same check needs the network, and the guard sees it.
+    try:
+        Draft7Validator(validator.schema).is_valid(with_crs(None))
+    except Exception as error:
+        assert "must not use the network" in "".join(traceback.format_exception(error)), error
+    else:
+        raise AssertionError("the network guard let the schema download pass")
+    print("PASS geo crs checked against the pinned PROJJSON schema with no network")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sanitize", action="store_true")
@@ -204,6 +240,7 @@ def main() -> None:
     common = root / "firmware/common"
     pa.register_extension_type(GeoArrowWkb())
     mutation_proof()
+    crs_without_network()
     with tempfile.TemporaryDirectory(prefix="aq-geoparquet-") as directory:
         executable = Path(directory) / "geo-fixture"
         command = ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror"]
