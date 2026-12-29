@@ -260,7 +260,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           notes="Unsigned app images built from ${TAG} at ${GITHUB_SHA}. "
-          notes+="Signed images are added by the owner before publishing, "
+          notes+="A file that ends in .signed.bin, if there is one, was signed and added by the owner, "
           notes+="see docs/shared/development.md#cutting-a-release. "
           notes+="The first-flash.hex files are for factory boards only. Never use one on a board that "
           notes+="already runs OpenSensor, see docs/shared/first-flash.md."
@@ -278,9 +278,16 @@ jobs:
             }
             notes+=$'\n'"$(jq -r '"| \(.board) | \(.project_name)-\(.variant) | `\(.firmware)` | `\(.idf_version)` |"' "${file}")"
           done
+          # A tag with a pre-release part, such as v0.1.0-rc.1, is marked, so
+          # GitHub never shows it as the latest release once it is published.
+          prerelease=()
+          if [[ "${TAG}" == *-* ]]; then
+            prerelease=(--prerelease)
+          fi
           gh release create "${TAG}" dist/* \
             --repo "${GITHUB_REPOSITORY}" \
             --draft \
             --verify-tag \
+            "${prerelease[@]}" \
             --title "${TAG}" \
             --notes "${notes}"

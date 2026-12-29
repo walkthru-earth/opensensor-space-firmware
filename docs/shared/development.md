@@ -996,6 +996,8 @@ commits after a shorter tag or drops it, see
 refuse any other tag before they build or upload. `release-workflow-test` runs
 the workflow's own check line in bash against good and bad tags, and the OTA
 host test parses the same good tags.
+A tag with a pre-release part, such as `v0.0.1-rc.1`, gives a draft marked as a
+pre-release, so GitHub never shows it as the latest release.
 
 `pixi run release-identity` then fails the board leg unless the app image
 names the tag as its app version (not `-dirty`), its project name matches the
@@ -1087,6 +1089,8 @@ Run these from the repository root, with `v1.2.0` standing for the new tag.
    ```
 
 4. Sign the app images with the local key, see [Local app signing](#local-app-signing).
+   Skip this step and the next one for a release that the owner does not sign. The
+   draft is then complete with its own `SHA256SUMS`.
 
    ```sh
    pixi run release-sign --out exports/release-v1.2.0/signed exports/release-v1.2.0/unsigned/*.bin
@@ -1104,7 +1108,26 @@ Run these from the repository root, with `v1.2.0` standing for the new tag.
      exports/release-v1.2.0/SHA256SUMS
    ```
 
-6. Review the draft on GitHub, then publish it.
+6. Put the text for people above the table of the draft. It is in
+   [release-notes.md](release-notes.md). Do this **once**, on the day the page goes
+   out, from an up to date `main`, after the last open place is filled in there. A
+   second run would put the whole text in twice. For a later correction edit
+   `notes.md` and run only the last command again.
+
+   Check each sentence against this release first. The first command must print
+   nothing, since each line it prints still has an open place. The `sed` leaves out
+   the title and the draft note.
+
+   ```sh
+   sed -n '/^This is the/,$p' docs/shared/release-notes.md | grep -n OPEN
+   gh release view v1.2.0 --json body --jq .body > exports/release-v1.2.0/table.md
+   { sed -n '/^This is the/,$p' docs/shared/release-notes.md; echo; cat exports/release-v1.2.0/table.md; } \
+     > exports/release-v1.2.0/notes.md
+   gh release edit v1.2.0 --notes-file exports/release-v1.2.0/notes.md
+   ```
+
+7. Review the draft on GitHub, then publish it. A published release and its tag
+   cannot be changed later, only its title and text can.
 
    ```sh
    gh release edit v1.2.0 --draft=false
