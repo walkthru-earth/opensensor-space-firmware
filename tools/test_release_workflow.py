@@ -54,6 +54,10 @@ IDENTITY = re.compile(r'^pixi run release-identity --board "\$\{BOARD\}" --app "
 FIRST_FLASH = ['pixi run first-flash-image make --board "${BOARD}" --build "${build}" \\',
                '--out "dist/${stem}.first-flash.hex"']
 IDENTITY_TAG = re.compile(r'^jq -e --arg tag "\$\{TAG\}" \'\.app_version == \$tag\' "\$\{file\}" >/dev/null \|\| \{$')
+# The whole gh release create call. A flag has a short form too, such as -p for
+# --prerelease, so the call is compared as a whole and not searched for flags.
+CREATE = ['gh release create "${TAG}" dist/* \\', '--repo "${GITHUB_REPOSITORY}" \\', "--draft \\", "--verify-tag \\",
+          '"${prerelease[@]}" \\', '--title "${TAG}" \\', '--notes "${notes}"']
 PERMISSIONS = {
     "build": {"contents": "read"},
     "assemble": {},
@@ -211,6 +215,10 @@ def check(text: str) -> list[str]:
     if blocks != [["prerelease=(--prerelease)"]] or \
             marks != ["prerelease=()", "prerelease=(--prerelease)", '"${prerelease[@]}" \\']:
         found.append("gh release create must mark a pre-release tag, and no other, with --prerelease")
+    lines = [line.strip() for line in release_run.splitlines()]
+    at = next((i for i, line in enumerate(lines) if line.startswith("gh release create")), len(lines))
+    if lines[at:] != CREATE:
+        found.append(f"gh release create must be the last command and exactly {CREATE}")
     if "--draft=false" in text or "--latest" in text or re.search(r"\bdraft\W{0,3}false", text):
         found.append("the workflow must never publish")
     # gh api and curl could patch or publish a release behind gh release.
@@ -298,6 +306,12 @@ MUTATIONS = [
      "            prerelease=(--prerelease)\n          fi\n          prerelease=()\n"),
     ("pre-release mark set again after the block", "            prerelease=(--prerelease)\n          fi\n",
      "            prerelease=(--prerelease)\n          fi\n          prerelease+=(--prerelease)\n"),
+    ("pre-release mark on every tag, short flag", '            "${prerelease[@]}" \\\n',
+     '            "${prerelease[@]}" \\\n            -p \\\n'),
+    ("pre-release mark on every tag, short flag on the first line", 'gh release create "${TAG}" dist/* \\\n',
+     'gh release create -p "${TAG}" dist/* \\\n'),
+    ("pre-release mark on every tag, joined short flags", "            --draft \\\n",
+     "            --draft \\\n            -dp \\\n"),
     ("tag regex weakened", f'=~ {TAG_PATTERN} ]]', '=~ ^v ]]'),
     ("tag regex back to any text", f'=~ {TAG_PATTERN} ]]', '=~ ^v[0-9A-Za-z._-]+$ ]]'),
     ("build describe check dropped", f' || [[ "${{REF_NAME}}" =~ {DESCRIBE_PATTERN} ]]', ""),
