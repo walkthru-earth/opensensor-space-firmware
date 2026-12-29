@@ -204,9 +204,13 @@ def check(text: str) -> list[str]:
         if not re.search(rf"^\s*{flag} \\$", release_run, re.M):
             found.append(f"gh release create must pass {flag}")
     # An unmarked v0.1.0-rc.1 would show as the latest release once published.
+    # A marked v0.1.0 would never show as it. So the mark starts empty, is set in
+    # the one block and is used once, and no other line touches it.
     blocks = if_blocks(release_run, re.compile(r'^if \[\[ "\$\{TAG\}" == \*-\* \]\]; then$'))
-    if blocks != [["prerelease=(--prerelease)"]] or not re.search(r'^\s*"\$\{prerelease\[@\]\}" \\$', release_run, re.M):
-        found.append("gh release create must mark a pre-release tag with --prerelease")
+    marks = [line.strip() for line in release_run.splitlines() if "prerelease" in line]
+    if blocks != [["prerelease=(--prerelease)"]] or \
+            marks != ["prerelease=()", "prerelease=(--prerelease)", '"${prerelease[@]}" \\']:
+        found.append("gh release create must mark a pre-release tag, and no other, with --prerelease")
     if "--draft=false" in text or "--latest" in text or re.search(r"\bdraft\W{0,3}false", text):
         found.append("the workflow must never publish")
     # gh api and curl could patch or publish a release behind gh release.
@@ -287,6 +291,13 @@ MUTATIONS = [
     ("verify-tag removed", "            --verify-tag \\\n", ""),
     ("pre-release mark removed", '            "${prerelease[@]}" \\\n', ""),
     ("pre-release mark on no tag", '"${TAG}" == *-* ]]', '"${TAG}" == "" ]]'),
+    ("pre-release mark on every tag", '            "${prerelease[@]}" \\\n',
+     '            "${prerelease[@]}" \\\n            --prerelease \\\n'),
+    ("pre-release mark from the start", "          prerelease=()\n", "          prerelease=(--prerelease)\n"),
+    ("pre-release mark emptied after the block", "            prerelease=(--prerelease)\n          fi\n",
+     "            prerelease=(--prerelease)\n          fi\n          prerelease=()\n"),
+    ("pre-release mark set again after the block", "            prerelease=(--prerelease)\n          fi\n",
+     "            prerelease=(--prerelease)\n          fi\n          prerelease+=(--prerelease)\n"),
     ("tag regex weakened", f'=~ {TAG_PATTERN} ]]', '=~ ^v ]]'),
     ("tag regex back to any text", f'=~ {TAG_PATTERN} ]]', '=~ ^v[0-9A-Za-z._-]+$ ]]'),
     ("build describe check dropped", f' || [[ "${{REF_NAME}}" =~ {DESCRIBE_PATTERN} ]]', ""),

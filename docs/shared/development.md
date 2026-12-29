@@ -1083,6 +1083,8 @@ Run these from the repository root, with `v1.2.0` standing for the new tag.
    ```
 
 4. Sign the app images with the local key, see [Local app signing](#local-app-signing).
+   Skip this step and the next one for a release that the owner does not sign. The
+   draft is then complete with its own `SHA256SUMS`.
 
    ```sh
    pixi run release-sign --out exports/release-v1.2.0/signed exports/release-v1.2.0/unsigned/*.bin
@@ -1102,9 +1104,11 @@ Run these from the repository root, with `v1.2.0` standing for the new tag.
 
 6. Put the text for people above the table of the draft. It is in
    [release-notes.md](release-notes.md). Check each sentence against this
-   release first. The `sed` leaves out its title and the draft note.
+   release first. The first command must print nothing, since each line it prints
+   still has an open place. The `sed` leaves out the title and the draft note.
 
    ```sh
+   sed -n '/^This is the/,$p' docs/shared/release-notes.md | grep -n OPEN
    gh release view v1.2.0 --json body --jq .body > exports/release-v1.2.0/table.md
    { sed -n '/^This is the/,$p' docs/shared/release-notes.md; echo; cat exports/release-v1.2.0/table.md; } \
      > exports/release-v1.2.0/notes.md
