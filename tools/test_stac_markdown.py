@@ -3,7 +3,7 @@ firmware/common/stac (#144).
 
 Builds tools/test_stac_markdown.cpp and proves five things.
 
-1. The vendored fixtures are the bytes of stac-opensensor commit a4140af6
+1. The vendored fixtures are the bytes of stac-opensensor commit d5d891f9
    (tools/fixtures/stac/SHA256SUMS), and markdown_cases.json came from
    portolan.mjs at that commit.
 2. render_markdown() gives the bytes of portolan.mjs renderCollectionReadme
@@ -64,7 +64,7 @@ def escape_text(text: str) -> str:
 
 
 def markdown_errors(kind: str, text: str, doc: dict) -> list[str]:
-    """portolan.mjs markdownErrors at a4140af6."""
+    """portolan.mjs markdownErrors at d5d891f9."""
     errors = []
     lines = text.split("\n")
     first = lines[0] if lines else ""
@@ -462,7 +462,7 @@ def main() -> None:
     args = parser.parse_args()
     manifest()
     cases = json.loads((FIXTURES / "markdown_cases.json").read_text())
-    require(cases["portolan_sha256"] == PORTOLAN_SHA256, "markdown_cases.json is not from portolan.mjs at a4140af6")
+    require(cases["portolan_sha256"] == PORTOLAN_SHA256, "markdown_cases.json is not from portolan.mjs at d5d891f9")
     resolve_collections(cases)
     names = [case["name"] for case in cases["cases"]]
     require(len(set(names)) == len(names), "markdown case names repeat")

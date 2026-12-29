@@ -69,7 +69,7 @@ glue is `firmware/common/logger/src/os_logger_upload.*` and
   `static_assert`s. The STAC Collection builder's `kMaxPrefixBytes` must
   stay at least `kMaxGlobLocation`, `tools/test_upload.py` checks it.
 - `glob_location`, `storage_scheme_type` and `storage_platform` match
-  stac-opensensor `targetOf` at a4140af6. The glob is `s3://<bucket>`,
+  stac-opensensor `targetOf` at d5d891f9. The glob is `s3://<bucket>`,
   `gs://<bucket>`, `s3://<account>/<product>` for source.coop or
   `az://<container>`, then the prefix and tree folder. A public endpoint is the
   platform as stored, never with `{bucket}.`, and `https://data.source.coop`

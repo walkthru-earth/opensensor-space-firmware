@@ -333,6 +333,13 @@
               "type",
               "platform"
             ],
+            "properties": {
+              "region": {
+                "description": "The region of the store, 1 to 32 lower case letters, digits and hyphens.",
+                "type": "string",
+                "pattern": "^[a-z0-9-]{1,32}$"
+              }
+            },
             "if": {
               "properties": {
                 "type": {

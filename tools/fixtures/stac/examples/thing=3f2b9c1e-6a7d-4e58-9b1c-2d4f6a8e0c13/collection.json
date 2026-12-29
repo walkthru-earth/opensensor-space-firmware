@@ -9,8 +9,8 @@
     "https://schemas.portolan-sdi.org/incubating/partition/v1.0.0/schema.json",
     "https://stac-extensions.github.io/storage/v2.0.0/schema.json",
     "https://schemas.portolan-sdi.org/portolan/v0.3.0/schema.json",
-    "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/schema.json",
-    "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/profile.json"
+    "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/schema.json",
+    "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/profile.json"
   ],
   "id": "3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13",
   "title": "Osu air sensor",
@@ -38,11 +38,11 @@
       ]
     },
     {
-      "name": "Walkthru.Earth",
+      "name": "Source Cooperative",
       "roles": [
         "host"
       ],
-      "url": "https://walkthru.earth"
+      "url": "https://source.coop/walkthru-earth/opensensor-space"
     }
   ],
   "updated": "2026-10-24T13:14:50.412328Z",
@@ -1259,10 +1259,10 @@
     },
     {
       "rel": "describedby",
-      "href": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/2c290185a4db613935b36ff46ba6869b48ce45d7/docs/shared/templates/m5stack-cores3/66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6.json",
+      "href": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/d0b1ae8b018d7f68b57044978b5bea94c6fcad3b/docs/shared/templates/m5stack-cores3/66a8ddb5c75809db24018273705fbe1a53899818fcebce878d7846e235c80fa6.json",
       "type": "application/json",
       "title": "Board template",
-      "file:checksum": "12208fe6cad169ea26034dbb8daec7ca669b9f3c24d6fd679d50b786ffbdf7a95a13"
+      "file:checksum": "1220e5df3fbdd5296f2249354b94f70983085bff161a5d0881a1748a91183748c425"
     },
     {
       "rel": "via",

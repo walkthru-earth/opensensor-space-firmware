@@ -617,8 +617,8 @@ malformed credential cannot be echoed into the diagnostic ring.
 
 **Built (#144).** [Decision record 0006](decisions/0006-upload-to-any-object-storage.md)
 fixed it on 2026-12-17. The target model follows the stac-opensensor profile
-[Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/PROFILE.md#upload-targets)
-at commit `a4140af6`. Every board builds with `CONFIG_OS_UPLOAD_ENABLE`, takes
+[Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/d5d891f9e78fcb07909211db6fd7d9035fb989ff/PROFILE.md#upload-targets)
+at commit `d5d891f9`. Every board builds with `CONFIG_OS_UPLOAD_ENABLE`, takes
 the `up.` keys below and answers `GET_CONFIG` pages 8 to 12. Nothing uploads
 until the owner commits a target and sets `up.on=1`. A build without the
 upload layer answers page 8 with `ERROR` 1 `detail="page"` and refuses every
@@ -780,7 +780,7 @@ a credential belongs to one provider.
 
 The device builds each request URL and the Collection `storage:schemes`
 entry from the same fields, as the profile's
-[Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/PROFILE.md#upload-targets)
+[Upload targets](https://github.com/walkthru-earth/stac-opensensor/blob/d5d891f9e78fcb07909211db6fd7d9035fb989ff/PROFILE.md#upload-targets)
 table asks. `<e>` is `up.endpoint`, `<scheme>` and `<host>` its parts.
 
 | Target | Request URL | `partition:glob` starts | `storage:schemes.upload` |
@@ -803,7 +803,7 @@ fixed. A board never follows a redirect.
 #### Public endpoint
 
 The rules are in the profile,
-[Public endpoint](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/PROFILE.md#public-endpoint).
+[Public endpoint](https://github.com/walkthru-earth/stac-opensensor/blob/d5d891f9e78fcb07909211db6fd7d9035fb989ff/PROFILE.md#public-endpoint).
 
 A `generic` target can upload to one address while people read the same objects
 at another, for example through a gateway that speaks S3. `up.public_endpoint`
@@ -1092,7 +1092,7 @@ object lands, so a commit that changes only those keeps the ledger.
   earlier build wrote, stay on the card unread.
 - After a firmware update the Thing Collection names the board template of
   the running firmware, which writes the latest file. The profile
-  ([Writers](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/PROFILE.md#writers))
+  ([Writers](https://github.com/walkthru-earth/stac-opensensor/blob/d5d891f9e78fcb07909211db6fd7d9035fb989ff/PROFILE.md#writers))
   takes the template link from the file with the latest `end_datetime`.
   Each Parquet keeps its own footer `template.href`, so files from an older
   template still name it. Until the first file of the running firmware is

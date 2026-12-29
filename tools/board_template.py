@@ -21,7 +21,7 @@ from jsonschema import Draft7Validator, FormatChecker
 from referencing import Registry, Resource
 
 SCHEMAS = Path(__file__).resolve().parent / "stac_opensensor/v0.2.0"
-SPEC = "https://github.com/walkthru-earth/stac-opensensor (a4140af6d04bdbe149dfee002295dde9b6c4754e)"
+SPEC = "https://github.com/walkthru-earth/stac-opensensor (d5d891f9e78fcb07909211db6fd7d9035fb989ff)"
 CHUNK = 74
 
 

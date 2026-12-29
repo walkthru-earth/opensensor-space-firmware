@@ -2,47 +2,47 @@
   "sources": [
     {
       "repo": "https://github.com/walkthru-earth/stac-opensensor",
-      "commit": "a4140af6d04bdbe149dfee002295dde9b6c4754e",
+      "commit": "d5d891f9e78fcb07909211db6fd7d9035fb989ff",
       "folder": "tools/stac_opensensor",
       "files": {
         "PROFILE.md": {
           "from": "PROFILE.md",
-          "sha256": "bdd314cde3f33378ad5535563f589dab42fa39ba64f2a531697e1084099eabca",
+          "sha256": "f999adf16fb48b51f455207736c2bf7af3b78095af1a6a5ece7e7f064c21c172",
           "links_rewritten": true
         },
         "fixtures/upload-targets.json": {
           "from": "fixtures/upload-targets.json",
-          "sha256": "cbec02d7ff5a3f69b5e5c7453d2a7f4415232b63dc96dbeba1e196ec3352e3d2"
+          "sha256": "b074c3ea0a026d74bc06ca408f16660b10aa0c19bf31548920d7b5c35a8c3de3"
         },
         "footers/m5stack-cores3.json": {
           "from": "footers/m5stack-cores3.json",
-          "sha256": "7d013376e59033d7b113143d7444cb772be428cc6e745ad641f4b3a670fd4caa",
+          "sha256": "2a0d67fd669603bdf94a54f31b9ab011070c06c173203eb65c03fbbbde8bbd7d",
           "same_as": [
             "tools/fixtures/stac/footers/m5stack-cores3.json"
           ]
         },
         "registry/columns.json": {
           "from": "registry/columns.json",
-          "sha256": "97dda5993321e0bc67042e3e5f4c51547c15c3f913365e110a9da83f465cf4d9"
+          "sha256": "d6bc1d7fd676e14418de18be0f9a2e3b4cfaffe9892ed5d49ae09ed5d7b3eefc"
         },
         "registry/properties.json": {
           "from": "registry/properties.json",
-          "sha256": "bed3ff6969acba1b8a413426a768b6e7b5dfd7f9dfe1da18f8bf8533aeb21bb3"
+          "sha256": "ecf4826081a954fcb62a25edc959d42922109583e03e4b82655dd85b979f6bfd"
         },
         "registry/scales.json": {
           "from": "registry/scales.json",
-          "sha256": "1b0bd3aa8ddf81dfa1d44068c3e133fb9b9edb145da1dae6e100b62f2aa6cc3e",
+          "sha256": "390a62c7c0a3c4b301d74a691294faf08b5989638786812b76ad0df28631600d",
           "same_as": [
             "tools/fixtures/stac/registry/scales.json"
           ]
         },
         "v0.2.0/footer.json": {
           "from": "json-schema/footer.json",
-          "sha256": "7757e4759b8d828d2a2984284190faa34a1fab05fa37c7b6d383e242ac7c824d"
+          "sha256": "484ff2683e523a65ad0189e0eb390c8951944072b9e8d5a6edc7d53842ca0073"
         },
         "v0.2.0/profile.json": {
           "from": "json-schema/profile.json",
-          "sha256": "2a46366b5d2721b35237f508ba7060fd6ee847991f1685d718fe4ce81905952a",
+          "sha256": "0fc6cbc6f8952550ae175c1127ea9420698dc969c18d2093796ff23a67cef2ba",
           "same_as": [
             "tools/fixtures/stac/json-schema/profile.json"
           ]

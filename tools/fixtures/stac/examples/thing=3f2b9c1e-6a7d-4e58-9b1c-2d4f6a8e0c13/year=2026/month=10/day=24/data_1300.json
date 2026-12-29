@@ -6,8 +6,8 @@
     "https://stac-extensions.github.io/file/v2.1.0/schema.json",
     "https://stac-extensions.github.io/grid/v1.1.0/schema.json",
     "https://stac-extensions.github.io/anonymized-location/v1.0.0/schema.json",
-    "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/schema.json",
-    "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/profile.json"
+    "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/schema.json",
+    "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/profile.json"
   ],
   "id": "2026-10-24_data_1300",
   "collection": "3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13",

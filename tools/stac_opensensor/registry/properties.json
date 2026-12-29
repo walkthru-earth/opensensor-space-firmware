@@ -1,5 +1,5 @@
 {
-  "$schema": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/registry.json",
+  "$schema": "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/registry.json",
   "type": "OpenSensorPropertyRegistry",
   "properties": {
     "http://vocab.nerc.ac.uk/collection/P07/current/CFSN0023/": {

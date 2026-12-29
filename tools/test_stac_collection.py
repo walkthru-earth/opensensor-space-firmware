@@ -2,7 +2,7 @@
 
 Builds tools/test_stac_collection.cpp and proves five things.
 
-1. The vendored stac-opensensor fixtures are the bytes of commit a4140af6
+1. The vendored stac-opensensor fixtures are the bytes of commit d5d891f9
    (tools/fixtures/stac/SHA256SUMS), and collection_cases.json came from
    canonical.mjs at that commit.
 2. latest_file() picks the file canonical.mjs latestFile picks, for every list
@@ -51,7 +51,7 @@ from test_stac_item import (FIXTURES, SANITIZE, board_dir, differences, key_orde
 
 ROOT = Path(__file__).resolve().parent.parent
 COMMON = ROOT / "firmware/common"
-CANONICAL_SHA256 = "7b3fad20e89476aed106d54bedf1263864fd3ddd7c8f71fa0db37561ea1a7ddb"
+CANONICAL_SHA256 = "1e001568d9054765f26e30f2bb8d8d23c197e1d6375e8ccec8a12904282bbfbd"
 # os_stac_item.h, which holds rfc3339() and Mobility, reads the generated
 # field tables of a board. The Collection itself is board neutral, so any
 # board's tables do.
@@ -215,7 +215,7 @@ def year_of(text: str) -> int:
 
 
 def portolan_errors(doc: dict) -> list[str]:
-    """checks.mjs portolanErrors at a4140af6."""
+    """checks.mjs portolanErrors at d5d891f9."""
     errors = []
     providers = doc.get("providers") or []
     hosts = [p for p in providers if "host" in (p.get("roles") or [])]
@@ -1034,7 +1034,7 @@ def main() -> None:
     manifest()
     cases = json.loads((FIXTURES / "collection_cases.json").read_text())
     require(cases["canonical_sha256"] == CANONICAL_SHA256,
-            "collection_cases.json is not from canonical.mjs at a4140af6")
+            "collection_cases.json is not from canonical.mjs at d5d891f9")
     names = [case["name"] for case in cases["collections"]]
     require(len(set(names)) == len(names), "collection case names repeat")
     require(set(EXAMPLES) <= set(names), "a base case is missing")

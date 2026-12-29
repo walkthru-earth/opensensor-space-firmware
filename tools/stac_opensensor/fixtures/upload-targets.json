@@ -199,6 +199,27 @@
         }
       },
       "https": "https://upload.example.org/sensors/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/"
+    },
+    {
+      "name": "a region of 32 bytes",
+      "target": {
+        "kind": "s3",
+        "flavor": "generic",
+        "bucket": "sensors",
+        "endpoint": "https://upload.example.org",
+        "region": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "partition_glob": "s3://sensors/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/year=*/month=*/day=*/*.parquet",
+      "storage_schemes": {
+        "upload": {
+          "type": "custom-s3",
+          "platform": "https://upload.example.org",
+          "bucket": "sensors",
+          "region": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "title": "S3 compatible object storage"
+        }
+      },
+      "https": "https://upload.example.org/sensors/thing=3f2b9c1e-6a7d-4e58-9b1c-2d4f6a8e0c13/"
     }
   ],
   "refused": [
@@ -655,6 +676,106 @@
         "account": "mysensors",
         "container": "opensensor",
         "public_endpoint": "https://read.example.org"
+      }
+    },
+    {
+      "name": "a region in capitals",
+      "target": {
+        "kind": "s3",
+        "flavor": "generic",
+        "bucket": "sensors",
+        "endpoint": "https://upload.example.org",
+        "region": "RegionOne"
+      }
+    },
+    {
+      "name": "a region with an underscore",
+      "target": {
+        "kind": "s3",
+        "flavor": "generic",
+        "bucket": "sensors",
+        "endpoint": "https://upload.example.org",
+        "region": "us_east_1"
+      }
+    },
+    {
+      "name": "a region with a space",
+      "target": {
+        "kind": "s3",
+        "flavor": "generic",
+        "bucket": "sensors",
+        "endpoint": "https://upload.example.org",
+        "region": "us east 1"
+      }
+    },
+    {
+      "name": "a region with a quote",
+      "target": {
+        "kind": "s3",
+        "flavor": "generic",
+        "bucket": "sensors",
+        "endpoint": "https://upload.example.org",
+        "region": "us-east-1'"
+      }
+    },
+    {
+      "name": "a region with a line break at the end",
+      "target": {
+        "kind": "s3",
+        "flavor": "generic",
+        "bucket": "sensors",
+        "endpoint": "https://upload.example.org",
+        "region": "us-east-1\n"
+      }
+    },
+    {
+      "name": "a region that is not ASCII",
+      "target": {
+        "kind": "s3",
+        "flavor": "generic",
+        "bucket": "sensors",
+        "endpoint": "https://upload.example.org",
+        "region": "région"
+      }
+    },
+    {
+      "name": "a region of 33 bytes",
+      "target": {
+        "kind": "s3",
+        "flavor": "generic",
+        "bucket": "sensors",
+        "endpoint": "https://upload.example.org",
+        "region": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "a region in capitals behind Source Cooperative",
+      "target": {
+        "kind": "s3",
+        "flavor": "generic",
+        "bucket": "my-org",
+        "endpoint": "https://upload.example.org",
+        "region": "US-WEST-2",
+        "prefix": "air",
+        "public_endpoint": "https://data.source.coop"
+      }
+    },
+    {
+      "name": "a region in capitals on Amazon S3",
+      "target": {
+        "kind": "s3",
+        "flavor": "aws",
+        "bucket": "my-sensors",
+        "region": "EU-WEST-1"
+      }
+    },
+    {
+      "name": "a region of 33 bytes on Amazon S3",
+      "target": {
+        "kind": "s3",
+        "flavor": "aws",
+        "bucket": "my-sensors",
+        "region": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       }
     }
   ]
