@@ -7,7 +7,7 @@ C++ contract tests and cannot prove behavior on a physical board.
 | Need | Tool / gate |
 | --- | --- |
 | Parquet footer/writer and reader compatibility | `parquet-test --sanitize`, `inspect_parquet.py` |
-| Native GEOMETRY column and the `geo` footer key through the real writer, read by PyArrow and DuckDB. The schemas come from `tools/geoparquet`, and `no_network.py` fails the test when Python reaches for the network | `geoparquet-test` |
+| Native GEOMETRY column and the `geo` footer key through the real writer, read by PyArrow and DuckDB. The schemas come from `tools/geoparquet`. Only its `crs` check runs inside `no_network.py`, which fails it when the Python `socket` module reaches for the network | `geoparquet-test` |
 | Footer reader and Iceberg DataFile metrics | `reader-test` (ASan + UBSan, crafted footers, fuzz loop) |
 | File size, footer share and host encoding or compaction variants | `size-survey`, `size-survey-test` |
 | Host compactor prototype (#136). Reads the dated Hive tree with explicit `hive_types`, writes one sorted LZ4_RAW Parquet V2 file per board and month or day under a separate prefix with the device field ids, a `thing_id` column (field id 1001) and UTC kept as `TIMESTAMP(MICROS, UTC)`, checks rows, content hashes, types and codecs, never overwrites and never touches sources. `measure` is the raw against compacted reader benchmark, `ducklake` runs DuckLake on copies in scratch and needs the network once | `compact compact|verify|measure|ducklake`, `compact-test --sanitize` |

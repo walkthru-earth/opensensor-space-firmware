@@ -179,9 +179,8 @@ copies of [stac-opensensor](https://github.com/walkthru-earth/stac-opensensor)
 at commit `a4140af6d04bdbe149dfee002295dde9b6c4754e`. The schemas,
 registries and the example are unmodified. In `PROFILE.md` only the relative
 links to other files are rewritten, as absolute links at its commit.
-[`tools/stac_opensensor_draft/upload-targets.json`](tools/stac_opensensor_draft/upload-targets.json)
-is an unmodified copy from an open draft of the same repository, at the commit in
-[`tools/contract_copies.json`](tools/contract_copies.json). Copyright (c) 2025-2026 Walkthru.Earth, licensed
+[`tools/stac_opensensor/fixtures/upload-targets.json`](tools/stac_opensensor/fixtures/upload-targets.json)
+is an unmodified copy from the same repository and commit. Copyright (c) 2025-2026 Walkthru.Earth, licensed
 [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). The host contract
 tests use them to validate the board templates, the scales the templates
 copy and the `opensensor` Parquet footer each board writes. The files are
