@@ -268,6 +268,7 @@ and the worker never waits on the network.
 3. **Record.** After a 2xx or a 412 the upload task posts `upload-ledger` with the entry. The worker appends
    and syncs the line. A 412 that is not our own retry is recorded as `taken`
    and not as uploaded, see [0007](0007-predictable-names-and-day-index.md).
+   The Item of such a file is only read, and its line has the etag `unsent`.
 4. **Render.** For the Collection, README.md and AGENTS.md the worker renders
    the bytes into a bounded PSRAM buffer and hands its ownership to the
    upload task, which hashes and puts it and then frees it.

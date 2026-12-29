@@ -1075,10 +1075,18 @@ object lands, so a commit that changes only those keeps the ledger.
   a generic Backblaze target in `auto`, they carry no write precondition and
   can replace an object of the same name. Switching back finds the old
   ledger and uploads only what is new.
-- `osup/ext`, the uploaded extent the Collection reports, belongs to one
+- `osup/ext`, the extent the Collection reports, belongs to one
   ledger. Version 2 carries the ledger id, so a switch rebuilds it from the
   File Items recorded in the new ledger during the census, and a record from
   another ledger is never folded into it.
+- A new destination can lead to files that are there already, for example a
+  gateway in front of the same folder. Each of them answers 412 and counts in
+  `taken`. The device then reads the File Item on the card and records it with the
+  etag `unsent` and its extent. It sends nothing for it. The Collection goes up
+  after that, so its range covers every file that is on the card and in the store.
+  A file that is in the store and no longer on the card is not covered. A `taken`
+  line without such an Item, from an earlier build, is completed on the first walk
+  after the update.
 - `up.forget` and a destination change never delete a ledger. Ledger folders
   of earlier destinations, and a `upload/ledger/thing=<uuid>/` folder an
   earlier build wrote, stay on the card unread.
@@ -1250,15 +1258,15 @@ Page 8 for each kind, with example values.
 
 | Key | Meaning |
 | --- | --- |
-| `state` | `off` (`up.on` is 0), `no_target` (on, but `complete` is 0), `wait_network` (no Wi-Fi IP), `wait_clock` (no UTC from the phone or network time this boot, the RTC alone never counts), `wait_storage` (the card is not usable, so the ledger is not), `backoff` (a transient error, see `retry_s`), `stopped` (needs the owner, see `err`), `uploading` (objects pending) or `idle` (caught up) |
+| `state` | `off` (`up.on` is 0), `no_target` (on, but `complete` is 0), `wait_network` (no Wi-Fi IP), `wait_clock` (no UTC from the phone or network time this boot, the RTC alone never counts), `wait_storage` (the card is not usable, so the ledger is not), `backoff` (a transient error, see `retry_s`), `stopped` (needs the owner, see `err`), `uploading` (objects pending, or Items of `taken` files still to be read, then `queued` can be 0) or `idle` (caught up) |
 | `collection` | whether the device can publish the Thing Collection. `ok`, `no_target` (no complete target), `no_provider` (`owner.provider` is empty), `no_host_url` (the owner hosts the bucket and `owner.url` is empty, so the `host` provider has no `url` as the profile requires) or `no_source_url` (a [mirror](#providers-and-mirrors) with no `up.source_url`) |
 | `err` | the last error class, null after the next success. Classes are listed below |
 | `code` | the provider error code of that error, at most 40 bytes of `[A-Za-z0-9.]`, such as `AccessDenied` or `InvalidIdentityToken`, empty when none |
 | `http` | the HTTP status of the last response, null before any |
 | `retry_s` | whole seconds to the next attempt while `state` is `backoff`, at most 3600, else null |
-| `queued` | Parquet files and File Items still to upload, files of the slot in use included, counted by the last complete archive walk, null before the first walk of the boot. A u32 that saturates |
+| `queued` | Parquet files and File Items still to upload, files of the slot in use included and the Items of `taken` files not, counted by the last complete archive walk, null before the first walk of the boot. A u32 that saturates |
 | `done` | objects put since boot, or found there from our own lost retry, a u32 that saturates |
-| `taken` | files on the card whose name holds other bytes in the store, so they were not uploaded. Counted by the last complete archive walk like `queued`, so it is still there after a restart. Null before the first walk of the boot, a u32 that saturates |
+| `taken` | files on the card whose name the store had before, so they were not uploaded. The device does not compare the bytes, so they can be the same or others. Counted by the last complete archive walk like `queued`, so it is still there after a restart. Null before the first walk of the boot, a u32 that saturates |
 | `kib` | KiB put since boot, a u32 that saturates |
 | `last_ok` / `last_err` | Unix seconds of the last success and the last error since boot, null when none |
 | `test` | the last [test target](#test-target) result since boot |
@@ -1294,7 +1302,11 @@ store already has that name. The device tells two cases apart
 - **Taken.** Any other 412. The file counts in `taken` and never in `done`,
   `last_err` is set, the log says `PARQUET ERROR operation=upload reason=taken`,
   and the upload goes on with the next file. The file stays on the card and its
-  Item is not uploaded. When `taken` is above 0 the app warns the owner.
+  Item is not uploaded. The device reads the time range and the box from that
+  Item on the card, so the Thing Collection covers the file, see
+  [Ledger and destination](#ledger-and-destination). When `taken` is above 0 the
+  app tells the owner. The number alone does not say that the bytes differ. After
+  a change of the target it is normal, when the new one leads to the same files.
 
 `err` stays null in both cases and nothing backs off. Source.coop
 `ExpiredToken` refreshes the credentials and is not an error either.

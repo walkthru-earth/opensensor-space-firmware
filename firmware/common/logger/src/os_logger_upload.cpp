@@ -381,7 +381,7 @@ void run(Job &j, bool storage_ready) {
     if (!j.record)
       return;
     if (planner_memory)
-      planner_memory->planner.recorded(j.entry->name, j.entry->taken());
+      planner_memory->planner.recorded(*j.entry);
     if (j.entry->taken())
       oslog.printf("PARQUET ERROR operation=upload reason=taken file=%.*s\n",
                    static_cast<int>(j.entry->name.size()),

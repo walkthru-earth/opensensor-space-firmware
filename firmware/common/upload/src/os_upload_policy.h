@@ -222,9 +222,11 @@ struct FileTime {
 
 class LedgerView {
 public:
-  // The object needs no PUT any more, whatever the store answered.
+  // The object needs no PUT and no read any more, whatever the store answered.
+  // False for a `taken` Item whose line has no extent, as images before the
+  // `unsent` lines wrote it. That Item is still to be read.
   [[nodiscard]] virtual bool contains(std::string_view name) const = 0;
-  // The store holds other bytes under this name (0007).
+  // The store had this name before (0007). Nobody compared the bytes.
   [[nodiscard]] virtual bool taken(std::string_view name) const = 0;
 
 protected:
@@ -276,6 +278,9 @@ struct NextObject {
   ObjectKind kind = ObjectKind::Parquet;
   bool if_none_match = true;
   std::string_view content_type;
+  // A File Item to read for its extent and never to put, because the store had
+  // its Parquet or the Item itself already.
+  bool read_only = false;
 };
 
 // The next object to put from one archive listing, or nullopt when nothing
@@ -283,8 +288,10 @@ struct NextObject {
 // A Parquet is pending until the ledger records it. Its sidecar is pending
 // only once the ledger records the Parquet and not yet the sidecar, so a
 // sidecar never goes before its Parquet, a torn ledger tail included. The
-// sidecar of a `taken` Parquet would describe other bytes, so it never goes.
-// Files of the slot in use are skipped, they are not pending yet. The
+// sidecar of a `taken` Parquet may describe other bytes than the store has, so
+// it is `read_only`. It is never put, and its extent keeps the summary whole.
+// Files of the slot in use are skipped, they are not pending yet, but a
+// `read_only` one goes nowhere and does not wait. The
 // Collection is returned only when `collection_due` is set and no Parquet or
 // sidecar in the list is pending. Names admit_object refuses, empty files,
 // README.md and AGENTS.md (they go with the Collection) and every file of

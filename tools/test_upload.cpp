@@ -953,7 +953,8 @@ void test_ledger() {
   CHECK(sanitize_etag("a\nb") == "-");
   CHECK(sanitize_etag(std::string(65, 'a')) == "-");
   // Our own two words never come from a store.
-  CHECK(reply_etag("\"taken\"") == "-" && reply_etag("exists") == "-");
+  CHECK(reply_etag("\"taken\"") == "-" && reply_etag("exists") == "-" &&
+        reply_etag("unsent") == "-");
   CHECK(reply_etag("\"abc-2\"") == "abc-2");
 
   std::array<char, kLedgerLineMax> line{};
@@ -2609,6 +2610,14 @@ struct MemFs final : ArchiveFs {
   std::uint32_t ledger = kLedger;
   // NVS osup/put.
   std::optional<std::vector<std::uint8_t>> sent_put{};
+  // NVS osup/ext, the range of the summary and the ledger it belongs to.
+  struct Range {
+    std::uint32_t ledger = 0;
+    std::int64_t start_us = 0;
+    std::int64_t end_us = 0;
+    bool operator==(const Range &) const = default;
+  };
+  std::optional<Range> range{};
 
   std::expected<void, StorageError>
   list(Source source, std::string_view relative, EntrySink &sink) override {
@@ -2652,6 +2661,37 @@ struct MemFs final : ArchiveFs {
   }
 };
 
+// The summary rules of os_logger_upload_render.cpp, for the time only. The
+// union belongs to one ledger, and a census rebuilds it from the ledger lines.
+struct FakeSummary final : CensusSink {
+  explicit FakeSummary(MemFs &f) : fs(f) {}
+  MemFs &fs;
+  std::uint32_t ledger = 0;
+  std::optional<ItemExtent> found{};
+
+  void add(const ItemExtent &x, std::uint32_t id) {
+    MemFs::Range next{.ledger = id, .start_us = x.start_us, .end_us = x.end_us};
+    if (fs.range && fs.range->ledger == id) {
+      next.start_us = std::min(next.start_us, fs.range->start_us);
+      next.end_us = std::max(next.end_us, fs.range->end_us);
+    }
+    fs.range = next;
+  }
+  void begin() override { found.reset(); }
+  void extent(const ItemExtent &x) override {
+    if (!found)
+      found = x;
+    found->start_us = std::min(found->start_us, x.start_us);
+    found->end_us = std::max(found->end_us, x.end_us);
+  }
+  void end() override {
+    if (found)
+      add(*found, ledger);
+    else if (fs.range && fs.range->ledger != ledger)
+      fs.range.reset();
+  }
+};
+
 // The storage worker over MemFs, with the real Planner.
 struct FakeStorage final : StoragePort {
   explicit FakeStorage(MemFs &f) : fs(f) {}
@@ -2686,7 +2726,11 @@ struct FakeStorage final : StoragePort {
   std::vector<std::string> entry_names;
   int reads = 0;
   std::vector<std::uint32_t> plans_for;
-  CensusSink *sink = nullptr;
+  // Renders only what the summary holds, as the device does.
+  bool with_summary = false;
+  FakeSummary summary{fs};
+  // The range each rendered document had.
+  std::vector<MemFs::Range> published;
 
   std::expected<PlanReply, StorageError> plan(std::string_view own_thing,
                                               std::uint32_t ledger_id,
@@ -2695,7 +2739,8 @@ struct FakeStorage final : StoragePort {
       return std::unexpected(StorageError::NotReady);
     fs.ledger = ledger_id;
     plans_for.push_back(ledger_id);
-    return planner.plan(fs, own_thing, ledger_id, utc_s, sink);
+    summary.ledger = ledger_id;
+    return planner.plan(fs, own_thing, ledger_id, utc_s, &summary);
   }
   std::expected<std::size_t, StorageError>
   read(const PlannedObject &object, std::uint64_t offset,
@@ -2723,6 +2768,8 @@ struct FakeStorage final : StoragePort {
     if (fail_record)
       return std::unexpected(StorageError::Io);
     CHECK(ledger_id == fs.ledger);
+    if (entry.extent)
+      summary.add(*entry.extent, ledger_id);
     std::array<char, 512> path{};
     const auto p = ledger_day_path(ledger_id, entry.name, path);
     CHECK(p.has_value());
@@ -2737,7 +2784,7 @@ struct FakeStorage final : StoragePort {
     entry_names.emplace_back(entry.name);
     entries.push_back(entry);
     entries.back().name = entry_names.back();
-    planner.recorded(entry.name, entry.taken());
+    planner.recorded(entry);
     return {};
   }
   std::expected<std::span<const char>, RenderError>
@@ -2751,6 +2798,11 @@ struct FakeStorage final : StoragePort {
     platform = fields ? std::string(fields->platform) : std::string();
     if (render_error)
       return std::unexpected(*render_error);
+    if (with_summary) {
+      if (!fs.range || fs.range->ledger != context.ledger)
+        return std::unexpected(RenderError::NoFile);
+      published.push_back(*fs.range);
+    }
     rendered.push_back(kind);
     const std::string &bytes = kind == ObjectKind::Collection ? collection
                                : kind == ObjectKind::Readme   ? readme
@@ -4429,7 +4481,7 @@ void test_engine_remembered_replaced() {
 }
 
 // The Item goes after a Parquet that is sent or exists, never after a taken
-// one. Then it is not queued, not in the Collection and the upload ends.
+// one. Then it is not queued, only its extent is recorded, and the upload ends.
 void test_engine_taken_item() {
   RefSha256 hash;
   const std::string p1 = dated(26, 2300);
@@ -4474,10 +4526,11 @@ void test_engine_taken_item() {
     CHECK(!cloud.objects.contains(root + encoded(s1)));
     CHECK(cloud.objects.contains(root + encoded(s2)));
     CHECK(cloud.objects[root + encoded(p1)] == "other");
-    // Only the Item of the second file has an extent in the ledger.
-    CHECK(std::ranges::count_if(storage.entries, [](const LedgerEntry &x) {
-            return x.extent.has_value();
-          }) == 1);
+    // Both Items have an extent in the ledger, and the first one never went.
+    CHECK(storage.entries.size() == 4 && storage.entries[1].name == s1 &&
+          storage.entries[1].unsent() && storage.entries[1].extent);
+    CHECK(storage.entries[3].name == s2 && !storage.entries[3].unsent() &&
+          storage.entries[3].extent);
     CHECK(e.status().queued == 0 && e.status().taken == 1 &&
           e.status().done == 5);
     CHECK(fs.card == card);
@@ -4508,7 +4561,6 @@ void test_engine_taken_item() {
     Engine e(kRootConfig, target, hash, cloud, storage);
     CHECK(put_step(e, running()).verdict == Verdict::Taken);
     CHECK(storage.planner.queued() == 0 && storage.planner.taken() == 1);
-    // Nothing new of ours is in the store, so no Collection of a taken file.
     CHECK(storage.entries.size() == 1);
   }
   // `exists` lets the Item go.
@@ -4527,8 +4579,8 @@ void test_engine_taken_item() {
           steps[1].verdict == Verdict::Created);
     CHECK(e.status().taken == 0 && e.status().done == 7);
   }
-  // An Item name the store holds with other bytes is taken as well, without
-  // its extent.
+  // An Item name the store had before is taken as well. Its Parquet is ours, so
+  // the line has the extent.
   {
     MemFs fs;
     fill(fs);
@@ -4539,8 +4591,293 @@ void test_engine_taken_item() {
     Engine e(kRootConfig, target, hash, cloud, storage);
     CHECK(put_step(e, running()).verdict == Verdict::Created);
     CHECK(put_step(e, running()).verdict == Verdict::Taken);
-    CHECK(!storage.entries.back().extent && e.status().taken == 1);
+    CHECK(storage.entries.back().extent && e.status().taken == 1);
+    CHECK(cloud.objects[root + encoded(s1)] == "other");
   }
+}
+
+// ---- A taken file keeps its range in the summary --------------------------
+
+// A Thing whose files are in the store already, sent under another address, so
+// the ledger of this one starts empty. The store answers 412 to each of them.
+struct Moved {
+  static constexpr std::string_view kRoot =
+      "opensensor-test.s3.eu-central-1.amazonaws.com/air/";
+  static constexpr std::int64_t kStart =
+      1793055600LL * 1000000; // day 26, 23:00
+  static constexpr std::int64_t kEnd =
+      1793091590LL * 1000000; // day 27, 08:59:50
+  const std::string p1 = dated(26, 2300);
+  const std::string p2 = dated(26, 2315);
+  const std::string p3 = dated(27, 830);
+  const std::string p4 = dated(27, 845);
+  MemFs fs;
+  RecordingCloud cloud;
+  RefSha256 hash;
+  FakeTarget target = static_target(kAwsTarget);
+  std::uint64_t now_ms = 1000;
+
+  Moved() {
+    const auto file = [&](const std::string &name, char c,
+                          std::string_view start, std::string_view end) {
+      fs.card[name] = std::string(100, c);
+      fs.card[sidecar_of(name)] = item_json(start, end);
+    };
+    file(p1, 'a', "2026-10-26T23:00:00Z", "2026-10-26T23:14:50Z");
+    file(p2, 'b', "2026-10-26T23:15:00Z", "2026-10-26T23:29:50Z");
+    file(p3, 'c', "2026-10-27T08:30:00Z", "2026-10-27T08:44:50Z");
+    file(p4, 'd', "2026-10-27T08:45:00Z", "2026-10-27T08:59:50Z");
+    fs.ledger = target_ledger(kAwsTarget);
+    for (const auto &p : {p1, p2, p3})
+      for (const auto &name : {p, sidecar_of(p)})
+        cloud.objects[object(name)] = fs.card[name];
+  }
+  [[nodiscard]] static std::string object(const std::string &name) {
+    return std::string(kRoot) + encoded(name);
+  }
+  // A ledger line as an image before this change wrote it.
+  void old_line(const std::string &name, std::string_view etag) {
+    std::array<char, 512> path{};
+    const auto p = ledger_day_path(fs.ledger, name, path);
+    std::array<char, kLedgerLineMax> line{};
+    const auto n = format_ledger_line(
+        {.name = name, .bytes = fs.card[name].size(), .etag = etag}, line);
+    CHECK(p && n);
+    fs.ledgers[std::string(path.data(), *p)].append(line.data(), *n);
+  }
+  // Steps until the engine is idle and gives what it sent.
+  std::vector<StepResult> finish(Engine &e) {
+    std::vector<StepResult> sent;
+    for (int i = 0; i < 200; ++i) {
+      const auto r = e.step(running(now_ms++));
+      if (r.attempted)
+        sent.push_back(r);
+      if (r.state != State::Uploading)
+        break;
+    }
+    CHECK(e.status().state == State::Idle);
+    return sent;
+  }
+  [[nodiscard]] bool full() const {
+    return fs.range == MemFs::Range{.ledger = fs.ledger,
+                                    .start_us = kStart,
+                                    .end_us = kEnd};
+  }
+  // Every document that went out had the whole range, never a shorter one.
+  [[nodiscard]] bool published_full(const FakeStorage &s) const {
+    return !s.published.empty() &&
+           std::ranges::all_of(s.published, [&](const MemFs::Range &r) {
+             return r.start_us == kStart && r.end_us == kEnd;
+           });
+  }
+  [[nodiscard]] std::size_t puts_of(const std::string &name) const {
+    return static_cast<std::size_t>(
+        std::ranges::count_if(cloud.sent, [&](const auto &s) {
+          return s.host + s.path == object(name);
+        }));
+  }
+};
+
+// The place changes and three of four files are there already. The first
+// Collection for the new address covers all four.
+void test_engine_taken_keeps_range() {
+  Moved m;
+  // The union of the old address, which is no union for this one.
+  m.fs.range = {.ledger = m.fs.ledger ^ 1, .start_us = 1, .end_us = 2};
+  const auto card = m.fs.card;
+  const auto before = m.cloud.objects;
+  FakeStorage storage(m.fs);
+  storage.with_summary = true;
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  const auto steps = m.finish(e);
+  // Three 412, then the new Parquet, its Item and the Collection files.
+  CHECK(steps.size() == 6);
+  for (std::size_t i = 0; i < 3; ++i)
+    CHECK(steps[i].verdict == Verdict::Taken);
+  CHECK(m.full() && m.published_full(storage));
+  // The Item of a taken file is read and never sent.
+  for (const auto &p : {m.p1, m.p2, m.p3})
+    CHECK(m.puts_of(p) == 1 && m.puts_of(sidecar_of(p)) == 0);
+  // Page 11. Three files, not their Items, and nothing of them in done.
+  CHECK(e.status().taken == 3 && e.status().queued == 0 &&
+        e.status().done == 5 && e.status().err == ErrClass::None);
+  // Nothing that was there is written again, and the card stays as it is.
+  for (const auto &[name, bytes] : before)
+    CHECK(m.cloud.objects[name] == bytes);
+  CHECK(m.fs.card == card);
+  const std::string day = m.fs.ledger_of(m.p1);
+  CHECK(day.find(m.p1 + " 100 ") != std::string::npos);
+  CHECK(day.find(" unsent 1793055600000000 ") != std::string::npos);
+
+  // A later file that is there already brings the documents again, and nothing
+  // new went up.
+  const std::string p5 = dated(27, 800);
+  m.fs.card[p5] = std::string(100, 'e');
+  m.fs.card[sidecar_of(p5)] =
+      item_json("2026-10-27T08:00:00Z", "2026-10-27T08:14:50Z");
+  m.cloud.objects[Moved::object(p5)] = "other bytes";
+  storage.planner.changed(p5, 2);
+  const auto more = m.finish(e);
+  CHECK(more.size() == 2 && more[0].verdict == Verdict::Taken &&
+        more[1].kind == ObjectKind::Collection);
+  CHECK(m.cloud.objects[Moved::object(p5)] == "other bytes" &&
+        m.puts_of(sidecar_of(p5)) == 0);
+  CHECK(e.status().taken == 4 && e.status().queued == 0);
+
+  // After a restart the ledger alone gives the range, also when NVS lost it. No
+  // Item is read again, and nothing is recorded again.
+  const auto ledgers = m.fs.ledgers;
+  const auto sent = m.cloud.sent.size();
+  m.fs.range.reset();
+  FakeStorage fresh(m.fs);
+  fresh.with_summary = true;
+  Engine next(kRootConfig, m.target, m.hash, m.cloud, fresh);
+  CHECK(m.finish(next).size() == 1 && m.cloud.sent.size() == sent + 3);
+  CHECK(m.full() && m.published_full(fresh));
+  CHECK(fresh.reads == 0 && m.fs.ledgers == ledgers);
+  CHECK(next.status().taken == 4 && next.status().queued == 0);
+}
+
+// Every file is there already. The documents of the new address still go out,
+// with the whole range.
+void test_engine_all_taken() {
+  Moved m;
+  for (const auto &name : {m.p4, sidecar_of(m.p4)})
+    m.cloud.objects[Moved::object(name)] = m.fs.card[name];
+  FakeStorage storage(m.fs);
+  storage.with_summary = true;
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  const auto steps = m.finish(e);
+  CHECK(steps.size() == 5 && steps.back().kind == ObjectKind::Collection);
+  CHECK(m.full() && m.published_full(storage));
+  CHECK(e.status().taken == 4 && e.status().done == 3);
+}
+
+// A record of an image before this change. Its `taken` lines have no range and
+// nothing beside them, and the summary may hold only the newest file. The first
+// walk after the update reads the Items, with no hand on the card.
+void test_engine_old_taken_record() {
+  for (const bool short_range : {false, true}) {
+    Moved m;
+    m.old_line(m.p1, kEtagTaken);
+    m.old_line(m.p2, kEtagTaken);
+    if (short_range)
+      m.fs.range = {.ledger = m.fs.ledger,
+                    .start_us = Moved::kEnd - 1,
+                    .end_us = Moved::kEnd};
+    const auto old = m.fs.ledgers;
+    FakeStorage storage(m.fs);
+    storage.with_summary = true;
+    Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+    // The count after the census. Two files wait, each with its Item, and the
+    // Items that are only read are not among them.
+    while (e.status().queued == kQueuedUnknown)
+      CHECK(!e.step(running(m.now_ms++)).attempted);
+    CHECK(e.status().queued == 4 && e.status().taken == 2);
+    // Two Items are read before the first PUT, and they change neither count.
+    CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Taken);
+    CHECK(storage.entries.size() == 3 && e.status().queued == 3 &&
+          e.status().taken == 3);
+    CHECK(m.finish(e).size() == 3);
+    CHECK(m.full() && m.published_full(storage));
+    CHECK(m.puts_of(m.p1) == 0 && m.puts_of(m.p2) == 0);
+    CHECK(e.status().taken == 3 && e.status().queued == 0);
+    // The old lines stay as they were, new ones follow.
+    for (const auto &[path, text] : old)
+      CHECK(m.fs.ledgers[path].starts_with(text) &&
+            m.fs.ledgers[path].size() > text.size());
+  }
+}
+
+// The Parquet went up and its Item met a 412. An image before this change left
+// that line without a range too.
+void test_engine_old_taken_item() {
+  for (const bool readable : {true, false}) {
+    Moved m;
+    m.old_line(m.p1, "-");
+    m.old_line(sidecar_of(m.p1), kEtagTaken);
+    if (!readable)
+      m.fs.card[sidecar_of(m.p1)] = "{\"type\":\"Feature\"}";
+    FakeStorage storage(m.fs);
+    storage.with_summary = true;
+    Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+    // Three files wait, each with its Item. The one that is only read does not.
+    while (e.status().queued == kQueuedUnknown)
+      CHECK(!e.step(running(m.now_ms++)).attempted);
+    CHECK(e.status().queued == 6 && e.status().taken == 1);
+    (void)m.finish(e);
+    CHECK(m.puts_of(sidecar_of(m.p1)) == 0);
+    CHECK(m.full() == readable);
+    CHECK(e.status().taken == 3 && e.status().queued == 0);
+    // Settled, also for an Item without a readable range.
+    const auto ledgers = m.fs.ledgers;
+    FakeStorage fresh(m.fs);
+    fresh.with_summary = true;
+    Engine next(kRootConfig, m.target, m.hash, m.cloud, fresh);
+    (void)m.finish(next);
+    CHECK(fresh.reads == 0 && m.fs.ledgers == ledgers);
+    CHECK(next.status().taken == 3 && m.full() == readable);
+  }
+}
+
+// While the Item of a taken file cannot be read or recorded, no document goes
+// out. An Item that is no valid Item counts as read and holds nothing up.
+void test_engine_taken_item_faults() {
+  for (int fault = 0; fault < 3; ++fault) {
+    Moved m;
+    for (const auto &p : {m.p1, m.p2, m.p3})
+      m.old_line(p, kEtagTaken);
+    FakeStorage storage(m.fs);
+    storage.with_summary = true;
+    Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+    while (e.status().queued == kQueuedUnknown)
+      (void)e.step(running(m.now_ms++));
+    storage.fail_read = fault == 0;
+    storage.fail_record = fault == 1;
+    const std::string s1 = sidecar_of(m.p1);
+    const std::string item = m.fs.card[s1];
+    if (fault == 2)
+      m.fs.card[s1].clear();
+    StepResult r;
+    for (int i = 0; i < 20 && e.status().state != State::Backoff; ++i)
+      r = e.step(running(m.now_ms++));
+    if (fault == 2) {
+      // An empty Item is no Item. The walk passes it.
+      CHECK(e.status().state == State::Idle && !m.full());
+      continue;
+    }
+    CHECK(r.state == State::Backoff && r.err == ErrClass::Io);
+    CHECK(storage.published.empty() && m.cloud.sent.empty());
+    storage.fail_read = storage.fail_record = false;
+    m.now_ms += kHour;
+    (void)m.finish(e);
+    CHECK(m.full() && m.published_full(storage));
+    CHECK(e.status().err == ErrClass::None);
+  }
+  Moved m;
+  m.old_line(m.p1, kEtagTaken);
+  m.fs.card[sidecar_of(m.p1)] = "{\"type\":\"Feature\"}";
+  FakeStorage storage(m.fs);
+  storage.with_summary = true;
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  (void)m.finish(e);
+  CHECK(m.fs.range && m.fs.range->start_us > Moved::kStart &&
+        m.fs.range->end_us == Moved::kEnd);
+}
+
+// The clock steps back over the end of the slot after its Parquet met a 412.
+// The Item needs no PUT, so it does not wait for the slot.
+void test_engine_taken_item_does_not_wait() {
+  Moved m;
+  m.old_line(m.p4, kEtagTaken);
+  FakeStorage storage(m.fs);
+  storage.with_summary = true;
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  constexpr std::int64_t kInSlot = 1793091599; // 2026-10-27T08:59:59Z
+  for (int i = 0; i < 200 && e.status().state != State::Idle; ++i)
+    (void)e.step(running(m.now_ms++, kInSlot));
+  CHECK(e.status().state == State::Idle && e.status().queued == 0);
+  CHECK(m.full() && m.published_full(storage));
 }
 
 // A file waits while its slot is the one in use, and goes once it is over.
@@ -4954,6 +5291,21 @@ void test_engine_flash_source() {
   CHECK(r.verdict == Verdict::Exists || r.verdict == Verdict::Created);
   CHECK(cloud.sent.back().body == std::string(30, 'g'));
   CHECK(put_step(moved, running(3002)).state == State::Idle);
+  // The same for the Item of a taken file, which is only read.
+  const std::string p4 = dated(28, 115);
+  const std::string s4 = sidecar_of(p4);
+  fs.card[p4] = "h";
+  fs.flash[s4] = item_json("2026-10-28T01:15:00Z", "2026-10-28T01:29:50Z");
+  CHECK(storage.record({.name = p4, .bytes = 1, .etag = kEtagTaken},
+                       storage.fs.ledger));
+  storage.planner.changed(p4, 0);
+  Mover item(storage, s4);
+  Engine last(kRootConfig, target, hash, cloud, item);
+  const auto sent = cloud.sent.size();
+  CHECK(put_step(last, running(4000)).state == State::Idle);
+  CHECK(last.status().err == ErrClass::None && cloud.sent.size() == sent);
+  CHECK(fs.card.contains(s4) && storage.entries.back().name == s4 &&
+        storage.entries.back().unsent() && storage.entries.back().extent);
 }
 
 // Only the own Thing uploads, from any listing, card or flash.
@@ -5901,8 +6253,8 @@ void test_planner() {
   const auto n = ledger_day_path(kLedger, a, path);
   CHECK(n.has_value());
   fs.ledgers[std::string(path.data(), *n)] = day.text;
-  p.recorded(a, false);
-  p.recorded(sidecar_of(a), false);
+  p.recorded({.name = a, .etag = "-"});
+  p.recorded({.name = sidecar_of(a), .etag = "-"});
   CHECK(p.queued() == 1);
   // A new census skips what the ledger holds.
   p.reset();
@@ -8234,6 +8586,12 @@ int main(int argc, char **argv) {
   test_engine_not_remembered();
   test_engine_remembered_replaced();
   test_engine_taken_item();
+  test_engine_taken_keeps_range();
+  test_engine_all_taken();
+  test_engine_old_taken_record();
+  test_engine_old_taken_item();
+  test_engine_taken_item_faults();
+  test_engine_taken_item_does_not_wait();
   test_engine_slot_in_use();
   test_engine_other_names();
   test_engine_cache_control();

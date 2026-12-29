@@ -216,9 +216,16 @@ shared product would get. No such gateway exists.
   Collection that links them go last in a batch, once something new was
   recorded, and are never recorded. A 412 or Azure 409 `BlobAlreadyExists` is `Exists`, so
   uploaded, only when `SentPut` matches its name, size, CRC-32 and ledger id.
-  Any other one is `Taken`. That goes to the ledger with the etag `taken` and
-  no extent, sets `last_err`, never counts in `done` and never backs off. The
-  Item of a taken Parquet is never planned.
+  Any other one is `Taken`. That goes to the ledger with the etag `taken`, sets
+  `last_err`, never counts in `done` and never backs off. Nobody compares the
+  bytes, so never write that they differ.
+- The Item of a taken Parquet is never put. The planner offers it as `read_only`,
+  `record_unsent()` reads its extent from the card and records it with the etag
+  `unsent`, so the summary never shrinks because of a 412 (record 0007). A taken
+  Item keeps its extent on its own line. One without, from an image before
+  2026-12-28, is offered as `read_only` once more. A `read_only` Item is not in
+  `queued`, `taken` or `done`, does not wait for its slot and makes the Collection
+  due. Never skip one that cannot be read, the Collection waits for it.
 - `SentPut` (`os_upload_sent.*`) is the one PUT whose object may be in the store
   without a ledger line. It is set after the whole body was sent
   (`TransportFailure::body_sent`) and no answer came, after a 5xx that is not

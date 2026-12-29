@@ -598,6 +598,33 @@ void Engine::fail(ErrClass err, std::uint64_t mono_ms, std::int64_t utc_s) {
   status_.state = State::Backoff;
 }
 
+std::expected<void, StorageError>
+Engine::record_unsent(const PlannedObject &object) {
+  FileBody body(storage_, object);
+  ExtentScan scan;
+  std::uint64_t offset = 0;
+  while (offset < object.bytes) {
+    const auto want =
+        std::min<std::uint64_t>(chunk_.size(), object.bytes - offset);
+    const auto got = body.read(
+        offset, std::span(chunk_).first(static_cast<std::size_t>(want)));
+    if (!got || *got == 0)
+      return std::unexpected(body.error().value_or(StorageError::Io));
+    scan.feed(std::span<const std::uint8_t>(chunk_.data(), *got));
+    offset += *got;
+  }
+  // An Item without a readable extent is recorded too, or it would be read for
+  // ever. A sent one does the same.
+  const auto extent = scan.finish();
+  return storage_.record(
+      {.name = object.view(),
+       .bytes = object.bytes,
+       .crc32 = body.crc(),
+       .etag = kEtagUnsent,
+       .extent = extent ? std::optional(*extent) : std::nullopt},
+      ledger_);
+}
+
 std::optional<StepResult> Engine::run(const Environment &env) {
   StepResult out{.state = State::Uploading};
   const auto stop_or_back_off = [&](ErrClass err) {
@@ -640,6 +667,19 @@ std::optional<StepResult> Engine::run(const Environment &env) {
   }
 
   const PlannedObject &object = *plan->next;
+  if (object.read_only) {
+    // The store has the Parquet, so the summary covers it. The bytes there may
+    // be others, so the Item stays here (0007).
+    const auto recorded = record_unsent(object);
+    if (!recorded && recorded.error() != StorageError::Gone)
+      return storage_failed(recorded.error());
+    if (recorded) {
+      clear_backoff();
+      collection_due_ = true;
+    }
+    status_.state = State::Uploading;
+    return out;
+  }
   const std::string_view root(root_.data(), root_size_);
   const auto key_size = object_key(dest, root, object.view(), key_);
   if (!key_size ||
@@ -694,9 +734,9 @@ std::optional<StepResult> Engine::run(const Environment &env) {
       .bytes = object.bytes,
       .crc32 = put_result.crc,
       .etag = put_result.etag,
-      // The Item in the store is not this one, so it is no part of the
-      // Collection.
-      .extent = taken ? std::nullopt : put_result.extent,
+      // Also of a taken Item. Its Parquet is in the store, so the summary
+      // covers it.
+      .extent = put_result.extent,
   };
   if (!storage_.record(entry, ledger_)) {
     // The object is up. The next run gets a 412 for the remembered PUT and
