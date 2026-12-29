@@ -1109,9 +1109,14 @@ Run these from the repository root, with `v1.2.0` standing for the new tag.
    ```
 
 6. Put the text for people above the table of the draft. It is in
-   [release-notes.md](release-notes.md). Check each sentence against this
-   release first. The first command must print nothing, since each line it prints
-   still has an open place. The `sed` leaves out the title and the draft note.
+   [release-notes.md](release-notes.md). Do this **once**, on the day the page goes
+   out, from an up to date `main`, after the last open place is filled in there. A
+   second run would put the whole text in twice. For a later correction edit
+   `notes.md` and run only the last command again.
+
+   Check each sentence against this release first. The first command must print
+   nothing, since each line it prints still has an open place. The `sed` leaves out
+   the title and the draft note.
 
    ```sh
    sed -n '/^This is the/,$p' docs/shared/release-notes.md | grep -n OPEN

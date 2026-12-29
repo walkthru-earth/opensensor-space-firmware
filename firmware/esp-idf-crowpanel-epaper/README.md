@@ -8,7 +8,8 @@ identity **`idf-crowpanel-parquet-v0.19`**, with the **16-column** schema
 Arduino component. BLE and LAN sync, the storage worker, the clock and
 location rules are the shared ones the other boards use.
 
-**No hardware run is recorded yet.** Host builds and contract tests pass. The
+**The last hardware run is a short one of v0.2 on 2026-11-21.** Newer versions passed
+host builds and contract tests only. The
 [bench record](../../docs/boards/elecrow-crowpanel-epaper-42/bench-verified.md)
 gets a dated entry for each physical check. Wiring and first flash steps are in
 the [board guide](../../docs/boards/elecrow-crowpanel-epaper-42/README.md).
