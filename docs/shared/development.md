@@ -246,8 +246,25 @@ computer writes the documents that link them, the root `catalog.json`,
 `README.md` and `AGENTS.md` and the same three files for each year and month of
 a Thing. The tool for that is in opensensor-registry, where the daily job of the
 shared place uses it too. [Its guide](https://github.com/walkthru-earth/opensensor-registry/blob/main/docs/store-catalogs.md)
-says how to run it for your own store. It was `pixi run upload-catalog` here
-until 2026-12-28.
+says how to run it for your own store, with the steps for a source.coop key. It
+was `pixi run upload-catalog` here before.
+
+These points are not in the guide.
+
+- A new Thing with no valid `collection.json` gets no link and no Catalogs, and
+  the root `README.md` names it. Set the owner fields in the app, and the first
+  run after the board uploaded its Collection links it.
+- A document is written before the one that links it and the root last, so a run
+  that stops in the middle leaves no dead link. Run it again to finish. A
+  document with the same bytes is not written again.
+- `store-catalog-plan.json` in the output folder lists each planned document.
+  One folder serves one run at a time.
+- With `s3://` and an address from `AWS_ENDPOINT_URL` or the profile, the SDK
+  puts the bucket in front of a host name. For a store on this computer give
+  `http://127.0.0.1:<port>` there.
+- It makes no `thumbnail.png` and no `items.parquet`, and it does not run rashid.
+- The number of requests of one run, measured on 2026-12-23, is in the
+  [older text of this section](https://github.com/walkthru-earth/opensensor-space-firmware/blob/490e214d7b92556aff9d00f33c600e9ec91d9af4/docs/shared/development.md#catalog-documents-of-a-store).
 
 ### LAN OTA and core dump readback
 

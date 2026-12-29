@@ -6,10 +6,10 @@
 # a LAN peer or the ESP-IDF SDK are deliberately absent. The SDK builds run in
 # the CI board job instead.
 #
-# One network use remains. The tests that build the pinned embedded-h3-location
-# library (tools/h3_library.py) clone its tag from GitHub the first time, into
-# the user cache, and check the clone against the commit in the board locks.
-# Later runs with that cache need no network.
+# Two libraries are cloned from GitHub the first time, into the user cache,
+# embedded-h3-location (tools/h3_library.py) and embedded-sensor-codecs
+# (tools/sensor_codecs_library.py). Each clone is checked against the commit in
+# the board locks. Later runs with that cache clone nothing.
 #
 # Each task runs under GNU timeout from the pixi coreutils pin. A task that
 # outlives OS_GATE_TASK_TIMEOUT seconds (default 300) is stopped, reported as
