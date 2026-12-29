@@ -1,5 +1,5 @@
 {
-  "version": "0.1.0",
+  "version": "0.2.0",
   "thing": {
     "id": "b4d9e2a7-5c31-4f08-9e6a-1a7c3f2d8e54",
     "device_id": "3c84279f1a52",
@@ -18,8 +18,8 @@
     "uri": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/b7ca67c2cd2f7f5dbec6a555b2b57a4c736af4df/firmware/esp-idf-crowpanel-epaper/logger/telemetry_fields.inc"
   },
   "template": {
-    "href": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/2c290185a4db613935b36ff46ba6869b48ce45d7/docs/shared/templates/elecrow-crowpanel-epaper-42/4d346d345f8035bdf6e51f88e28e182223ef916e125bb33f7febc8e03907ed12.json",
-    "sha256": "652a65adab044132ab473c06d4bfa67307c6c2eef73e14064ce8ef11a01a54ae"
+    "href": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/d0b1ae8b018d7f68b57044978b5bea94c6fcad3b/docs/shared/templates/elecrow-crowpanel-epaper-42/4d346d345f8035bdf6e51f88e28e182223ef916e125bb33f7febc8e03907ed12.json",
+    "sha256": "70026c8c0f79b2fbce6d01e95e02851408d4c3119df7a9876287f76b2088b75e"
   },
   "acquisition": {
     "sample_interval_ms": 10000,

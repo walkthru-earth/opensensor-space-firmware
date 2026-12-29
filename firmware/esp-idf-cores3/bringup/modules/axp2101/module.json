@@ -1,7 +1,7 @@
 {
   "type": "OpenSensorModule",
   "module_version": "0.1.0",
-  "stac_opensensor": "0.1.0",
+  "stac_opensensor": "0.2.0",
   "id": "axp2101",
   "procedure": "m5_power",
   "vendor": "X-Powers",

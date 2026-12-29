@@ -4,7 +4,7 @@
 | --- | --- |
 | Title | OpenSensor plugin contract |
 | Identifier | `https://walkthru-earth.github.io/opensensor-space-firmware/plugins/v0.1.0/module.json` |
-| Follows | [stac-opensensor](https://github.com/walkthru-earth/stac-opensensor) v0.1.0, vendored in [`tools/stac_opensensor/v0.1.0/`](../../../tools/stac_opensensor/v0.1.0/) |
+| Follows | [stac-opensensor](https://github.com/walkthru-earth/stac-opensensor) v0.2.0, vendored in [`tools/stac_opensensor/v0.2.0/`](../../../tools/stac_opensensor/v0.2.0/) |
 | Maturity | Pilot. Steps 1 to 5 and 7 of section 11 landed and both boards pass the byte gate |
 | Tracking | [#17](https://github.com/walkthru-earth/opensensor-space-firmware/issues/17), [#111](https://github.com/walkthru-earth/opensensor-space-firmware/issues/111) |
 
@@ -100,7 +100,7 @@ the vendored stac-opensensor schemas into a `referencing` registry, so a
 | --- | --- | --- |
 | type | `"OpenSensorModule"` | **REQUIRED** |
 | module_version | `"0.1.0"` | **REQUIRED**. Plugin schema version |
-| stac_opensensor | `"0.1.0"` | **REQUIRED**. stac-opensensor version whose vocabulary the columns use |
+| stac_opensensor | `"0.2.0"` | **REQUIRED**. stac-opensensor version whose vocabulary the columns use |
 | id | string | **REQUIRED**. Module id, `^[a-z][a-z0-9_]{0,31}$` |
 | procedure | string | **REQUIRED**. `$ref` to stac-opensensor `opensensor:procedure`. Default FIELD procedure for every column of the module |
 | vendor, model | string | Default SEM `sensor_vendor` and `sensor_model`, copied to every SEM row of the module. Absent means `""`, as on the system rows |
@@ -191,9 +191,9 @@ The schema reuses rather than redefines.
   "properties": {
     "type": {"const": "OpenSensorModule"},
     "module_version": {"const": "0.1.0"},
-    "stac_opensensor": {"const": "0.1.0"},
-    "procedure": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/schema.json#/definitions/column/properties/opensensor:procedure"},
-    "settle_s": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/schema.json#/definitions/column/properties/opensensor:settle_s"},
+    "stac_opensensor": {"const": "0.2.0"},
+    "procedure": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/schema.json#/definitions/column/properties/opensensor:procedure"},
+    "settle_s": {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/schema.json#/definitions/column/properties/opensensor:settle_s"},
     "segments": {
       "type": "object",
       "additionalProperties": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/column"}}
@@ -202,7 +202,7 @@ The schema reuses rather than redefines.
   "definitions": {
     "column": {
       "allOf": [
-        {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/schema.json#/definitions/column"},
+        {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/schema.json#/definitions/column"},
         {"required": ["name", "roles", "opensensor:property", "opensensor:aggregate", "firmware"],
          "not": {"anyOf": [{"required": ["opensensor:field_id"]}, {"required": ["type"]}]},
          "properties": {"firmware": {"$ref": "#/definitions/firmware"}}}
@@ -219,7 +219,7 @@ The schema reuses rather than redefines.
         "model": {"type": "string"},
         "live_key": {"anyOf": [
           {"const": ""},
-          {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/template.json#/properties/firmware/properties/live_keys/additionalProperties"}
+          {"$ref": "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/template.json#/properties/firmware/properties/live_keys/additionalProperties"}
         ]},
         "decimals": {"type": "integer", "minimum": 0, "maximum": 9}
       },

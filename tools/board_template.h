@@ -1,6 +1,6 @@
 #pragma once
 
-// Host generator of the stac-opensensor v0.1.0 board template (#85). It joins
+// Host generator of the stac-opensensor v0.2.0 board template (#85). It joins
 // a board's FIELD table with its SEM, CLASS and derived rows into one minified
 // OpenSensorTemplate JSON. Output is a pure function of the tables, so the
 // same tables give the same bytes, with no time or host in them.
@@ -248,7 +248,7 @@ std::string build(const Board &board, const Fields &fields,
   out.key("type");
   out.value("OpenSensorTemplate");
   out.key("template_version");
-  out.value("0.1.0");
+  out.value("0.2.0");
   out.key("id");
   out.value(board.id);
   out.key("title");

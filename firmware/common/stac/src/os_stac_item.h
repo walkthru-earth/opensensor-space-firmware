@@ -15,7 +15,7 @@
 
 // The STAC File Item a board writes next to each finalized dated Parquet file
 // (#142). It follows the canonical form of the stac-opensensor profile at
-// commit a4140af6 (PROFILE.md "Canonical File Item" and scripts/canonical.mjs
+// commit 770f0886 (PROFILE.md "Canonical File Item" and scripts/canonical.mjs
 // buildItem). The host gate stac-item-test proves the output equal to that
 // script's examples under its `differences` rules.
 //
@@ -50,9 +50,9 @@ inline constexpr std::string_view kGridExtension =
 inline constexpr std::string_view kAnonExtension =
     "https://stac-extensions.github.io/anonymized-location/v1.0.0/schema.json";
 inline constexpr std::string_view kOpensensorExtension =
-    "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/schema.json";
+    "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/schema.json";
 inline constexpr std::string_view kProfileSchema =
-    "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/profile.json";
+    "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/profile.json";
 inline constexpr double kAnonSize = 0.01;
 inline constexpr std::string_view kFixedWarning =
     "The geometry is the H3 cell chosen by the owner, not the device position.";

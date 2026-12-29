@@ -156,7 +156,7 @@ def check_identity(published: bytes, s: Source) -> None:
 
 
 def check_schema(published: bytes, s: Source) -> None:
-    """The pinned stac-opensensor v0.1.0 template schema, as in the contract tests (#85)."""
+    """The pinned stac-opensensor v0.2.0 template schema, as in the contract tests (#85)."""
     errors = list(board_template.validator().iter_errors(json.loads(published)))
     require(not errors, f"{s.href} template schema, {errors[0].message if errors else ''}")
 

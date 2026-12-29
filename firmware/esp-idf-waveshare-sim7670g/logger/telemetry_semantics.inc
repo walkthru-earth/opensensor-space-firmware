@@ -7,7 +7,7 @@
 // only, so editing a row never moves the digest. The property column does
 // reach the FIELD table, the `parquet schema` console output and the host
 // dictionary JSON.
-// Values follow the stac-opensensor v0.1.0 column profile and feed the
+// Values follow the stac-opensensor v0.2.0 column profile and feed the
 // generated board template (#85). Labels, display step and scales (WHO, AQI)
 // belong to the app profile and the scale registry, never to this file.
 //

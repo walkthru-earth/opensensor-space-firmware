@@ -1628,7 +1628,7 @@ void test_globs_and_hrefs() {
     return g ? std::string(g->scheme) + "://" + std::string(out.data(), g->size)
              : std::string();
   };
-  // The forms of stac-opensensor canonical.mjs targetOf at a4140af6.
+  // The forms of stac-opensensor canonical.mjs targetOf at 770f0886.
   CHECK(glob(kCoopTarget, dev) == "s3://walkthru-earth/opensensor-space/dev/"
                                   "opensensor-space-firmware/cores3");
   CHECK(glob(kAwsTarget, dev) ==
@@ -1735,7 +1735,7 @@ void test_globs_and_hrefs() {
   CHECK(storage_platform(resolved(kAwsTarget), tiny).error() ==
         TargetError::Overflow);
 
-  // Every storage:schemes member, as the a4140af6 collection_cases.json
+  // Every storage:schemes member, as the 770f0886 collection_cases.json
   // "s3 aws", "s3 generic with region", "s3 generic bucket host",
   // "sourcecoop with prefix", "azure with prefix" and "s3 gcs" entries.
   const auto fields = [&](const Target &t, std::string_view region) {
@@ -3808,8 +3808,8 @@ void read_golden_targets(const char *path) {
     golden_targets.push_back(std::move(g));
   }
   // The two refused ones that are no text never reach a board.
-  CHECK(std::ranges::count(golden_targets, true, &Golden::accepted) == 9 &&
-        golden_targets.size() == 9 + 42 - 2);
+  CHECK(std::ranges::count(golden_targets, true, &Golden::accepted) == 10 &&
+        golden_targets.size() == 10 + 52 - 2);
 }
 
 // What the Collection takes from a target, and so README.md and AGENTS.md,
@@ -3845,9 +3845,15 @@ bool at_source_coop(const Target &t) {
          kSourceCoopUrl;
 }
 
+// The spec and region_ok have one rule for a region that is there.
+bool bad_region(const Target &t) {
+  return !t.region.empty() && !region_ok(t.region);
+}
+
 void test_public_endpoint() {
   int gateways = 0;
   int refused = 0;
+  int regions = 0;
   for (const Golden &g : golden_targets) {
     std::string endpoint;
     const Target t = g.target(endpoint);
@@ -3859,7 +3865,10 @@ void test_public_endpoint() {
       else if (t.kind == TargetKind::S3 && t.flavor == S3Flavor::Generic &&
                t.endpoint.empty())
         CHECK(error == TargetError::FixedEndpoint);
-      else if (at_source_coop(t))
+      else if (bad_region(t)) {
+        CHECK(error == TargetError::BadRegion);
+        ++regions;
+      } else if (at_source_coop(t))
         CHECK(error == TargetError::BadPrefix && t.prefix.empty());
       else
         CHECK(error == TargetError::BadPublicEndpoint);
@@ -3903,7 +3912,7 @@ void test_public_endpoint() {
       CHECK((published(without) == p) == (t.public_endpoint == t.endpoint));
     }
   }
-  CHECK(refused == 42 - 2 && gateways == 3);
+  CHECK(refused == 52 - 2 && regions == 10 && gateways == 3);
 
   // At source.coop the first segment of the prefix is the product, so an
   // empty prefix is refused there and nowhere else.
@@ -8249,6 +8258,15 @@ void test_config_public_endpoint() {
     if (!generic) {
       if (g.accepted)
         continue;
+      if (bad_region(t)) {
+        CHECK(invalid(
+            rig.set(kBle,
+                    "up.kind=s3\nup.s3.flavor=" + std::string(g.get("flavor")) +
+                        "\nup.s3.region=" + std::string(t.region)),
+            "up.s3.region"));
+        ++refused;
+        continue;
+      }
       // The key belongs to s3 generic alone.
       const std::string kind =
           t.kind == TargetKind::S3
@@ -8276,21 +8294,24 @@ void test_config_public_endpoint() {
       CHECK(rig.config->load(stored).has_value());
       CHECK(stored.public_endpoint.view() == t.public_endpoint &&
             published(stored.target()) == published(t));
-    } else if (!at_source_coop(t) && (t.public_endpoint.empty() ||
-                                      t.public_endpoint.ends_with('\n'))) {
+    } else if (t.region.ends_with('\n') ||
+               (!at_source_coop(t) && !bad_region(t) &&
+                (t.public_endpoint.empty() ||
+                 t.public_endpoint.ends_with('\n')))) {
       // An empty value clears the key and a line break ends the line, so
-      // these two texts of the spec cannot be sent.
+      // these three texts of the spec cannot be sent.
       CHECK(ok(r));
       ++refused;
     } else {
       CHECK(invalid(r, endpoint.empty()    ? "up.endpoint"
+                       : bad_region(t)     ? "up.s3.region"
                        : at_source_coop(t) ? "up.prefix"
                                            : kName));
       CHECK(rig.store.puts == 0);
       ++refused;
     }
   }
-  CHECK(refused == 42 - 2);
+  CHECK(refused == 52 - 2);
 
   Rig rig;
   rig.config->boot();

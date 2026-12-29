@@ -9,8 +9,8 @@
     "https://schemas.portolan-sdi.org/incubating/partition/v1.0.0/schema.json",
     "https://stac-extensions.github.io/storage/v2.0.0/schema.json",
     "https://schemas.portolan-sdi.org/portolan/v0.3.0/schema.json",
-    "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/schema.json",
-    "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/profile.json"
+    "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/schema.json",
+    "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/profile.json"
   ],
   "id": "7c1e4b9a-3d52-4f86-a0b7-e9d2c5f81a46",
   "title": "Cairo bike sensor",
@@ -1840,10 +1840,10 @@
     },
     {
       "rel": "describedby",
-      "href": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/2c290185a4db613935b36ff46ba6869b48ce45d7/docs/shared/templates/waveshare-esp32-s3-sim7670g/af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c.json",
+      "href": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/d0b1ae8b018d7f68b57044978b5bea94c6fcad3b/docs/shared/templates/waveshare-esp32-s3-sim7670g/af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c.json",
       "type": "application/json",
       "title": "Board template",
-      "file:checksum": "122000fa3381673873e446264449fed5e9cf1b2006f6ab0726c0f230e648b886af08"
+      "file:checksum": "122019eaf306ba90f8e204f666c1180ca25585d4a8872b965dbc2b894de5cf8af40f"
     },
     {
       "rel": "license",

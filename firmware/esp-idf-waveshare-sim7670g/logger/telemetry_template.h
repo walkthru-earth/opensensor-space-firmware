@@ -2,7 +2,7 @@
 
 // GENERATED, do not edit. Regenerate with
 // pixi run python tools/test_waveshare_contract.py --write-template
-// The stac-opensensor v0.1.0 board template (#85), built by
+// The stac-opensensor v0.2.0 board template (#85), built by
 // tools/board_template.h from telemetry_fields.inc, telemetry_semantics.inc,
 // telemetry_classes.inc and the board constants in telemetry_contract.h, with
 // the display hints and setup manifest of the module and board manifests
@@ -14,7 +14,7 @@ namespace telemetry {
 namespace contract {
 // clang-format off
 inline constexpr char kTemplateJson[] =
-    "{\"type\":\"OpenSensorTemplate\",\"template_version\":\"0.1.0\",\"id\":\"w"
+    "{\"type\":\"OpenSensorTemplate\",\"template_version\":\"0.2.0\",\"id\":\"w"
     "aveshare-sim7670g-telemetry-v8\",\"title\":\"Waveshare ESP32-S3-SIM7670G-4"
     "G V2.0 with Plantower PMS5003T, Sensirion SEN63C, Sensirion SPS30 and Anal"
     "og Devices MAX17048\",\"keywords\":[\"air quality\",\"particulate matter\""

@@ -2,6 +2,15 @@
 
 Newest first. Versions follow section 7 of the [README](README.md).
 
+## Unreleased
+
+- The module and board schemas point at stac-opensensor v0.2.0, and
+  `stac_opensensor` in every module manifest is `0.2.0`. A manifest that says
+  `0.1.0` is refused.
+- New `desc` on all four boards, no `dict` moves.
+- The files stay under `v0.1.0/` for now. Section 7 asks for a new minor when a
+  new stac-opensensor version is adopted, and the owner picks that number.
+
 ## 0.1.15, 2026-12-23
 
 - Field ids come from `registry/columns.json` of stac-opensensor, one list for

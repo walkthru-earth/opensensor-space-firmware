@@ -212,7 +212,7 @@ gap and `late_ms` is below 200. A status of 4 means valid and 0 means missing.
    grep -E 'firmware=|OS GAUGE bus_ready|OS SEN6X|OS SPS30|PARQUET HOLD|DIAG heap' $A/step1.log
    ```
 
-   - Expected lines. `firmware=idf-waveshare-parquet-v2.42`,
+   - Expected lines. `firmware=idf-waveshare-parquet-v2.43`,
      `OS GAUGE bus_ready=1`, one `OS SEN6X absent`, one `OS SPS30 absent` and
      `PARQUET HOLD state=ready rows=8640 row_bytes=252`.
    - Pass when all lines are there, `health` and `battery_mv` look as before,
@@ -293,7 +293,7 @@ gap and `late_ms` is below 200. A status of 4 means valid and 0 means missing.
     find $A/step4 $A/step10-ble $A/step10-lan -name '*.parquet' -exec shasum -a 256 {} +
     F=$(find $A/step4 -name '*.parquet' | head -1)
     pixi run python tools/inspect_parquet.py "$F"
-    for digest in af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c 00fa3381673873e446264449fed5e9cf1b2006f6ab0726c0f230e648b886af08; do
+    for digest in af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c 19eaf306ba90f8e204f666c1180ca25585d4a8872b965dbc2b894de5cf8af40f; do
       grep -a -q $digest "$F" && echo "$digest found" || echo "$digest MISSING"
     done
     rm $A/lan-token.txt

@@ -111,7 +111,7 @@ void footer_bytes() {
   const auto length = footer::build(json, config, kIds, kObserved, kFile);
   check(length.has_value());
   constexpr std::string_view kFrozen =
-      R"({"version":"0.1.0",)"
+      R"({"version":"0.2.0",)"
       R"("thing":{"id":"s","device_id":"d","board":"board","deployment_id":"unknown",)"
       R"("mobility":"fixed"},)"
       R"("firmware":{"version":"firmware","schema":"schema","boot_id":"0123456789abcdef0123456789abcdef"},)"

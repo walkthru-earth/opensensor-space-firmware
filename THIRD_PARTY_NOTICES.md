@@ -167,7 +167,7 @@ clang-tools, clangxx and compiler-rt 23.1.7, cppcheck 2.23.0, jsonschema
 
 The JSON Schemas `template.json`, `profile.json`, `schema.json`,
 `registry.json` and `footer.json` in
-[`tools/stac_opensensor/v0.1.0`](tools/stac_opensensor/v0.1.0), the registries
+[`tools/stac_opensensor/v0.2.0`](tools/stac_opensensor/v0.2.0), the registries
 [`tools/stac_opensensor/registry/properties.json`](tools/stac_opensensor/registry/properties.json)
 and
 [`tools/stac_opensensor/registry/scales.json`](tools/stac_opensensor/registry/scales.json),
@@ -176,7 +176,7 @@ the example
 and the profile text
 [`tools/stac_opensensor/PROFILE.md`](tools/stac_opensensor/PROFILE.md) are
 copies of [stac-opensensor](https://github.com/walkthru-earth/stac-opensensor)
-at commit `a4140af6d04bdbe149dfee002295dde9b6c4754e`. The schemas,
+at commit `770f0886eb8c72a7b3a3abd609f17c245ea10ec0`. The schemas,
 registries and the example are unmodified. In `PROFILE.md` only the relative
 links to other files are rewritten, as absolute links at its commit.
 [`tools/stac_opensensor/fixtures/upload-targets.json`](tools/stac_opensensor/fixtures/upload-targets.json)

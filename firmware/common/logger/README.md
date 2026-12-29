@@ -380,7 +380,7 @@ Every row a dated telemetry file gets is also fed to the builder. At finalize
 the read back that checks structure and CRC-32 also feeds a SHA-256 of the
 whole file through PSA, so the file is read once. After the Parquet rename and
 the `PARQUET READY` line the worker writes the STAC File Item of the canonical
-form of stac-opensensor commit `a4140af6d04bdbe149dfee002295dde9b6c4754e` as
+form of stac-opensensor commit `770f0886eb8c72a7b3a3abd609f17c245ea10ec0` as
 `<stem>.json` beside the `.parquet` file, in the same folder, so `data_1300.json`
 for `data_1300.parquet`.
 
