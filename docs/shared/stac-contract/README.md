@@ -15,7 +15,7 @@ The settled contract of each built part lives in `table-and-observation-model.md
 
 ## Field names are superseded
 
-The two audits are dated and propose draft field names. Their findings still stand, but the names were replaced by the released extension [stac-opensensor v0.1.0](https://github.com/walkthru-earth/stac-opensensor). Read the audits for evidence and use the extension for names.
+The two audits are dated and propose draft field names. Their findings still stand, but the names were replaced by the released extension [stac-opensensor v0.1.0](https://github.com/walkthru-earth/stac-opensensor). Read the audits for evidence and use the extension for names. This page is history and tells about v0.1.0. The present version is v0.2.0.
 
 v0.1.0 splits the metadata into three layers, as its [PROFILE.md](https://github.com/walkthru-earth/stac-opensensor/blob/a4140af6d04bdbe149dfee002295dde9b6c4754e/PROFILE.md) defines.
 

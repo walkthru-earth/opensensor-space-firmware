@@ -36,22 +36,44 @@ No column, field id, LIVE key, STATUS key, config key, decimals, dictionary,
 **Why.** The changes of the spec since 0.1.0 break it, so it needs a new minor.
 
 **What the app must do.** Bundle the four new templates. Write and accept 0.2.0
-in the footer, the File Item and the Collection. A finished file never changes,
-so a card and a phone still hold files of 0.1.0. The owner decides whether the
-app keeps reading them.
+in the footer, the File Item and the Collection, and only that. The owner decided
+on 2026-12-29 that the app does not need to read 0.1.0. A finished file never
+changes, so a card and a phone can still hold files of 0.1.0 that the new app
+refuses. This is no order to delete them.
 
 **The order for boards that upload.** The refusal goes both ways. A registry
 that checks 0.1.0 marks a Thing with files of 0.2.0, and one that checks 0.2.0
 marks a Thing with files of 0.1.0. It reads the newest 24 files of a Thing, about
-6 hours of data, once a day and after each merge that changes `things/`. The
-daily run is planned for 02:41 UTC, but GitHub can start it hours later. It was
-10:23 on 2026-12-28 and 10:00 on 2026-12-29. So look at the time of the last run
-in the Actions tab and do not go by the clock.
+6 hours of data, once a day and after each merge that changes `things/`. The app
+is the same. One that reads 0.1.0 refuses the files of an updated board, and one
+that reads 0.2.0 refuses the files of a board that is not updated.
 
-1. Put this firmware on every board of the registry right after a daily run.
-2. Wait at least 6 hours, until each board has uploaded 24 new files.
-3. Move the pins of the registry before the next daily run. Merge nothing in
-   `things/` between step 1 and this one.
+Before the day of the switch.
+
+1. The first real upload with the firmware of before has worked.
+2. stac-opensensor#47 is merged, then #343 here, then the validator.
+3. The spec release v0.2.0 is published. Until then the addresses under
+   `/v0.2.0/` answer 404, and a new board writes links to them.
+4. The firmware has its tag.
+
+On the day, in this order.
+
+5. The daily run of the registry has **finished**. It is planned for 02:41 UTC, but
+   GitHub can start it hours later. It was 10:23 on 2026-12-28 and 10:00 on
+   2026-12-29. So look at the Actions tab and do not go by the clock. No board has
+   waiting files at that moment, also none of the first real upload.
+6. The app that reads 0.2.0 goes out, and every board of the registry gets this
+   firmware by a normal update. No factory reset, since that makes a new Thing id,
+   PIN and token and erases the Wi-Fi and the upload target.
+7. The store has 24 new files of each Thing, and no board has files that wait. Count
+   the 6 hours from the first new file and not from the update. A board sends its
+   oldest waiting files first and its Collection last.
+8. The registry moves its pins before its next daily run. No board has waiting
+   files at that moment or when the next run starts.
+
+From step 5 to the end of step 8 nobody changes the upload target of a board, since
+a new target gets the whole archive again. Nothing in `things/` is merged, and
+nobody starts a daily run by hand.
 
 ## The public summary covers files the store had before (yharby/taken-files-range, #336)
 
