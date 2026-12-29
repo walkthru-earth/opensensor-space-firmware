@@ -179,9 +179,8 @@ copies of [stac-opensensor](https://github.com/walkthru-earth/stac-opensensor)
 at commit `a4140af6d04bdbe149dfee002295dde9b6c4754e`. The schemas,
 registries and the example are unmodified. In `PROFILE.md` only the relative
 links to other files are rewritten, as absolute links at its commit.
-[`tools/stac_opensensor_draft/upload-targets.json`](tools/stac_opensensor_draft/upload-targets.json)
-is an unmodified copy from an open draft of the same repository, at the commit in
-[`tools/contract_copies.json`](tools/contract_copies.json). Copyright (c) 2025-2026 Walkthru.Earth, licensed
+[`tools/stac_opensensor/fixtures/upload-targets.json`](tools/stac_opensensor/fixtures/upload-targets.json)
+is an unmodified copy from the same repository and commit. Copyright (c) 2025-2026 Walkthru.Earth, licensed
 [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). The host contract
 tests use them to validate the board templates, the scales the templates
 copy and the `opensensor` Parquet footer each board writes. The files are
@@ -200,6 +199,35 @@ Copyright the GeoParquet contributors, licensed
 [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0). The host tests use
 it to validate the `geo` Parquet footer each board writes. It is not in any
 firmware image.
+
+The PROJJSON v0.7 schema
+[`tools/geoparquet/v2.0.0/projjson.schema.json`](tools/geoparquet/v2.0.0/projjson.schema.json),
+which the GeoParquet schema refers to, is an unmodified copy of
+`schemas/v0.7/projjson.schema.json` from
+[OSGeo/PROJ](https://github.com/OSGeo/PROJ) at commit
+`6e2704671063e8a6a1efa8b230f5e5c4c08f8990`, the same bytes as
+<https://proj.org/schemas/v0.7/projjson.schema.json> on 2026-12-29. Copyright
+Even Rouault and PROJ contributors, 2019-2023, licensed MIT. The host tests use
+it so that they need no network. It is not in any firmware image. The license
+text from the `COPYING` file of PROJ is
+
+> Permission is hereby granted, free of charge, to any person obtaining a
+> copy of this software and associated documentation files (the "Software"),
+> to deal in the Software without restriction, including without limitation
+> the rights to use, copy, modify, merge, publish, distribute, sublicense,
+> and/or sell copies of the Software, and to permit persons to whom the
+> Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included
+> in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+> OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+> THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+> FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+> DEALINGS IN THE SOFTWARE.
 
 The four SigV4 test vectors in [`tools/test_upload.cpp`](tools/test_upload.cpp)
 (their canonical requests, strings to sign and signatures) are test data from
