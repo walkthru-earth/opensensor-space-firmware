@@ -81,7 +81,8 @@ Do all steps on one day.
 1. Wait until the daily check of the registry has finished. Look at its
    [Actions page](https://github.com/walkthru-earth/opensensor-registry/actions)
    and not at the clock. The check is planned for 02:41 UTC, but GitHub often
-   starts it many hours later.
+   starts it many hours later. No sensor may have files that still wait for upload
+   at that moment.
 2. Update your app, then every sensor in the registry. Use a normal update as above
    and no factory reset. A reset gives the sensor a new identity.
 3. Wait until the storage has 24 new files of each sensor and no sensor has files
