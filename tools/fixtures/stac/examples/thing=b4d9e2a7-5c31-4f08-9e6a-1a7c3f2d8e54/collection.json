@@ -9,8 +9,8 @@
     "https://schemas.portolan-sdi.org/incubating/partition/v1.0.0/schema.json",
     "https://stac-extensions.github.io/storage/v2.0.0/schema.json",
     "https://schemas.portolan-sdi.org/portolan/v0.3.0/schema.json",
-    "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/schema.json",
-    "https://walkthru-earth.github.io/stac-opensensor/v0.1.0/profile.json"
+    "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/schema.json",
+    "https://walkthru-earth.github.io/stac-opensensor/v0.2.0/profile.json"
   ],
   "id": "b4d9e2a7-5c31-4f08-9e6a-1a7c3f2d8e54",
   "title": "Ridge air and CO2 sensor",
@@ -783,10 +783,10 @@
     },
     {
       "rel": "describedby",
-      "href": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/2c290185a4db613935b36ff46ba6869b48ce45d7/docs/shared/templates/elecrow-crowpanel-epaper-42/4d346d345f8035bdf6e51f88e28e182223ef916e125bb33f7febc8e03907ed12.json",
+      "href": "https://raw.githubusercontent.com/walkthru-earth/opensensor-space-firmware/d0b1ae8b018d7f68b57044978b5bea94c6fcad3b/docs/shared/templates/elecrow-crowpanel-epaper-42/4d346d345f8035bdf6e51f88e28e182223ef916e125bb33f7febc8e03907ed12.json",
       "type": "application/json",
       "title": "Board template",
-      "file:checksum": "1220652a65adab044132ab473c06d4bfa67307c6c2eef73e14064ce8ef11a01a54ae"
+      "file:checksum": "122070026c8c0f79b2fbce6d01e95e02851408d4c3119df7a9876287f76b2088b75e"
     },
     {
       "rel": "via",

@@ -198,7 +198,7 @@ double from_bits(const std::string &hex) {
       static_cast<std::uint64_t>(std::strtoull(hex.c_str(), nullptr, 16)));
 }
 
-// Lines from test_stac_item.py, each from canonical.mjs at a4140af6.
+// Lines from test_stac_item.py, each from canonical.mjs at 770f0886.
 //   round2 <input bits> <result bits>
 //   rfc3339 <microseconds> <text>
 //   id <microseconds> x<hex name> <x<hex id> or ->

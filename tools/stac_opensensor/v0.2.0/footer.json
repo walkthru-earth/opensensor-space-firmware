@@ -7,7 +7,7 @@
   "required": ["version", "thing", "firmware", "dictionary", "template", "acquisition", "clock", "sensors", "health", "file"],
   "properties": {
     "version": {
-      "description": "Version of this footer contract, the same as the profile version. Readers compare major and minor, so any 0.1 patch passes.",
+      "description": "Version of this footer contract, the same as the profile version. Readers compare major and minor, so any patch of the same minor passes.",
       "type": "string",
       "pattern": "^0\\.2\\.[0-9]+$"
     },
