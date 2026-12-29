@@ -112,8 +112,9 @@ std::string_view sanitize_etag(std::string_view raw) {
 
 std::string_view reply_etag(std::string_view raw) {
   const std::string_view etag = sanitize_etag(raw);
-  return etag == kEtagExists || etag == kEtagTaken ? std::string_view("-")
-                                                   : etag;
+  const bool ours =
+      etag == kEtagExists || etag == kEtagTaken || etag == kEtagUnsent;
+  return ours ? std::string_view("-") : etag;
 }
 
 std::expected<std::size_t, LedgerError>

@@ -35,21 +35,26 @@ inline constexpr std::size_t kLedgerLineMax =
     384 + 1 + 20 + 1 + 8 + 1 + kMaxEtag + kLedgerExtentMax + 1 + 8 + 1;
 inline constexpr std::string_view kLedgerRoot = "upload/ledger/";
 // The etag field of an object the store already had (0007). Our own earlier
-// PUT, whose answer or ledger line was lost, or other bytes under the name.
+// PUT, whose answer or ledger line was lost, or a name that was there before,
+// whose bytes nobody compared.
 inline constexpr std::string_view kEtagExists = "exists";
 inline constexpr std::string_view kEtagTaken = "taken";
+// The etag field of a File Item that was read for its extent and not sent,
+// because the store had its Parquet or the Item itself already.
+inline constexpr std::string_view kEtagUnsent = "unsent";
 
 struct LedgerEntry {
   std::string_view name;
   std::uint64_t bytes = 0;
   std::uint32_t crc32 = 0;
   // "-" when the server sent none or one we do not accept, kEtagExists or
-  // kEtagTaken after a 412.
+  // kEtagTaken after a 412, kEtagUnsent for an Item that was only read.
   std::string_view etag;
   // Sidecar lines only, the File Item extent when it could be read.
   std::optional<ItemExtent> extent{};
 
   [[nodiscard]] bool taken() const { return etag == kEtagTaken; }
+  [[nodiscard]] bool unsent() const { return etag == kEtagUnsent; }
 };
 
 enum class LedgerError : std::uint8_t {
@@ -65,7 +70,7 @@ enum class LedgerError : std::uint8_t {
 
 // Quotes stripped, [0-9A-Za-z-] only, at most 64 bytes. Anything else is "-".
 [[nodiscard]] std::string_view sanitize_etag(std::string_view raw);
-// The etag of a 2xx reply. A store that answers one of our own two words gets
+// The etag of a 2xx reply. A store that answers one of our own words gets
 // "-", so a ledger line never lies about how the object got there.
 [[nodiscard]] std::string_view reply_etag(std::string_view raw);
 

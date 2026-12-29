@@ -84,7 +84,7 @@ hyphens, with no underscore. Each prefix segment starts with a letter or
 digit and holds only letters, digits, `.`, `_` and `-`, so no `=`.
 
 The host tool that writes the root, year and month Catalogs
-([`pixi run upload-catalog`](development.md#catalog-documents-of-a-store))
+(the [catalog tool of opensensor-registry](https://github.com/walkthru-earth/opensensor-registry/blob/main/docs/store-catalogs.md))
 needs its own key with read, list and write. Keep that key on your computer or
 in CI, never on a board or the phone.
 
@@ -406,7 +406,8 @@ rewrites a ledger, so the owner fixes it by hand.
 What is lost is the record of that day only. Every file of the day is put
 again. With create only on, each answers 412 (Azure 409
 `BlobAlreadyExists`) and no stored object changes. The board no longer knows
-that it sent them, so it counts them in `taken` and the app shows its warning.
+that it sent them, so it counts them in `taken` and the app shows its note. The
+Collection still covers them, from their Items on the card.
 The Parquet files are in the store. A `taken` Parquet never gets its Item
 uploaded, so an Item that was not up before stays on the card only, copy it from
 there if you need it. With create only off the object is written again with the

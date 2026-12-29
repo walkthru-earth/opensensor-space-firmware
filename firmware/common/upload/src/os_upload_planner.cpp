@@ -108,6 +108,11 @@ private:
   bool overflow_ = false;
 };
 
+// PlannerBuffers::taken. An Item with kUnread has a `taken` line with no extent
+// and no line after it that settles it.
+constexpr std::uint8_t kTaken = 1;
+constexpr std::uint8_t kUnread = 2;
+
 // The names of one day's ledger, exact matches only.
 class DayLedger final : public LedgerView {
 public:
@@ -115,12 +120,16 @@ public:
             std::span<const std::uint8_t> taken)
       : names_(names), taken_(taken) {}
   [[nodiscard]] bool contains(std::string_view name) const override {
-    return std::ranges::find(names_, name) != names_.end();
+    const auto at = std::ranges::find(names_, name);
+    return at != names_.end() &&
+           (taken_[static_cast<std::size_t>(at - names_.begin())] & kUnread) ==
+               0;
   }
   [[nodiscard]] bool taken(std::string_view name) const override {
     const auto at = std::ranges::find(names_, name);
     return at != names_.end() &&
-           taken_[static_cast<std::size_t>(at - names_.begin())] != 0;
+           (taken_[static_cast<std::size_t>(at - names_.begin())] & kTaken) !=
+               0;
   }
 
 private:
@@ -172,9 +181,11 @@ void Planner::changed(std::string_view name, std::uint32_t new_objects) {
         std::uint64_t{queued_} + new_objects, UINT32_MAX - 1));
 }
 
-void Planner::recorded(std::string_view name, bool name_taken) {
+void Planner::recorded(const LedgerEntry &entry) {
+  if (entry.unsent())
+    return;
   std::uint32_t gone = 1;
-  if (name_taken) {
+  if (entry.taken()) {
     if (taken_ != kQueuedUnknown && taken_ < UINT32_MAX - 1)
       ++taken_;
     // The day it was planned from is still loaded.
@@ -183,7 +194,7 @@ void Planner::recorded(std::string_view name, bool name_taken) {
                  ? file.substr(0, file.size() - suffix.size())
                  : std::string_view{};
     };
-    const std::string_view parquet = stem(name, sync::kParquetSuffix);
+    const std::string_view parquet = stem(entry.name, sync::kParquetSuffix);
     if (!parquet.empty() &&
         std::ranges::any_of(
             buffers_.candidates.first(day_files_), [&](const Candidate &c) {
@@ -212,7 +223,8 @@ std::uint32_t Planner::count_pending(const LedgerView &ledger,
       if (!size)
         continue;
       parquet = std::string_view(stem.data(), *size);
-      if (ledger.taken(parquet))
+      // Such an Item is only read, so it is not pending.
+      if (ledger.taken(parquet) || ledger.taken(c.name))
         continue;
       // An Item whose Parquet is gone is never offered, so it does not count.
       if (!ledger.contains(parquet) &&
@@ -336,6 +348,7 @@ Planner::load_day(ArchiveFs &fs, std::string_view thing, const Day &day,
   // Complete lines only. A torn last line has no newline and is ignored, a
   // bad line is skipped, exactly as LedgerScan does.
   std::size_t kept = 0;
+  std::size_t unread = 0;
   std::string_view text(buffers_.ledger.data(), *read);
   while (!text.empty()) {
     const auto end = text.find('\n');
@@ -347,10 +360,27 @@ Planner::load_day(ArchiveFs &fs, std::string_view thing, const Day &day,
       continue;
     if (sink && entry->extent)
       sink->extent(*entry->extent);
+    const bool settles = !entry->taken() || entry->extent ||
+                         !entry->name.ends_with(sync::kSidecarSuffix);
+    if (settles && unread > 0) {
+      const auto known = buffers_.recorded.first(kept);
+      const auto at = std::ranges::find(known, entry->name);
+      if (at != known.end()) {
+        std::uint8_t &flags =
+            buffers_.taken[static_cast<std::size_t>(at - known.begin())];
+        if ((flags & kUnread) != 0) {
+          flags &= static_cast<std::uint8_t>(~kUnread);
+          --unread;
+        }
+        continue;
+      }
+    }
     if (kept == buffers_.recorded.size() || kept == buffers_.taken.size())
       return std::unexpected(StorageError::Io);
     buffers_.recorded[kept] = entry->name;
-    buffers_.taken[kept++] = entry->taken() ? 1 : 0;
+    buffers_.taken[kept++] = static_cast<std::uint8_t>(
+        (entry->taken() ? kTaken : 0) | (settles ? 0 : kUnread));
+    unread += settles ? 0 : 1;
   }
   return Loaded{.files = files.count(), .recorded = kept};
 }
@@ -440,6 +470,7 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing,
     return std::unexpected(StorageError::Io);
   object.bytes = next->bytes;
   object.kind = next->kind;
+  object.read_only = next->read_only;
   for (std::size_t i = 0; i < loaded->files; ++i)
     if (buffers_.candidates[i].name.data() == next->name.data())
       object.source = buffers_.sources[i];

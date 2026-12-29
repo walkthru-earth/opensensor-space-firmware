@@ -149,6 +149,44 @@ def check_graph(root: Path) -> None:
     table = sb.Graph()
     sb.add_disassembly(table, printer.replace("50000030:\tretw.n", "50000030:\tjx\ta8"), redecode)
     assert table.functions["printer"].calls == {"missed", "kept", "after_jump", "cold"}, table.functions["printer"].calls
+    # The arms of a `switch` are reached through a table of addresses. Here one
+    # byte of padding follows the jump, so objdump decodes the arm at 0x26 from
+    # 0x25 and lists a call that is not there (_strerror_r of newlib on
+    # CrowPanel, 2026-12-28, #336). The table gives the arm's first byte.
+    switch = "\n".join([
+        "50000000 <message>:",
+        "50000000:\tentry\ta1, 32",
+        "50000003:\tl32r\ta8, 4ffffff0 <pool> (3c000100 <texts+0x4>)",
+        "50000006:\taddx4\ta8, a2, a8",
+        "50000009:\tl32i.n\ta8, a8, 0",
+        "5000000b:\tjx\ta8",
+        "50000020:\tcall8\t50000050 <kept>",
+        "50000023:\tretw.n",
+        "50000025:\textui\ta2, a0, 17, 8",
+        "50000028:\tcall4\t50000060 <not_there>",
+        "5000002b:\tretw.n",
+        "50000050 <kept>:",
+        "50000050:\tentry\ta1, 16",
+        "50000060 <not_there>:",
+        "50000060:\tentry\ta1, 16",
+        "50000080 <missed>:",
+        "50000080:\tentry\ta1, 16",
+    ])
+    again[0x50000026] = ["50000026:\tcall8\t50000080 <missed>", "50000029:\tnop.n", "5000002b:\tretw.n"]
+    # Two arms, then a word that is no address in the function ends the table.
+    words = {0x3c000100: 0x50000020, 0x3c000104: 0x50000026, 0x3c000108: 0x50000050, 0x3c00010c: 0x50000028}
+
+    def called(word: dict[int, int] | None) -> set[str]:
+        arms = sb.Graph()
+        sb.add_disassembly(arms, switch, redecode, word=None if word is None else word.get)
+        return arms.functions["message"].calls
+
+    assert called(words) == {"kept", "missed"}, called(words)
+    # A table that cannot be read leaves the listing as it is, and so does a
+    # table of functions, whose first word is the function itself.
+    for unread in (None, {}, {0x3c000100: 0x50000000, 0x3c000104: 0x50000026}):
+        assert called(unread) == {"kept", "not_there"}, called(unread)
+
     # Without a decoder the listing is taken as it is.
     plain = sb.Graph()
     sb.add_disassembly(plain, printer)

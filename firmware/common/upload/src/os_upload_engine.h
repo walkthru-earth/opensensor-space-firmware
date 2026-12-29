@@ -75,6 +75,8 @@ struct PlannedObject {
   std::uint64_t bytes = 0;
   ObjectKind kind = ObjectKind::Parquet;
   Source source = Source::Card;
+  // A File Item to read for its extent, never to put.
+  bool read_only = false;
 
   [[nodiscard]] std::string_view view() const { return {name.data(), size}; }
   // False when `object` does not fit.
@@ -125,7 +127,8 @@ enum class [[nodiscard]] RenderError : std::uint8_t {
 class StoragePort {
 public:
   // The next own Thing object, oldest first, from the card and the flash
-  // fallback root. Parquet before its sidecar, never the Collection.
+  // fallback root. Parquet before its sidecar, never the Collection. The
+  // sidecar of a name the store had before is `read_only`.
   // `ledger` is the destination's ledger_id, whose ledger files say what is
   // already up. Files of the slot `utc_s` falls in wait.
   [[nodiscard]] virtual std::expected<PlanReply, StorageError>
@@ -337,6 +340,9 @@ private:
   // Puts the next planned file. nullopt when no file is left to put, then
   // step() calls run_collection(), after the frame of run() is gone (#145).
   std::optional<StepResult> run(const Environment &env);
+  // Reads the extent of a `read_only` Item from the card and records it.
+  [[nodiscard]] std::expected<void, StorageError>
+  record_unsent(const PlannedObject &object);
   StepResult run_collection(const Environment &env);
   void run_test(const Environment &env);
   [[nodiscard]] std::optional<ErrClass> resolve(std::int64_t utc_s);

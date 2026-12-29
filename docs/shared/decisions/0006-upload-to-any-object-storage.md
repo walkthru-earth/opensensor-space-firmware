@@ -122,12 +122,11 @@ source. Its findings that shape this record follow.
    [threat model](#threat-model).
 10. **Device and host split the catalog.** The device writes each Parquet,
     its File Item, the Thing Collection and the Collection README.md and
-    AGENTS.md rendered from the board template. The host tool
-    `pixi run upload-catalog` writes the root `catalog.json`,
+    AGENTS.md rendered from the board template. The host tool,
+    now in opensensor-registry, writes the root `catalog.json`,
     `README.md`, `AGENTS.md`, and the year and month Catalogs with their own
     README.md and AGENTS.md. The stac-opensensor profile fixes these
-    documents, and the tool runs that repository's own catalog host job at
-    the commit in `tools/contract_copies.json`. The thumbnail, the
+    documents, and the tool runs that repository's own catalog host job. The thumbnail, the
     `items.parquet` mirror and a rashid run are not built.
 12. **Target fields follow the profile.** The `up.` keys hold exactly the
     profile's owner `target` fields (`kind`, `flavor`, `bucket`, `region`,
@@ -232,7 +231,7 @@ links with what is already there.
 | Writer | Writes | Needs |
 | --- | --- | --- |
 | Device | Parquet, File Items, `thing=<uuid>/collection.json`, its README.md and AGENTS.md | write only credential on the prefix, overwrite on the three Collection files |
-| Host tool, `pixi run upload-catalog` ([how to run it](../development.md#catalog-documents-of-a-store)) | root `catalog.json`, `README.md`, `AGENTS.md`, year and month Catalogs with their README.md and AGENTS.md. Not built, `thumbnail.png`, an optional `items.parquet` mirror and a rashid run | a separate read, list and write credential held by the owner or CI, never by a device or the phone |
+| Host tool in opensensor-registry ([where it is](../development.md#catalog-documents-of-a-store)) | root `catalog.json`, `README.md`, `AGENTS.md`, year and month Catalogs with their README.md and AGENTS.md. Not built, `thumbnail.png`, an optional `items.parquet` mirror and a rashid run | a separate read, list and write credential held by the owner or CI, never by a device or the phone |
 
 As the profile's
 [Catalog host documents](https://github.com/walkthru-earth/stac-opensensor/blob/7af9be2e69a3a546d3012a272567a488331c6ceb/PROFILE.md#catalog-host-documents)
@@ -269,6 +268,7 @@ and the worker never waits on the network.
 3. **Record.** After a 2xx or a 412 the upload task posts `upload-ledger` with the entry. The worker appends
    and syncs the line. A 412 that is not our own retry is recorded as `taken`
    and not as uploaded, see [0007](0007-predictable-names-and-day-index.md).
+   The Item of such a file is only read, and its line has the etag `unsent`.
 4. **Render.** For the Collection, README.md and AGENTS.md the worker renders
    the bytes into a bounded PSRAM buffer and hands its ownership to the
    upload task, which hashes and puts it and then frees it.
