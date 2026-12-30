@@ -33,7 +33,7 @@ Release v0.1.0 has v6.49 for the CoreS3, v0.19 for the ePaper-3.97, v2.43 for th
 - The ePaper-3.97 also worked with a test build of the app on a real phone, over Bluetooth and Wi-Fi, see the [phone check](https://github.com/walkthru-earth/opensensor-space-firmware/blob/main/docs/boards/waveshare-esp32-s3-epaper-397/bench-verified.md#phone-check-2026-12-29). The test build has the same code as version 0.0.336, but the test did not use 0.0.336 itself. The phone was already paired, so a new pairing was not tested.
 - Both boards run our own build of commit `cf2bf827`. The files on this page are built again from the same firmware code, and no board has run those files yet.
 
-**Not tested with this release.** A watched run of more than 90 minutes, pairing a new phone, a change of the microSD card, a loss of power, an unplugged sensor and the way back to an older version. The CoreS3 was not tested with the phone app, and copied no files over Bluetooth or your own network.
+**Not tested with this release.** A watched run of more than 90 minutes, pairing a new phone, a change of the microSD card, a loss of power, an unplugged sensor, a lost connection or a restart during an upload, the screen and the keys of the ePaper-3.97 and the way back to an older version.
 
 The versions of all boards are in the [status table](https://github.com/walkthru-earth/opensensor-space-firmware/blob/main/README.md#status).
 
@@ -59,6 +59,8 @@ Both ways keep your settings and the identity of your sensor when it runs one of
 An older CoreS3 or SIM7670G gets a new identity. Before v6.16 and v2.10 it also starts with empty settings, so set it up again as a new board.
 
 **After the update open the app and finish the setup if it asks for it.** The board stores nothing until then, even when it kept its settings. This can happen on a CoreS3 older than v6.34, a SIM7670G older than v2.27, a CrowPanel with v0.1, and on any board at a fixed place that has no location yet.
+
+**If the app cannot connect after the update, it may still know your board by an older hardware id.** A CoreS3 older than v6.38, a SIM7670G older than v2.31 and an e-paper board older than v0.6 get a new hardware id and a new Bluetooth name with this update, even when they keep their settings and their identity. We saw the fault on one phone with the ePaper-3.97. The app should take the new id over Bluetooth, so turn the Wi-Fi of the phone off, open the app near the board, connect once and turn Wi-Fi on again. Do not tap **Forget sensor**. This way out was not tried yet.
 
 ## The phone app
 
