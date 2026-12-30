@@ -147,8 +147,10 @@ apart. A moving Thing does not fit it.
 
 You need a board from the [status table](../../README.md#status), a data USB
 cable, 2.4 GHz Wi-Fi for upload, an Android 12 or later phone and a computer
-that can build ESP-IDF. A microSD card is needed for upload, because the
-upload ledger lives on it.
+with macOS on Apple silicon or Linux on x86-64. A board with its factory
+firmware needs no source build. To update a board over USB, the computer also
+has to build ESP-IDF. A microSD card is needed for upload, because the upload
+ledger lives on it.
 
 1. Wire the sensor from the board page in the [router](../README.md#boards).
 2. Build from source with the [quick start](../../README.md#quick-start). A board

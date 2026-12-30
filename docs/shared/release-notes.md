@@ -53,11 +53,17 @@ Both ways keep your settings and the identity of your sensor when it runs one of
 | SIM7670G | v2.15 |
 | ePaper-3.97 and CrowPanel | Every version |
 
-An older CoreS3 or SIM7670G gets a new identity. Before v6.16 and v2.10 it also starts with empty settings, so set it up again as a new board.
+An older CoreS3 or SIM7670G gets a new identity, so read its own steps below before you update anything. Before v6.16 and v2.10 it also starts with empty settings, so set it up again as a new board.
 
 **After the update open the app and finish the setup if it asks for it.** The board stores nothing until then, even when it kept its settings. This can happen on a CoreS3 older than v6.34, a SIM7670G older than v2.27, a CrowPanel with v0.1, and on any board at a fixed place that has no location yet.
 
-**If the app cannot connect after the update, it may still know your board by an older hardware id.** A CoreS3 older than v6.38, a SIM7670G older than v2.31 and an e-paper board older than v0.6 get a new hardware id and a new Bluetooth name with this update, even when they keep their settings and their identity. We saw the fault on one phone with the ePaper-3.97. The app should take the new id over Bluetooth, so turn the Wi-Fi of the phone off, open the app near the board, connect once and turn Wi-Fi on again. Do not tap **Forget sensor**. This way out was not tried yet. It does not help with a CoreS3 older than v6.21 or a SIM7670G older than v2.15. These get a new identity too, so add the board to the app again as a new sensor.
+**If the app cannot connect after the update, it may still know your board by an older hardware id.** A CoreS3 older than v6.38, a SIM7670G older than v2.31 and an e-paper board older than v0.6 get a new hardware id and a new Bluetooth name with this update, even when they keep their settings and their identity. We saw the fault on one phone with the ePaper-3.97. The app should take the new id over Bluetooth, so turn the Wi-Fi of the phone off, open the app near the board, connect once and turn Wi-Fi on again. Do not tap **Forget sensor**. This way out was not tried yet. It does not help with a CoreS3 older than v6.21 or a SIM7670G older than v2.15.
+
+**A CoreS3 older than v6.21 or a SIM7670G older than v2.15 has its own steps.** It gets a new identity too, and the app refuses it, also over Bluetooth, until you tap **Forget sensor**. That deletes no recordings from your phone. But on Android the app then shows only the files of the new identity, so you can no longer open or share the older ones there. Save them first. These steps come from the code of the app, and nobody has tried them on a phone yet.
+
+1. Before you update the app and the board, copy all recordings from the board to the phone with the older app.
+2. Open Files of this sensor in the app and choose **Save zip to…** in the menu. You can also do this after the updates, but always before the next step.
+3. After the update of the board, tap **Forget sensor** and add the board again as a new sensor. If the pairing fails, remove the board in the Bluetooth settings of your phone too and try again.
 
 ## The phone app
 
@@ -71,6 +77,7 @@ Your board needs the correct time and a finished setup before it stores anything
 - Week, Month and Year keep the averages that the older app already made. For the day of the update they count only the new files.
 - The Day chart has no points for those days.
 - Older recordings that reach the phone after the app update are in Files only. So copy them with the older app first.
+- After **Forget sensor** the Android app no longer shows them in Files either. This matters for a CoreS3 older than v6.21 and a SIM7670G older than v2.15, see their steps above.
 
 ## If your sensor is in the public registry
 
