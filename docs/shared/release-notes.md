@@ -1,14 +1,11 @@
 # Release notes of v0.1.0
 
-> Draft. Nothing is released yet. The page goes out after
-> [registry pull request 53](https://github.com/walkthru-earth/opensensor-registry/pull/53)
-> has merged, which moves the registry to version 0.2.0 of the spec. Only the owner
-> says when. The steps are in [Cutting a release](development.md#cutting-a-release).
+> This is the text of [release v0.1.0](https://github.com/walkthru-earth/opensensor-space-firmware/releases/tag/v0.1.0).
+> The release page has everything below this note, and under it a table of the files
+> that the release workflow wrote, see [Cutting a release](development.md#cutting-a-release).
 >
-> The text below goes to the release page on GitHub. So the links are full addresses,
-> and each paragraph and list item is one long line, because that page shows every
-> line break. Before it goes out, check [Which boards](#which-boards) against the
-> newest bench records, and that the firmware code is still the one of `cf2bf827`.
+> The links are full addresses, and each paragraph and list item is one long line,
+> because that page shows every line break. Make a correction here and on that page.
 
 This is the first public release of the OpenSensor firmware. It turns a small ESP32-S3 board into an air quality sensor that keeps its own data.
 
@@ -60,7 +57,7 @@ An older CoreS3 or SIM7670G gets a new identity. Before v6.16 and v2.10 it also 
 
 **After the update open the app and finish the setup if it asks for it.** The board stores nothing until then, even when it kept its settings. This can happen on a CoreS3 older than v6.34, a SIM7670G older than v2.27, a CrowPanel with v0.1, and on any board at a fixed place that has no location yet.
 
-**If the app cannot connect after the update, it may still know your board by an older hardware id.** A CoreS3 older than v6.38, a SIM7670G older than v2.31 and an e-paper board older than v0.6 get a new hardware id and a new Bluetooth name with this update, even when they keep their settings and their identity. We saw the fault on one phone with the ePaper-3.97. The app should take the new id over Bluetooth, so turn the Wi-Fi of the phone off, open the app near the board, connect once and turn Wi-Fi on again. Do not tap **Forget sensor**. This way out was not tried yet.
+**If the app cannot connect after the update, it may still know your board by an older hardware id.** A CoreS3 older than v6.38, a SIM7670G older than v2.31 and an e-paper board older than v0.6 get a new hardware id and a new Bluetooth name with this update, even when they keep their settings and their identity. We saw the fault on one phone with the ePaper-3.97. The app should take the new id over Bluetooth, so turn the Wi-Fi of the phone off, open the app near the board, connect once and turn Wi-Fi on again. Do not tap **Forget sensor**. This way out was not tried yet. It does not help with a CoreS3 older than v6.21 or a SIM7670G older than v2.15. These get a new identity too, so add the board to the app again as a new sensor.
 
 ## The phone app
 
@@ -89,6 +86,7 @@ Files that are already in your storage stay as they are.
 
 - Air quality values come from low cost sensors and are not calibrated.
 - Long runs, phone transfers and a loss of power are not fully tested.
+- A CoreS3 that measures no battery voltage shows and stores a battery charge of 0 percent, where it should have no value. This is a known fault, see [issue 351](https://github.com/walkthru-earth/opensensor-space-firmware/issues/351). It does not touch the readings of the air.
 - The files of this release are not signed. The board does not check who made a firmware file, and it does not go back to the old version by itself when a new one fails. Install only files from this page.
 - Use the local network connection only in a network you trust, since it is not encrypted. More is in [Security hardening](https://github.com/walkthru-earth/opensensor-space-firmware/blob/main/docs/shared/security-hardening.md).
 

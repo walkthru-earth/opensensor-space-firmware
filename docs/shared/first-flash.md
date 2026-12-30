@@ -22,9 +22,10 @@ checked on a computer only. A row changes when its bench record exists.
 | ELECROW CrowPanel 4.2" E-paper | `crowpanel` | `opensensor_crowpanel-logger-<tag>.first-flash.hex` | Not bench proven |
 | Waveshare ESP32-S3-ePaper-3.97 | `epaper397` | `opensensor_epaper397-logger-<tag>.first-flash.hex` | Not bench proven |
 
-No release is published yet, so there is no file to download today. Someone
-with the SDK can make the same file from a build, see
-[Make the image](#make-the-image).
+The files are in
+[release v0.1.0](https://github.com/walkthru-earth/opensensor-space-firmware/releases/tag/v0.1.0),
+where `<tag>` is `v0.1.0`. Someone with the SDK can also make such a file from
+a build, see [Make the image](#make-the-image).
 
 ## 1. Get the tools and the file
 
