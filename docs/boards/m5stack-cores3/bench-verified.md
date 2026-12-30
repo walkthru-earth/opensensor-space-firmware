@@ -1332,5 +1332,7 @@ waited in the USB buffer while no program read the port. The stored file has the
 The values at 3,662 s come from the log tail over BLE. The stack marks are in the
 [table](README.md#stack-and-heap-budgets).
 
-Not tested. BLE and LAN file copies, a card swap, a power cut, an unplugged sensor, the
-screen and a way back to v6.48. Logs are in ignored `artifacts/2026-12-30-v0.2.0-switch/`.
+Not tested. An update over the network, as the board was flashed over USB, a lost
+connection or a restart during an upload, BLE and LAN file copies, a card swap, a power
+cut, an unplugged sensor, the screen and a way back to v6.48. Logs are in ignored
+`artifacts/2026-12-30-v0.2.0-switch/`.

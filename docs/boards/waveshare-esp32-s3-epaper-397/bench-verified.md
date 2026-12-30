@@ -549,7 +549,7 @@ app at 12:33:57 UTC. Serial was read from 11:53 to 13:33 UTC.
 
 **Limits.** The log does not print the upload host, the target was read back in
 the app. One board, one network and one hour of upload. A lost connection, a
-restart during an upload and battery power were not tried. No board has run v0.19.
+restart during an upload and battery power were not tried. No board had run v0.19 at that time.
 
 ## 2026-12-30, switch to version 0.2.0 of the spec (#343)
 
@@ -604,6 +604,7 @@ is stored for the 89 s around the backup and the 40 s around the flash.
 | `internal_min` | 22,476 | 22,136 |
 | `psram_min` | 7,128,880 | 7,116,632 |
 
-Not tested. BLE and LAN file copies, a card swap, a power cut, an unplugged sensor, the
-keys, rotation, the picture on the glass, battery power and a way back to v0.18. Logs are in
-ignored `artifacts/2026-12-30-v0.2.0-switch/`.
+Not tested. An update over the network, as the board was flashed over USB, a lost
+connection or a restart during an upload, BLE and LAN file copies, a card swap, a power
+cut, an unplugged sensor, the keys, rotation, the picture on the glass, battery power and a
+way back to v0.18. Logs are in ignored `artifacts/2026-12-30-v0.2.0-switch/`.

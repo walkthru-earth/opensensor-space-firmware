@@ -6,9 +6,9 @@ trial's settings or pins.
 
 - Use `pixi run idf-setup`, `pixi run epaper397-build` and the backup-gated
   `epaper397-flash` task. No Arduino APIs or components. The owner unit
-  flashed, booted and logged SEN63C rows on 2026-11-20 and uploaded to
-  source.coop on 2026-12-23, see the bench record
-  in `docs/boards/waveshare-esp32-s3-epaper-397/` before claiming anything
+  flashed, booted and logged SEN63C rows on 2026-11-20 and first uploaded to
+  source.coop on 2026-12-23. Its newest run is v0.19 on 2026-12-30, 90 minutes
+  of rows and uploads. See the bench record in `docs/boards/waveshare-esp32-s3-epaper-397/` before claiming anything
   else. Its first flash went through esptool directly, the README says why.
 - The exact board is the Waveshare ESP32-S3-ePaper-3.97 (SKU 33810), SSD1677 panel,
   800 x 480, 16 MB flash and 8 MB Octal PSRAM. Console is USB-Serial/JTAG,
