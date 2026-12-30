@@ -8,7 +8,7 @@
 > The text below goes to the release page on GitHub. So the links are full addresses,
 > and each paragraph and list item is one long line, because that page shows every
 > line break. Before it goes out, check [Which boards](#which-boards) against the
-> newest bench records.
+> newest bench records, and that the firmware code is still the one of `cf2bf827`.
 
 This is the first public release of the OpenSensor firmware. It turns a small ESP32-S3 board into an air quality sensor that keeps its own data.
 
@@ -19,18 +19,23 @@ This is the first public release of the OpenSensor firmware. It turns a small ES
 
 ## Which boards
 
-Release v0.1.0 has v6.49 for the CoreS3, v0.19 for the ePaper-3.97, v2.43 for the SIM7670G and v0.19 for the CrowPanel. **No board has run these versions yet.** The tests below ran on older ones.
+Release v0.1.0 has v6.49 for the CoreS3, v0.19 for the ePaper-3.97, v2.43 for the SIM7670G and v0.19 for the CrowPanel. **Two boards run these versions, the ePaper-3.97 since about 23:18 and the CoreS3 since about 23:48 UTC on 2026-12-29.** The SIM7670G and the CrowPanel have not run this release. Their last tests used older versions.
 
 | Board | Sensor | Last test on a real board | What we saw |
 | --- | --- | --- | --- |
-| M5Stack CoreS3 | PMSA003, optional | v6.47 on 2026-12-23 | Readings, files and uploads for 82 minutes |
-| Waveshare ESP32-S3-ePaper-3.97 | SEN63C | v0.18 on 2026-12-29 | Readings, files and uploads. It sent 93 waiting files in 30 minutes and then each new file by itself |
-| Waveshare ESP32-S3-SIM7670G-4G V2 | PMS5003T | v2.41 on 2026-12-23 | It starts. No stored readings with a recent version |
-| ELECROW CrowPanel 4.2" E-paper | SEN63C | 2026-11-21, an old build | It starts and takes readings. Nothing newer was tested |
+| M5Stack CoreS3 | PMSA003, optional | [v6.49 on 2026-12-29 and 30](https://github.com/walkthru-earth/opensensor-space-firmware/blob/main/docs/boards/m5stack-cores3/bench-verified.md#2026-12-30-switch-to-version-020-of-the-spec-343) | Readings, files and uploads for 60 minutes, no reading missing and no restart |
+| Waveshare ESP32-S3-ePaper-3.97 | SEN63C | [v0.19 on 2026-12-29 and 30](https://github.com/walkthru-earth/opensensor-space-firmware/blob/main/docs/boards/waveshare-esp32-s3-epaper-397/bench-verified.md#2026-12-30-switch-to-version-020-of-the-spec-343) | Readings, files and uploads for 90 minutes, no reading missing and no restart |
+| Waveshare ESP32-S3-SIM7670G-4G V2 | PMS5003T | [v2.41 on 2026-12-23](https://github.com/walkthru-earth/opensensor-space-firmware/blob/main/docs/boards/waveshare-esp32-s3-sim7670g/bench-verified.md#new-names-and-lean-columns-329-2026-12-23) | It starts. No stored readings with a recent version |
+| ELECROW CrowPanel 4.2" E-paper | SEN63C | [v0.2 on 2026-11-21](https://github.com/walkthru-earth/opensensor-space-firmware/blob/main/docs/boards/elecrow-crowpanel-epaper-42/bench-verified.md#fixed-digit-slots-2026-11-21) | It starts and takes readings. Nothing newer was tested |
 
-Both uploads went to Source Cooperative.
+- Both boards got the update over USB and kept their settings, their identity and their pairing.
+- Their first files follow version 0.2.0 of the spec and passed our check of the format. The uploads went to Source Cooperative.
+- The ePaper-3.97 also worked with version 0.0.336 of the app on a real phone.
+- Both boards run our own build of commit `cf2bf827`. The files on this page are built again from the same firmware code, and no board has run those files yet.
 
-The exact versions and the test records are in the [status table](https://github.com/walkthru-earth/opensensor-space-firmware/blob/main/README.md#status).
+**Not tested with this release.** A watched run of more than 90 minutes, pairing a new phone, a change of the microSD card, a loss of power, an unplugged sensor and the way back to an older version. The test records also have no copy of files over Bluetooth or your own network.
+
+The versions of all boards are in the [status table](https://github.com/walkthru-earth/opensensor-space-firmware/blob/main/README.md#status).
 
 ## Install it
 
