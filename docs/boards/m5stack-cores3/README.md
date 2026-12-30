@@ -5,8 +5,8 @@ uses native **ESP-IDF 6.1.1** with M5Unified **0.3.1** and M5GFX **0.3.1**
 components. A [short native run](bench-verified.md#board-1-first-native-esp-idf-flash-and-readback)
 verified 20 MHz SD logging/readback, sensors, RTC/network time and retained
 settings/bonds. The newest dated record is
-[2026-12-23, v6.47 with the new names and lean columns](bench-verified.md#2026-12-23-new-names-and-lean-columns-329),
-82 minutes with no lost row inside the run and uploads to source.coop. Phone transfers and
+[2026-12-30, v6.49 with version 0.2.0 of the spec](bench-verified.md#2026-12-30-switch-to-version-020-of-the-spec-343),
+one hour with no lost row inside the run and uploads to source.coop. Phone transfers and
 durability remain unqualified. Earlier
 results belong to their identified historical Arduino images. The optional M134 contains
 PMSA003; its wiring is distinct from Waveshare/PMS5003T.
@@ -136,3 +136,4 @@ Bench recipe, about 75 min.
 | 2026-12-22 | `fa749ab7` (34c23980, #311) | BLE and LAN sync, `up.test`, windows closed and uploaded, 66 minutes. `os-upload` 3416 | 12252 | 15768 | 5016 | 3372 | 4608 | 1584 | 3020 | 1256 | 19020 | 13824 | 13824 | 7340032 |
 | 2026-12-22 | `98827422` (7cc68720, #324) | BLE copy of 40 files, then LAN copy of 260 files, about 27 s of overlap, with flushes and uploads. The log lacks about the last 30 s. `dma_min` 6612, `os-upload` 3372 | 12044 | 16264 | 5020 | 3372 | 4608 | 1584 | 3916 | 2024 | 14400 | 8192 | 8192 | 7208960 |
 | 2026-12-23 | `e6984914` (7a7ab99d, #329) | Rows, six files closed and uploaded, 65 s of LIVE over BLE, 79 minutes, no file copy. `dma_min` 12824, `os-upload` 5036 | 12156 | 16632 | 5168 | 3372 | 5376 | 1728 | 3916 | 2024 | 20612 | 14336 | 14336 | 7340032 |
+| 2026-12-30 | `addca1fc` (cf2bf827, #343) | Rows, five files closed and uploaded, short BLE reads, 61 minutes, no file copy. `dma_min` 12964, `os-upload` 5068 | 12252 | 16680 | 5200 | 3372 | 4768 | 1584 | 3916 | 2024 | 20752 | 13824 | 13824 | 7208960 |

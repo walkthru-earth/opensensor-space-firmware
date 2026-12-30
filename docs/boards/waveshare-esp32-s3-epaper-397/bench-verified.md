@@ -550,3 +550,60 @@ app at 12:33:57 UTC. Serial was read from 11:53 to 13:33 UTC.
 **Limits.** The log does not print the upload host, the target was read back in
 the app. One board, one network and one hour of upload. A lost connection, a
 restart during an upload and battery power were not tried. No board has run v0.19.
+
+## 2026-12-30, switch to version 0.2.0 of the spec (#343)
+
+Same owner unit, MAC 44:b1:76:b6:a1:2c, on main
+`cf2bf827ed13a5b05cedb412fd417abd8e64a991`, built clean as
+`v0.0.1-rc.1-148-gcf2bf827` with ESP-IDF 6.1.1. Firmware `idf-epaper397-parquet-v0.19`,
+2,157,008 bytes, image SHA-256
+`631a7660e27fa915d29d29f2b5ebc7ce0a1dce0284f1a29b095f57ce14104fc2`. The board ran v0.18
+before. All times are UTC, and the work began in the evening of 2026-12-29.
+
+| Time | Step |
+| --- | --- |
+| 23:16 | Upload idle with nothing waiting, then a FLUSH over BLE saved 8 rows |
+| 23:16 to 23:17 | The checks before a flash and a full backup of 16,777,216 bytes, SHA-256 `49403a316f2aa9597108887aa0dc106ff3bcd6ee7b0196af75b3d3ed21883816` |
+| 23:17 | A second flush over USB saved the one row since the restart |
+| 23:18 | Flash by the normal task, the hash of all four regions was verified |
+| 23:18 to 00:48 | Serial log of the new build, one start, boot 195 |
+
+- **Start.** `SELFTEST result=healthy` at 30 s, 665 files found on the card, nothing
+  formatted. The Thing id, the three bonds, the upload target and the other settings pages
+  were the same as before. For the NTP page only the values after the update were read.
+- **Rows.** Sequence 0 to 543, none missing, `dropped=0`, no crash and no error line. The
+  first two rows have null PM and CO2, as the sensor was just starting.
+- **Jitter.** One row came 273 ms late, sequence 432 at 00:30. A partial refresh of 1,078 ms
+  and the upload of the quarter ran at that moment. The next row was on time, and no
+  other row was later than 89 ms.
+- **Display.** 518 partial and 26 full refreshes, all `ok=1`.
+- **Upload.** Every file `http=200`, `taken` stayed at 529, and nothing waited at 00:47.
+
+| New file | Rows | Bytes |
+| --- | ---: | ---: |
+| `day=29/data_2315_03` | 70 | 7,145 |
+| `day=29/data_2330` | 90 | 7,502 |
+| `day=29/data_2345` | 90 | 7,770 |
+| `day=30/data_0000` | 90 | 7,848 |
+| `day=30/data_0015` | 90 | 7,738 |
+| `day=30/data_0030` | 90 | 7,651 |
+
+All six were read back from the public store. The footer, the Item and the Collection say
+0.2.0. Size, SHA-256 and row count fit the Item, and size and CRC fit the log. The sequence
+goes on from file to file with no gap.
+
+**Files of the old version.** `data_2315` and `data_2315_02` hold the 9 rows of the two
+flushes. They are 0.1.0 and went up at 23:30, after the first Collection of 0.2.0. No row
+is stored for the 89 s around the backup and the 40 s around the flash.
+
+| Upload on | 62 s | 3,662 s |
+| :--- | ---: | ---: |
+| `dma_free` | 18,859 | 18,863 |
+| `dma_min` | 14,688 | 14,348 |
+| `dma_largest` | 15,360 | 15,360 |
+| `internal_min` | 22,476 | 22,136 |
+| `psram_min` | 7,128,880 | 7,116,632 |
+
+Not tested. BLE and LAN file copies, a card swap, a power cut, an unplugged sensor, the
+keys, rotation, the picture on the glass, battery power and a way back to v0.18. Logs are in
+ignored `artifacts/2026-12-30-v0.2.0-switch/`.

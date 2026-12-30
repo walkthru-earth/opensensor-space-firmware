@@ -22,9 +22,9 @@ to the same codes. LZ4 is vendored **1.11.0**. The
 [development guide](../../docs/shared/development.md#host-and-toolchain) records
 the latest-release pin policy and qualification scope.
 
-**The newest dated native readback is v6.47 of main 7a7ab99d on 2026-12-23**,
-82 minutes of rows and uploads. See the
-[dated image and limits](../../docs/boards/m5stack-cores3/bench-verified.md#2026-12-23-new-names-and-lean-columns-329).
+**The newest dated native readback is v6.49 of main cf2bf827 on 2026-12-30**,
+one hour of rows and uploads. See the
+[dated image and limits](../../docs/boards/m5stack-cores3/bench-verified.md#2026-12-30-switch-to-version-020-of-the-spec-343).
 The first native v6.9 run on 2026-10-09 is in the
 [same record](../../docs/boards/m5stack-cores3/bench-verified.md#board-1-first-native-esp-idf-flash-and-readback).
 Phone transfers, sustained display/card arbitration and power-cut durability

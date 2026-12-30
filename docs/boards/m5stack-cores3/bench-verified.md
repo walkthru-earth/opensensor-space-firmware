@@ -1274,3 +1274,63 @@ Not tested. BLE and LAN file copies, a full card, a card swap, a power cut, a co
 or bright light sensor, an unplugged sensor and the screen. The old pair on the card was
 not compared byte for byte after the update. Logs are in ignored
 `firmware/esp-idf-cores3/artifacts/2026-12-23-switch/`.
+
+## 2026-12-30, switch to version 0.2.0 of the spec (#343)
+
+Board 1, MAC 44:1b:f6:e2:6b:40, on main
+`cf2bf827ed13a5b05cedb412fd417abd8e64a991`, built clean as
+`v0.0.1-rc.1-148-gcf2bf827` with ESP-IDF 6.1.1. Firmware `idf-cores3-parquet-v6.49`,
+2,270,080 bytes, image SHA-256
+`addca1fc15ef3c7268fcdaa90d5b3e065ae11bca76b12bbcf54c4bd67e9c48cd`. The board ran v6.48
+before. All times are UTC, and the work began in the evening of 2026-12-29.
+
+| Time | Step |
+| --- | --- |
+| 23:46 | Upload idle with nothing waiting, then a flush over USB saved 9 rows and did not restart the board |
+| 23:46 to 23:47 | The checks before a flash and a full backup of 16,777,216 bytes, SHA-256 `518ce893e88f51755a4a773c18feb27a268bfff14c4fa7105ca1f1ee6475edd6` |
+| 23:47 | A second flush over USB saved the one row since the restart |
+| 23:48 | Flash by the normal task, the hash of all four regions was verified |
+| 23:48 to 00:48 | Serial log of the new build, one start, boot 138 |
+
+- **Start.** `SELFTEST result=healthy` at 30 s, 664 files found on the card, nothing
+  formatted. The Thing id, the upload target and the other settings pages were the same as
+  before, and the board had three bonds.
+- **Rows.** Sequence 0 to 363, none missing, `dropped=0`, jitter 63 ms at most, no
+  crash and no error line. The first two rows have null PM, as the sensor was just starting.
+- **Upload.** Every file `http=200`, `taken=0`, and nothing waited at 00:47.
+
+| New file | Rows | Bytes |
+| --- | ---: | ---: |
+| `day=29/data_2345_03` | 1 | 6,963 |
+| `day=29/data_2345_04` | 69 | 12,436 |
+| `day=30/data_0000` | 90 | 13,997 |
+| `day=30/data_0015` | 90 | 13,983 |
+| `day=30/data_0030` | 90 | 14,090 |
+
+All five were read back from the public store. The footer, the Item and the Collection say
+0.2.0. Size, SHA-256 and row count fit the Item, and size and CRC fit the log. The sequence
+goes on from file to file with no gap. `data_2345_03` has one row, because the clock moved
+from the RTC to the network time just after the start.
+
+**Files of the old version.** `data_2345` and `data_2345_02` hold the 10 rows of the two
+flushes. They are 0.1.0 and went up at 00:00, before the new files. No row is stored for
+the 89 s around the backup and the 29 s around the flash.
+
+**Old text in the first USB capture.** The capture before the flash began with lines of much
+older rows, sequence 68 to 7049, while the board was near 12,200. It looks like text that
+waited in the USB buffer while no program read the port. The stored file has the right rows,
+12204 to 12212.
+
+| Upload on | 62 s | 3,662 s |
+| :--- | ---: | ---: |
+| `dma_free` | 17,923 | 18,055 |
+| `dma_min` | 13,120 | 12,964 |
+| `dma_largest` | 13,824 | 13,824 |
+| `internal_min` | 20,908 | 20,752 |
+| `psram_min` | 7,274,880 | 7,266,324 |
+
+The values at 3,662 s come from the log tail over BLE. The stack marks are in the
+[table](README.md#stack-and-heap-budgets).
+
+Not tested. BLE and LAN file copies, a card swap, a power cut, an unplugged sensor, the
+screen and a way back to v6.48. Logs are in ignored `artifacts/2026-12-30-v0.2.0-switch/`.
