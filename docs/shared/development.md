@@ -1116,7 +1116,7 @@ Run these from the repository root, with `v1.2.0` standing for the new tag.
 
    Check each sentence against this release first. The first command must print
    nothing, since each line it prints still has an open place. The `sed` leaves out
-   the title and the draft note.
+   the title and the note under it.
 
    ```sh
    sed -n '/^This is the/,$p' docs/shared/release-notes.md | grep -n OPEN

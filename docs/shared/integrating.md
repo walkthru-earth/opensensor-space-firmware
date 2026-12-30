@@ -28,7 +28,7 @@ network, and can upload them to one bucket its owner picks.
 | File names you can work out from the time | Built on all four boards, most bench tests still open ([how it works](#find-a-file-from-the-time), [record 0007](decisions/0007-predictable-names-and-day-index.md)). A board on older firmware still writes names with a boot id, and readers ignore those |
 | The same column names on every board | Built on all four boards, bench tests still open ([record 0008](decisions/0008-lean-columns.md)). Files from older firmware keep their old names |
 | A public network catalog that lists every Thing | Planned, same issue. Today you need the bucket address from the owner |
-| Published firmware images | Planned ([#45](https://github.com/walkthru-earth/opensensor-space-firmware/issues/45)). No release is published, so today you build from source |
+| Published firmware images | [Release v0.1.0](https://github.com/walkthru-earth/opensensor-space-firmware/releases/tag/v0.1.0) has the files of all four boards. They are not signed, and no board has run these files yet, see [Which boards](release-notes.md#which-boards) |
 | First flash of a factory board | Built, not bench proven on any board. The release build makes one file per board, see [First flash](first-flash.md) |
 | Python client for the local network | Built in this repo, read only and tried on one CoreS3, see [the guide](client.md). Not a published package |
 | Home Assistant, MQTT, SensorThings service, OpenAQ or Sensor.Community export | None exists |
@@ -147,11 +147,14 @@ apart. A moving Thing does not fit it.
 
 You need a board from the [status table](../../README.md#status), a data USB
 cable, 2.4 GHz Wi-Fi for upload, an Android 12 or later phone and a computer
-that can build ESP-IDF. A microSD card is needed for upload, because the
-upload ledger lives on it.
+with macOS on Apple silicon or Linux on x86-64. A board with its factory
+firmware needs no source build. To update a board over USB, the computer also
+has to build ESP-IDF. A microSD card is needed for upload, because the upload
+ledger lives on it.
 
 1. Wire the sensor from the board page in the [router](../README.md#boards).
-2. Build from source with the [quick start](../../README.md#quick-start).
+2. Build from source with the [quick start](../../README.md#quick-start). A board
+   with its factory firmware does not need this, see the next step.
 3. Check [which board can start today](#which-board-can-start-today). Then run
    the [flash checklist](../../AGENTS.md#before-any-physical-flash-write), which
    ends with a full backup, and the
@@ -183,8 +186,8 @@ upload ledger lives on it.
 A board with its factory firmware has its own path, [First flash](first-flash.md).
 It is one file and one command per board, after a full backup, and it replaces
 the factory firmware. The path is built and host tested. No board has a dated
-bench record for it yet, and no release holds the files yet, so today you make
-the file from your own build.
+bench record for it yet. The files are in
+[release v0.1.0](https://github.com/walkthru-earth/opensensor-space-firmware/releases/tag/v0.1.0).
 
 The normal flash tasks are for updates. They refuse a board whose backup has
 another NVS partition than OpenSensor uses, 0x5000 bytes at 0x9000. That
