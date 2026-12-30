@@ -605,6 +605,41 @@ is stored for the 89 s around the backup and the 40 s around the flash.
 | `psram_min` | 7,128,880 | 7,116,632 |
 
 Not tested. An update over the network, as the board was flashed over USB, a lost
-connection or a restart during an upload, BLE and LAN file copies, a card swap, a power
-cut, an unplugged sensor, the keys, rotation, the picture on the glass, battery power and a
-way back to v0.18. Logs are in ignored `artifacts/2026-12-30-v0.2.0-switch/`.
+connection or a restart during an upload, a card swap, a power cut, an unplugged sensor,
+the keys, rotation, the picture on the glass, battery power and a way back to v0.18. This
+bench copied no files over BLE or LAN, the phone check below did. Logs are in ignored
+`artifacts/2026-12-30-v0.2.0-switch/`.
+
+### Profile check, 2026-12-29 and 30
+
+Seen by the spec lead, not by this bench, on files read from the public store. The
+validator is stac-opensensor at [`1da66da5`](https://github.com/walkthru-earth/stac-opensensor/commit/1da66da505cd99ba89b2cbd3ccb8a211f9dbc7f4), release v0.2.0.
+
+- **Files.** `day=29/data_2315_03` and `day=29/data_2330`.
+- **Item.** `npm run validate` says ok for both.
+- **Built again.** The Item made from the Parquet file with `npm run canonical` has no
+  difference from the one of the board, for both files.
+
+### Phone check, 2026-12-29
+
+Seen by the mobile lead, not by this bench, from about 23:35 to 23:58 UTC on a OnePlus 7
+Pro. The app was a test build of
+[`c2c3f40b`](https://github.com/walkthru-earth/opensensor-space-mobile/commit/c2c3f40bc2a59e75cbead9dc2307e5fbbc9485e1),
+whose files equal the merged commit
+[`dbe1d6ec`](https://github.com/walkthru-earth/opensensor-space-mobile/commit/dbe1d6ec5cf1d98cc82cdaa0b636cd3cb22ab579)
+of build 0.0.336.
+
+- **Connection.** With the bond that was there, over Bluetooth and then over Wi-Fi. Live
+  values came.
+- **Files.** 41 files synced, and then the next new one. How many went over each way is
+  not recorded.
+- **History.** 70 rows of `data_2315_03`, 68 of them valid, average PM2.5 20.7. The file
+  has 20.747.
+- **Upload card.** Up to date, with 0 waiting.
+
+**A fault of the app.** The normal app of that phone could not connect to this board,
+before and after the update of the app. It knows the board by an older hardware id. The
+fault is older than this firmware.
+
+Not tested. A new pairing with the PIN, sync in the background, export and changes of the
+upload settings.

@@ -1336,3 +1336,16 @@ Not tested. An update over the network, as the board was flashed over USB, a los
 connection or a restart during an upload, BLE and LAN file copies, a card swap, a power
 cut, an unplugged sensor, the screen and a way back to v6.48. Logs are in ignored
 `artifacts/2026-12-30-v0.2.0-switch/`.
+
+### Profile check, 2026-12-29 and 30
+
+Seen by the spec lead, not by this bench, on files read from the public store. The
+validator is stac-opensensor at [`1da66da5`](https://github.com/walkthru-earth/stac-opensensor/commit/1da66da505cd99ba89b2cbd3ccb8a211f9dbc7f4), release v0.2.0.
+
+- **Files.** `day=29/data_2345_03`, `day=29/data_2345_04` and `day=30/data_0000`.
+- **Item.** `npm run validate` says ok for all three.
+- **Built again.** The Item made from the Parquet file with `npm run canonical` has no
+  difference from the one of the board, for all three files.
+- **Collection.** `npm run validate` says ok for the Collection of this board too.
+
+No check with the phone app is recorded here for this board.
