@@ -29,11 +29,11 @@ Release v0.1.0 has v6.49 for the CoreS3, v0.19 for the ePaper-3.97, v2.43 for th
 | ELECROW CrowPanel 4.2" E-paper | SEN63C | [v0.2 on 2026-11-21](https://github.com/walkthru-earth/opensensor-space-firmware/blob/main/docs/boards/elecrow-crowpanel-epaper-42/bench-verified.md#fixed-digit-slots-2026-11-21) | It starts and takes readings. Nothing newer was tested |
 
 - Both boards got the update over USB and kept their settings, their identity and their pairing.
-- Their first files follow version 0.2.0 of the spec and passed our check of the format. The uploads went to Source Cooperative.
-- The ePaper-3.97 also worked with version 0.0.336 of the app on a real phone.
+- Their first files follow version 0.2.0 of the spec. We checked three files of the [CoreS3](https://github.com/walkthru-earth/opensensor-space-firmware/blob/main/docs/boards/m5stack-cores3/bench-verified.md#profile-check-2026-12-29-and-30) and two of the [ePaper-3.97](https://github.com/walkthru-earth/opensensor-space-firmware/blob/main/docs/boards/waveshare-esp32-s3-epaper-397/bench-verified.md#profile-check-2026-12-29-and-30) against it, and all five passed. The uploads went to Source Cooperative.
+- The ePaper-3.97 also worked with a test build of the app on a real phone, over Bluetooth and Wi-Fi, see the [phone check](https://github.com/walkthru-earth/opensensor-space-firmware/blob/main/docs/boards/waveshare-esp32-s3-epaper-397/bench-verified.md#phone-check-2026-12-29). The test build has the same code as version 0.0.336, but the test did not use 0.0.336 itself. The phone was already paired, so a new pairing was not tested.
 - Both boards run our own build of commit `cf2bf827`. The files on this page are built again from the same firmware code, and no board has run those files yet.
 
-**Not tested with this release.** A watched run of more than 90 minutes, pairing a new phone, a change of the microSD card, a loss of power, an unplugged sensor and the way back to an older version. The test records also have no copy of files over Bluetooth or your own network.
+**Not tested with this release.** A watched run of more than 90 minutes, pairing a new phone, a change of the microSD card, a loss of power, an unplugged sensor and the way back to an older version. The CoreS3 was not tested with the phone app, and copied no files over Bluetooth or your own network.
 
 The versions of all boards are in the [status table](https://github.com/walkthru-earth/opensensor-space-firmware/blob/main/README.md#status).
 
