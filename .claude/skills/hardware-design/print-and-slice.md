@@ -19,11 +19,15 @@ The method uses the Bambu Studio CLI and its system profiles. Check what the
 machine has before you start. On a Mac the CLI is
 `/Applications/BambuStudio.app/Contents/MacOS/BambuStudio` and the system
 profiles are in `/Applications/BambuStudio.app/Contents/Resources/profiles/BBL`.
-On Linux unpack the AppImage from the
-[Bambu Studio releases](https://github.com/bambulab/BambuStudio/releases) with
-`./<file>.AppImage --appimage-extract`. The CLI is `squashfs-root/AppRun` and
-the profiles are in `squashfs-root/resources/profiles/BBL`. The commands below
-use the macOS paths and the name `BambuStudio`, so put your paths there.
+On Linux use the AppImage. Tested on Fedora 45 on 2026-12-31 with
+`BambuStudio_ubuntu24.04-v02.09.02.65-20261208142859.AppImage` from
+[release 02.09.02.65](https://github.com/bambulab/BambuStudio/releases/tag/v02.09.02.65),
+SHA-256 `7a94fed5e851157dd6ec18877a7657dd6d6407284c592736d3144555ed5bc04c`.
+Check the hash with `sha256sum <file>.AppImage`, run `chmod +x <file>.AppImage`,
+then unpack it with `./<file>.AppImage --appimage-extract`. The CLI is
+`squashfs-root/AppRun` and the profiles are in
+`squashfs-root/resources/profiles/BBL`. The commands below use the macOS paths
+and the name `BambuStudio`, so put your paths there.
 
 On the owner's Mac on 2026-12-08, Bambu Studio 02.09.02.62 was installed and
 OrcaSlicer was not (`/Applications/Orca.app` there is an unrelated app). That
