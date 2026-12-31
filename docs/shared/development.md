@@ -164,19 +164,21 @@ a command says `<port>`. The examples in the tools use a macOS name.
 | USB to serial chip on the board, as on Waveshare V2 and the CrowPanel | `/dev/cu.wchusbserial*` or `/dev/cu.usbserial*` | `/dev/ttyUSB*` or `/dev/ttyACM*` |
 
 On Linux your user needs read and write access to the port. Most systems give
-it to the group `dialout`, and Arch Linux to `uucp`. Add your user once, then
-log out and in again. This is the step from the
-[ESP-IDF guide](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32s3/get-started/establish-serial-connection.html).
+it to the group `dialout`, and Arch Linux to `uucp`. Add your user once with
+the one line for your system, then log out and in again. This is the step from
+the [ESP-IDF guide](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32s3/get-started/establish-serial-connection.html).
 
 ```sh
-sudo usermod -a -G dialout "$USER"
+sudo usermod -a -G dialout "$USER"   # Fedora, Debian, Ubuntu and most others
+sudo usermod -a -G uucp "$USER"      # Arch Linux
 ```
 
 If a board does not answer on Linux, check that ModemManager does not use the
 port, see [esptool troubleshooting](https://docs.espressif.com/projects/esptool/en/latest/esp32s3/troubleshooting.html).
 
 Hash files with `pixi run sha256sum <file>`. It is the same tool on both
-systems. Fedora does not install `shasum` by default.
+systems. Run it inside this checkout, because Pixi needs its `pixi.toml`. The
+file can be anywhere. Fedora does not install `shasum` by default.
 
 ### IDF Python lock
 
