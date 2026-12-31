@@ -108,7 +108,7 @@ jobs:
   # fake esptool, so no board is needed.
   macos-scripts:
     name: Board scripts on macOS
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 15
     permissions:
       contents: read
