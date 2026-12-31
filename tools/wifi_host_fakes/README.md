@@ -7,6 +7,12 @@ mutexes use host timed mutexes. Test code steps the server explicitly and
 provides in-memory settings and a silent console. The diagnostic ring is the
 real shared implementation.
 
+The firmware asks for its fixed port 47390. That is inside the range Linux gives
+to outgoing connections, so any connection on the host may hold it. The fixture
+checks the port the firmware asks for and then binds a free one that the system
+picks. The runner holds 47390 meanwhile, so a test that needs it fails. When
+something else holds the port already, the runner leaves it at that.
+
 The fixture checks concurrent session isolation, bounded framed requests,
 response routing, handshake/idle timing and LAN settings reconciliation.
 Native lifecycle fixtures cover initialization rollback, driver RAM storage,
