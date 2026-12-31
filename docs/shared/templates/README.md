@@ -92,7 +92,7 @@ the dictionary digest or the LIVE fixture, so do these steps in order.
    `kSchemaName` too when columns, types or annotations change, which a field
    table edit usually does.
 2. Set `kDictionarySha256` in `telemetry_dictionary_digest.h` to the output of
-   `shasum -a 256 telemetry_fields.inc`. The contract test refuses a stale
+   `pixi run sha256sum telemetry_fields.inc`. The contract test refuses a stale
    digest before it writes anything.
 3. In `tools/fixtures/live_keys/<board>.json` (`cores3` or `waveshare`),
    replace the old digest entry with one for the new digest. Each build in it

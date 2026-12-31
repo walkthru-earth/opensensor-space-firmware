@@ -119,7 +119,7 @@ class CueSender:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--port", required=True, help="serial device, for example /dev/cu.usbmodem101")
+    parser.add_argument("--port", required=True, help="serial device, for example /dev/cu.usbmodem101 on macOS or /dev/ttyACM0 on Linux")
     parser.add_argument("--baud", type=int, default=115200)
     parser.add_argument("--seconds", type=float, default=20.0, help="hard upper bound on capture time")
     parser.add_argument("--until", default=None, help="stop early once this text appears")

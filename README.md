@@ -48,7 +48,8 @@ No board is bench proven for that path yet.
 
 Before any physical flash write, follow the
 [flash checklist in AGENTS.md](AGENTS.md#before-any-physical-flash-write) on the
-exact board and checked serial port. The
+exact board and checked serial port. Port names and access on Linux are in
+[serial ports](docs/shared/development.md#serial-ports-on-macos-and-linux). The
 [development guide](docs/shared/development.md) covers the toolchain, the flash
 tasks and every gate.
 

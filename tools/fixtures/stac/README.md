@@ -89,5 +89,5 @@ upstream file needs a line here first. After a deliberate change, rewrite it fro
 
 ```sh
 find . -type f ! -name SHA256SUMS ! -name README.md | sed 's|^\./||' \
-  | LC_ALL=C sort | xargs shasum -a 256 > SHA256SUMS
+  | LC_ALL=C sort | xargs pixi run sha256sum > SHA256SUMS
 ```

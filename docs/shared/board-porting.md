@@ -267,7 +267,7 @@ Use the Waveshare V2 files as the example.
 2. Board contract header. In the board `telemetry_contract.h` set `kBoard` to
    the slug, and set `kSchemaName`, `kDictionaryVersion`, `kFirmware` and
    `kCreatedBy`. Set `kDictionarySha256` in `telemetry_dictionary_digest.h` to
-   `shasum -a 256 telemetry_fields.inc`.
+   `pixi run sha256sum telemetry_fields.inc`.
    After the first board build run `pixi run plugin-reserved-macros write
    firmware/esp-idf-<board>/<variant> firmware/esp-idf-<board>/build/<variant>`
    and commit `tools/fixtures/reserved_macros/<slug>.txt`, the lower case
