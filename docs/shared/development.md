@@ -76,12 +76,12 @@ check, because a release less than 3 days old is not taken. ESP-IDF stays at
 **6.1.1**, the latest stable release, because 6.2 is still a beta. H3
 **4.6.0**, released 2026-11-18, came in through embedded-h3-location
 **v2.1.0** (#224). Dated device evidence records which
-component versions each qualified image used. LZ4 is vendored **1.11.0** with checked hashes.
-[LZ4 1.11.1](https://github.com/lz4/lz4/releases/tag/v1.11.1) came out on
-2026-11-10. Its `lz4.c` and `lz4.h` change only turns on the fast decode loop
-for `__PPC64__` and bumps the version number, and its main fix is in
-`lz4hc.c`, which the firmware does not vendor, so the ESP32-S3 and host code
-is the same and the pin stays at 1.11.0 (#45).
+component versions each qualified image used. LZ4 is vendored **1.12.0** with checked hashes.
+[LZ4 1.12.0](https://github.com/lz4/lz4/releases/tag/v1.12.0) came out on
+2026-12-25 and says that security advisories for 1.11.1 and older follow. A host
+comparison on 2026-12-31, in 32 bit and 64 bit mode, gave the same compressed
+bytes as 1.11.0 for the same input, and the same result when decoding good and
+damaged blocks.
 Commit each board’s generated `dependencies.lock` to pin transitive component
 resolution. The Waveshare diagnostic variant keeps its own in
 `diagnostic/dependencies.lock`, so building it leaves the logger lock alone. Downloaded

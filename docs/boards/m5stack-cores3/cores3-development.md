@@ -15,7 +15,7 @@ and [shared development guide](../../shared/development.md).
 | M5Unified | [0.3.2](https://github.com/m5stack/M5Unified/releases/tag/0.3.2) | Native component owns board services and power; [manifest](../../../firmware/esp-idf-cores3/components/os_cores3/idf_component.yml) |
 | M5GFX | [0.3.2](https://github.com/m5stack/M5GFX/releases/tag/0.3.2) | Native display and SPI2 bus owner; SD borrows that controller |
 | mDNS | [1.16.1](https://components.espressif.com/components/espressif/mdns/versions/1.16.1) | Managed component used by shared LAN transport |
-| LZ4 | [1.11.0](https://github.com/lz4/lz4/releases/tag/v1.11.0) | Vendored bytes and license remain hash-checked |
+| LZ4 | [1.12.0](https://github.com/lz4/lz4/releases/tag/v1.12.0) | Vendored bytes and license remain hash-checked |
 
 Before adding/changing dependencies, check the latest stable upstream release
 and current official documentation; pin exact source/version identities and

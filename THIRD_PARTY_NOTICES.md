@@ -24,7 +24,7 @@ manifests in that source tree. Only ESP32-S3 is hardware verified.
 
 | Component | Path | Version | License | Copyright |
 | :--- | :--- | :--- | :--- | :--- |
-| LZ4 library | [`firmware/common/vendor/lz4`](firmware/common/vendor/lz4) | 1.11.0 | BSD-2-Clause, see [`LICENSE`](firmware/common/vendor/lz4/LICENSE) | Copyright (c) Yann Collet (source headers), Copyright (c) 2011-2020, Yann Collet (`LICENSE`) |
+| LZ4 library | [`firmware/common/vendor/lz4`](firmware/common/vendor/lz4) | 1.12.0 | BSD-2-Clause, see [`LICENSE`](firmware/common/vendor/lz4/LICENSE) | Copyright (c) Yann Collet (source headers), Copyright (c) 2011-2020, Yann Collet (`LICENSE`) |
 | esp-nimble host patch | [`firmware/common/vendor/esp-nimble`](firmware/common/vendor/esp-nimble) | backport of esp-nimble `d7061976e9` and `79316193f9` onto `544bb66` | Apache-2.0, see [`LICENSE`](firmware/common/vendor/esp-nimble/LICENSE) and [`NOTICE`](firmware/common/vendor/esp-nimble/NOTICE) | Copyright 2015-2022 The Apache Software Foundation, modifications Copyright 2017-2022 Espressif Systems (Shanghai) CO., LTD. |
 | Inter typeface | [`firmware/common/epaper_ui/vendor/inter`](firmware/common/epaper_ui/vendor/inter) | 4.1, baked into glyph bitmaps in `fonts_compact_gen.cpp` and `fonts_large_gen.cpp` | SIL OFL 1.1, see [`OFL.txt`](firmware/common/epaper_ui/vendor/inter/OFL.txt) | Copyright (c) 2016 The Inter Project Authors |
 | Cairo typeface | [`firmware/common/text/vendor/cairo`](firmware/common/text/vendor/cairo) | 3.130, baked into glyph bitmaps in `os_arabic_fonts_s_gen.cpp` and `os_arabic_fonts_l_gen.cpp` | SIL OFL 1.1, see [`OFL.txt`](firmware/common/text/vendor/cairo/OFL.txt) | Copyright 2009 The Cairo Project Authors |
@@ -154,14 +154,14 @@ pyarrow, DuckDB, bleak, pyserial, esptool, CMake, Ninja, clang-tools and
 cppcheck, are installed by [Pixi](pixi.toml) from conda-forge and PyPI under
 their own licenses and are not redistributed by this repository.
 `pixi.toml` holds the allowed version ranges and `pixi.lock` holds the exact
-resolved versions. As of 2026-12-17 the workspace requires Pixi 0.87.0 and the
+resolved versions. As of 2026-12-31 the workspace requires Pixi 0.87.0 and the
 lock resolves Python 3.15.3, pyarrow 26.0.1, NumPy 2.5.5, DuckDB 2.0.1, bleak
 3.1.0, pyserial 3.5, esptool 5.7.0, CMake 4.5.1, Ninja 1.13.2, ccache 4.14.4,
 clang-tools, clangxx and compiler-rt 23.1.7, cppcheck 2.23.0, jsonschema
 4.26.0, rfc3986-validator 0.1.1, PyYAML 6.0.5, cryptography 51.0.1, Pillow
-13.0.0, ripgrep 16.0.0, GNU coreutils 9.12, Git 2.56.1, pip 26.3.1 and Node.js
+13.0.0, ripgrep 16.0.0, GNU coreutils 9.13, Git 2.56.1, pip 26.3.1 and Node.js
 26.15.1. The opt-in `cad` environment adds text-to-cad `cad` 0.11.30 and uv
-0.13.17 from PyPI. The ESP-IDF Python venv is a separate hashed lock in
+0.14.0 from PyPI. The ESP-IDF Python venv is a separate hashed lock in
 [`tools/idf-python`](tools/idf-python), see
 [docs/shared/development.md](docs/shared/development.md#idf-python-lock).
 
