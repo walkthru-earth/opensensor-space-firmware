@@ -257,8 +257,8 @@ private:
   // The same steps as the two e-paper boards, a stop and then Get Product Name
   // (0xD014), which both of their SEN63C answered. It never calls the driver's
   // identify(). A real SEN63C with firmware 5.2 answers Get Product Type
-  // (0xD002) with "00085700" (#292, 2026-12-21). codecs v1.2.0 does not match
-  // that text, so it would name no variant and refuse the values reads. The
+  // (0xD002) with "00085700" (#292, 2026-12-21). The pinned codecs know that
+  // text, but identify() then leaves product_name empty, checked below. The
   // SEN6x family shares one address and each member has its own layout, so
   // another name is refused, not stored.
   void probe() {

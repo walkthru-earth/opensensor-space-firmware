@@ -99,11 +99,9 @@ a run on battery.
   driver's `identify()`. A real SEN63C with firmware 5.2 answers Get Product
   Type (0xD002) with `00085700`
   ([bench result](https://github.com/walkthru-earth/opensensor-space-firmware/issues/292#issuecomment-7930943594),
-  measured on the ePaper-3.97). codecs v1.2.0 does not match that text, so
-  `identify()` would name no variant and the driver would then refuse to read
-  values. The fix is codecs commit `3dbcdd283ed504608a41ae10a28d8e2afb549d3d`,
-  not released yet. Do not call `identify()` here before a release with that
-  fix is pinned.
+  measured on the ePaper-3.97). The pinned codecs 1.3.0 take that text, 1.2.0
+  did not. The probe stays as it is, because the name is what it checks and
+  `identify()` leaves `product_name` empty once the type names the variant.
 - The SPS30 probe reads the firmware version, then the product type. A
   readable type other than `00080000` is refused. An unreadable one is logged
   and accepted.

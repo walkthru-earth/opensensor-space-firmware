@@ -112,8 +112,8 @@ inline bool write(void *, std::uint8_t address,
     return true;
   case 0xD014: // Get Product Name exists on the SEN6x only
     return !sps;
-  // codecs v1.2.0 does not match the "00085700" a real SEN63C answers (#292),
-  // so the board must not ask one.
+  // The board takes the SEN63C by its name (0xD014) and never asks its type.
+  // identify() would leave the name empty (#292).
   case 0xD002:
     assert(sps);
     return true;

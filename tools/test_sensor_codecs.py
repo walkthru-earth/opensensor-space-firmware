@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -28,8 +29,35 @@ TESTS = {
                  "MAX17048 decode bounds, register order, extended registers, "
                  "RI clear, IO failures and unset IO passed"),
     "sen6x": ("test_sen6x.cpp", False,
-              "SEN6x framing, CRC, decode, status, text and conditioning window passed"),
+              "SEN6x framing, CRC, decode, status, text, board probe, product type without 0x "
+              "and conditioning window passed"),
 }
+
+# Calls no board makes. The result of identify(), the heater calls and run_scan()
+# can differ since codecs 1.3.0. assume_variant() did not change, but it sets a
+# variant and so turns on the command gates. Before a board makes one, read "No
+# board calls" in firmware/common/sensors/AGENTS.md, test the new path and take
+# the name out of this list. This is a plain text search for `name(`. It does not
+# see a function pointer or a macro.
+UNUSED = re.compile(r"\b(identify|assume_variant|activate_sht_heater|sht_heater_measurements|run_scan)\s*\(")
+
+
+def unused_calls(text: str) -> list[str]:
+    """The UNUSED names that C++ `text` calls outside of comments."""
+    return UNUSED.findall(re.sub(r"//[^\n]*|/\*.*?\*/", "", text, flags=re.DOTALL))
+
+
+def check_unused_calls(root: Path) -> None:
+    if unused_calls("// identify()\nauto who = sen6x.identify();\nrun_scan (plan);") != ["identify", "run_scan"]:
+        raise SystemExit("the search for unused codecs calls does not work")
+    sources = [path for pattern in ("*.cpp", "*.h", "*.inc") for path in (root / "firmware").rglob(pattern)
+               if not {"managed_components", "build", "vendor"} & set(path.relative_to(root).parts)]
+    if not any(path.name == "sensor_bringup.h" for path in sources):
+        raise SystemExit("the search for unused codecs calls misses the board sources")
+    found = [f"{path.relative_to(root)} calls {name}()" for path in sorted(sources)
+             for name in unused_calls(path.read_text())]
+    if found:
+        raise SystemExit("\n".join([*found, "see UNUSED in tools/test_sensor_codecs.py"]))
 
 
 def main() -> None:
@@ -39,6 +67,8 @@ def main() -> None:
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     source, links, passed = TESTS[args.name]
+    if args.name == "sen6x":
+        check_unused_calls(root)
     with tempfile.TemporaryDirectory(prefix=f"os-{args.name}-test-") as directory:
         executable = Path(directory) / f"{args.name}-test"
         command = ["clang++", CXX_STD, "-Wall", "-Wextra", "-Werror",
