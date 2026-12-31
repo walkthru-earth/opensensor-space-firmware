@@ -233,7 +233,8 @@ shared product would get. No such gateway exists.
   key or a wrong setting is hidden and every file is marked as refused.
   A PUT whose bytes were not the hashed ones is `io` and not a refusal.
 - The Item of a refused Parquet is `read_only` and `refused`. It gets a line with
-  the etag `unsent` and no extent, so v0.1.0 does not send it either. The ledger
+  the etag `unsent`, the CRC 0 and no extent, and is never read, so an Item with a
+  read error holds nothing up. v0.1.0 does not send it either. The ledger
   words must stay valid etags for v0.1.0, which reads each of them as sent.
 - The board never offers a refused file to the same ledger again by itself. Only
   `up.retry` does, once per file (`offer_refused` in `Planner::plan()`). A second
@@ -275,7 +276,9 @@ shared product would get. No such gateway exists.
 - A day holds at most `kMaxDayFiles` files and `kDayNameBytes` of names, and
   its ledger file at most `kDayLedgerBytes`, one `kLedgerLineMax` line per
   admitted file (about 316 KiB of the planner's PSRAM block), so a 900 s
-  rotation day with many restarts and every extent always reads. A larger day is `io`, never a
+  rotation day with many restarts and every extent always reads. A refused file
+  that went up later has two lines, its Item two or three, and the last one wins.
+  They fit too, as real names are far shorter than the limit in `kLedgerLineMax`. A larger day is `io`, never a
   partial plan.
 
 ## Upload task (`os_upload_task.*`)

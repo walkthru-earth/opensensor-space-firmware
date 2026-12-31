@@ -5439,6 +5439,19 @@ void test_engine_refused_exactly() {
       CHECK(e.status().refused == 0 && lines_of(m.fs, name) == 0);
     }
   }
+  {
+    // A damaged answer, with the word as a code in the message before the real
+    // one.
+    Moved m;
+    m.cloud.objects.clear();
+    m.cloud.answers[Moved::object(m.p1)] = {
+        400, "<Error><Message><Code>ObjectNotAccepted</Code></Message>"
+             "<Code>InvalidRequest</Code></Error>"};
+    FakeStorage storage(m.fs);
+    Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+    CHECK(put_step(e, running(m.now_ms++)).state == State::Stopped);
+    CHECK(e.status().refused == 0 && lines_of(m.fs, m.p1) == 0);
+  }
   // The documents and the probes. An answer that is right for a file stops the
   // upload and fails the test, as it did.
   for (const std::string_view file :
@@ -5505,6 +5518,23 @@ void test_engine_refused_faults() {
     CHECK(lines_of(m.fs, m.p1) == 0 && e.status().refused == 0);
   }
   {
+    // The card cannot read the Item of a refused Parquet. It is not needed, so
+    // it holds nothing up.
+    Moved m;
+    m.cloud.objects.clear();
+    refuse(m, m.p1);
+    FakeStorage storage(m.fs);
+    Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+    CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Refused);
+    storage.fail_read = true;
+    const auto r = e.step(running(m.now_ms++));
+    CHECK(r.state == State::Uploading && r.err == ErrClass::None);
+    CHECK(lines_of(m.fs, sidecar_of(m.p1)) == 1);
+    storage.fail_read = false;
+    CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Created);
+    CHECK(m.puts_of(m.p2) == 1 && m.puts_of(sidecar_of(m.p1)) == 0);
+  }
+  {
     // A reset after the line of the Parquet and before that of its Item.
     Moved m;
     m.cloud.objects.clear();
@@ -5557,6 +5587,62 @@ void test_engine_refused_new_target() {
   CHECK(e.status().refused == kQueuedUnknown);
   count_all(e, m, &Status::refused, kQueuedUnknown);
   CHECK(e.status().refused == 0);
+}
+
+// The owner set moving, and the store does not take moving files. The
+// Collection stays fixed with the files that are there. After its rules changed
+// and a person asked again, it follows the moving files.
+void test_engine_refused_mobility() {
+  constexpr auto kFixed = ItemMobility::Fixed;
+  constexpr auto kMoving = ItemMobility::Moving;
+  Moved m;
+  m.cloud.objects.clear();
+  m.fs.card.clear();
+  const auto file = [&](const std::string &name, std::string_view mobility,
+                        std::string_view start, std::string_view end) {
+    m.fs.card[name] = std::string(100, 'x');
+    m.fs.card[sidecar_of(name)] = item_of(mobility, start, end);
+  };
+  file(m.p1, "fixed", "2026-10-26T23:00:00Z", "2026-10-26T23:14:50Z");
+  file(m.p2, "fixed", "2026-10-26T23:15:00Z", "2026-10-26T23:29:50Z");
+  file(m.p3, "moving", "2026-10-27T08:30:00Z", "2026-10-27T08:44:50Z");
+  file(m.p4, "moving", "2026-10-27T08:45:00Z", "2026-10-27T08:59:50Z");
+  refuse(m, m.p3);
+  refuse(m, m.p4);
+  const auto all = [](const FakeStorage &s, ItemMobility want) {
+    return !s.mobilities.empty() &&
+           std::ranges::all_of(s.mobilities,
+                               [&](const auto &x) { return x == want; });
+  };
+  FakeStorage storage(m.fs);
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  (void)m.finish(e);
+  CHECK(e.status().refused == 2 && all(storage, kFixed));
+  CHECK(storage.planner.latest_item() == sidecar_of(m.p2));
+  // Also after a restart.
+  FakeStorage fresh(m.fs);
+  Engine next(kRootConfig, m.target, m.hash, m.cloud, fresh);
+  (void)m.finish(next);
+  CHECK(next.status().refused == 2 && all(fresh, kFixed));
+  // Refused once more, nothing moves.
+  fresh.mobilities.clear();
+  next.request_retry();
+  count_all(next, m, &Status::refused, 2);
+  (void)m.finish(next);
+  CHECK(next.status().refused == 2 &&
+        fresh.planner.latest_item() == sidecar_of(m.p2));
+  // Now the store takes them.
+  m.cloud.answers.clear();
+  fresh.mobilities.clear();
+  next.request_retry();
+  count_all(next, m, &Status::refused, 2);
+  (void)m.finish(next);
+  CHECK(next.status().refused == 0 && next.status().queued == 0);
+  CHECK(all(fresh, kMoving) && fresh.planner.latest_item() == sidecar_of(m.p4));
+  FakeStorage last(m.fs);
+  Engine again(kRootConfig, m.target, m.hash, m.cloud, last);
+  (void)m.finish(again);
+  CHECK(all(last, kMoving));
 }
 
 // v0.1.0 has no word for a refused file. It takes `refused` for the etag of an
@@ -9464,6 +9550,7 @@ int main(int argc, char **argv) {
   test_engine_refused_exactly();
   test_engine_refused_faults();
   test_engine_refused_new_target();
+  test_engine_refused_mobility();
   test_refused_line_in_v0_1_0();
   test_engine_taken_item_faults();
   test_engine_taken_item_does_not_wait();

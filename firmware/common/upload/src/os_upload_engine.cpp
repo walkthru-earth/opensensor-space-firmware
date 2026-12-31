@@ -506,8 +506,10 @@ Engine::PutResult Engine::put_once(ObjectKind kind, std::string_view key,
   const std::string_view reply(response_.data(), response->body_bytes);
   const std::string_view code = error_code(reply);
   const bool header = precondition_for(resolved_, kind) != Precondition::None;
+  // A body with a second code is damaged, so it does not refuse a file.
+  const bool one_code = reply.find("<Code>") == reply.rfind("<Code>");
   const Reply verdict =
-      file_refused(kind, response->status, code)
+      one_code && file_refused(kind, response->status, code)
           ? Reply{.verdict = Verdict::Refused}
           : classify_reply(target_.kind, response->status, code, header);
   result.verdict = verdict.verdict;
@@ -604,6 +606,12 @@ void Engine::fail(ErrClass err, std::uint64_t mono_ms, std::int64_t utc_s) {
 
 std::expected<void, StorageError>
 Engine::record_unsent(const PlannedObject &object) {
+  if (object.refused)
+    // Nothing in such an Item is used, so it is not read. A read error of it
+    // would hold up every newer file.
+    return storage_.record(
+        {.name = object.view(), .bytes = object.bytes, .etag = kEtagUnsent},
+        ledger_);
   FileBody body(storage_, object);
   ExtentScan scan;
   std::uint64_t offset = 0;
@@ -620,14 +628,13 @@ Engine::record_unsent(const PlannedObject &object) {
   // An Item without a readable extent is recorded too, or it would be read for
   // ever. A sent one does the same.
   const auto extent = scan.finish();
-  return storage_.record({.name = object.view(),
-                          .bytes = object.bytes,
-                          .crc32 = body.crc(),
-                          .etag = kEtagUnsent,
-                          .extent = extent && !object.refused
-                                        ? std::optional(*extent)
-                                        : std::nullopt},
-                         ledger_);
+  return storage_.record(
+      {.name = object.view(),
+       .bytes = object.bytes,
+       .crc32 = body.crc(),
+       .etag = kEtagUnsent,
+       .extent = extent ? std::optional(*extent) : std::nullopt},
+      ledger_);
 }
 
 std::optional<StepResult> Engine::run(const Environment &env) {

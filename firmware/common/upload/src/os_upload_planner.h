@@ -43,7 +43,9 @@ inline constexpr std::size_t kMaxDayFiles = 512;
 // Full archive names of one day, one after another.
 inline constexpr std::size_t kDayNameBytes = 64 * 1024;
 // One day's ledger file. A line per recorded file of the day, each at most
-// kLedgerLineMax, so the largest day the planner admits always reads (#281).
+// kLedgerLineMax, so the largest day the planner admits always reads (#281). A
+// refused file that went up later and its Item have more than one (#340). These
+// fit too, as real names are far shorter than the 384 bytes a line allows for.
 inline constexpr std::size_t kDayLedgerBytes = kMaxDayFiles * kLedgerLineMax;
 // The years a walk can see, 2000 to 2127.
 inline constexpr int kFirstYear = 2000;
