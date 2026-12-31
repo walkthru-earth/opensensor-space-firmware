@@ -740,6 +740,12 @@ and by hand from the Actions tab (`workflow_dispatch`).
   list, except the two SDK fixtures the board job runs. Rebalance the shards
   from a fresh CI run's gate summaries when one shard passes 60 percent of its
   step.
+- **Board scripts on macOS** runs `backup-test`, `esp-read-test` and
+  `boards-test` on a macOS runner. The host gate runs the same tasks on Linux.
+  Only the backup script runs to its end, with a fake esptool. The build,
+  flash and restore scripts run their checks of the board, the files and the
+  LZ4 hash, and stop before ESP-IDF or esptool. CI never runs `idf-setup` or a
+  firmware build on macOS.
 - **Board builds** run `pixi run idf-setup`, then `cores3-build`,
   `waveshare-build logger`, `waveshare-build diagnostic`, `crowpanel-build`,
   `epaper397-build`, and the generic `connectivity-build-test` and

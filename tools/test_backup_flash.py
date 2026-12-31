@@ -105,6 +105,19 @@ def main() -> None:
             assert not published.exists(), result
             assert not list(backup.glob(".*")), list(backup.iterdir())
 
+        # A hash tool that fails, or succeeds without a SHA-256, publishes
+        # nothing. The fake is found on PATH, so this also fails when the script
+        # calls one by an absolute path, which is not there on every system.
+        broken = fake_bin / "sha256sum"
+        for body, code in (("exit 7", 7), ("echo not-a-hash", 1), ("exit 0", 1)):
+            broken.write_text(f"#!/bin/sh\n{body}\n")
+            broken.chmod(0o755)
+            result = run_case(script, fake_bin, "complete", first)
+            assert result.returncode == code, result
+            assert (code == 7) != ("SHA-256 could not be verified" in result.stderr), result
+            assert not list(backup.iterdir()), list(backup.iterdir())
+        broken.unlink()
+
         result = run_case(script, fake_bin, "complete", first)
         assert result.returncode == 0, result
         assert published.stat().st_size == LARGE
@@ -146,7 +159,7 @@ def main() -> None:
             assert result.returncode == 2, result
             assert ("unknown board 'waveshare-v3'" if name else "usage") in result.stderr, result
             assert sorted(backup.iterdir()) == before, list(backup.iterdir())
-    print("PASS backup publication: failed, short, verified and same-name collision readbacks, "
+    print("PASS backup publication: failed, short, unhashed, verified and same-name collision readbacks, "
           "board alias and slug, an 8 MiB board read at its own size, unknown board refused")
 
 

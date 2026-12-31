@@ -102,6 +102,33 @@ jobs:
           fi
           pixi run gate --keep-going --shard "${shard}"
 
+  # The shell scripts around esptool and idf.py use system tools, and those
+  # differ between macOS and Linux. The host gate runs them on Linux. This job
+  # runs the same tests on macOS, which pixi.toml also supports. They use a
+  # fake esptool, so no board is needed.
+  macos-scripts:
+    name: Board scripts on macOS
+    runs-on: macos-15
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
+        with:
+          pixi-version: v0.87.0
+          locked: true
+          cache: true
+          cache-write: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - name: Full flash backup
+        run: pixi run backup-test
+      - name: Read-only esptool wrappers
+        run: pixi run esp-read-test
+      - name: Board build, flash and restore scripts
+        run: pixi run boards-test
+
   board-build:
     name: Build ${{ matrix.name }}
     runs-on: ubuntu-24.04
@@ -498,7 +525,7 @@ jobs:
   ci-result:
     name: CI result
     if: always()
-    needs: [workflow-lint, host-gate, board-build, repro-paths]
+    needs: [workflow-lint, host-gate, macos-scripts, board-build, repro-paths]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
