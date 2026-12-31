@@ -78,10 +78,12 @@ refuses. This is no order to delete them.
 that checks 0.1.0 marks a Thing with files of 0.2.0, and one that checks 0.2.0
 marks a Thing with files of 0.1.0. For this switch it read the newest 24 files of
 a Thing, about 6 hours of data. From 2027-01-01 on it reads the newest 200, two
-full days, so a later switch needs 200 new files in step 7. It does so once a day
-and after each merge that changes `things/`. The app is the same. One that reads
-0.1.0 refuses the files of an updated board, and one that reads 0.2.0 refuses the
-files of a board that is not updated.
+full days. It does so once a day and after each merge that changes `things/`. The
+app is the same. One that reads 0.1.0 refuses the files of an updated board, and
+one that reads 0.2.0 refuses the files of a board that is not updated.
+
+The steps below are for this switch only. A later one needs its own plan, since a
+daily run always falls into the two days that 200 new files take.
 
 Before the day of the switch.
 
