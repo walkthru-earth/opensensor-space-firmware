@@ -2618,6 +2618,7 @@ struct MemFs final : ArchiveFs {
   std::map<std::string, std::string> flash;
   std::map<std::string, std::string> ledgers;
   bool fail_list = false;
+  bool fail_read = false;
   // The ledger id of the last plan, which ledger_of reads.
   std::uint32_t ledger = kLedger;
   // NVS osup/put.
@@ -2662,6 +2663,21 @@ struct MemFs final : ArchiveFs {
       return std::unexpected(StorageError::Io);
     std::memcpy(out.data(), it->second.data(), it->second.size());
     return it->second.size();
+  }
+
+  std::expected<std::size_t, StorageError>
+  read(Source source, std::string_view name, std::uint64_t offset,
+       std::span<std::uint8_t> out) override {
+    if (fail_read)
+      return std::unexpected(StorageError::Io);
+    const auto &files = source == Source::Card ? card : flash;
+    const auto it = files.find(std::string(name));
+    if (it == files.end())
+      return std::unexpected(StorageError::Gone);
+    const std::size_t at = std::min<std::size_t>(offset, it->second.size());
+    const std::size_t n = std::min(out.size(), it->second.size() - at);
+    std::memcpy(out.data(), it->second.data() + at, n);
+    return n;
   }
 
   [[nodiscard]] std::string ledger_of(const std::string &name) const {
@@ -2743,6 +2759,8 @@ struct FakeStorage final : StoragePort {
   FakeSummary summary{fs};
   // The range each rendered document had.
   std::vector<MemFs::Range> published;
+  // And its mobility.
+  std::vector<std::optional<ItemMobility>> mobilities;
 
   std::expected<PlanReply, StorageError>
   plan(std::string_view own_thing, std::uint32_t ledger_id, std::int64_t utc_s,
@@ -2821,6 +2839,7 @@ struct FakeStorage final : StoragePort {
       published.push_back(*fs.range);
     }
     rendered.push_back(kind);
+    mobilities.push_back(planner.latest_mobility(fs));
     const std::string &bytes = kind == ObjectKind::Collection ? collection
                                : kind == ObjectKind::Readme   ? readme
                                                               : agents;
@@ -4813,6 +4832,143 @@ void test_engine_old_taken_record() {
     for (const auto &[path, text] : old)
       CHECK(m.fs.ledgers[path].starts_with(text) &&
             m.fs.ledgers[path].size() > text.size());
+  }
+}
+
+// ---- The Collection names the mobility of its latest file ----------------
+
+std::string item_of(std::string_view mobility, std::string_view start,
+                    std::string_view end) {
+  return replace(item_json(start, end), "\"datetime\":null",
+                 "\"opensensor:mobility\":\"" + std::string(mobility) + "\"");
+}
+
+// One Thing whose owner changes it from fixed to moving and back.
+void test_engine_collection_mobility() {
+  constexpr auto kFixed = ItemMobility::Fixed;
+  constexpr auto kMoving = ItemMobility::Moving;
+  Moved m;
+  m.cloud.objects.clear();
+  const auto file = [&](const std::string &name, std::string_view mobility,
+                        std::string_view start, std::string_view end) {
+    m.fs.card[name] = std::string(100, 'x');
+    m.fs.card[sidecar_of(name)] = item_of(mobility, start, end);
+  };
+  m.fs.card.clear();
+  file(m.p1, "fixed", "2026-10-26T23:00:00Z", "2026-10-26T23:14:50Z");
+  file(m.p2, "fixed", "2026-10-26T23:15:00Z", "2026-10-26T23:29:50Z");
+  // Every document of one batch says the same.
+  const auto all = [](const FakeStorage &s, ItemMobility want) {
+    return !s.mobilities.empty() &&
+           std::ranges::all_of(s.mobilities,
+                               [&](const auto &x) { return x == want; });
+  };
+  FakeStorage storage(m.fs);
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  CHECK(storage.planner.latest_item().empty() &&
+        !storage.planner.latest_mobility(m.fs));
+  (void)m.finish(e);
+  CHECK(storage.mobilities.size() == 3 && all(storage, kFixed));
+  CHECK(storage.planner.latest_item() == sidecar_of(m.p2));
+
+  // The first moving file. The Collection follows with it, not before.
+  storage.mobilities.clear();
+  file(m.p3, "moving", "2026-10-27T08:30:00Z", "2026-10-27T08:44:50Z");
+  storage.planner.changed(m.p3, 2);
+  (void)m.finish(e);
+  CHECK(all(storage, kMoving));
+
+  // A file of an earlier window goes up late. It is not the latest one.
+  storage.mobilities.clear();
+  const std::string late = dated(26, 2330);
+  file(late, "fixed", "2026-10-26T23:30:00Z", "2026-10-26T23:44:50Z");
+  storage.planner.changed(late, 2);
+  (void)m.finish(e);
+  CHECK(all(storage, kMoving) &&
+        storage.planner.latest_item() == sidecar_of(m.p3));
+
+  // A restart reads it from the ledger and the card, and back to fixed.
+  const auto ledgers = m.fs.ledgers;
+  FakeStorage fresh(m.fs);
+  Engine next(kRootConfig, m.target, m.hash, m.cloud, fresh);
+  CHECK(m.finish(next).size() == 1);
+  CHECK(all(fresh, kMoving) && m.fs.ledgers == ledgers);
+  fresh.mobilities.clear();
+  file(m.p4, "fixed", "2026-10-27T08:45:00Z", "2026-10-27T08:59:50Z");
+  fresh.planner.changed(m.p4, 2);
+  (void)m.finish(next);
+  CHECK(all(fresh, kFixed));
+
+  // The latest Item is gone from the card, cannot be read, or is on flash.
+  const std::string item = sidecar_of(m.p4);
+  const std::string bytes = m.fs.card[item];
+  m.fs.card.erase(item);
+  CHECK(!fresh.planner.latest_mobility(m.fs));
+  m.fs.flash[item] = bytes;
+  CHECK(fresh.planner.latest_mobility(m.fs) == kFixed);
+  m.fs.fail_read = true;
+  CHECK(!fresh.planner.latest_mobility(m.fs));
+  m.fs.fail_read = false;
+  // Cut short, it is no Item, whatever its first bytes say.
+  m.fs.flash[item] = bytes.substr(0, bytes.size() - 1);
+  CHECK(!fresh.planner.latest_mobility(m.fs));
+  // An Item longer than one read is read to its end.
+  m.fs.flash[item] = replace(bytes, "\"links\":[]",
+                             "\"links\":[" + std::string(9000, ' ') + "]");
+  CHECK(fresh.planner.latest_mobility(m.fs) == kFixed);
+  // Another destination has a latest file of its own, and none at first.
+  fresh.planner.reset();
+  CHECK(fresh.planner.latest_item().empty());
+}
+
+// Two files of one window, after a restart or a correction of the clock. The
+// later end wins, then the greater name, in any order of the lines.
+void test_latest_item_ties() {
+  const auto one = sidecar_of(dated(26, 2300));
+  const auto two = replace(one, "data_2300.", "data_2300_02.");
+  const auto three = replace(one, "data_2300.", "data_2300_03.");
+  const auto next_day = sidecar_of(dated(27, 0));
+  struct Line {
+    std::string name;
+    std::int64_t end_us;
+  };
+  struct Case {
+    std::vector<Line> lines;
+    std::string want;
+  };
+  for (Case c : {Case{{{one, 9}, {two, 5}}, one},
+                 Case{{{one, 5}, {two, 9}, {three, 7}}, two},
+                 Case{{{one, 5}, {two, 5}, {three, 5}}, three},
+                 // The window comes first, also when an older one ends later.
+                 Case{{{one, 99}, {next_day, 5}}, next_day}}) {
+    std::ranges::sort(c.lines, {}, &Line::name);
+    do {
+      MemFs fs;
+      FakeStorage storage(fs);
+      (void)storage.plan(kThingId, kLedger, kNow);
+      for (const Line &l : c.lines)
+        CHECK(storage.record({.name = l.name,
+                              .bytes = 1,
+                              .etag = "-",
+                              .extent = ItemExtent{.end_us = l.end_us}},
+                             kLedger));
+      CHECK(storage.planner.latest_item() == c.want);
+      // A Parquet, and an Item with no extent, change nothing.
+      CHECK(storage.record({.name = dated(28, 100), .bytes = 1, .etag = "-"},
+                           kLedger));
+      CHECK(storage.record(
+          {.name = sidecar_of(dated(28, 100)), .bytes = 1, .etag = "-"},
+          kLedger));
+      CHECK(storage.planner.latest_item() == c.want);
+      // The same from the lines alone.
+      fs.card[one] = "{}";
+      fs.card[next_day] = "{}";
+      FakeStorage fresh(fs);
+      auto r = fresh.plan(kThingId, kLedger, kNow);
+      while (r && r->more)
+        r = fresh.plan(kThingId, kLedger, kNow);
+      CHECK(r && fresh.planner.latest_item() == c.want);
+    } while (std::ranges::next_permutation(c.lines, {}, &Line::name).found);
   }
 }
 
@@ -6852,6 +7008,42 @@ void test_extent() {
   n = format_ledger_line(
       {.name = side, .bytes = 9, .etag = "-", .extent = upside}, line);
   CHECK(!n && n.error() == LedgerError::BadExtent);
+}
+
+// The mobility an Item names, and what is no answer to it.
+void test_item_mobility() {
+  const std::string item =
+      item_json("2026-10-26T23:00:00Z", "2026-10-26T23:14:50Z");
+  const auto with = [&](std::string_view member) {
+    return replace(item, "\"datetime\":null", member);
+  };
+  const auto scan = [](const std::string &json, std::size_t chunk) {
+    ExtentScan s;
+    const auto bytes = std::span(
+        reinterpret_cast<const std::uint8_t *>(json.data()), json.size());
+    for (std::size_t at = 0; at < bytes.size(); at += chunk)
+      s.feed(bytes.subspan(at, std::min(chunk, bytes.size() - at)));
+    // The extent reads the same whatever the Item says here.
+    CHECK(s.finish().has_value());
+    return s.mobility();
+  };
+  for (const std::size_t chunk : {1UL, 7UL, 4096UL}) {
+    CHECK(scan(with("\"opensensor:mobility\":\"moving\""), chunk) ==
+          ItemMobility::Moving);
+    CHECK(scan(with("\"opensensor:mobility\":\"fixed\""), chunk) ==
+          ItemMobility::Fixed);
+    CHECK(!scan(item, chunk));
+  }
+  for (const std::string_view other :
+       {"\"opensensor:mobility\":\"parked\"", "\"opensensor:mobility\":null",
+        "\"x\":\"moving\"", "\"opensensor:mobility\":\"mov\\u0069ng\"",
+        "\"opensensor:mobility\":{\"a\":\"moving\"}",
+        "\"x\":{\"opensensor:mobility\":\"moving\"}"}) {
+    CHECK(!scan(with(other), 5));
+  }
+  CHECK(!scan(
+      replace(item, "\"geometry\":null", "\"opensensor:mobility\":\"moving\""),
+      5));
 }
 
 // The planner alone. Census counts, day walking and the flash root.
@@ -9245,6 +9437,7 @@ int main(int argc, char **argv) {
   test_plan();
   test_status();
   test_extent();
+  test_item_mobility();
   test_planner();
   test_planner_full_day();
   test_engine_happy_and_rerun();
@@ -9254,6 +9447,8 @@ int main(int argc, char **argv) {
   test_engine_remembered_put();
   test_engine_not_remembered();
   test_engine_remembered_replaced();
+  test_engine_collection_mobility();
+  test_latest_item_ties();
   test_engine_taken_item();
   test_engine_taken_keeps_range();
   test_engine_all_taken();

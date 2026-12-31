@@ -297,6 +297,25 @@ MUTATIONS = (
      "offer_refused && refused_ != 0", "offer_refused"),
     ("a restart forgets the taken count", "os_upload_planner.cpp",
      "      taken_ = census_taken_;\n", "      taken_ = 0;\n"),
+    # The Collection names the mobility of its latest file.
+    ("an uploaded Item is not the latest one", "os_upload_planner.cpp",
+     "  if (entry.extent)\n    note_latest(entry.name, *entry.extent);\n", ""),
+    ("a restart forgets the latest Item", "os_upload_planner.cpp",
+     "      note_latest(entry->name, *entry->extent);\n", ""),
+    ("a late file of an earlier window is the latest", "os_upload_planner.cpp",
+     "      if (order < latest_order_)\n        return;\n", ""),
+    ("an earlier end wins in one window", "os_upload_planner.cpp",
+     "extent.end_us < latest_end_us_", "extent.end_us > latest_end_us_"),
+    ("the first name wins a tie", "os_upload_planner.cpp",
+     "item <= latest_item()", "item >= latest_item()"),
+    ("another destination keeps the latest Item", "os_upload_planner.cpp",
+     "  latest_size_ = 0;\n", ""),
+    ("an Item on flash has no mobility", "os_upload_planner.cpp",
+     "  for (const Source source : {Source::Card, Source::Flash}) {\n    ExtentScan", "  for (const Source source : {Source::Card}) {\n    ExtentScan"),
+    ("a cut Item names a mobility", "os_upload_planner.cpp",
+     "    if (got && scan.finish())\n", "    static_cast<void>(scan.finish());\n    if (got)\n"),
+    ("a nested mobility counts", "os_upload_extent.cpp",
+     "  if (in_object && level == 1 && key1_ == Key::Properties &&\n      key2_ == Key::Mobility) {", "  if (in_object && key1_ == Key::Properties &&\n      key2_ == Key::Mobility) {"),
     ("upload a file of the slot in use", "os_upload_policy.cpp",
      "    if (!read_only && slot_in_use(a->time, in.utc_s))\n      continue;\n", ""),
     ("only slots before this one go up", "os_upload_policy.cpp",
@@ -773,6 +792,15 @@ GLUE_NAMES = (
         r"\? std::expected<void, up::StorageError>\{\}\s*: append\(\*j\.entry, j\.ledger\);"),
      "every recorded extent, a taken file's too, must reach the summary before its ledger line"),
     ("firmware/common/logger/src/os_logger_upload.cpp", re.compile(
+        r"j\.render = render::render\(\s*j\.render_kind, \*j\.context,\s*"
+        r"planner_memory \? planner_memory->planner\.latest_mobility\(archive\)\s*: std::nullopt\);"),
+     "the Collection must name the mobility of its latest file"),
+    ("firmware/common/logger/src/os_logger_upload_render.cpp", re.compile(
+        r"const bool moving =\s*mobility \? \*mobility == up::ItemMobility::Moving\s*"
+        r": ::config::location_settings\(\)\.mobility ==\s*::config::Mobility::Moving;"
+        r"[\s\S]*\.mobility = moving \? stac::Mobility::Moving : stac::Mobility::Fixed,"),
+     "the setting is only for a Collection whose latest file is not known"),
+    ("firmware/common/logger/src/os_logger_upload.cpp", re.compile(
         r"p->plan\(archive, start_config\.thing, j\.ledger, j\.utc_s,"),
      "the plan must know the clock, or a file of the slot in use goes up"),
 )
@@ -1208,6 +1236,10 @@ GLUE_MUTATIONS = (
      "os_logger_upload.cpp", "if (j.entry->taken() || j.entry->refused())", "if (j.entry->taken())"),
     ("the extent of a taken file stays out of the summary",
      "os_logger_upload.cpp", "    if (j.entry->extent) {", "    if (j.entry->extent && !j.entry->unsent()) {"),
+    ("the Collection names the setting",
+     "os_logger_upload.cpp", "planner_memory ? planner_memory->planner.latest_mobility(archive)", "planner_memory ? std::nullopt"),
+    ("the mobility of the latest file is dropped",
+     "os_logger_upload_render.cpp", "mobility ? *mobility == up::ItemMobility::Moving", "false ? *mobility == up::ItemMobility::Moving"),
     ("the worker plans without the clock",
      "os_logger_upload.cpp", "j.ledger, j.utc_s,", "j.ledger, 0,"),
     # Leaves the append() size pattern intact, so only the seek scan sees it.

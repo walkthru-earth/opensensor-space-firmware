@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <expected>
+#include <optional>
 #include <span>
 
 namespace oslogger::upload_port::render {
@@ -35,10 +36,13 @@ add_extent(const opensensor::upload::ItemExtent &extent, std::uint32_t ledger);
 // extent of that ledger's lines and, at the end of the census, makes the
 // stored union the union of that ledger, saved to NVS when it changed.
 [[nodiscard]] opensensor::upload::CensusSink *census(std::uint32_t ledger);
-// Storage worker only. The bytes stay valid until the next render.
+// Storage worker only. `mobility` is that of the latest uploaded file. Without
+// it the Collection names the present setting, as v0.1.0 always did. The bytes
+// stay valid until the next render.
 [[nodiscard]] std::expected<std::span<const char>,
                             opensensor::upload::RenderError>
 render(opensensor::upload::ObjectKind kind,
-       const opensensor::upload::CollectionContext &context);
+       const opensensor::upload::CollectionContext &context,
+       std::optional<opensensor::upload::ItemMobility> mobility);
 
 } // namespace oslogger::upload_port::render

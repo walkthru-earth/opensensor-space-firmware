@@ -74,6 +74,11 @@ public:
   // file reads 0 bytes. A file longer than `out` is an error.
   [[nodiscard]] virtual std::expected<std::size_t, StorageError>
   read_ledger(std::string_view path, std::span<char> out) = 0;
+  // Up to `out.size()` bytes of the archive file `name` from `offset`, 0 at its
+  // end. Gone when `source` does not hold it.
+  [[nodiscard]] virtual std::expected<std::size_t, StorageError>
+  read(Source source, std::string_view name, std::uint64_t offset,
+       std::span<std::uint8_t> out) = 0;
 
 protected:
   ~ArchiveFs() = default;
@@ -140,6 +145,19 @@ public:
   [[nodiscard]] std::uint32_t taken() const { return taken_; }
   [[nodiscard]] std::uint32_t refused() const { return refused_; }
 
+  // The File Item of the latest uploaded file of this destination, by the
+  // PROFILE.md rule, the latest window start, then the latest end, then the
+  // greater name. Known once the census is over. Empty before, and while the
+  // ledger on the card holds no Item with an extent.
+  [[nodiscard]] std::string_view latest_item() const {
+    return {latest_.data(), latest_size_};
+  }
+  // The mobility latest_item() names, read from the card or the flash fallback
+  // root, so the Collection says what its latest file says and not what the
+  // setting is now. Empty when there is no such Item, or it is on neither root
+  // or cannot be read. Uses the ledger buffer, whose bytes only plan() needs.
+  [[nodiscard]] std::optional<ItemMobility> latest_mobility(ArchiveFs &fs);
+
 private:
   struct Day {
     int year = 0;
@@ -167,6 +185,9 @@ private:
   [[nodiscard]] static std::uint32_t
   count_pending(const LedgerView &ledger, std::span<const Candidate> candidates,
                 std::string_view thing, std::optional<std::int64_t> utc_s);
+
+  // One Item with an extent is in the ledger.
+  void note_latest(std::string_view item, const ItemExtent &extent);
 
   PlannerBuffers buffers_;
   std::uint32_t ledger_ = 0;
@@ -198,6 +219,11 @@ private:
   // many objects those are.
   std::uint32_t held_day_ = UINT32_MAX;
   std::uint32_t held_ = 0;
+  // latest_item() and what it is compared by.
+  std::array<char, kMaxArchiveName> latest_{};
+  std::size_t latest_size_ = 0;
+  std::uint32_t latest_order_ = 0;
+  std::int64_t latest_end_us_ = 0;
 };
 
 } // namespace opensensor::upload

@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -23,6 +24,10 @@ struct ItemExtent {
   std::int64_t end_us = 0;
   std::array<double, 4> bbox{};
 };
+
+// `opensensor:mobility` of the Item, the same word as in the footer of its
+// file.
+enum class ItemMobility : std::uint8_t { Fixed, Moving };
 
 enum class [[nodiscard]] ExtentError : std::uint8_t {
   // Not one JSON object, or a token the Item writer never makes.
@@ -45,12 +50,24 @@ public:
   void feed(std::span<const std::uint8_t> chunk);
   // Call once at the end of the body.
   [[nodiscard]] std::expected<ItemExtent, ExtentError> finish();
+  // Empty when the Item does not say it, or says a word that is not one of the
+  // two. That is no ExtentError.
+  [[nodiscard]] std::optional<ItemMobility> mobility() const {
+    return mobility_;
+  }
 
 private:
   static constexpr std::size_t kMaxDepth = 16;
   static constexpr std::size_t kMaxText = 40;
 
-  enum class Key : std::uint8_t { Other, Bbox, Properties, Start, End };
+  enum class Key : std::uint8_t {
+    Other,
+    Bbox,
+    Properties,
+    Start,
+    End,
+    Mobility,
+  };
 
   void byte(char c);
   void token_text(std::string_view text, bool quoted);
@@ -74,6 +91,7 @@ private:
 
   std::uint8_t seen_ = 0;
   std::uint8_t numbers_ = 0;
+  std::optional<ItemMobility> mobility_{};
   ItemExtent extent_{};
   bool failed_ = false;
   ExtentError error_ = ExtentError::Malformed;

@@ -192,6 +192,30 @@ public:
       return std::unexpected(up::StorageError::Io);
     return got;
   }
+
+  std::expected<std::size_t, up::StorageError>
+  read(up::Source source, std::string_view name, std::uint64_t offset,
+       std::span<std::uint8_t> out) override {
+    std::array<char, kPathMax> path{};
+    if (!join(path, root_of(source), name))
+      return std::unexpected(source == up::Source::Flash
+                                 ? up::StorageError::Gone
+                                 : up::StorageError::Io);
+    ScopedBus bus;
+    FILE *file = std::fopen(path.data(), "rb");
+    if (!file)
+      // A flash file copied back since the plan, or a card file that left.
+      return std::unexpected(errno == ENOENT ? up::StorageError::Gone
+                                             : up::StorageError::Io);
+    std::size_t got = 0;
+    if (std::fseek(file, static_cast<long>(offset), SEEK_SET) == 0)
+      got = std::fread(out.data(), 1, out.size(), file);
+    const bool failed = std::ferror(file) != 0;
+    std::fclose(file);
+    if (failed)
+      return std::unexpected(up::StorageError::Io);
+    return got;
+  }
 };
 
 FatArchive archive;
@@ -210,30 +234,6 @@ up::Planner *planner() {
   }
   planner_memory = new (memory) PlannerMemory();
   return &planner_memory->planner;
-}
-
-std::expected<std::size_t, up::StorageError>
-read_object(const up::PlannedObject &object, std::uint64_t offset,
-            std::span<std::uint8_t> out) {
-  std::array<char, kPathMax> path{};
-  if (!join(path, root_of(object.source), object.view()))
-    return std::unexpected(object.source == up::Source::Flash
-                               ? up::StorageError::Gone
-                               : up::StorageError::Io);
-  ScopedBus bus;
-  FILE *file = std::fopen(path.data(), "rb");
-  if (!file)
-    // A flash file copied back since the plan, or a card file that left.
-    return std::unexpected(errno == ENOENT ? up::StorageError::Gone
-                                           : up::StorageError::Io);
-  std::size_t got = 0;
-  if (std::fseek(file, static_cast<long>(offset), SEEK_SET) == 0)
-    got = std::fread(out.data(), 1, out.size(), file);
-  const bool failed = std::ferror(file) != 0;
-  std::fclose(file);
-  if (failed)
-    return std::unexpected(up::StorageError::Io);
-  return got;
 }
 
 // Appends one ledger line and syncs it. A torn tail from a reset gets its
@@ -366,7 +366,7 @@ void run(Job &j, bool storage_ready) {
       j.plan = std::unexpected(up::StorageError::Io);
     return;
   case Kind::Read:
-    j.read = read_object(*j.object, j.offset, j.out);
+    j.read = archive.read(j.object->source, j.object->view(), j.offset, j.out);
     return;
   case Kind::Record:
     // The extent goes to NVS before the ledger line. A failed save or a
@@ -395,7 +395,10 @@ void run(Job &j, bool storage_ready) {
                    j.entry->name.data());
     return;
   case Kind::Render:
-    j.render = render::render(j.render_kind, *j.context);
+    j.render = render::render(
+        j.render_kind, *j.context,
+        planner_memory ? planner_memory->planner.latest_mobility(archive)
+                       : std::nullopt);
     return;
   case Kind::LoadPut:
   case Kind::SavePut:

@@ -63,6 +63,25 @@ the SEN63C layout. Wrong values could be stored as valid.
 **What the app must do.** Nothing. It shows a missing sensor and says to check
 the cable, which does not name the real reason. The log of the board does.
 
+## The Collection names the mobility of its latest file (fix/collection-mobility-latest-file)
+
+**All boards. The app needs no change.** Firmware identities stay
+`idf-cores3-parquet-v6.50`, `idf-waveshare-parquet-v2.44`,
+`idf-crowpanel-parquet-v0.20` and `idf-epaper397-parquet-v0.20`, which are not
+released yet. No column, key, digest or wire format changes. A Thing whose
+mobility never changed writes the same Collection as before.
+
+**What changed.** `opensensor:mobility` in the uploaded `collection.json`, and the
+text that follows from it in README.md and AGENTS.md, is now that of the latest
+uploaded file. Before, it was the present `thing.mobility`. After the owner
+changes the setting, the Collection follows with the first file that has the new
+value.
+
+**Why.** The Collection goes up right after the last older file, so after each
+change it said `moving` while its latest file said `fixed`, or the other way round.
+
+**What the app must do.** Nothing. The setting itself is on CONFIG page 1 as before.
+
 ## Managed component refresh (chore/component-pins-2026-12-31)
 
 **No board has to be reflashed for this. The app needs no code change unless it
