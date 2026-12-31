@@ -105,15 +105,17 @@ def main() -> None:
             assert not published.exists(), result
             assert not list(backup.glob(".*")), list(backup.iterdir())
 
-        # A hash tool that fails publishes nothing. The fake is found on PATH,
-        # so this also fails when the script calls one by an absolute path,
-        # which is not there on every system.
+        # A hash tool that fails, or succeeds without a SHA-256, publishes
+        # nothing. The fake is found on PATH, so this also fails when the script
+        # calls one by an absolute path, which is not there on every system.
         broken = fake_bin / "sha256sum"
-        broken.write_text("#!/bin/sh\nexit 7\n")
-        broken.chmod(0o755)
-        result = run_case(script, fake_bin, "complete", first)
-        assert result.returncode == 7, result
-        assert not list(backup.iterdir()), list(backup.iterdir())
+        for body, code in (("exit 7", 7), ("echo not-a-hash", 1), ("exit 0", 1)):
+            broken.write_text(f"#!/bin/sh\n{body}\n")
+            broken.chmod(0o755)
+            result = run_case(script, fake_bin, "complete", first)
+            assert result.returncode == code, result
+            assert (code == 7) != ("SHA-256 could not be verified" in result.stderr), result
+            assert not list(backup.iterdir()), list(backup.iterdir())
         broken.unlink()
 
         result = run_case(script, fake_bin, "complete", first)
