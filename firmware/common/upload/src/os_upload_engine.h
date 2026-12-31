@@ -77,6 +77,9 @@ struct PlannedObject {
   Source source = Source::Card;
   // A File Item to read for its extent, never to put.
   bool read_only = false;
+  // A `read_only` Item of a Parquet the store refused, recorded without its
+  // extent.
+  bool refused = false;
 
   [[nodiscard]] std::string_view view() const { return {name.data(), size}; }
   // False when `object` does not fit.
@@ -91,6 +94,8 @@ struct PlanReply {
   std::uint32_t queued = kQueuedUnknown;
   // Names the ledger holds as `taken`, unknown before the first walk (0007).
   std::uint32_t taken = kQueuedUnknown;
+  // Names the ledger holds as `refused`, the same way (#340).
+  std::uint32_t refused = kQueuedUnknown;
   // The walk has more days to look at. With no `next` the engine asks again
   // on the next step instead of going idle.
   bool more = false;
@@ -128,19 +133,21 @@ class StoragePort {
 public:
   // The next own Thing object, oldest first, from the card and the flash
   // fallback root. Parquet before its sidecar, never the Collection. The
-  // sidecar of a name the store had before is `read_only`.
+  // sidecar of a name the store had before or refused is `read_only`.
   // `ledger` is the destination's ledger_id, whose ledger files say what is
-  // already up. Files of the slot `utc_s` falls in wait.
+  // already up. Files of the slot `utc_s` falls in wait. `offer_refused` starts
+  // one more offer of the refused files, see Planner::plan().
   [[nodiscard]] virtual std::expected<PlanReply, StorageError>
-  plan(std::string_view own_thing, std::uint32_t ledger,
-       std::int64_t utc_s) = 0;
+  plan(std::string_view own_thing, std::uint32_t ledger, std::int64_t utc_s,
+       bool offer_refused) = 0;
   // Up to `out.size()` bytes of a planned file from `offset`.
   [[nodiscard]] virtual std::expected<std::size_t, StorageError>
   read(const PlannedObject &object, std::uint64_t offset,
        std::span<std::uint8_t> out) = 0;
   // Folds a sidecar extent into the NVS extent summary, then appends and
   // syncs one ledger line. A failed fold leaves the line unwritten, so the
-  // file is planned again and its extent is never lost.
+  // file is planned again and its extent is never lost. A file that is refused
+  // once more keeps the line it has.
   [[nodiscard]] virtual std::expected<void, StorageError>
   record(const LedgerEntry &entry, std::uint32_t ledger) = 0;
   // Renders the Thing Collection, its README.md or its AGENTS.md. The bytes
@@ -282,7 +289,7 @@ struct StepResult {
   bool attempted = false;
   ObjectKind kind = ObjectKind::Parquet;
   std::uint64_t bytes = 0;
-  // Created, Exists, Taken or Failed for the object above.
+  // Created, Exists, Taken, Refused or Failed for the object above.
   Verdict verdict = Verdict::Failed;
   ErrClass err = ErrClass::None;
   int http = 0;
@@ -303,7 +310,8 @@ public:
   // At most one object per call, or the whole test probe.
   StepResult step(const Environment &env);
 
-  // up.retry. Clears a stop and the backoff, so the next step runs now.
+  // up.retry, a person asks. Clears a stop and the backoff, so the next step
+  // runs now, and offers the refused files once more (#340).
   void request_retry() { retry_pending_ = true; }
   // up.test. False while a test is pending or running. Page 11 reads
   // test.state running from the call on.
@@ -340,7 +348,8 @@ private:
   // Puts the next planned file. nullopt when no file is left to put, then
   // step() calls run_collection(), after the frame of run() is gone (#145).
   std::optional<StepResult> run(const Environment &env);
-  // Reads the extent of a `read_only` Item from the card and records it.
+  // Reads the extent of a `read_only` Item from the card and records it. Of a
+  // `refused` one only the line.
   [[nodiscard]] std::expected<void, StorageError>
   record_unsent(const PlannedObject &object);
   StepResult run_collection(const Environment &env);
@@ -387,6 +396,8 @@ private:
   ErrClass stop_err_ = ErrClass::None;
   bool collection_due_ = true;
   bool retry_pending_ = false;
+  // The next plan starts one more offer of the refused files.
+  bool offer_refused_ = false;
   bool test_pending_ = false;
   std::uint32_t tests_ = 0;
   std::uint64_t bytes_put_ = 0;

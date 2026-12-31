@@ -226,6 +226,20 @@ shared product would get. No such gateway exists.
   2026-12-28, is offered as `read_only` once more. A `read_only` Item is not in
   `queued`, `taken` or `done`, does not wait for its slot and makes the Collection
   due. Never skip one that cannot be read, the Collection waits for it.
+- `file_refused()` in `os_upload_policy.h` is the only answer the upload steps over
+  (#340), exactly HTTP 400 with `ObjectNotAccepted` for a Parquet or an Item. It
+  goes to the ledger with the etag `refused` and no extent, sets `last_err`,
+  counts in page 11 `refused` and never backs off. Never widen it, or a refused
+  key or a wrong setting is hidden and every file is marked as refused.
+  A PUT whose bytes were not the hashed ones is `io` and not a refusal.
+- The Item of a refused Parquet is `read_only` and `refused`. It gets a line with
+  the etag `unsent` and no extent, so v0.1.0 does not send it either. The ledger
+  words must stay valid etags for v0.1.0, which reads each of them as sent.
+- The board never offers a refused file to the same ledger again by itself. Only
+  `up.retry` does, once per file (`offer_refused` in `Planner::plan()`). A second
+  refusal adds no line, so the day ledger does not grow with each request. When the
+  store takes the file, a second line follows the `refused` one and wins, and the
+  Item that was `unsent` is planned again.
 - `SentPut` (`os_upload_sent.*`) is the one PUT whose object may be in the store
   without a ledger line. It is set after the whole body was sent
   (`TransportFailure::body_sent`) and no answer came, after a 5xx that is not
@@ -252,7 +266,7 @@ shared product would get. No such gateway exists.
   found on both from the card, the origin. Another Thing's folder is never
   walked.
 - The first walk after a reset (boot, card mount) is a census that fills
-  page 11 `queued` and `taken`, then the upload walk starts at the oldest pending day.
+  page 11 `queued`, `taken` and `refused`, then the upload walk starts at the oldest pending day.
   `changed()` lowers the cursor when a file is finalized or copied back.
 - A day holds at most `kMaxDayFiles` files and `kDayNameBytes` of names, and
   its ledger file at most `kDayLedgerBytes`, one `kLedgerLineMax` line per

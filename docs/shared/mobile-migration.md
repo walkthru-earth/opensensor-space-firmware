@@ -9,6 +9,38 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## The upload steps over a file a store refuses (feat/upload-step-over-refused, #340)
+
+**All boards. An app that does not know the new key keeps working.** Firmware
+identities stay `idf-cores3-parquet-v6.50`, `idf-waveshare-parquet-v2.44`,
+`idf-crowpanel-parquet-v0.20` and `idf-epaper397-parquet-v0.20`, which are not
+released yet. `proto` stays 3. No column, LIVE key, digest or Parquet layout
+changes.
+
+**What changed.**
+
+- **Upload page 11** has a new key `refused` after `taken`, a u32 or null, counted
+  like `taken`. It is the number of files on the card that the rules of the store do
+  not take. The longest page 11 is 477 of 480 bytes.
+- A Parquet or File Item that a store answers with exactly HTTP 400 and the code
+  `ObjectNotAccepted` no longer stops the upload. The device goes on with the next
+  file and does not offer this one to the same store again by itself. The file stays
+  on the card. See [Refused files](ble-sync-protocol.md#refused-files).
+- `up.retry` also offers the refused files once more. `refused` goes to 0 then and
+  grows again with each file the store still does not take.
+- The log has `PARQUET ERROR operation=upload reason=refused`, and the `UPLOAD`
+  line ends with `refused=`.
+
+**Why.** One such file stopped the upload for good, with every newer file behind
+it.
+
+**What the app must do.** Read `refused`, and above 0 tell the owner that the
+store does not accept these files and that they are still on the card, until a
+person confirms it and again when the number grows. Offer `up.retry` there, for a
+store whose rules changed. Without the
+key, from an older image, show nothing. Until the app does so, the owner sees a
+lower `done` and no warning.
+
 ## Another SEN6x model on the e-paper boards (fix/epaper-refuse-other-sen6x)
 
 **CrowPanel and ePaper-3.97. The app needs no change.** Firmware identities stay

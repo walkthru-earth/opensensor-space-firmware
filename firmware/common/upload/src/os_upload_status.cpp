@@ -214,6 +214,8 @@ format_status_json(const Status &s, std::span<char> out) {
   w.put(',');
   put_number(w, "taken", s.taken, s.taken != kQueuedUnknown);
   w.put(',');
+  put_number(w, "refused", s.refused, s.refused != kQueuedUnknown);
+  w.put(',');
   put_number(w, "kib", s.kib, true);
   w.put(',');
   put_number(w, "last_ok", static_cast<std::uint64_t>(s.last_ok),

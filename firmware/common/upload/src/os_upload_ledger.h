@@ -40,21 +40,28 @@ inline constexpr std::string_view kLedgerRoot = "upload/ledger/";
 inline constexpr std::string_view kEtagExists = "exists";
 inline constexpr std::string_view kEtagTaken = "taken";
 // The etag field of a File Item that was read for its extent and not sent,
-// because the store had its Parquet or the Item itself already.
+// because the store had its Parquet or the Item itself already. Without an
+// extent, the Item of a Parquet the store refused.
 inline constexpr std::string_view kEtagUnsent = "unsent";
+// The etag field of a file the store never accepts for its content (#340). An
+// image before it reads the word as the etag of an uploaded file, so it does
+// not send the file again either.
+inline constexpr std::string_view kEtagRefused = "refused";
 
 struct LedgerEntry {
   std::string_view name;
   std::uint64_t bytes = 0;
   std::uint32_t crc32 = 0;
   // "-" when the server sent none or one we do not accept, kEtagExists or
-  // kEtagTaken after a 412, kEtagUnsent for an Item that was only read.
+  // kEtagTaken after a 412, kEtagUnsent for an Item that was only read,
+  // kEtagRefused for a file the store never accepts.
   std::string_view etag;
   // Sidecar lines only, the File Item extent when it could be read.
   std::optional<ItemExtent> extent{};
 
   [[nodiscard]] bool taken() const { return etag == kEtagTaken; }
   [[nodiscard]] bool unsent() const { return etag == kEtagUnsent; }
+  [[nodiscard]] bool refused() const { return etag == kEtagRefused; }
 };
 
 enum class LedgerError : std::uint8_t {

@@ -112,29 +112,53 @@ private:
 // and no line after it that settles it.
 constexpr std::uint8_t kTaken = 1;
 constexpr std::uint8_t kUnread = 2;
+constexpr std::uint8_t kRefused = 4;
 
-// The names of one day's ledger, exact matches only.
+// "<stem>" of a Parquet or its Item. Names of one Thing sort by time, and '.'
+// sorts before '_', so these do too.
+std::string_view stem_of(std::string_view name) {
+  return name.substr(0, name.rfind('.'));
+}
+
+// The names of one day's ledger, exact matches only. With `offered`, a refused
+// file after that name counts as one with no line.
 class DayLedger final : public LedgerView {
 public:
   DayLedger(std::span<const std::string_view> names,
-            std::span<const std::uint8_t> taken)
-      : names_(names), taken_(taken) {}
+            std::span<const std::uint8_t> taken,
+            std::optional<std::string_view> offered)
+      : names_(names), taken_(taken), offered_(offered) {}
   [[nodiscard]] bool contains(std::string_view name) const override {
-    const auto at = std::ranges::find(names_, name);
-    return at != names_.end() &&
-           (taken_[static_cast<std::size_t>(at - names_.begin())] & kUnread) ==
-               0;
+    return (flags(name) & kUnread) == 0;
   }
   [[nodiscard]] bool taken(std::string_view name) const override {
-    const auto at = std::ranges::find(names_, name);
-    return at != names_.end() &&
-           (taken_[static_cast<std::size_t>(at - names_.begin())] & kTaken) !=
-               0;
+    return is(name, kTaken);
+  }
+  [[nodiscard]] bool refused(std::string_view name) const override {
+    return is(name, kRefused);
   }
 
 private:
+  // A name with no line has every flag set.
+  static constexpr std::uint8_t kNoLine = 0xff;
+  [[nodiscard]] std::uint8_t flags(std::string_view name) const {
+    const auto at = std::ranges::find(names_, name);
+    if (at == names_.end())
+      return kNoLine;
+    const std::uint8_t f =
+        taken_[static_cast<std::size_t>(at - names_.begin())];
+    return (f & kRefused) != 0 && offered_ && stem_of(name) > *offered_
+               ? kNoLine
+               : f;
+  }
+  [[nodiscard]] bool is(std::string_view name, std::uint8_t flag) const {
+    const std::uint8_t f = flags(name);
+    return f != kNoLine && (f & flag) != 0;
+  }
+
   std::span<const std::string_view> names_;
   std::span<const std::uint8_t> taken_;
+  std::optional<std::string_view> offered_;
 };
 
 } // namespace
@@ -147,10 +171,20 @@ void Planner::reset() {
   cursor_ = 0;
   queued_ = kQueuedUnknown;
   census_taken_ = 0;
+  census_refused_ = 0;
   census_taken_from_ = 0;
   taken_ = kQueuedUnknown;
+  refused_ = kQueuedUnknown;
   held_day_ = UINT32_MAX;
   held_ = 0;
+  offering_ = false;
+  offered_size_ = 0;
+}
+
+bool Planner::has_refused_line(std::string_view name) const {
+  const DayLedger ledger(buffers_.recorded.first(day_lines_),
+                         buffers_.taken.first(day_lines_), std::nullopt);
+  return ledger.refused(name);
 }
 
 void Planner::changed(std::string_view name, std::uint32_t new_objects) {
@@ -184,24 +218,32 @@ void Planner::changed(std::string_view name, std::uint32_t new_objects) {
 void Planner::recorded(const LedgerEntry &entry) {
   if (entry.unsent())
     return;
+  const bool stays = entry.taken() || entry.refused();
+  if (stays) {
+    std::uint32_t &count = entry.taken() ? taken_ : refused_;
+    if (count < kQueuedUnknown - 1)
+      ++count;
+  }
+  // An Item leaves `queued` with a Parquet that stays here. The census does not
+  // count that of a refused one, so it joins `queued` when the Parquet goes up
+  // after all.
   std::uint32_t gone = 1;
-  if (entry.taken()) {
-    if (taken_ != kQueuedUnknown && taken_ < UINT32_MAX - 1)
-      ++taken_;
+  const bool again = has_refused_line(entry.name);
+  if (stays != again && entry.name.ends_with(sync::kParquetSuffix)) {
     // The day it was planned from is still loaded.
-    const auto stem = [](std::string_view file, std::string_view suffix) {
-      return file.ends_with(suffix)
-                 ? file.substr(0, file.size() - suffix.size())
-                 : std::string_view{};
-    };
-    const std::string_view parquet = stem(entry.name, sync::kParquetSuffix);
-    if (!parquet.empty() &&
-        std::ranges::any_of(
-            buffers_.candidates.first(day_files_), [&](const Candidate &c) {
-              return c.bytes > 0 &&
-                     stem(c.name, sync::kSidecarSuffix) == parquet;
-            }))
-      ++gone;
+    const bool item = std::ranges::any_of(
+        buffers_.candidates.first(day_files_), [&](const Candidate &c) {
+          return c.bytes > 0 && c.name.ends_with(sync::kSidecarSuffix) &&
+                 stem_of(c.name) == stem_of(entry.name);
+        });
+    if (item)
+      gone = stays ? 2 : 0;
+  }
+  const std::string_view stem = stem_of(entry.name);
+  if (entry.refused() &&
+      stem > std::string_view(offered_.data(), offered_size_)) {
+    std::ranges::copy(stem, offered_.begin());
+    offered_size_ = stem.size();
   }
   if (queued_ != kQueuedUnknown)
     queued_ -= std::min(queued_, gone);
@@ -224,7 +266,8 @@ std::uint32_t Planner::count_pending(const LedgerView &ledger,
         continue;
       parquet = std::string_view(stem.data(), *size);
       // Such an Item is only read, so it is not pending.
-      if (ledger.taken(parquet) || ledger.taken(c.name))
+      if (ledger.taken(parquet) || ledger.taken(c.name) ||
+          ledger.refused(parquet))
         continue;
       // An Item whose Parquet is gone is never offered, so it does not count.
       if (!ledger.contains(parquet) &&
@@ -326,6 +369,7 @@ Planner::load_day(ArchiveFs &fs, std::string_view thing, const Day &day,
   if (!w.ok())
     return std::unexpected(StorageError::Io);
   day_files_ = 0;
+  day_lines_ = 0;
   DayFiles files(buffers_, w.view());
   for (const Source s : {Source::Card, Source::Flash}) {
     files.source(s);
@@ -348,7 +392,9 @@ Planner::load_day(ArchiveFs &fs, std::string_view thing, const Day &day,
   // Complete lines only. A torn last line has no newline and is ignored, a
   // bad line is skipped, exactly as LedgerScan does.
   std::size_t kept = 0;
-  std::size_t unread = 0;
+  // Lines that a later one can change, an Item still to be read and a refused
+  // file that went up after all.
+  std::size_t open = 0;
   std::string_view text(buffers_.ledger.data(), *read);
   while (!text.empty()) {
     const auto end = text.find('\n');
@@ -362,38 +408,56 @@ Planner::load_day(ArchiveFs &fs, std::string_view thing, const Day &day,
       sink->extent(*entry->extent);
     const bool settles = !entry->taken() || entry->extent ||
                          !entry->name.ends_with(sync::kSidecarSuffix);
-    if (settles && unread > 0) {
+    const auto flags = static_cast<std::uint8_t>(
+        (entry->taken() ? kTaken : 0) | (entry->refused() ? kRefused : 0) |
+        (settles ? 0 : kUnread));
+    if (settles && open > 0) {
       const auto known = buffers_.recorded.first(kept);
       const auto at = std::ranges::find(known, entry->name);
       if (at != known.end()) {
-        std::uint8_t &flags =
+        std::uint8_t &old =
             buffers_.taken[static_cast<std::size_t>(at - known.begin())];
-        if ((flags & kUnread) != 0) {
-          flags &= static_cast<std::uint8_t>(~kUnread);
-          --unread;
+        if ((old & (kUnread | kRefused)) == 0 || entry->refused())
+          continue;
+        if ((old & kRefused) != 0 &&
+            entry->name.ends_with(sync::kParquetSuffix)) {
+          // The Item beside it was not sent and has no extent on its line.
+          for (std::size_t i = 0; i < kept; ++i)
+            if (i != static_cast<std::size_t>(at - known.begin()) &&
+                stem_of(known[i]) == stem_of(entry->name)) {
+              buffers_.taken[i] |= kUnread;
+              ++open;
+            }
         }
+        --open;
+        old = static_cast<std::uint8_t>((old & kTaken) | flags);
         continue;
       }
     }
     if (kept == buffers_.recorded.size() || kept == buffers_.taken.size())
       return std::unexpected(StorageError::Io);
     buffers_.recorded[kept] = entry->name;
-    buffers_.taken[kept++] = static_cast<std::uint8_t>(
-        (entry->taken() ? kTaken : 0) | (settles ? 0 : kUnread));
-    unread += settles ? 0 : 1;
+    buffers_.taken[kept++] = flags;
+    open += (flags & (kUnread | kRefused)) != 0 ? 1 : 0;
   }
+  day_lines_ = kept;
   return Loaded{.files = files.count(), .recorded = kept};
 }
 
 std::expected<PlanReply, StorageError>
 Planner::plan(ArchiveFs &fs, std::string_view own_thing,
-              std::uint32_t destination, std::int64_t utc_s, CensusSink *sink) {
+              std::uint32_t destination, std::int64_t utc_s, CensusSink *sink,
+              bool offer_refused) {
   if (!ledger_known_ || destination != ledger_) {
     // Another destination, so another ledger. Its files are counted and
     // walked from the start (decision 0006, one active target).
     reset();
     ledger_ = destination;
     ledger_known_ = true;
+  }
+  if (offer_refused && refused_ != 0) {
+    reset();
+    offering_ = true;
   }
   const bool census = census_;
   if (census && !census_begun_) {
@@ -412,10 +476,14 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing,
       census_ = false;
       queued_ = census_count_;
       taken_ = census_taken_;
+      refused_ = census_refused_;
       cursor_ = 0;
       if (sink)
         sink->end();
-      return PlanReply{.queued = queued_, .taken = taken_, .more = true};
+      return PlanReply{.queued = queued_,
+                       .taken = taken_,
+                       .refused = refused_,
+                       .more = true};
     }
     // Every day is done, but for the files of the slot in use, whose day the
     // next walk starts at. Files the rules never upload no longer count.
@@ -423,14 +491,17 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing,
     queued_ = held_;
     held_day_ = UINT32_MAX;
     held_ = 0;
-    return PlanReply{.queued = queued_, .taken = taken_};
+    return PlanReply{.queued = queued_, .taken = taken_, .refused = refused_};
   }
   const Day d = **day;
   const auto loaded = load_day(fs, own_thing, d, census ? sink : nullptr);
   if (!loaded)
     return std::unexpected(loaded.error());
   const DayLedger ledger(buffers_.recorded.first(loaded->recorded),
-                         buffers_.taken.first(loaded->recorded));
+                         buffers_.taken.first(loaded->recorded),
+                         offering_ ? std::optional(std::string_view(
+                                         offered_.data(), offered_size_))
+                                   : std::nullopt);
   const auto candidates =
       std::span<const Candidate>(buffers_.candidates.data(), loaded->files);
   const PlanInputs in{
@@ -442,10 +513,10 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing,
     const std::uint32_t pending =
         count_pending(ledger, candidates, own_thing, std::nullopt);
     if (d.order() >= census_taken_from_) {
-      census_taken_ += static_cast<std::uint32_t>(
-          std::ranges::count_if(candidates, [&](const Candidate &c) {
-            return ledger.taken(c.name);
-          }));
+      for (const Candidate &c : candidates) {
+        census_taken_ += ledger.taken(c.name) ? 1 : 0;
+        census_refused_ += ledger.refused(c.name) ? 1 : 0;
+      }
       census_taken_from_ = d.order() + 1;
     }
     census_count_ = std::min<std::uint64_t>(
@@ -462,7 +533,8 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing,
       held_ += held;
     }
     cursor_ = d.order() + 1;
-    return PlanReply{.queued = queued_, .taken = taken_, .more = true};
+    return PlanReply{
+        .queued = queued_, .taken = taken_, .refused = refused_, .more = true};
   }
   cursor_ = d.order();
   PlannedObject object;
@@ -471,10 +543,12 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing,
   object.bytes = next->bytes;
   object.kind = next->kind;
   object.read_only = next->read_only;
+  object.refused = next->refused;
   for (std::size_t i = 0; i < loaded->files; ++i)
     if (buffers_.candidates[i].name.data() == next->name.data())
       object.source = buffers_.sources[i];
-  return PlanReply{.next = object, .queued = queued_, .taken = taken_};
+  return PlanReply{
+      .next = object, .queued = queued_, .taken = taken_, .refused = refused_};
 }
 
 } // namespace opensensor::upload

@@ -691,6 +691,7 @@ struct SetLedger : LedgerView {
     return false;
   }
   bool taken(std::string_view) const override { return false; }
+  bool refused(std::string_view) const override { return false; }
 };
 
 void test_policy() {
@@ -954,7 +955,7 @@ void test_ledger() {
   CHECK(sanitize_etag(std::string(65, 'a')) == "-");
   // Our own two words never come from a store.
   CHECK(reply_etag("\"taken\"") == "-" && reply_etag("exists") == "-" &&
-        reply_etag("unsent") == "-");
+        reply_etag("unsent") == "-" && reply_etag("\"refused\"") == "-");
   CHECK(reply_etag("\"abc-2\"") == "abc-2");
 
   std::array<char, kLedgerLineMax> line{};
@@ -2295,15 +2296,22 @@ struct FakeLedger final : LedgerView {
     return scan.found();
   }
   bool taken(std::string_view name) const override {
+    return etag_of(name) == kEtagTaken;
+  }
+  bool refused(std::string_view name) const override {
+    return etag_of(name) == kEtagRefused;
+  }
+  // Empty without a line.
+  [[nodiscard]] std::string etag_of(std::string_view name) const {
     std::string_view rest = text;
     for (auto end = rest.find('\n'); end != std::string_view::npos;
          end = rest.find('\n')) {
       const auto entry = parse_ledger_line(rest.substr(0, end));
       if (entry && entry->name == name)
-        return entry->taken();
+        return std::string(entry->etag);
       rest.remove_prefix(end + 1);
     }
-    return false;
+    return {};
   }
   bool append(const LedgerEntry &entry) {
     if (!text.empty() && text.back() != '\n')
@@ -2529,6 +2537,8 @@ struct RecordingCloud final : Transport {
   std::optional<std::size_t> cut_next{};
   // The store takes the next object and a gateway answers this instead.
   int gateway_next = 0;
+  // The answer to every PUT of one object, host and path, instead of the store.
+  std::map<std::string, std::pair<int, std::string>> answers;
   // A store that takes a body its Content-MD5 does not match.
   bool skip_md5_check = false;
   bool stores = true;
@@ -2581,6 +2591,8 @@ struct RecordingCloud final : Transport {
       return reply(plain_status, plain_body);
     }
     const std::string where = x.host + x.path;
+    if (const auto it = answers.find(where); it != answers.end())
+      return reply(it->second.first, it->second.second);
     if (fail_next || gateway_next != 0) {
       if (stores)
         objects.try_emplace(where, x.body);
@@ -2732,15 +2744,16 @@ struct FakeStorage final : StoragePort {
   // The range each rendered document had.
   std::vector<MemFs::Range> published;
 
-  std::expected<PlanReply, StorageError> plan(std::string_view own_thing,
-                                              std::uint32_t ledger_id,
-                                              std::int64_t utc_s) override {
+  std::expected<PlanReply, StorageError>
+  plan(std::string_view own_thing, std::uint32_t ledger_id, std::int64_t utc_s,
+       bool offer_refused = false) override {
     if (!ready)
       return std::unexpected(StorageError::NotReady);
     fs.ledger = ledger_id;
     plans_for.push_back(ledger_id);
     summary.ledger = ledger_id;
-    return planner.plan(fs, own_thing, ledger_id, utc_s, &summary);
+    return planner.plan(fs, own_thing, ledger_id, utc_s, &summary,
+                        offer_refused);
   }
   std::expected<std::size_t, StorageError>
   read(const PlannedObject &object, std::uint64_t offset,
@@ -2770,6 +2783,10 @@ struct FakeStorage final : StoragePort {
     CHECK(ledger_id == fs.ledger);
     if (entry.extent)
       summary.add(*entry.extent, ledger_id);
+    if (entry.refused() && planner.has_refused_line(entry.name)) {
+      planner.recorded(entry);
+      return {};
+    }
     std::array<char, 512> path{};
     const auto p = ledger_day_path(ledger_id, entry.name, path);
     CHECK(p.has_value());
@@ -2841,8 +2858,9 @@ struct ChangingStorage final : StoragePort {
 
   std::expected<PlanReply, StorageError> plan(std::string_view thing,
                                               std::uint32_t ledger,
-                                              std::int64_t utc_s) override {
-    return inner.plan(thing, ledger, utc_s);
+                                              std::int64_t utc_s,
+                                              bool offer_refused) override {
+    return inner.plan(thing, ledger, utc_s, offer_refused);
   }
   std::expected<std::size_t, StorageError>
   read(const PlannedObject &object, std::uint64_t offset,
@@ -4829,6 +4847,489 @@ void test_engine_old_taken_item() {
   }
 }
 
+// ---- A file the store never accepts (#340) --------------------------------
+
+std::string error_body(std::string_view code) {
+  return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>" +
+         std::string(code) + "</Code><Message>ObjectNotAccepted</Message>" +
+         "</Error>";
+}
+
+// The store refuses `name` for its content.
+void refuse(Moved &m, const std::string &name) {
+  m.cloud.answers[Moved::object(name)] = {400, error_body(kObjectNotAccepted)};
+}
+
+// Steps through the census, which sends nothing, until page 11 has a value.
+void count_all(Engine &e, Moved &m, std::uint32_t Status::*field,
+               std::uint32_t unlike) {
+  for (int i = 0; i < 50 && e.status().*field == unlike; ++i)
+    CHECK(!e.step(running(m.now_ms++)).attempted);
+  CHECK(e.status().*field != unlike);
+}
+
+// Counts the lines of one name in the ledger of its day.
+std::size_t lines_of(const MemFs &fs, const std::string &name) {
+  const std::string day = fs.ledger_of(name);
+  std::size_t lines = 0;
+  for (auto at = day.find(name + " "); at != std::string::npos;
+       at = day.find(name + " ", at + 1))
+    ++lines;
+  return lines;
+}
+
+// The oldest and the newest file are refused. The board steps over both, sends
+// the two between them, and the documents cover only what is in the store.
+void test_engine_refused_parquet() {
+  Moved m;
+  m.cloud.objects.clear();
+  refuse(m, m.p1);
+  refuse(m, m.p4);
+  const auto card = m.fs.card;
+  FakeStorage storage(m.fs);
+  storage.with_summary = true;
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  const auto first = put_step(e, running(m.now_ms++));
+  CHECK(first.verdict == Verdict::Refused && first.err == ErrClass::None &&
+        first.state == State::Uploading && first.http == 400);
+  // Not in `done`, no error and no wait. Its Item left `queued` with it.
+  CHECK(e.status().refused == 1 && e.status().done == 0 &&
+        e.status().taken == 0 && e.status().queued == 7 &&
+        e.status().err == ErrClass::None && e.status().code.view().empty() &&
+        e.status().last_err == kNow && e.status().last_ok == 0);
+  CHECK(storage.planner.queued() == 6 && storage.planner.refused() == 1);
+  CHECK(e.has_credentials() == false);
+  const auto steps = m.finish(e);
+  // Two pairs, the other refused file, then the three documents in one step.
+  CHECK(steps.size() == 6 && steps[4].verdict == Verdict::Refused &&
+        steps[5].kind == ObjectKind::Collection);
+  CHECK(e.status().refused == 2 && e.status().queued == 0 &&
+        e.status().done == 7 && e.status().taken == 0);
+  for (const auto &p : {m.p1, m.p4}) {
+    CHECK(m.puts_of(p) == 1 && m.puts_of(sidecar_of(p)) == 0);
+    CHECK(m.fs.ledger_of(p).find(p + " 100 ") != std::string::npos);
+    CHECK(lines_of(m.fs, p) == 1 && lines_of(m.fs, sidecar_of(p)) == 1);
+  }
+  // Only the two files that went up are in the range of the documents.
+  const MemFs::Range sent{.ledger = m.fs.ledger,
+                          .start_us = 1793056500LL * 1000000,
+                          .end_us = 1793090690LL * 1000000};
+  CHECK(m.fs.range == sent && storage.published.size() == 3);
+  CHECK(std::ranges::all_of(storage.published,
+                            [&](const auto &r) { return r == sent; }));
+  CHECK(m.fs.card == card);
+  // The Item of a refused file has a line of its own, without its range.
+  for (const LedgerEntry &line : storage.entries)
+    CHECK(line.refused() == (line.name == m.p1 || line.name == m.p4) &&
+          line.unsent() == (line.name == sidecar_of(m.p1) ||
+                            line.name == sidecar_of(m.p4)) &&
+          line.extent.has_value() ==
+              (line.name == sidecar_of(m.p2) || line.name == sidecar_of(m.p3)));
+
+  // After a restart nothing is offered again, the count is still there, and the
+  // ledger alone gives the same range.
+  const auto ledgers = m.fs.ledgers;
+  m.fs.range.reset();
+  FakeStorage fresh(m.fs);
+  fresh.with_summary = true;
+  Engine next(kRootConfig, m.target, m.hash, m.cloud, fresh);
+  CHECK(next.status().refused == kQueuedUnknown);
+  const auto again = m.finish(next);
+  CHECK(again.size() == 1 && again[0].kind == ObjectKind::Collection);
+  CHECK(next.status().refused == 2 && next.status().queued == 0);
+  CHECK(m.fs.range == sent && m.fs.ledgers == ledgers && fresh.reads == 0);
+  CHECK(m.puts_of(m.p1) == 1 && m.puts_of(m.p4) == 1);
+  // A new file that is refused changes nothing in the store, so the documents
+  // do not go again.
+  const std::string p5 = dated(27, 800);
+  m.fs.card[p5] = std::string(100, 'e');
+  m.fs.card[sidecar_of(p5)] =
+      item_json("2026-10-27T08:00:00Z", "2026-10-27T08:14:50Z");
+  refuse(m, p5);
+  fresh.planner.changed(p5, 2);
+  CHECK(m.finish(next).size() == 1 && lines_of(m.fs, sidecar_of(p5)) == 1);
+  CHECK(next.status().refused == 3 && next.status().queued == 0);
+  m.cloud.answers.erase(Moved::object(p5));
+
+  // Another store has its own ledger, so it is offered everything.
+  FakeTarget other = static_target(kAwsTarget);
+  other.t.prefix = "elsewhere";
+  other.gen = 2;
+  FakeStorage moved(m.fs);
+  Engine there(kRootConfig, other, m.hash, m.cloud, moved);
+  CHECK(m.finish(there).size() == 11);
+  CHECK(there.status().refused == 0 && there.status().done == 13 &&
+        there.status().queued == 0);
+}
+
+// The rules of the store changed, so a person asks with up.retry to offer the
+// refused files once more. The board never does it by itself.
+void test_engine_offer_refused_again() {
+  Moved m;
+  m.cloud.objects.clear();
+  for (const auto &p : {m.p1, m.p3, m.p4})
+    refuse(m, p);
+  refuse(m, sidecar_of(m.p2));
+  const auto card = m.fs.card;
+  FakeStorage storage(m.fs);
+  storage.with_summary = true;
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  (void)m.finish(e);
+  CHECK(e.status().refused == 4 && e.status().queued == 0);
+  // PUTs of each Parquet and its Item, in order.
+  using Counts = std::vector<std::size_t>;
+  const auto puts = [&] {
+    Counts n;
+    for (const auto &p : {m.p1, m.p2, m.p3, m.p4})
+      for (const auto &name : {p, sidecar_of(p)})
+        n.push_back(m.puts_of(name));
+    return n;
+  };
+  CHECK(puts() == Counts({1, 0, 1, 1, 1, 0, 1, 0}));
+
+  // Nothing changed at the store. Each one is asked once and refused again, and
+  // no line is added.
+  const auto ledgers = m.fs.ledgers;
+  e.request_retry();
+  count_all(e, m, &Status::refused, 4);
+  CHECK(e.status().refused == 0 && e.status().queued == 4);
+  CHECK(m.finish(e).size() == 4);
+  CHECK(puts() == Counts({2, 0, 1, 2, 2, 0, 2, 0}));
+  CHECK(e.status().refused == 4 && e.status().queued == 0 &&
+        e.status().err == ErrClass::None && m.fs.ledgers == ledgers);
+  // It ends there.
+  storage.planner.changed(m.p1, 0);
+  CHECK(m.finish(e).empty());
+
+  // Now the store takes the second and the third file. A lost connection in
+  // the middle does not end the offer.
+  m.cloud.answers.erase(Moved::object(sidecar_of(m.p2)));
+  m.cloud.answers.erase(Moved::object(m.p3));
+  e.request_retry();
+  CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Refused);
+  m.cloud.fail_next = {TransportError::Connect, false};
+  CHECK(put_step(e, running(m.now_ms++)).state == State::Backoff);
+  m.now_ms += kHour;
+  (void)m.finish(e);
+  CHECK(e.status().refused == 2 && e.status().queued == 0);
+  CHECK(puts() == Counts({3, 0, 1, 3, 3, 1, 3, 0}));
+  CHECK(m.cloud.objects.contains(Moved::object(sidecar_of(m.p2))) &&
+        m.cloud.objects.contains(Moved::object(sidecar_of(m.p3))));
+  const MemFs::Range sent{.ledger = m.fs.ledger,
+                          .start_us = 1793056500LL * 1000000,
+                          .end_us = 1793090690LL * 1000000};
+  CHECK(m.fs.range == sent && storage.published.back() == sent);
+  CHECK(m.fs.card == card);
+
+  // The new lines win over the old ones after a restart, and nothing goes.
+  const auto after = m.fs.ledgers;
+  m.fs.range.reset();
+  FakeStorage fresh(m.fs);
+  fresh.with_summary = true;
+  Engine next(kRootConfig, m.target, m.hash, m.cloud, fresh);
+  CHECK(m.finish(next).size() == 1 && next.status().refused == 2 &&
+        next.status().queued == 0 && m.fs.range == sent &&
+        m.fs.ledgers == after);
+  CHECK(puts() == Counts({3, 0, 1, 3, 3, 1, 3, 0}));
+
+  // The others too, with the retry as the first thing after a restart. The
+  // store had one of them meanwhile, whose Item is then only read.
+  m.cloud.answers.clear();
+  m.cloud.objects[Moved::object(m.p4)] = "other";
+  FakeStorage last(m.fs);
+  last.with_summary = true;
+  Engine third(kRootConfig, m.target, m.hash, m.cloud, last);
+  third.request_retry();
+  (void)m.finish(third);
+  CHECK(third.status().refused == 0 && third.status().taken == 1 &&
+        third.status().queued == 0 && m.full());
+  CHECK(puts() == Counts({4, 1, 1, 3, 3, 1, 4, 0}));
+  FakeStorage end(m.fs);
+  Engine fourth(kRootConfig, m.target, m.hash, m.cloud, end);
+  CHECK(m.finish(fourth).size() == 1 && fourth.status().refused == 0 &&
+        fourth.status().taken == 1 && puts()[0] == 4);
+
+  // A reset between a Parquet that went up after all and its Item.
+  Moved cut;
+  cut.cloud.objects.clear();
+  refuse(cut, cut.p1);
+  {
+    FakeStorage s(cut.fs);
+    Engine x(kRootConfig, cut.target, cut.hash, cut.cloud, s);
+    (void)cut.finish(x);
+    cut.cloud.answers.clear();
+    x.request_retry();
+    CHECK(put_step(x, running(cut.now_ms++)).verdict == Verdict::Created);
+    // Its Item waits now and is in the count.
+    CHECK(s.planner.queued() == 1);
+  }
+  FakeStorage s(cut.fs);
+  s.with_summary = true;
+  Engine x(kRootConfig, cut.target, cut.hash, cut.cloud, s);
+  (void)cut.finish(x);
+  CHECK(cut.puts_of(cut.p1) == 2 && cut.puts_of(sidecar_of(cut.p1)) == 1 &&
+        cut.full());
+}
+
+// Without a refused file a retry walks and sends nothing more than before.
+void test_engine_retry_without_refused() {
+  Moved m;
+  m.cloud.objects.clear();
+  FakeStorage storage(m.fs);
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  (void)m.finish(e);
+  const auto sent = m.cloud.sent.size();
+  const auto plans = storage.plans_for.size();
+  e.request_retry();
+  CHECK(e.step(running(m.now_ms++)).state == State::Idle);
+  CHECK(m.cloud.sent.size() == sent && storage.plans_for.size() == plans + 1);
+  CHECK(e.status().queued == 0 && e.status().refused == 0);
+}
+
+// The store takes the Parquet and refuses its Item. The Parquet stays there
+// like a file with no Item, and the documents go out without it.
+void test_engine_refused_item() {
+  Moved m;
+  m.cloud.objects.clear();
+  refuse(m, sidecar_of(m.p1));
+  FakeStorage storage(m.fs);
+  storage.with_summary = true;
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Created);
+  CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Refused);
+  CHECK(storage.entries.size() == 2 && storage.entries[1].refused() &&
+        !storage.entries[1].extent && storage.planner.queued() == 6);
+  (void)m.finish(e);
+  CHECK(e.status().refused == 1 && e.status().queued == 0 &&
+        e.status().done == 10);
+  CHECK(m.fs.range && m.fs.range->start_us == 1793056500LL * 1000000 &&
+        m.fs.range->end_us == Moved::kEnd);
+  FakeStorage fresh(m.fs);
+  fresh.with_summary = true;
+  Engine next(kRootConfig, m.target, m.hash, m.cloud, fresh);
+  CHECK(m.finish(next).size() == 1 && next.status().refused == 1);
+  CHECK(m.puts_of(sidecar_of(m.p1)) == 1 && m.puts_of(m.p1) == 1);
+}
+
+// Every file is refused. Nothing is in the store, so no document goes out.
+void test_engine_all_refused() {
+  Moved m;
+  m.cloud.objects.clear();
+  for (const auto &p : {m.p1, m.p2, m.p3, m.p4})
+    refuse(m, p);
+  FakeStorage storage(m.fs);
+  storage.with_summary = true;
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  CHECK(m.finish(e).size() == 4);
+  CHECK(e.status().refused == 4 && e.status().done == 0 && !m.fs.range &&
+        m.cloud.objects.empty() && storage.rendered.empty());
+}
+
+// Status and code decide, both exactly, and only for the two file kinds. Every
+// other answer does what it did before.
+void test_engine_refused_exactly() {
+  using enum ObjectKind;
+  CHECK(kObjectNotAccepted == "ObjectNotAccepted");
+  for (const ObjectKind kind : {Parquet, Sidecar, Collection, Readme, Agents,
+                                CreateProbe, OverwriteProbe})
+    CHECK(file_refused(kind, 400, "ObjectNotAccepted") ==
+          (kind == Parquet || kind == Sidecar));
+  struct Case {
+    int status;
+    std::string_view code;
+    State state;
+    ErrClass err;
+  };
+  for (const Case c : {
+           Case{401, "ObjectNotAccepted", State::Stopped, ErrClass::Auth},
+           Case{403, "ObjectNotAccepted", State::Stopped, ErrClass::Auth},
+           Case{404, "ObjectNotAccepted", State::Stopped, ErrClass::NotFound},
+           Case{409, "ObjectNotAccepted", State::Stopped, ErrClass::Rejected},
+           Case{422, "ObjectNotAccepted", State::Stopped, ErrClass::Rejected},
+           Case{500, "ObjectNotAccepted", State::Backoff, ErrClass::Server},
+           Case{400, "objectnotaccepted", State::Stopped, ErrClass::Rejected},
+           Case{400, "ObjectNotAccepted2", State::Stopped, ErrClass::Rejected},
+           Case{400, "ObjectNotAccepte", State::Stopped, ErrClass::Rejected},
+           // The message of error_body() has the word, and it counts for
+           // nothing.
+           Case{400, "MovingThing", State::Stopped, ErrClass::Rejected},
+           Case{400, "DateInFuture", State::Stopped, ErrClass::Rejected},
+           Case{400, "", State::Stopped, ErrClass::Rejected},
+           Case{400, "InvalidRequest", State::Stopped, ErrClass::Rejected},
+           Case{400, "SlowDown", State::Backoff, ErrClass::Throttled},
+           Case{400, "XAmzContentSHA256Mismatch", State::Backoff, ErrClass::Io},
+           Case{403, "RequestTimeTooSkewed", State::Backoff, ErrClass::Skew},
+           Case{403, "SignatureDoesNotMatch", State::Stopped, ErrClass::Auth},
+       }) {
+    for (const bool item : {false, true}) {
+      Moved m;
+      m.cloud.objects.clear();
+      const std::string name = item ? sidecar_of(m.p1) : m.p1;
+      m.cloud.answers[Moved::object(name)] = {c.status, error_body(c.code)};
+      FakeStorage storage(m.fs);
+      Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+      if (item)
+        CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Created);
+      const auto r = put_step(e, running(m.now_ms++));
+      CHECK(r.verdict == Verdict::Failed && r.state == c.state &&
+            r.err == c.err);
+      CHECK(e.status().refused == 0 && lines_of(m.fs, name) == 0);
+    }
+  }
+  // The documents and the probes. An answer that is right for a file stops the
+  // upload and fails the test, as it did.
+  for (const std::string_view file :
+       {"README.md", "AGENTS.md", "collection.json"}) {
+    Moved m;
+    m.cloud.objects.clear();
+    refuse(m, "thing=" + std::string(kThingId) + "/" + std::string(file));
+    FakeStorage storage(m.fs);
+    Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+    StepResult r;
+    do
+      r = put_step(e, running(m.now_ms++));
+    while (r.kind == ObjectKind::Parquet || r.kind == ObjectKind::Sidecar);
+    CHECK(r.state == State::Stopped && r.err == ErrClass::Rejected &&
+          r.verdict == Verdict::Failed);
+    CHECK(e.status().code.view() == "ObjectNotAccepted" &&
+          e.status().refused == 0);
+  }
+  {
+    Moved m;
+    m.cloud.put_status = 400;
+    m.cloud.put_body = error_body(kObjectNotAccepted);
+    FakeStorage storage(m.fs);
+    Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+    CHECK(e.request_test());
+    CHECK(e.step(running()).tested);
+    CHECK(e.status().test.result == TestResult::Failed &&
+          e.status().test.err == ErrClass::Rejected &&
+          e.status().test.code.view() == "ObjectNotAccepted");
+  }
+}
+
+// What can go wrong between the answer and its ledger line.
+void test_engine_refused_faults() {
+  {
+    // The line cannot be written. The file is offered again and refused again.
+    Moved m;
+    m.cloud.objects.clear();
+    refuse(m, m.p1);
+    FakeStorage storage(m.fs);
+    storage.fail_record = true;
+    Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+    const auto r = put_step(e, running(m.now_ms++));
+    CHECK(r.state == State::Backoff && r.err == ErrClass::Io);
+    CHECK(e.status().refused == 0 && lines_of(m.fs, m.p1) == 0 &&
+          !m.fs.sent_put);
+    storage.fail_record = false;
+    m.now_ms = kHour;
+    CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Refused);
+    CHECK(m.puts_of(m.p1) == 2 && e.status().refused == 1);
+  }
+  {
+    // Other bytes went out than the board hashed, so the refusal says nothing
+    // about the file.
+    Moved m;
+    m.cloud.objects.clear();
+    m.cloud.skip_md5_check = true;
+    refuse(m, m.p1);
+    ChangingStorage storage(m.fs);
+    storage.change_from_read = 2;
+    Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+    const auto r = put_step(e, running(m.now_ms++));
+    CHECK(r.state == State::Backoff && r.err == ErrClass::Io);
+    CHECK(lines_of(m.fs, m.p1) == 0 && e.status().refused == 0);
+  }
+  {
+    // A reset after the line of the Parquet and before that of its Item.
+    Moved m;
+    m.cloud.objects.clear();
+    refuse(m, m.p1);
+    {
+      FakeStorage storage(m.fs);
+      Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+      CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Refused);
+      CHECK(lines_of(m.fs, sidecar_of(m.p1)) == 0);
+    }
+    FakeStorage fresh(m.fs);
+    Engine next(kRootConfig, m.target, m.hash, m.cloud, fresh);
+    count_all(next, m, &Status::queued, kQueuedUnknown);
+    CHECK(next.status().queued == 6 && next.status().refused == 1);
+    (void)m.finish(next);
+    CHECK(m.puts_of(sidecar_of(m.p1)) == 0 && m.puts_of(m.p1) == 1 &&
+          lines_of(m.fs, sidecar_of(m.p1)) == 1);
+    CHECK(next.status().refused == 1 && next.status().queued == 0);
+  }
+  {
+    // A lost answer first, then the refusal. The remembered PUT goes, or a
+    // later 412 of that name would read as our own.
+    Moved m;
+    m.cloud.objects.clear();
+    m.cloud.stores = false;
+    m.cloud.fail_next = {TransportError::Timeout, true};
+    FakeStorage storage(m.fs);
+    Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+    CHECK(put_step(e, running(m.now_ms++)).state == State::Backoff);
+    CHECK(m.fs.sent_put.has_value());
+    refuse(m, m.p1);
+    m.now_ms = kHour;
+    CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Refused);
+    CHECK(!m.fs.sent_put);
+  }
+}
+
+// A new target counts anew. Until its first walk page 11 has no old number.
+void test_engine_refused_new_target() {
+  Moved m;
+  m.cloud.objects.clear();
+  refuse(m, m.p1);
+  FakeStorage storage(m.fs);
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  (void)m.finish(e);
+  CHECK(e.status().refused == 1);
+  m.target.t.prefix = "elsewhere";
+  ++m.target.gen;
+  (void)e.step(running(m.now_ms++));
+  CHECK(e.status().refused == kQueuedUnknown);
+  count_all(e, m, &Status::refused, kQueuedUnknown);
+  CHECK(e.status().refused == 0);
+}
+
+// v0.1.0 has no word for a refused file. It takes `refused` for the etag of an
+// uploaded one, so it sends neither the file nor its Item, and nothing else is
+// different for it. tools/test_upload.cpp of v0.1.0 has no such line, so the
+// rule it relies on stands here.
+void test_refused_line_in_v0_1_0() {
+  Moved m;
+  m.cloud.objects.clear();
+  refuse(m, m.p1);
+  refuse(m, sidecar_of(m.p2));
+  FakeStorage storage(m.fs);
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  (void)m.finish(e);
+  std::vector<Candidate> files;
+  FakeLedger ledger;
+  for (const auto &[path, text] : m.fs.ledgers)
+    ledger.text += text;
+  for (const auto &[name, bytes] : m.fs.card) {
+    files.push_back({.name = name, .bytes = bytes.size()});
+    // One line each, with an etag v0.1.0 takes, [0-9A-Za-z-] to 64 bytes.
+    CHECK(lines_of(m.fs, name) == 1);
+    CHECK(sanitize_etag(ledger.etag_of(name)) == ledger.etag_of(name) &&
+          !ledger.etag_of(name).empty());
+  }
+  struct Old final : LedgerView {
+    const FakeLedger &now;
+    explicit Old(const FakeLedger &l) : now(l) {}
+    bool contains(std::string_view n) const override { return now.contains(n); }
+    bool taken(std::string_view n) const override { return now.taken(n); }
+    bool refused(std::string_view) const override { return false; }
+  };
+  const PlanInputs in{.own_thing = kThingId, .utc_s = kNow};
+  CHECK(!plan_next(Old(ledger), files, in) && !plan_next(ledger, files, in));
+}
+
 // While the Item of a taken file cannot be read or recorded, no document goes
 // out. An Item that is no valid Item counts as read and holds nothing up.
 void test_engine_taken_item_faults() {
@@ -5260,9 +5761,11 @@ void test_engine_flash_source() {
     std::string name;
     explicit Mover(FakeStorage &s, std::string n)
         : inner(s), name(std::move(n)) {}
-    std::expected<PlanReply, StorageError>
-    plan(std::string_view t, std::uint32_t l, std::int64_t utc) override {
-      return inner.plan(t, l, utc);
+    std::expected<PlanReply, StorageError> plan(std::string_view t,
+                                                std::uint32_t l,
+                                                std::int64_t utc,
+                                                bool offer_refused) override {
+      return inner.plan(t, l, utc, offer_refused);
     }
     std::expected<bool, StorageError> load_put(std::string_view own_thing,
                                                SentPut &out) override {
@@ -5952,6 +6455,26 @@ void test_engine_gateway_requests() {
   }
 }
 
+// The classes that can come with an error code of the store. The others are
+// found before a request goes out or when no answer came.
+bool answered(ErrClass err) {
+  using enum ErrClass;
+  switch (err) {
+  case None:
+  case Config:
+  case Expired:
+  case HttpRefused:
+  case Dns:
+  case Connect:
+  case Tls:
+  case Offline:
+  case Clock:
+    return false;
+  default:
+    return true;
+  }
+}
+
 // Page 11 JSON, the reply classes and the worst case size.
 void test_status() {
   Status s;
@@ -5961,8 +6484,8 @@ void test_status() {
   CHECK(std::string_view(out.data(), *n) ==
         "{\"up\":{\"state\":\"off\",\"collection\":\"no_target\",\"err\":null,"
         "\"code\":\"\",\"http\":null,\"retry_s\":null,\"queued\":null,"
-        "\"done\":0,\"taken\":null,\"kib\":0,\"last_ok\":null,\"last_err\":"
-        "null,\"test\":{"
+        "\"done\":0,\"taken\":null,\"refused\":null,\"kib\":0,"
+        "\"last_ok\":null,\"last_err\":null,\"test\":{"
         "\"state\":\"idle\",\"result\":\"untested\",\"create_only\":"
         "\"untested\",\"overwrite\":\"untested\",\"err\":null,\"code\":\"\","
         "\"http\":null,\"at\":null}}}");
@@ -5973,6 +6496,7 @@ void test_status() {
   s.queued = 12;
   s.done = 40;
   s.taken = 2;
+  s.refused = 1;
   s.kib = 610;
   s.last_ok = 1797465600;
   s.test = {.state = TestState::Done,
@@ -5986,37 +6510,54 @@ void test_status() {
         std::string_view(out.data(), *n) ==
             "{\"up\":{\"state\":\"uploading\",\"collection\":\"ok\","
             "\"err\":null,\"code\":\"\",\"http\":201,\"retry_s\":null,"
-            "\"queued\":12,\"done\":40,\"taken\":2,\"kib\":610,\"last_ok\":"
-            "1797465600,"
+            "\"queued\":12,\"done\":40,\"taken\":2,\"refused\":1,"
+            "\"kib\":610,\"last_ok\":1797465600,"
             "\"last_err\":null,\"test\":{\"state\":\"done\",\"result\":"
             "\"ok\",\"create_only\":\"honoured\",\"overwrite\":\"ok\","
             "\"err\":null,\"code\":\"\",\"http\":200,\"at\":1797465000}}}");
-  // The longest value of every field fits kStatusJsonMax.
+  // The longest page fits kStatusJsonMax and a GET_CONFIG page. A class with no
+  // answer of the store has no `code`, test_engine_code_is_of_this_error() pins
+  // it, and a test that is not done has only its first values.
+  static_assert(kStatusJsonMax == 480);
   Status w;
-  w.state = State::WaitStorage;
   w.collection = CollectionState::NoSourceUrl;
-  w.err = ErrClass::HttpRefused;
-  w.code.set(std::string(40, 'A'));
   w.http = 599;
   w.retry_s = 3600;
   w.queued = UINT32_MAX - 1;
   w.done = UINT32_MAX;
   w.taken = UINT32_MAX - 1;
+  w.refused = UINT32_MAX - 1;
   w.kib = UINT32_MAX;
   w.last_ok = 4102444799;
   w.last_err = 4102444799;
-  w.test = {.state = TestState::Running,
-            .result = TestResult::Untested,
-            .create_only = CreateOnlyResult::Untested,
-            .overwrite = OverwriteResult::Untested,
-            .err = ErrClass::HttpRefused,
-            .http = 599,
-            .at = 4102444799};
-  w.test.code.set(std::string(40, 'B'));
-  n = format_status_json(w, out);
-  CHECK(n && *n == 467);
-  w.state = State::Backoff;
-  CHECK(format_status_json(w, out).has_value());
+  std::size_t longest = 0;
+  const auto measure = [&] {
+    const auto size = format_status_json(w, out);
+    CHECK(size.has_value());
+    longest = std::max(longest, *size);
+  };
+  for (int st = 0; st <= static_cast<int>(State::Idle); ++st)
+    for (int err = 0; err <= static_cast<int>(ErrClass::Io); ++err)
+      for (int test = 0; test <= static_cast<int>(ErrClass::Clock); ++test)
+        for (const TestState ts :
+             {TestState::Idle, TestState::Running, TestState::Done}) {
+          w.state = static_cast<State>(st);
+          w.err = static_cast<ErrClass>(err);
+          w.code.set(answered(w.err) ? std::string(40, 'A') : std::string());
+          w.test = {.state = ts};
+          if (ts == TestState::Done) {
+            w.test = {.state = ts,
+                      .result = TestResult::Failed,
+                      .create_only = CreateOnlyResult::Honoured,
+                      .err = static_cast<ErrClass>(test),
+                      .http = 599,
+                      .at = 4102444799};
+            w.test.code.set(answered(w.test.err) ? std::string(40, 'B')
+                                                 : std::string());
+          }
+          measure();
+        }
+  CHECK(longest == 477);
   // A code outside [A-Za-z0-9.] or over 40 bytes is dropped.
   ErrCode c;
   c.set("Access\"Denied");
@@ -8611,6 +9152,15 @@ int main(int argc, char **argv) {
   test_engine_all_taken();
   test_engine_old_taken_record();
   test_engine_old_taken_item();
+  test_engine_refused_parquet();
+  test_engine_offer_refused_again();
+  test_engine_retry_without_refused();
+  test_engine_refused_item();
+  test_engine_all_refused();
+  test_engine_refused_exactly();
+  test_engine_refused_faults();
+  test_engine_refused_new_target();
+  test_refused_line_in_v0_1_0();
   test_engine_taken_item_faults();
   test_engine_taken_item_does_not_wait();
   test_engine_slot_in_use();

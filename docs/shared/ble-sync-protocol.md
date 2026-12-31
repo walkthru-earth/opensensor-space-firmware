@@ -747,7 +747,7 @@ change only the open [draft](#drafts-and-commit) until `up.commit`. Kinds are
 | `up.discard` | all | *action*, drops the caller's draft and wipes its secrets. No draft is no error | | no | |
 | `up.forget` | all | *action*. Turns upload off, drops any draft and erases the stored target, its secrets and its CA. The ledger and the archive stay | | no | |
 | `up.test` | all | *action*, starts the [test target](#test-target) probe on the committed target | | no | |
-| `up.retry` | all | *action*, clears a stop and the backoff so the next step runs now, see [status](#upload-status-page-11) | | no | |
+| `up.retry` | all | *action*, clears a stop and the backoff so the next step runs now, and offers the [refused files](#refused-files) once more, see [status](#upload-status-page-11) | | no | |
 
 `up.` joins the runtime prefixes a [board key](#board-keys-page-7) may not
 start with.
@@ -1251,22 +1251,23 @@ Page 8 for each kind, with example values.
 
 ```json
 {"up":{"state":"uploading","collection":"ok","err":null,"code":"","http":201,"retry_s":null,
- "queued":12,"done":40,"taken":0,"kib":610,"last_ok":1797465600,"last_err":null,
+ "queued":12,"done":40,"taken":0,"refused":0,"kib":610,"last_ok":1797465600,"last_err":null,
  "test":{"state":"done","result":"ok","create_only":"honoured","overwrite":"ok",
  "err":null,"code":"","http":200,"at":1797465000}}}
 ```
 
 | Key | Meaning |
 | --- | --- |
-| `state` | `off` (`up.on` is 0), `no_target` (on, but `complete` is 0), `wait_network` (no Wi-Fi IP), `wait_clock` (no UTC from the phone or network time this boot, the RTC alone never counts), `wait_storage` (the card is not usable, so the ledger is not), `backoff` (a transient error, see `retry_s`), `stopped` (needs the owner, see `err`), `uploading` (objects pending, or Items of `taken` files still to be read, then `queued` can be 0) or `idle` (caught up) |
+| `state` | `off` (`up.on` is 0), `no_target` (on, but `complete` is 0), `wait_network` (no Wi-Fi IP), `wait_clock` (no UTC from the phone or network time this boot, the RTC alone never counts), `wait_storage` (the card is not usable, so the ledger is not), `backoff` (a transient error, see `retry_s`), `stopped` (needs the owner, see `err`), `uploading` (objects pending, or Items of `taken` or `refused` files still to be read, then `queued` can be 0) or `idle` (caught up) |
 | `collection` | whether the device can publish the Thing Collection. `ok`, `no_target` (no complete target), `no_provider` (`owner.provider` is empty), `no_host_url` (the owner hosts the bucket and `owner.url` is empty, so the `host` provider has no `url` as the profile requires) or `no_source_url` (a [mirror](#providers-and-mirrors) with no `up.source_url`) |
 | `err` | the last error class, null after the next success. Classes are listed below |
 | `code` | the provider error code of that error, at most 40 bytes of `[A-Za-z0-9.]`, such as `AccessDenied` or `InvalidIdentityToken`, empty when none |
 | `http` | the HTTP status of the last response, null before any |
 | `retry_s` | whole seconds to the next attempt while `state` is `backoff`, at most 3600, else null |
-| `queued` | Parquet files and File Items still to upload, files of the slot in use included and the Items of `taken` files not, counted by the last complete archive walk, null before the first walk of the boot. A u32 that saturates |
+| `queued` | Parquet files and File Items still to upload, files of the slot in use included and the Items of `taken` and `refused` files not, counted by the last complete archive walk, null before the first walk of the boot. A u32 that saturates |
 | `done` | objects put since boot, or found there from our own lost retry, a u32 that saturates |
 | `taken` | files on the card whose name the store had before, so they were not uploaded. The device does not compare the bytes, so they can be the same or others. Counted by the last complete archive walk like `queued`, so it is still there after a restart. Null before the first walk of the boot, a u32 that saturates |
+| `refused` | files on the card that the rules of the store do not take, see [Refused](#refused-files). Counted like `taken`, so it is still there after a restart. Null before the first walk of the boot, a u32 that saturates. Images up to v0.1.0 do not send it |
 | `kib` | KiB put since boot, a u32 that saturates |
 | `last_ok` / `last_err` | Unix seconds of the last success and the last error since boot, null when none |
 | `test` | the last [test target](#test-target) result since boot |
@@ -1308,7 +1309,41 @@ store already has that name. The device tells two cases apart
   app tells the owner. The number alone does not say that the bytes differ. After
   a change of the target it is normal, when the new one leads to the same files.
 
-`err` stays null in both cases and nothing backs off. Source.coop
+`err` stays null in both cases and nothing backs off.
+
+#### Refused files
+
+A store can answer that its rules do not take one file, because of the mobility,
+the content, the size or the date of the file ([#340](https://github.com/walkthru-earth/opensensor-space-firmware/issues/340)).
+That answer is HTTP 400 together with the S3 error code `ObjectNotAccepted`, both
+exactly, for a Parquet or a File Item. The device never reads `Message`.
+
+- The device steps over this one file with no wait and no stop. `err` stays null,
+  `last_err` is set, the file counts in `refused` and never in `done`, and the log
+  says `PARQUET ERROR operation=upload reason=refused`.
+- The file stays on the card and is in the ledger with the etag `refused`. The
+  device never offers it to the same store again by itself, also not after a
+  restart. Another store has its own ledger and is offered the file.
+- The rules of a store can change, and the device does not learn of it. With
+  `up.retry` a person asks for one more offer. The device then counts anew, so
+  `refused` goes to 0 and the files join `queued`, and offers each of them once,
+  oldest first. One that is refused again counts in `refused` again. One that is
+  taken leaves the count, and its Item follows. A reset of the board ends the offer,
+  so what had no turn yet stays refused.
+- The Item of a refused Parquet is not uploaded. Its ledger line has the etag
+  `unsent` and no extent. When only the Item is refused, its Parquet stays in the
+  store without one.
+- A refused file adds nothing to the range and the box of the Thing Collection.
+- Any other status with this code, any other 400, 401 or 403, and this answer for
+  `collection.json`, README.md, AGENTS.md or a probe keep the class in the table
+  above. A refused key or a wrong setting still stops the upload.
+
+When `refused` is above 0 the app tells the owner until a person confirms it, and
+again when the number grows. An image without this rule,
+such as v0.1.0, reads the etag `refused` as that of an uploaded file. It does not
+offer the file again and leaves its lines as they are.
+
+Source.coop
 `ExpiredToken` refreshes the credentials and is not an error either.
 
 STATUS `nt` bit 6 `upload_stopped` (#144) is raised while `state` is
