@@ -39,7 +39,8 @@ against the `.sha256` when both are there.
 ## 2. Identify the board
 
 Use the port that `pixi run ports` shows for your board and its name from the
-table above.
+table above. On Linux your user needs access to the port first, see
+[serial ports](development.md#serial-ports-on-macos-and-linux).
 
 ```sh
 pixi run ports

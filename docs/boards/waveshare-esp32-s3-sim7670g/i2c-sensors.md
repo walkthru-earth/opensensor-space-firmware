@@ -202,7 +202,7 @@ gap and `late_ms` is below 200. A status of 4 means valid and 0 means missing.
 
    ```sh
    pixi run waveshare-build logger
-   shasum -a 256 firmware/esp-idf-waveshare-sim7670g/build/logger/opensensor_waveshare.bin
+   pixi run sha256sum firmware/esp-idf-waveshare-sim7670g/build/logger/opensensor_waveshare.bin
    pixi run waveshare-flash <port> backup/waveshare-sim7670g-v2-flash-<timestamp>.bin
    ```
 
@@ -290,7 +290,7 @@ gap and `late_ms` is below 200. A status of 4 means valid and 0 means missing.
     pixi run ble-sync fetch "<file>" --out $A/step10-ble
     pixi run ble-sync token --save $A/lan-token.txt
     pixi run ble-sync --lan <ip> --token-file $A/lan-token.txt fetch "<file>" --out $A/step10-lan
-    find $A/step4 $A/step10-ble $A/step10-lan -name '*.parquet' -exec shasum -a 256 {} +
+    find $A/step4 $A/step10-ble $A/step10-lan -name '*.parquet' -exec pixi run sha256sum {} +
     F=$(find $A/step4 -name '*.parquet' | head -1)
     pixi run python tools/inspect_parquet.py "$F"
     for digest in af5cb12e6541840adcf96908b8c48766f564d10306617aa93329a6cb86492b1c 19eaf306ba90f8e204f666c1180ca25585d4a8872b965dbc2b894de5cf8af40f; do
@@ -299,6 +299,6 @@ gap and `late_ms` is below 200. A status of 4 means valid and 0 means missing.
     rm $A/lan-token.txt
     ```
 
-    - Pass when `shasum` prints three equal hashes, the inspect output says
+    - Pass when `sha256sum` prints three equal hashes, the inspect output says
       `50 columns` and ends with `PASS`, and both digests are found.
     - Fail otherwise. Never post the token file.

@@ -41,7 +41,8 @@ capture-serial-test = "python tools/test_capture_serial.py"
 # CI shards of the host gate, tools/gate_shards.txt and the CI matrix
 gate-shards-test = "python tools/test_gate_shards.py"
 # Interactive serial terminal. Pass the port and baud, for example
-# pixi run monitor /dev/cu.usbmodem101 115200
+# pixi run monitor /dev/cu.usbmodem101 115200 on macOS or
+# pixi run monitor /dev/ttyACM0 115200 on Linux
 monitor = "python -m serial.tools.miniterm --raw"
 parquet-device = "python tools/parquet_device.py"
 # Bluetooth LE client for docs/shared/ble-sync-protocol.md; bench tool for the phone contract.
