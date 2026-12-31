@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import errno
 from pathlib import Path
+import socket
 import subprocess
 import tempfile
 from host_cxx import CXX_STD
+from opensensor_client.wire import LAN_PORT
 
 
 def main() -> None:
@@ -35,7 +38,15 @@ def main() -> None:
         if args.sanitize:
             command += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
         subprocess.run(command, check=True)
-        subprocess.run([str(executable)], check=True)
+        # The board port is taken during the run, so a fixture that needs it fails here each time.
+        with socket.socket() as taken:
+            try:
+                taken.bind(("127.0.0.1", LAN_PORT))
+                taken.listen()
+            except OSError as error:
+                if error.errno != errno.EADDRINUSE:
+                    raise
+            subprocess.run([str(executable)], check=True)
     print("LAN transport: native lifecycle/scans, authentication, routing, pushes, stale sessions, typed BYE per close path, per peer rings, slow-peer isolation, the worker wait bound, the battery close wait preempt, ABORT of a LIST job on a full ring, ABORT stamping, one pending handshake per address and the clamped WIFI_AP name passed")
 
 

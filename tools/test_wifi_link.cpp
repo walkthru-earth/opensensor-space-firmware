@@ -1,13 +1,50 @@
 // Exercise the real Wi-Fi transport over host TCP sockets. Wi-Fi/mDNS and
 // task creation are faked; framing, authentication, routing and sockets are
 // not.
+#include "device_config.h"
+#include <cassert>
+#include <cstdint>
+#include <cstring>
+#include <functional>
+#include <netinet/in.h>
+#include <sys/socket.h>
+
+// The firmware listens on the fixed config::kLanPort. On a host any outgoing
+// connection may hold that port, open or closed within the last minute, so the
+// fixture lets the system pick a free one at each bind. It checks what the
+// firmware asked for first. SO_REUSEADDR is what lets a board listen again on
+// the same port right after its sessions closed.
+std::uint16_t fixture_port = 0; // network byte order
+int fixture_bind(int fd, const sockaddr *address, socklen_t size) {
+  sockaddr_in local{};
+  assert(size == sizeof(local));
+  std::memcpy(&local, address, sizeof(local));
+  assert(local.sin_family == AF_INET &&
+         local.sin_addr.s_addr == htonl(INADDR_ANY) &&
+         local.sin_port == htons(config::kLanPort));
+  int reuse = 0;
+  socklen_t length = sizeof(reuse);
+  assert(::getsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, &length) == 0 &&
+         reuse != 0);
+  local.sin_port = 0;
+  if (::bind(fd, reinterpret_cast<const sockaddr *>(&local), sizeof(local)) !=
+      0)
+    return -1;
+  length = sizeof(local);
+  if (::getsockname(fd, reinterpret_cast<sockaddr *>(&local), &length) != 0)
+    return -1;
+  fixture_port = local.sin_port;
+  return 0;
+}
+// The headers above declare the real bind, so only the firmware call changes.
+#define bind fixture_bind
 #include "../firmware/common/connectivity/src/wifi_link.cpp"
+#undef bind
 #include "archive_sync.h"
 #include "os_logger_transfer_gate.h"
 #include "sync_codec.h"
 #include <esp_netif_sntp.h>
 
-#include <cassert>
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
@@ -43,7 +80,7 @@ int connect_phone() {
          0);
   sockaddr_in address{};
   address.sin_family = AF_INET;
-  address.sin_port = htons(config::kLanPort);
+  address.sin_port = fixture_port;
   address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   assert(::connect(fd, reinterpret_cast<sockaddr *>(&address),
                    sizeof(address)) == 0);
