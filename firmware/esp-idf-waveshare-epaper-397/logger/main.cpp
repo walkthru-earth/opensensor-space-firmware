@@ -83,9 +83,6 @@ constexpr std::int64_t kSensorPollUs = 500000;
 constexpr unsigned kStatusEveryPolls = 10;
 // Consecutive failed transactions before the sensor counts as gone.
 constexpr unsigned kLostAfterFailures = 5;
-// Probe and start retries back off from 1 s to 60 s.
-constexpr std::int64_t kRetryMinUs = 1000000;
-constexpr std::int64_t kRetryMaxUs = 60000000;
 // A running sensor with no new result for this long is stopped and started
 // again. The start still honours the 24 s CO2 conditioning rule.
 constexpr std::int64_t kRestartAfterUs = 10000000;
@@ -106,17 +103,12 @@ struct SensorRequests {
 };
 SensorRequests sensor_requests; // feed_mutex once it exists
 
-struct SensorControl {
+struct SensorControl : board_modules::SensorProbe {
   std::int64_t next_poll_us = 0;
-  std::int64_t next_attempt_us = 0;
-  std::int64_t retry_us = kRetryMinUs;
   unsigned failures = 0;
   unsigned polls = 0;
-  bool absent_logged = false;
   bool status_logged = false;
   std::uint32_t logged_status = 0;
-  std::array<char, 33> serial{};
-  std::array<char, 8> version{};
   SensorSettings wanted{};
   SensorSettings applied{};
   bool configured = false; // `applied` is in the sensor since the last stop
@@ -133,11 +125,6 @@ std::uint32_t now_ms(std::int64_t now_us) {
   return static_cast<std::uint32_t>(now_us / 1000);
 }
 
-void back_off(std::int64_t now) {
-  control.next_attempt_us = now + control.retry_us;
-  control.retry_us = std::min(control.retry_us * 2, kRetryMaxUs);
-}
-
 // Counts one failed transaction. After kLostAfterFailures in a row the
 // sensor is gone, and the next probe has to find it again.
 void sensor_failed(const char *operation, Sen6xError error, std::int64_t now) {
@@ -152,8 +139,8 @@ void sensor_failed(const char *operation, Sen6xError error, std::int64_t now) {
   control.configured = false;
   control.cleaning_until_us = 0;
   control.failures = 0;
-  control.absent_logged = false;
-  back_off(now);
+  control.logged.reset();
+  control.back_off(now);
 }
 
 // Reads the device status. A SEN63C error bit is sticky, so the board reads
@@ -192,47 +179,34 @@ void read_status(std::int64_t now) {
   snapshot.has_device_status = true;
 }
 
-// Finds the sensor. Stops any measurement a warm reset left running, then
-// reads its identity. An absent sensor is logged once per loss.
+// Finds the SEN63C. Another SEN6x is refused and its values are never read. A
+// refusal is logged once per loss and reason.
 void probe(std::int64_t now) {
-  static_cast<void>(sen6x.stop_measurement());
-  const auto name = sen6x.product_name();
-  if (!name) {
-    if (!control.absent_logged) {
+  using board_modules::ProbeError;
+  const auto found = board_modules::probe_sensor(sen6x, snapshot, control, now);
+  if (!found) {
+    if (!control.log_once(found.error()))
+      return;
+    if (found.error() == ProbeError::NoAnswer)
       oslog.printf("OS SEN6X absent error=%s i2c_error=%d sda=%d scl=%d "
                    "addr=0x%02x\n",
-                   embedded_sensor_codecs::sen6x_error_name(name.error()),
+                   embedded_sensor_codecs::sen6x_error_name(control.error),
                    board::sensor_last_error(), board::kSensorSda,
                    board::kSensorScl, Sen6x::kAddress);
-      control.absent_logged = true;
-    }
-    back_off(now);
+    else
+      oslog.printf("OS SEN6X absent reason=%s product=%s addr=0x%02x\n",
+                   found.error() == ProbeError::NoName ? "no-name"
+                                                       : "wrong-model",
+                   control.name.c_str(), Sen6x::kAddress);
     return;
   }
-  const auto serial = sen6x.serial_number();
-  const auto version = sen6x.version();
-  control.serial = {};
-  control.version = {};
-  if (serial)
-    std::snprintf(control.serial.data(), control.serial.size(), "%s",
-                  serial->c_str());
-  if (version)
-    std::snprintf(control.version.data(), control.version.size(), "%u.%u",
-                  static_cast<unsigned>(version->major),
-                  static_cast<unsigned>(version->minor));
-  const bool match = name->view() == "SEN63C";
-  oslog.printf("OS SEN6X present product=%s serial=%s version=%s match=%u\n",
-               name->c_str(), serial ? serial->c_str() : "unknown",
-               version ? control.version.data() : "unknown", match);
-  snapshot.present = true;
-  std::snprintf(snapshot.model.data(), snapshot.model.size(), "%s",
-                name->c_str());
-  snapshot.firmware = control.version;
+  oslog.printf("OS SEN6X present product=%s serial=%s version=%s match=1\n",
+               control.name.c_str(),
+               control.serial[0] ? control.serial.data() : "unknown",
+               control.version[0] ? control.version.data() : "unknown");
   control.configured = false;
-  control.stop_pending = false; // the stop above covers it
+  control.stop_pending = false; // the stop of the probe covers it
   control.failures = 0;
-  control.absent_logged = false;
-  control.next_attempt_us = now;
   read_status(now);
 }
 
@@ -274,7 +248,7 @@ bool configure(std::int64_t now) {
                  embedded_sensor_codecs::sen6x_error_name(done.error()),
                  board::sensor_last_error());
     sensor_failed(operation, done.error(), now);
-    back_off(now);
+    control.back_off(now);
     return false;
   }
   control.applied = s;
@@ -305,7 +279,7 @@ bool configure(std::int64_t now) {
 void start(std::int64_t now) {
   if (control.stop_pending) {
     if (!stop(now)) {
-      back_off(now);
+      control.back_off(now);
       return;
     }
     now = esp_timer_get_time(); // the stop waited 1400 ms
@@ -327,7 +301,7 @@ void start(std::int64_t now) {
     snapshot.measuring = true;
     snapshot.start_mono_us = now;
     snapshot.has_values = false;
-    control.retry_us = kRetryMinUs;
+    control.retry_us = board_modules::kRetryMinUs;
     control.failures = 0;
     oslog.printf("OS SEN6X started mono_us=%lld pm_warmup_us=%lld "
                  "co2_warmup_us=%lld\n",
@@ -337,14 +311,14 @@ void start(std::int64_t now) {
     return;
   }
   if (started.error() == Sen6xError::RestartTooSoon) {
-    control.next_attempt_us = now + kRetryMinUs;
+    control.next_attempt_us = now + board_modules::kRetryMinUs;
     return;
   }
   oslog.printf("OS SEN6X start-failed error=%s i2c_error=%d\n",
                embedded_sensor_codecs::sen6x_error_name(started.error()),
                board::sensor_last_error());
   sensor_failed("start", started.error(), now);
-  back_off(now);
+  control.back_off(now);
 }
 
 // The sen63c module init. Boot only, on the board task, once init_board

@@ -3,6 +3,7 @@
 #include "../firmware/esp-idf-crowpanel-epaper/logger/telemetry_contract.h"
 #include "board_template.h"
 #include "contract_rows.h"
+#include "epaper_probe_test.h"
 #include "epaper_ui/ui_model.h"
 #include "footer_fixture.h"
 #include "live_sample.h"
@@ -240,6 +241,7 @@ void assert_gates() {
   assert_status_gates();
   assert_module();
   assert_module_init();
+  epaperprobe::check();
   contractrows::check_apply_clock();
 }
 

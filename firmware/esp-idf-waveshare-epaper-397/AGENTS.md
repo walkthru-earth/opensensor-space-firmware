@@ -59,6 +59,12 @@ trial's settings or pins.
   the shared column list by name, and the table is append only. Every `FIELD` row
   carries its LIVE key and decimals, so any change moves the dict digest and
   needs a `docs/shared/mobile-migration.md` entry.
+- The board takes a SEN63C only. `probe_sensor()` in `logger/sensor_modules.h`
+  reads the product name. Another name, an empty one or a read error leaves the
+  sensor absent, so status 0 and null values, and no other model is ever started
+  or read. The board tries again after 1 s, then up to 60 s apart, and never
+  gives up. Keep the copy of the other e-paper board the same.
+  `tools/epaper_probe_test.h` tests both.
 - Never put the device PIN, a Wi-Fi PSK or the LAN token in logs, artifacts
   or docs.
 - Contract changes require `epaper397-contract-test --sanitize` and

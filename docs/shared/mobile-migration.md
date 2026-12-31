@@ -9,6 +9,28 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Another SEN6x model on the e-paper boards (fix/epaper-refuse-other-sen6x)
+
+**CrowPanel and ePaper-3.97. The app needs no change.** Firmware identities stay
+`idf-crowpanel-parquet-v0.20` and `idf-epaper397-parquet-v0.20`, which are not
+released yet. No column, key, status value, digest or wire format changes. A
+board with a SEN63C behaves as before.
+
+**What changed.** The two boards now refuse a SEN6x that is not a SEN63C, as the
+SIM7670G does.
+
+- `sensor_status` (LIVE `st`) is 0, missing, and all sensor values and
+  `sensor_flags` are null. The footer `sensors` does not list that sensor.
+- The log prints `OS SEN6X absent reason=wrong-model product=...`, or
+  `reason=no-name` when the name is empty. `OS SEN6X present` always ends with
+  `match=1` now.
+
+**Why.** Before, the board logged `match=0` and still read the other model with
+the SEN63C layout. Wrong values could be stored as valid.
+
+**What the app must do.** Nothing. It shows a missing sensor and says to check
+the cable, which does not name the real reason. The log of the board does.
+
 ## Managed component refresh (chore/component-pins-2026-12-31)
 
 **No board has to be reflashed for this. The app needs no code change unless it

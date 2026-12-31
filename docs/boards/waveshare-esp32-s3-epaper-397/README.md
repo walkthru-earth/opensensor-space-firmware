@@ -71,6 +71,13 @@ table 17. Pin 1 is on the left when you face the socket (datasheet figure 4).
 At boot the serial log prints `OS SEN6X bus ready=1 sda=43 scl=44 addr=0x6b`
 and then `OS SEN6X present product=SEN63C` once the sensor answers.
 
+**Only a SEN63C works.** Every SEN6x has the same plug and address, but each
+model sends its values in its own order. With another model the log prints
+`OS SEN6X absent reason=wrong-model product=...`, the screen shows no sensor and
+the rows hold `sensor_status` 0 and no values. The board looks again at least
+once a minute. Cut the power of the board before you change the sensor. The
+board reads the model at its start and after it lost the sensor, not in between.
+
 ## Keys and the settings popup
 
 The board has four GPIO keys, all active low with the internal pull-ups. The

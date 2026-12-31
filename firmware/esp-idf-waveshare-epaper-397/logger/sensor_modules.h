@@ -17,14 +17,18 @@
 // which probes and starts the SEN63C through the board.
 
 #include "telemetry_contract.h"
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <embedded_sensor_codecs/sen6x.h>
 #include <expected>
 #include <optional>
 #include <os_sensor_module.h>
 #include <sen63c/sen63c_module.h>
 #include <span>
+#include <string_view>
+#include <utility>
 
 namespace board_modules {
 namespace contract = telemetry::contract;
@@ -33,7 +37,7 @@ namespace sen63c = ossensor::sen63c;
 // What the board task knows about the SEN63C. Board task only, the UI gets
 // a copy of the derived Sen63cReading.
 struct Sen63cSnapshot {
-  // The sensor answered on the bus. Cleared after repeated failures.
+  // A SEN63C answered on the bus. Cleared after repeated failures.
   bool present = false;
   // The product name and firmware version the sensor reported at the last
   // probe, for the footer `sensors`. Its serial number is only logged and
@@ -57,6 +61,84 @@ struct Sen63cSnapshot {
   // The most recent status read, what the latch restarts from.
   std::uint32_t device_status_latest = 0;
 };
+
+// Every SEN6x answers at the same address and each model has its own layout of
+// the values, so this build reads the SEN63C only.
+inline constexpr std::string_view kSensorModel = "SEN63C";
+
+// Probe and start retries back off from 1 s to 60 s, and never end.
+inline constexpr std::int64_t kRetryMinUs = 1000000;
+inline constexpr std::int64_t kRetryMaxUs = 60000000;
+
+// Why a probe took no sensor.
+enum class ProbeError : std::uint8_t {
+  NoAnswer,   // the name could not be read, SensorProbe::error says why
+  NoName,     // the name is empty
+  WrongModel, // another name, in SensorProbe::name
+};
+
+// The probe state of the board task, and what the last probe read.
+struct SensorProbe {
+  std::int64_t next_attempt_us = 0;
+  std::int64_t retry_us = kRetryMinUs;
+  embedded_sensor_codecs::Sen6xText name{};
+  embedded_sensor_codecs::Sen6xError error{};
+  // Of the last sensor taken, for the log and the screen. Empty when unread.
+  std::array<char, 33> serial{};
+  std::array<char, 8> version{};
+  // The refusal the log holds already, so each reason is logged once per loss.
+  std::optional<ProbeError> logged{};
+
+  constexpr void back_off(std::int64_t now) {
+    next_attempt_us = now + retry_us;
+    retry_us = std::min(retry_us * 2, kRetryMaxUs);
+  }
+  // True when the log does not hold this reason yet.
+  [[nodiscard]] constexpr bool log_once(ProbeError reason) {
+    return std::exchange(logged, reason) != reason;
+  }
+};
+
+// Looks for the SEN63C. It stops any measurement a warm reset left running and
+// reads the product name. Only that name makes the sensor present. Anything
+// else leaves the snapshot absent, so status 0 and null values, and the board
+// tries again after the back-off. A read error or another sensor never locks
+// out a SEN63C that answers later.
+[[nodiscard]] inline std::expected<void, ProbeError>
+probe_sensor(embedded_sensor_codecs::Sen6x &driver, Sen63cSnapshot &snapshot,
+             SensorProbe &probe, std::int64_t now) {
+  // An idle sensor may refuse the stop, so its result says nothing.
+  static_cast<void>(driver.stop_measurement());
+  const auto name = driver.product_name();
+  if (!name) {
+    probe.name = {};
+    probe.error = name.error();
+    probe.back_off(now);
+    return std::unexpected(ProbeError::NoAnswer);
+  }
+  probe.name = *name;
+  if (name->view() != kSensorModel) {
+    probe.back_off(now);
+    return std::unexpected(name->view().empty() ? ProbeError::NoName
+                                                : ProbeError::WrongModel);
+  }
+  const auto serial = driver.serial_number();
+  const auto version = driver.version();
+  probe.serial = {};
+  probe.version = {};
+  if (serial)
+    probe.serial = serial->chars;
+  if (version)
+    std::snprintf(probe.version.data(), probe.version.size(), "%u.%u",
+                  static_cast<unsigned>(version->major),
+                  static_cast<unsigned>(version->minor));
+  probe.logged.reset();
+  probe.next_attempt_us = now;
+  snapshot.present = true;
+  snapshot.model = name->chars;
+  snapshot.firmware = probe.version;
+  return {};
+}
 
 // One classification of a snapshot at `now`, everything the row and the
 // screen need. An empty optional is a null cell and a dash on screen.
