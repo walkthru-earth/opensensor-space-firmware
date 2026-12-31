@@ -2,21 +2,23 @@
 
 - The drivers live in
   [walkthru-earth/embedded-sensor-codecs](https://github.com/walkthru-earth/embedded-sensor-codecs)
-  (#17). `idf_component.yml` here pins its tag, and every board
-  `dependencies.lock` records the commit. To bump the tag, change it here,
-  delete the `walkthru-earth/embedded-sensor-codecs` entry from every board
-  `dependencies.lock` and build every board, because the component manager
-  keeps a locked commit after the ref changes. For an annotated tag such as
-  v1.2.0 the manager writes the tag object, not the commit, so set each lock
-  `version` to the tag's commit (`git ls-remote <url> refs/tags/<tag>^{}`) and
-  keep the `component_hash` it wrote. Update the `THIRD_PARTY_NOTICES.md` row
-  in the same PR. `component-pins-test` and `tools/sensor_codecs_library.py`
-  fail when the locks or the row disagree. Fix a driver bug in the library
-  and release it there, never copy a driver back into this folder.
-- Each configure then prints a NOTE that the codecs dependency has a new
-  version, the tag object, and suggests `idf.py update-dependencies`. Do not
-  run it. It rewrites the lock to the tag object, and `component-pins-test`
-  and the host tests then fail because the lock no longer names the commit.
+  (#17). `idf_component.yml` here pins its tag, or a full commit before the
+  release, and every board `dependencies.lock` records the commit. To bump it,
+  change it here, delete the `walkthru-earth/embedded-sensor-codecs` entry from
+  every board `dependencies.lock` and build every board, because the component
+  manager keeps a locked commit after the ref changes. For a full commit it
+  writes that commit. For an annotated tag such as v1.2.0 the manager writes the
+  tag object, not the commit, so set each lock `version` to the tag's commit
+  (`git ls-remote <url> refs/tags/<tag>^{}`) and keep the `component_hash` it
+  wrote. Update the `THIRD_PARTY_NOTICES.md` row in the same PR.
+  `component-pins-test` and `tools/sensor_codecs_library.py` fail when the locks
+  or the row disagree. Fix a driver bug in the library and release it there,
+  never copy a driver back into this folder.
+- With an annotated tag each configure then prints a NOTE that the codecs
+  dependency has a new version, the tag object, and suggests
+  `idf.py update-dependencies`. Do not run it. It rewrites the lock to the tag
+  object, and `component-pins-test` and the host tests then fail because the
+  lock no longer names the commit. A pin of a full commit prints no NOTE.
 - Include the headers as `<embedded_sensor_codecs/...>` and name the types in
   full, `embedded_sensor_codecs::Sen6x` and
   `embedded_sensor_codecs::plantower::Parser`. `os_sensor_module.h` re-exports
@@ -29,13 +31,15 @@
   presence, warm-up, staleness, sample cadence and field mapping stays in the
   board trial. No board names or pins in the library or here.
 - No board calls `Sen6x::identify()`. On 2026-12-21 a real SEN63C, sensor
-  firmware 5.2, answered Get Product Type (0xD002) with `00085700`. The codecs
-  v1.2.0 table holds `0x00085700` and compares the whole text, so `identify()`
-  returned no variant, and `read_sen63c_values()` is then refused. The
-  library fix, codecs commit `3dbcdd28`, names the same sensor correctly. It is
-  merged there but not released or pinned here. Until it is, a board that knows
-  its part calls `assume_variant(Sen6xVariant::Sen63c)`. Evidence is in the
-  ePaper-3.97 bench record (#292).
+  firmware 5.2, answered Get Product Type (0xD002) with `00085700`. Codecs 1.2.0
+  took only `0x00085700`, the pinned 1.3.0 take both. The boards read Get
+  Product Name (0xD014) instead, and that text is the sensor model in the footer.
+  `identify()` leaves `product_name` empty once the type names the variant, so a
+  board that moves to it must still call `product_name()`, or its footer lists no
+  sensor. No board calls `assume_variant()`, `activate_sht_heater()` or the scan
+  planner either, whose results also changed in 1.3.0. `sen6x-test` fails when a
+  board starts to call one of them. Evidence is in the ePaper-3.97 bench record
+  (#292).
 - The firmware keeps a fake-bus host test per driver under `tools/`, built
   against the locked commit with ASan and UBSan through a Pixi task listed in
   `tools/AGENTS.md`. The library runs the same cases in its own CI.

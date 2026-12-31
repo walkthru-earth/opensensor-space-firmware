@@ -23,8 +23,11 @@ change.
 **What changed.**
 
 - Every image builds with mDNS 1.16.1. The CoreS3 builds with M5Unified 0.3.2
-  and M5GFX 0.3.2. led_strip 3.1.1, embedded-h3-location v2.1.0,
-  embedded-sensor-codecs v1.2.0 and ESP-IDF 6.1.1 stay.
+  and M5GFX 0.3.2. led_strip 3.1.1, embedded-h3-location v2.1.0 and ESP-IDF
+  6.1.1 stay.
+- The sensor drivers come from embedded-sensor-codecs 1.3.0 in place of 1.2.0.
+  No board uses a call whose result changed, so rows, footers and documents stay
+  as they were. The app has nothing to do for it.
 - The same images hold LZ4 1.12.0 (#357). It writes the same compressed bytes as
   1.11.0, so the app has nothing to do for it.
 - The CoreS3 footer `acquisition.config_id` moves from `cores3-acquisition-v8`

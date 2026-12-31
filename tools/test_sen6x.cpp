@@ -233,6 +233,67 @@ void identity() {
   assert(version && version->major == 1 && version->minor == 2);
 }
 
+// A real SEN63C, sensor firmware 5.2, sends its product type without the 0x of
+// the datasheet (#292). The ePaper-3.97 has such a sensor.
+const std::initializer_list<std::uint16_t> kBareType{
+    0x3030, 0x3038, 0x3537, 0x3030, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+const std::initializer_list<std::uint16_t> kName{
+    0x5345, 0x4E36, 0x3343, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+
+// The calls of the boards. They take the name and never ask the type, so the
+// codecs know no variant, gate nothing and read the values.
+void board_probe() {
+  FakeBus bus;
+  Sen6x sensor(bus.io());
+  assert(sensor.stop_measurement().has_value());
+  bus.reply(kName);
+  const auto name = sensor.product_name();
+  assert(name && name->view() == "SEN63C");
+  bus.reply({0x0502});
+  const auto version = sensor.version();
+  assert(version && version->major == 5 && version->minor == 2);
+  assert(!sensor.variant());
+  assert(sensor.start_continuous_measurement(1000).has_value());
+  bus.reply({52, 85, 101, 112, 5123, 4321, 612});
+  const auto values = sensor.read_sen63c_values();
+  assert(values && *values->co2_ppm == 612);
+  assert(sensor.stop_measurement().has_value());
+  assert(sensor.conditioning_left_ms(1000) == 24000);
+  assert((bus.commands == std::vector<std::uint16_t>{0x0104, 0xD014, 0xD100,
+                                                     0x0021, 0x0471, 0x0104}));
+}
+
+// What identify() does with that sensor since codecs 1.3.0. No board calls it.
+void identify_without_prefix() {
+  static_assert(Sen6x::variant_from_product_type("00085700") ==
+                codecs::Sen6xVariant::Sen63c);
+  static_assert(Sen6x::variant_from_product_type("0x00085700") ==
+                codecs::Sen6xVariant::Sen63c);
+  for (const auto *text :
+       {"", "0x", "85700", "x00085700", "0X00085700", "00085700 ", "SEN63C"})
+    assert(!Sen6x::variant_from_product_type(text));
+
+  FakeBus bus;
+  Sen6x sensor(bus.io());
+  bus.reply(kBareType);
+  bus.reply({0x4142, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+  bus.reply({0x0502});
+  const auto found = sensor.identify();
+  assert(found && found->variant == codecs::Sen6xVariant::Sen63c);
+  assert(found->product_type && found->product_type->view() == "00085700");
+  // The footer takes its sensor model from the name, which is empty here.
+  assert(!found->product_name);
+  assert((bus.commands == std::vector<std::uint16_t>{0xD002, 0xD033, 0xD100}));
+  bus.reply(kName);
+  const auto name = sensor.product_name();
+  assert(name && name->view() == "SEN63C");
+  bus.reply({52, 85, 101, 112, 5123, 4321, 612});
+  assert(sensor.read_sen63c_values().has_value());
+  // The heater call returns before the heating ends.
+  assert(sensor.activate_sht_heater().has_value());
+  assert(bus.delays.back() == 20);
+}
+
 void lifecycle() {
   FakeBus bus;
   Sen6x sensor(bus.io());
@@ -362,6 +423,8 @@ int main() {
   crc_and_nack();
   status_bits();
   identity();
+  board_probe();
+  identify_without_prefix();
   lifecycle();
   unset_io();
   configuration_writes();

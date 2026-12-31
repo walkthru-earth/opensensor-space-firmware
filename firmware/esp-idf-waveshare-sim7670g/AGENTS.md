@@ -60,13 +60,12 @@ pinned ESP-IDF toolchain, component manifests and partition files. Never borrow 
   host tested through `tools/waveshare_sensor_bus.h`. Board task only. An
   absent or failed sensor gives nulls and never blocks the gauge or the
   PMS5003T. Do not call `Sen6x::identify()` or the codecs scan planner here. A
-  real SEN63C answers 0xD002 with `00085700` (#292), codecs v1.2.0 does not
-  match it and then refuses the values reads. The fix is codecs commit
-  `3dbcdd283ed504608a41ae10a28d8e2afb549d3d`, not released yet. Wait until a
-  release with it is pinned. A failing status read goes null after 8 s, and no
-  probe, stop or start begins in the 2 s before a sample. Header 5 V is USB
-  VBUS only, so the PMS5003T and SPS30 have no supply on battery. Wiring, power
-  and bench steps are in
+  real SEN63C answers 0xD002 with `00085700` (#292). The pinned codecs 1.3.0
+  take that text, but `identify()` then leaves `product_name` empty, and the
+  probe checks the name. See `firmware/common/sensors/AGENTS.md`. A failing
+  status read goes null after 8 s, and no probe, stop or start begins in the
+  2 s before a sample. Header 5 V is USB VBUS only, so the PMS5003T and SPS30
+  have no supply on battery. Wiring, power and bench steps are in
   `docs/boards/waveshare-esp32-s3-sim7670g/i2c-sensors.md`.
 - Current firmware is `idf-waveshare-parquet-v2.44`, schema v8/dictionary v11
   with 50 fields ([decision 0008](../../docs/shared/decisions/0008-lean-columns.md)).
