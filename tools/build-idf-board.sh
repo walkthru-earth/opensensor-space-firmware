@@ -17,11 +17,11 @@ source "${trial_dir}/dependencies.env"
 printf '%s  %s\n' \
   "${LZ4_C_SHA256}" "${repo_root}/firmware/common/vendor/lz4/lz4.c" \
   "${LZ4_H_SHA256}" "${repo_root}/firmware/common/vendor/lz4/lz4.h" \
-  "${LZ4_LICENSE_SHA256}" "${repo_root}/firmware/common/vendor/lz4/LICENSE" | shasum -a 256 -c -
+  "${LZ4_LICENSE_SHA256}" "${repo_root}/firmware/common/vendor/lz4/LICENSE" | sha256sum -c -
 if [[ "${telemetry}" == 1 ]]; then
   digest="$(sed -n 's/.*"\([0-9a-f]\{64\}\)".*/\1/p' "${trial_dir}/${variant}/telemetry_dictionary_digest.h")"
   test "${#digest}" -eq 64
-  printf '%s  %s\n' "${digest}" "${trial_dir}/${variant}/telemetry_fields.inc" | shasum -a 256 -c -
+  printf '%s  %s\n' "${digest}" "${trial_dir}/${variant}/telemetry_fields.inc" | sha256sum -c -
   # desc, the SHA-256 of the embedded board template (#85).
   python "${repo_root}/tools/check_board_template.py" "${trial_dir}/${variant}"
 fi

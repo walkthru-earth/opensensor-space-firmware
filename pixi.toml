@@ -306,7 +306,8 @@ pyarrow = "==26.0.1"
 duckdb = ">=2.0.1,<3"
 # GNU timeout bounds each gate task on macOS and Linux alike. It also puts GNU
 # stat, date and friends first on PATH, so scripts must stay portable (wc -c,
-# not stat -f).
+# not stat -f). Scripts hash with its sha256sum. shasum is a Perl script that
+# Fedora and other Linux systems do not install by default.
 coreutils = ">=9.12,<10"
 # Board template check (#85). stac-opensensor v0.2.0 schemas are draft-07 and
 # use format "uri", which jsonschema only enforces with rfc3986-validator.

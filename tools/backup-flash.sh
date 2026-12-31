@@ -44,8 +44,9 @@ if [[ "${bytes}" != "${flash_bytes}" ]]; then
   printf 'backup size mismatch: %s bytes in %s\n' "${bytes}" "${temporary}" >&2
   exit 1
 fi
-# Complete the hash before publication; shasum failure leaves no final image.
-digest="$(/usr/bin/shasum -a 256 "${temporary}" | awk '{print $1}')"
+# Complete the hash before publication; a hash failure leaves no final image.
+# sha256sum comes from the Pixi coreutils pin, the same on macOS and Linux.
+digest="$(sha256sum "${temporary}" | awk '{print $1}')"
 if [[ ! "${digest}" =~ ^[0-9a-f]{64}$ ]]; then
   printf 'backup SHA-256 could not be verified: %s\n' "${temporary}" >&2
   exit 1
