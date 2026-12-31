@@ -4993,7 +4993,11 @@ void test_engine_offer_refused_again() {
   e.request_retry();
   count_all(e, m, &Status::refused, 4);
   CHECK(e.status().refused == 0 && e.status().queued == 4);
-  CHECK(m.finish(e).size() == 4);
+  for (std::uint32_t n = 1; n <= 4; ++n) {
+    CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Refused);
+    CHECK(storage.planner.refused() == n && storage.planner.queued() == 4 - n);
+  }
+  CHECK(m.finish(e).empty());
   CHECK(puts() == Counts({2, 0, 1, 2, 2, 0, 2, 0}));
   CHECK(e.status().refused == 4 && e.status().queued == 0 &&
         e.status().err == ErrClass::None && m.fs.ledgers == ledgers);
@@ -5069,6 +5073,109 @@ void test_engine_offer_refused_again() {
   (void)cut.finish(x);
   CHECK(cut.puts_of(cut.p1) == 2 && cut.puts_of(sidecar_of(cut.p1)) == 1 &&
         cut.full());
+}
+
+// The Parquet is refused, then taken after up.retry, and now the store does not
+// take its Item. The Item has its turn once, and newer files are not held up.
+void test_engine_offered_item_refused() {
+  for (const bool there : {false, true}) {
+    Moved m;
+    m.cloud.objects.clear();
+    refuse(m, m.p1);
+    const std::string item = sidecar_of(m.p1);
+    if (there) // The Item has no range that can be read.
+      m.fs.card[item] = "{}";
+    FakeStorage storage(m.fs);
+    Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+    (void)m.finish(e);
+    CHECK(m.puts_of(item) == 0 && lines_of(m.fs, item) == 1);
+
+    m.cloud.answers.clear();
+    // Refused as well, or the store has one that this board did not send.
+    if (there)
+      m.cloud.objects[Moved::object(item)] = "other";
+    else
+      refuse(m, item);
+    const std::string p5 = dated(27, 800);
+    m.fs.card[p5] = std::string(100, 'e');
+    storage.planner.changed(p5, 1);
+    e.request_retry();
+    (void)m.finish(e);
+    CHECK(m.puts_of(m.p1) == 2 && m.puts_of(item) == 1 && m.puts_of(p5) == 1);
+    CHECK(e.status().queued == 0 && e.status().refused == (there ? 0 : 1));
+
+    // Nothing more after a restart.
+    const auto ledgers = m.fs.ledgers;
+    FakeStorage fresh(m.fs);
+    Engine next(kRootConfig, m.target, m.hash, m.cloud, fresh);
+    (void)m.finish(next);
+    CHECK(m.puts_of(item) == 1 && m.fs.ledgers == ledgers);
+    CHECK(next.status().queued == 0 &&
+          next.status().refused == (there ? 0 : 1));
+    if (there)
+      continue;
+    // A second offer, refused with no new line, and a third one that goes up.
+    next.request_retry();
+    (void)m.finish(next);
+    CHECK(m.puts_of(item) == 2 && m.fs.ledgers == ledgers);
+    m.cloud.answers.clear();
+    next.request_retry();
+    (void)m.finish(next);
+    CHECK(m.puts_of(item) == 3 && m.puts_of(m.p1) == 2);
+    CHECK(m.cloud.objects.contains(Moved::object(item)));
+    CHECK(next.status().queued == 0 && next.status().refused == 0);
+  }
+}
+
+// up.retry between the line of a refused Parquet and that of its Item. The Item
+// has no line, so the new count has it, and it leaves with its Parquet.
+void test_engine_retry_before_item_line() {
+  for (const bool taken : {false, true}) {
+    Moved m;
+    m.cloud.objects.clear();
+    refuse(m, m.p1);
+    FakeStorage storage(m.fs);
+    Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+    CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Refused);
+    CHECK(lines_of(m.fs, sidecar_of(m.p1)) == 0);
+    if (taken)
+      m.cloud.answers.clear();
+    e.request_retry();
+    CHECK(put_step(e, running(m.now_ms++)).verdict ==
+          (taken ? Verdict::Created : Verdict::Refused));
+    CHECK(storage.planner.queued() == (taken ? 7 : 6));
+    (void)m.finish(e);
+    CHECK(e.status().queued == 0 && e.status().refused == (taken ? 0 : 1));
+  }
+  // The line of a Parquet is lost, that of its Item is not. Only one waits.
+  {
+    Moved m;
+    m.cloud.objects.clear();
+    FakeStorage storage(m.fs);
+    Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+    (void)m.finish(e);
+    const std::string line = m.p1 + " ";
+    for (auto &[path, day] : m.fs.ledgers)
+      if (const auto at = day.find(line); at != std::string::npos)
+        day.erase(at, day.find('\n', at) + 1 - at);
+    CHECK(lines_of(m.fs, m.p1) == 0 && lines_of(m.fs, sidecar_of(m.p1)) == 1);
+    FakeStorage fresh(m.fs);
+    Engine next(kRootConfig, m.target, m.hash, m.cloud, fresh);
+    m.cloud.objects.clear();
+    CHECK(put_step(next, running(m.now_ms++)).verdict == Verdict::Created);
+    CHECK(fresh.planner.queued() == 0);
+  }
+  // Another card may have other lines, so a reset forgets those of this one.
+  Moved m;
+  refuse(m, m.p1);
+  m.cloud.objects.clear();
+  FakeStorage storage(m.fs);
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Refused);
+  CHECK(storage.plan(kThingId, m.fs.ledger, kNow).has_value());
+  CHECK(storage.planner.has_refused_line(m.p1));
+  storage.planner.reset();
+  CHECK(!storage.planner.has_refused_line(m.p1));
 }
 
 // Without a refused file a retry walks and sends nothing more than before.
@@ -9154,6 +9261,8 @@ int main(int argc, char **argv) {
   test_engine_old_taken_item();
   test_engine_refused_parquet();
   test_engine_offer_refused_again();
+  test_engine_offered_item_refused();
+  test_engine_retry_before_item_line();
   test_engine_retry_without_refused();
   test_engine_refused_item();
   test_engine_all_refused();

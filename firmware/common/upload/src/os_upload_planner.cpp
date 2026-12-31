@@ -113,6 +113,9 @@ private:
 constexpr std::uint8_t kTaken = 1;
 constexpr std::uint8_t kUnread = 2;
 constexpr std::uint8_t kRefused = 4;
+// A later line of the same name wins over such a one, so an Item that is read
+// or sent and a refused file that is offered once more do not come up for ever.
+constexpr std::uint8_t kOpen = kUnread | kRefused;
 
 // "<stem>" of a Parquet or its Item. Names of one Thing sort by time, and '.'
 // sorts before '_', so these do too.
@@ -179,6 +182,8 @@ void Planner::reset() {
   held_ = 0;
   offering_ = false;
   offered_size_ = 0;
+  // The card may be another one, with other lines.
+  day_lines_ = 0;
 }
 
 bool Planner::has_refused_line(std::string_view name) const {
@@ -224,20 +229,25 @@ void Planner::recorded(const LedgerEntry &entry) {
     if (count < kQueuedUnknown - 1)
       ++count;
   }
-  // An Item leaves `queued` with a Parquet that stays here. The census does not
-  // count that of a refused one, so it joins `queued` when the Parquet goes up
-  // after all.
+  // `queued` has the Item of a Parquet while the Item has no line, and it
+  // leaves with a Parquet that stays here. The Item of a refused one has a
+  // line, and it joins when that Parquet goes up after all.
   std::uint32_t gone = 1;
-  const bool again = has_refused_line(entry.name);
-  if (stays != again && entry.name.ends_with(sync::kParquetSuffix)) {
+  if (entry.name.ends_with(sync::kParquetSuffix)) {
     // The day it was planned from is still loaded.
-    const bool item = std::ranges::any_of(
-        buffers_.candidates.first(day_files_), [&](const Candidate &c) {
-          return c.bytes > 0 && c.name.ends_with(sync::kSidecarSuffix) &&
-                 stem_of(c.name) == stem_of(entry.name);
-        });
-    if (item)
-      gone = stays ? 2 : 0;
+    const auto files = buffers_.candidates.first(day_files_);
+    const auto item = std::ranges::find_if(files, [&](const Candidate &c) {
+      return c.bytes > 0 && c.name.ends_with(sync::kSidecarSuffix) &&
+             stem_of(c.name) == stem_of(entry.name);
+    });
+    if (item != files.end()) {
+      const bool line = std::ranges::contains(
+          buffers_.recorded.first(day_lines_), item->name);
+      if (stays && !line)
+        gone = 2;
+      else if (!stays && line && has_refused_line(entry.name))
+        gone = 0;
+    }
   }
   const std::string_view stem = stem_of(entry.name);
   if (entry.refused() &&
@@ -392,8 +402,7 @@ Planner::load_day(ArchiveFs &fs, std::string_view thing, const Day &day,
   // Complete lines only. A torn last line has no newline and is ignored, a
   // bad line is skipped, exactly as LedgerScan does.
   std::size_t kept = 0;
-  // Lines that a later one can change, an Item still to be read and a refused
-  // file that went up after all.
+  // Lines with kOpen.
   std::size_t open = 0;
   std::string_view text(buffers_.ledger.data(), *read);
   while (!text.empty()) {
@@ -411,34 +420,32 @@ Planner::load_day(ArchiveFs &fs, std::string_view thing, const Day &day,
     const auto flags = static_cast<std::uint8_t>(
         (entry->taken() ? kTaken : 0) | (entry->refused() ? kRefused : 0) |
         (settles ? 0 : kUnread));
-    if (settles && open > 0) {
-      const auto known = buffers_.recorded.first(kept);
-      const auto at = std::ranges::find(known, entry->name);
-      if (at != known.end()) {
-        std::uint8_t &old =
-            buffers_.taken[static_cast<std::size_t>(at - known.begin())];
-        if ((old & (kUnread | kRefused)) == 0 || entry->refused())
-          continue;
-        if ((old & kRefused) != 0 &&
-            entry->name.ends_with(sync::kParquetSuffix)) {
-          // The Item beside it was not sent and has no extent on its line.
-          for (std::size_t i = 0; i < kept; ++i)
-            if (i != static_cast<std::size_t>(at - known.begin()) &&
-                stem_of(known[i]) == stem_of(entry->name)) {
-              buffers_.taken[i] |= kUnread;
-              ++open;
-            }
-        }
-        --open;
-        old = static_cast<std::uint8_t>((old & kTaken) | flags);
+    const auto known = buffers_.recorded.first(open > 0 ? kept : 0);
+    if (const auto at = std::ranges::find(known, entry->name);
+        at != known.end()) {
+      std::uint8_t &old =
+          buffers_.taken[static_cast<std::size_t>(at - known.begin())];
+      if ((old & kOpen) == 0)
         continue;
+      if ((old & kRefused) != 0 && !entry->refused() &&
+          entry->name.ends_with(sync::kParquetSuffix)) {
+        // The Item beside it was not sent and has no extent on its line.
+        for (std::size_t i = 0; i < kept; ++i)
+          if (buffers_.taken[i] == 0 &&
+              stem_of(known[i]) == stem_of(entry->name)) {
+            buffers_.taken[i] = kUnread;
+            ++open;
+          }
       }
+      old = static_cast<std::uint8_t>((old & kTaken) | flags);
+      open -= (old & kOpen) == 0 ? 1 : 0;
+      continue;
     }
     if (kept == buffers_.recorded.size() || kept == buffers_.taken.size())
       return std::unexpected(StorageError::Io);
     buffers_.recorded[kept] = entry->name;
     buffers_.taken[kept++] = flags;
-    open += (flags & (kUnread | kRefused)) != 0 ? 1 : 0;
+    open += (flags & kOpen) != 0 ? 1 : 0;
   }
   day_lines_ = kept;
   return Loaded{.files = files.count(), .recorded = kept};
