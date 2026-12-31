@@ -87,6 +87,13 @@ and then `OS SEN6X present ...` once the sensor answers. `OS SEN6X absent ...`
 means the board did not find it, usually a missing pull-up or swapped SDA and
 SCL. PM values appear after about 30 s of warm up and CO2 after about 24 s.
 
+**Only a SEN63C works.** Every SEN6x has the same plug and address, but each
+model sends its values in its own order. With another model the log prints
+`OS SEN6X absent reason=wrong-model product=...`, the screen shows no sensor and
+the rows hold `sensor_status` 0 and no values. The board looks again at least
+once a minute. Cut the power of the board before you change the sensor. The
+board reads the model at its start and after it lost the sensor, not in between.
+
 ## Keys and the settings popup
 
 - Turn the knob to change page. Down goes to the next page, Up to the

@@ -64,6 +64,12 @@ Never borrow a sibling trial's settings.
   `numbers` segment maps to `kNoSlot` and writes nothing. The screen and the stored row come from the
   same `reading_of` result. The checked-in `telemetry_*.inc` must equal the
   manifest expansion. `shipped.lock` is append only.
+- The board takes a SEN63C only. `probe_sensor()` in `logger/sensor_modules.h`
+  reads the product name. Another name, an empty one or a read error leaves the
+  sensor absent, so status 0 and null values, and no other model is ever started
+  or read. The board tries again after 1 s, then up to 60 s apart, and never
+  gives up. Keep the copy of the other e-paper board the same.
+  `tools/epaper_probe_test.h` tests both.
 - Field ids come from the shared column list by name, and the table is append
   only. Every `FIELD` row carries its LIVE key and decimals, so the dict digest
   covers both and any change needs a matching app release and a
