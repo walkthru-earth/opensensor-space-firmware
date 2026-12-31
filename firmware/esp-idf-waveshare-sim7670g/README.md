@@ -1,7 +1,7 @@
 # Waveshare V2 native ESP-IDF / PMS5003T logger
 
 The current source is pure **ESP-IDF 6.1.1**, firmware identity
-**`idf-waveshare-parquet-v2.43`**, with **50-column** schema
+**`idf-waveshare-parquet-v2.44`**, with **50-column** schema
 `waveshare-sim7670g-telemetry-v8` and dictionary `waveshare-sim7670g-telemetry-v11`.
 The PMS5003T is the main sensor and has the plain names, such as `pm25_ug_m3`.
 The optional SEN63C and SPS30 (#292) have the prefix `sen6x_` and `sps30_`. The
@@ -18,8 +18,8 @@ uncalibrated and have no bench evidence yet. The UTC instant is `event_time_utc_
 retained UART/read-only TF fixture. `board_io.*` owns native UART, I²C, SDMMC
 and indicator adapters. There are no Arduino APIs or Arduino component.
 Shared radio code uses native NimBLE/Wi-Fi/netif/SNTP and managed mDNS
-**1.16.0**. The RGB adapter uses led_strip **3.1.1**. These stable versions
-were checked on **2026-12-17**. LZ4 is vendored **1.12.0**, and this board
+**1.16.1**. The RGB adapter uses led_strip **3.1.1**. These stable versions
+were checked on **2026-12-31**. LZ4 is vendored **1.12.0**, and this board
 has no M5Unified/M5GFX dependency. The optional shared location component uses
 embedded-h3-location **v2.1.0** with official H3 **4.6.0**.
 

@@ -34,7 +34,7 @@ pixi run epaper397-build
 | [Waveshare ePaper-3.97](../boards/waveshare-esp32-s3-epaper-397/README.md) | `logger/main.cpp`, board IO adapter, SSD1677 driver and the shared `common/epaper_ui` UI | 16 MB flash, OPI PSRAM, USB Serial/JTAG console, 4-bit SDMMC, SEN63C on I2C, SSD1677 e-paper on SPI3, QMI8658A accelerometer | Flashed, booted and logged SEN63C rows on 2026-11-20. The shared UI is built and host tested only. Panel visuals, keys, orientation, sync and durability remain unqualified, see the [bench record](../boards/waveshare-esp32-s3-epaper-397/bench-verified.md) |
 
 `tools/idf-dependencies.lock` pins ESP-IDF 6.1.1 and its exact source commit.
-Component manifests pin M5Unified **0.3.1**, M5GFX **0.3.1**, mDNS **1.16.0**
+Component manifests pin M5Unified **0.3.2**, M5GFX **0.3.2**, mDNS **1.16.1**
 and Waveshare led_strip **3.1.1**. `pixi run telemetry-contract-test` fails
 when the CoreS3 M5 versions in `dependencies.env`, the `os_cores3` manifest,
 the footer `kConfiguration` and `dependencies.lock` disagree.
@@ -69,17 +69,22 @@ cloned again. A warm cache does not notice a remote tag later moved to another
 commit, and builds use the lock commit, so delete the cache folder to recheck a tag.
 `tools/test_sensor_codecs.py` builds the firmware driver tests against it.
 Policy is to pin the latest stable release of every dependency. Rechecking on
-**2026-12-17** moved mDNS to **1.16.0** and M5Unified and M5GFX to **0.3.1**,
+**2026-12-31** moved mDNS to **1.16.1** and M5Unified and M5GFX to **0.3.2**,
 and confirmed led_strip **3.1.1** and embedded-h3-location **v2.1.0** as
-latest. ESP-IDF stays at **6.1.1**, the latest stable release, because 6.2 is
-still a beta. H3 **4.6.0**, released 2026-11-18, came in through
-embedded-h3-location **v2.1.0** (#224). Dated device evidence records which
+latest. M5Unified and M5GFX 0.3.3 came out on 2026-12-30 and wait for the next
+check, because a release less than 3 days old is not taken. ESP-IDF stays at
+**6.1.1**, the latest stable release, because 6.2 is still a beta. H3
+**4.6.0**, released 2026-11-18, came in through embedded-h3-location
+**v2.1.0** (#224). Dated device evidence records which
 component versions each qualified image used. LZ4 is vendored **1.12.0** with checked hashes.
 [LZ4 1.12.0](https://github.com/lz4/lz4/releases/tag/v1.12.0) came out on
 2026-12-25 and says that security advisories for 1.11.1 and older follow. A host
 comparison on 2026-12-31, in 32 bit and 64 bit mode, gave the same compressed
 bytes as 1.11.0 for the same input, and the same result when decoding good and
-damaged blocks.
+damaged blocks, with one exception. A block of one byte from `0x01` to `0x0F`
+with an expected output of 0 bytes now decodes to 0 bytes, where 1.11.0 returned
+an error. Nothing is read or written outside a buffer, and our writer never makes
+such a page.
 Commit each board’s generated `dependencies.lock` to pin transitive component
 resolution. The Waveshare diagnostic variant keeps its own in
 `diagnostic/dependencies.lock`, so building it leaves the logger lock alone. Downloaded

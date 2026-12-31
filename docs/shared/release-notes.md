@@ -83,7 +83,7 @@ Your board needs the correct time and a finished setup before it stores anything
 
 This version writes files by version 0.2.0 of the spec, and the registry now takes files of that version only. Update the app first, then your sensor with a normal update as above. Never use a factory reset for this, since it gives the sensor a new identity.
 
-- **Your sensor can be marked as invalid for a while.** The registry looks at its newest 24 files, and all of them have to be new ones. That is about 6 hours for a board that runs without a break and has no files waiting for upload. Waiting files go first, so with them it takes longer.
+- **Your sensor can be marked as invalid for a while.** From 1 January 2027 on the registry looks at its newest 200 files, and all of them have to be new ones. That is about two days for a board that runs without a break and has no files waiting for upload. Waiting files go first, so with them it takes longer.
 - **The mark goes by itself** at the next check after that, mostly the next daily run.
 - **A sensor that passed before stays listed** for 30 days from its first failed run. After that it comes back once it passes. A new sensor is not linked until it passes.
 

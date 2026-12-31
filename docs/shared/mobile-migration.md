@@ -9,6 +9,39 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Managed component refresh (chore/component-pins-2026-12-31)
+
+**No board has to be reflashed for this. The app needs no code change unless it
+pins `configuration_id`.** A board with the older firmware keeps working with the
+app. Firmware identities move to
+`idf-cores3-parquet-v6.50`, `idf-waveshare-parquet-v2.44`,
+`idf-crowpanel-parquet-v0.20` and `idf-epaper397-parquet-v0.20`. `proto` stays
+3. Columns, field ids, LIVE keys, decimals, the schema and dictionary strings,
+the `dict` and `desc` digests, the wire protocol and the Parquet layout do not
+change.
+
+**What changed.**
+
+- Every image builds with mDNS 1.16.1. The CoreS3 builds with M5Unified 0.3.2
+  and M5GFX 0.3.2. led_strip 3.1.1, embedded-h3-location v2.1.0,
+  embedded-sensor-codecs v1.2.0 and ESP-IDF 6.1.1 stay.
+- The same images hold LZ4 1.12.0 (#357). It writes the same compressed bytes as
+  1.11.0, so the app has nothing to do for it.
+- The CoreS3 footer `acquisition.config_id` moves from `cores3-acquisition-v8`
+  to `cores3-acquisition-v9`, and the `acquisition.config` JSON now records
+  `"m5unified":"0.3.2"`.
+- The mDNS `_ossync._tcp` service name, port, host name and TXT keys are
+  unchanged, and so is our cap of 32 queued replies.
+
+**Why.** Each component moves to its newest stable release that is at least 3
+days old. mDNS 1.16.1 fixes how a board leaves the multicast groups when its
+network goes down.
+
+**What the app must do.** Accept the new firmware strings. If the app pins
+`configuration_id`, accept `cores3-acquisition-v9`. Check that LAN discovery
+still finds a board with the new firmware over mDNS, also after the router was
+off for a while.
+
 ## Version 0.2.0 of the spec (yharby/spec-0.2.0, stac-opensensor#47)
 
 **All four boards. The app must change with it.** Firmware moves to
@@ -43,10 +76,14 @@ refuses. This is no order to delete them.
 
 **The order for boards that upload.** The refusal goes both ways. A registry
 that checks 0.1.0 marks a Thing with files of 0.2.0, and one that checks 0.2.0
-marks a Thing with files of 0.1.0. It reads the newest 24 files of a Thing, about
-6 hours of data, once a day and after each merge that changes `things/`. The app
-is the same. One that reads 0.1.0 refuses the files of an updated board, and one
-that reads 0.2.0 refuses the files of a board that is not updated.
+marks a Thing with files of 0.1.0. For this switch it read the newest 24 files of
+a Thing, about 6 hours of data. From 2027-01-01 on it reads the newest 200, two
+full days. It does so once a day and after each merge that changes `things/`. The
+app is the same. One that reads 0.1.0 refuses the files of an updated board, and
+one that reads 0.2.0 refuses the files of a board that is not updated.
+
+The steps below are for this switch only. A later one needs its own plan, since a
+daily run always falls into the two days that 200 new files take.
 
 Before the day of the switch.
 

@@ -31,7 +31,7 @@ namespace contract {
 constexpr std::int32_t kSchemaVersion = 7;
 constexpr const char *kSchemaName = "cores3-telemetry-v7";
 constexpr const char *kDictionaryVersion = "cores3-telemetry-v10";
-constexpr const char *kFirmware = "idf-cores3-parquet-v6.49";
+constexpr const char *kFirmware = "idf-cores3-parquet-v6.50";
 constexpr const char *kCreatedBy = "opensensor-space-firmware version 0.3";
 // Raw telemetry_fields.inc at a pinned commit on main (#89), so the bytes at
 // the URI hash to kDictionarySha256. It is also the template describedby href.
@@ -46,7 +46,7 @@ static_assert(opensensor::pinned::names(kDictionaryUri,
                                         "telemetry_fields.inc"),
               "kDictionaryUri is the raw field table at a full commit");
 // Version the acquisition procedure separately from the physical file codec.
-constexpr const char *kConfigurationId = "cores3-acquisition-v8";
+constexpr const char *kConfigurationId = "cores3-acquisition-v9";
 // The battery stop (#167) reads the AXP2101 VBAT ADC (REG 34H) and takes
 // external power from VBUS good (STATUS1 00H bit 5), never from a voltage.
 // The thresholds are the shared opensensor::battery defaults, uncalibrated
@@ -76,7 +76,7 @@ constexpr std::uint32_t kPmsRewakeAfterMs = kPmsStaleAfterMs;
 constexpr const char *kConfiguration =
     "{\"sample_interval_ms\":10000,\"pms_warmup_us\":30000000,"
     "\"pms_stale_after_ms\":5000,\"pms_uart_rx\":18,\"pms_uart_tx\":17,"
-    "\"pms_baud\":9600,\"m5unified\":\"0.3.1\",\"esp_idf\":\"6.1.1\","
+    "\"pms_baud\":9600,\"m5unified\":\"0.3.2\",\"esp_idf\":\"6.1.1\","
     "\"ltr553\":\"raw-v1\","
     "\"snapshot\":\"latest-available-not-average\","
     "\"charge_current_ma\":200,"

@@ -1,6 +1,6 @@
 dependencies:
   espressif/mdns:
-    component_hash: b45092fd24df8389889e42e2c23aa9490bd4edf763cf912f3db8a4047733da4d
+    component_hash: 29c9a54a0ac5bc47ef6bc6fad0e25562e93e4daba858a9742b7a8e3c3077503f
     dependencies:
     - name: idf
       require: private
@@ -8,29 +8,29 @@ dependencies:
     source:
       registry_url: https://components.espressif.com/
       type: service
-    version: 1.16.0
+    version: 1.16.1
   idf:
     source:
       type: idf
     version: 6.1.1
   m5stack/m5gfx:
-    component_hash: 41da6213540c5ee6428713d2f5f31a56216fe111f84b1595c575c5bf161f8c4e
+    component_hash: dd10a76822c1f05a750907b255239f16e67009359180889c030ff9a170ded48c
     dependencies: []
     source:
       registry_url: https://components.espressif.com/
       type: service
-    version: 0.3.1
+    version: 0.3.2
   m5stack/m5unified:
-    component_hash: 220a495101cb7cebe4ad297f90306b0ad6bbd120d088cd436993d65c45022abb
+    component_hash: 491ba5a50128be05f05247eb9aaf0b239fb7532f75b7757827c192b27666d03c
     dependencies:
     - name: m5stack/m5gfx
       registry_url: https://components.espressif.com
       require: private
-      version: '>=0.3.1'
+      version: '>=0.3.2'
     source:
       registry_url: https://components.espressif.com/
       type: service
-    version: 0.3.1
+    version: 0.3.2
   walkthru-earth/embedded-h3-location:
     component_hash: f5ff8ac372f2770498892ccb0f274189e1e2a6aef167af55350c5df8b68fbc96
     dependencies:
@@ -58,6 +58,6 @@ direct_dependencies:
 - m5stack/m5unified
 - walkthru-earth/embedded-h3-location
 - walkthru-earth/embedded-sensor-codecs
-manifest_hash: 3500b45989772783f3a3429778ae0ad2b6d5a07711ce4f3e38d8ec48509d4d3e
+manifest_hash: d6db4f21afcaebeae16a390f4a21e5ccf87bee8592bf2c901e0dda236bddb390
 target: esp32s3
 version: 3.0.0
