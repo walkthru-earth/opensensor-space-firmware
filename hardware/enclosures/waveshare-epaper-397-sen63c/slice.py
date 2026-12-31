@@ -14,7 +14,8 @@ Run from this folder with plain Python, after the part 3MF files are exported
 
 Each plate lands as <plate>.gcode.3mf in the artifacts folder, with its log
 and result.json in slice/<plate>/. Set BAMBU_STUDIO to the app binary when it
-is not in /Applications.
+is not in /Applications. On Linux unpack the AppImage with --appimage-extract
+and set BAMBU_STUDIO to squashfs-root/AppRun.
 """
 
 import json
@@ -26,7 +27,12 @@ import sys
 HERE = Path(__file__).resolve().parent
 ART = HERE.parents[2] / "artifacts" / "enclosures" / HERE.name
 APP = Path(os.environ.get("BAMBU_STUDIO", "/Applications/BambuStudio.app/Contents/MacOS/BambuStudio"))
-PROFILES = APP.parents[1] / "Resources" / "profiles" / "BBL"
+# Where the app keeps its system profiles, the first folder that exists.
+PROFILE_DIRS = (
+    APP.parents[1] / "Resources/profiles/BBL",  # macOS app bundle
+    APP.parent / "resources/profiles/BBL",  # AppRun of an unpacked Linux AppImage
+)
+PROFILES = next((d for d in PROFILE_DIRS if d.is_dir()), PROFILE_DIRS[0])
 
 MACHINE = "Bambu Lab A1 0.4 nozzle"
 PROCESS = "0.16mm Optimal @BBL A1"
@@ -114,6 +120,8 @@ def slice_plate(plate, parts, presets):
 def main(names):
     if not APP.exists():
         sys.exit(f"Bambu Studio not found at {APP}, set BAMBU_STUDIO")
+    if not PROFILES.is_dir():
+        sys.exit(f"no Bambu profiles in {', '.join(map(str, PROFILE_DIRS))}")
     presets = write_presets(ART / "slice" / "presets")
     unknown = [n for n in names if n not in PLATES]
     if unknown:
