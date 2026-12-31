@@ -18,7 +18,7 @@ Shared connectivity uses native
 NimBLE/Wi-Fi/netif/SNTP and managed mDNS **1.16.0**. These stable release pins
 were checked on **2026-12-17**. M5 0.3.0 renumbers display rotation, so the
 screen now uses rotation 0, and `charging_status` maps the new charge state API
-to the same codes. LZ4 is vendored **1.11.0**. The
+to the same codes. LZ4 is vendored **1.12.0**. The
 [development guide](../../docs/shared/development.md#host-and-toolchain) records
 the latest-release pin policy and qualification scope.
 

@@ -21,7 +21,7 @@ PANEL = vd.BoardFacts(slug="elecrow-crowpanel-epaper-42", project="firmware/esp-
                       dictionary="crowpanel-epaper-telemetry-v1", columns=39)
 FACTS = vd.Facts(boards=(CORES3, PANEL), idf="6.1.1",
                  components={"m5stack/m5unified": "0.3.1", "m5stack/m5gfx": "0.3.1", "espressif/mdns": "1.16.0",
-                             "espressif/led_strip": "3.1.1", "embedded-h3-location": "v2.1.0", "lz4": "1.11.0"})
+                             "espressif/led_strip": "3.1.1", "embedded-h3-location": "v2.1.0", "lz4": "1.12.0"})
 
 README = """# opensensor-space-firmware
 
@@ -42,7 +42,7 @@ The current source is a pure **ESP-IDF 6.1.1** application, firmware identity
 **`idf-cores3-parquet-v6.37`**, with an **81-column** CoreS3 schema
 `cores3-telemetry-v6` and dictionary `cores3-telemetry-v8`. Since v6.12 the
 instants are microseconds. M5Unified **0.3.1** and M5GFX **0.3.1** are native.
-Location uses embedded-h3-location **v2.1.0**. LZ4 is vendored **1.11.0**.
+Location uses embedded-h3-location **v2.1.0**. LZ4 is vendored **1.12.0**.
 See [SD guidance](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32s3/api-reference/storage/sdmmc.html).
 """
 CORES3_AGENTS = "- Current firmware is `idf-cores3-parquet-v6.37`, schema v6/dictionary v8 with\n  81 fields.\n"
@@ -81,7 +81,7 @@ MUTATIONS = [
     ("firmware/esp-idf-cores3/README.md", "M5GFX **0.3.1**", "M5GFX **0.2.28**", "M5GFX 0.2.28"),
     ("firmware/esp-idf-cores3/README.md", "embedded-h3-location **v2.1.0**", "embedded-h3-location **v2.0.0**",
      "embedded-h3-location v2.0.0"),
-    ("firmware/esp-idf-cores3/README.md", "LZ4 is vendored **1.11.0**", "LZ4 is vendored **1.10.0**", "LZ4 1.10.0"),
+    ("firmware/esp-idf-cores3/README.md", "LZ4 is vendored **1.12.0**", "LZ4 is vendored **1.10.0**", "LZ4 1.10.0"),
     ("firmware/esp-idf-cores3/AGENTS.md", "schema v6/dictionary v8", "schema v6/dictionary v7",
      "schema v6/dictionary v7, the code says"),
     ("firmware/common/README.md", "dictionary v8", "dictionary v7", "with dictionary v7, the code says cores3-telemetry-v8"),
