@@ -154,6 +154,8 @@ void ExtentScan::token_text(std::string_view text, bool quoted) {
         key = Key::Start;
       else if (text == "end_datetime")
         key = Key::End;
+      else if (text == "opensensor:mobility")
+        key = Key::Mobility;
       key2_ = key;
     }
     return;
@@ -175,6 +177,15 @@ void ExtentScan::token_text(std::string_view text, bool quoted) {
       return;
     }
     (key2_ == Key::Start ? extent_.start_us : extent_.end_us) = *time;
+    key2_ = Key::Other;
+    return;
+  }
+  if (in_object && level == 1 && key1_ == Key::Properties &&
+      key2_ == Key::Mobility) {
+    if (quoted && !text_long_ && text == "moving")
+      mobility_ = ItemMobility::Moving;
+    else if (quoted && !text_long_ && text == "fixed")
+      mobility_ = ItemMobility::Fixed;
     key2_ = Key::Other;
     return;
   }
