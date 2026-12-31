@@ -81,7 +81,10 @@ component versions each qualified image used. LZ4 is vendored **1.12.0** with ch
 2026-12-25 and says that security advisories for 1.11.1 and older follow. A host
 comparison on 2026-12-31, in 32 bit and 64 bit mode, gave the same compressed
 bytes as 1.11.0 for the same input, and the same result when decoding good and
-damaged blocks.
+damaged blocks, with one exception. A block of one byte from `0x01` to `0x0F`
+with an expected output of 0 bytes now decodes to 0 bytes, where 1.11.0 returned
+an error. Nothing is read or written outside a buffer, and our writer never makes
+such a page.
 Commit each board’s generated `dependencies.lock` to pin transitive component
 resolution. The Waveshare diagnostic variant keeps its own in
 `diagnostic/dependencies.lock`, so building it leaves the logger lock alone. Downloaded
