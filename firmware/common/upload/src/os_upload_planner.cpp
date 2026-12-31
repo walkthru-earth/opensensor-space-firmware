@@ -139,7 +139,54 @@ private:
 
 } // namespace
 
+void Planner::note_latest(std::string_view item, const ItemExtent &extent) {
+  std::array<char, kMaxArchiveName> parquet{};
+  const auto size = sidecar_parquet(item, parquet);
+  if (!size)
+    return;
+  const auto time = finalized_dated({parquet.data(), *size});
+  if (!time)
+    return;
+  const std::uint32_t order = time->order();
+  if (latest_size_ > 0) {
+    if (order != latest_order_) {
+      if (order < latest_order_)
+        return;
+    } else if (extent.end_us != latest_end_us_) {
+      if (extent.end_us < latest_end_us_)
+        return;
+    } else if (item <= latest_item())
+      return;
+  }
+  std::ranges::copy(item, latest_.begin());
+  latest_size_ = item.size();
+  latest_order_ = order;
+  latest_end_us_ = extent.end_us;
+}
+
+std::optional<ItemMobility> Planner::latest_mobility(ArchiveFs &fs) {
+  if (latest_size_ == 0)
+    return std::nullopt;
+  const auto chunk =
+      std::span(reinterpret_cast<std::uint8_t *>(buffers_.ledger.data()),
+                std::min(buffers_.ledger.size(), kChunkBytes));
+  for (const Source source : {Source::Card, Source::Flash}) {
+    ExtentScan scan;
+    std::uint64_t offset = 0;
+    auto got = fs.read(source, latest_item(), offset, chunk);
+    while (got && *got > 0) {
+      scan.feed(chunk.first(*got));
+      offset += *got;
+      got = fs.read(source, latest_item(), offset, chunk);
+    }
+    if (got && scan.finish())
+      return scan.mobility();
+  }
+  return std::nullopt;
+}
+
 void Planner::reset() {
+  latest_size_ = 0;
   census_ = true;
   census_begun_ = false;
   census_from_ = 0;
@@ -182,6 +229,8 @@ void Planner::changed(std::string_view name, std::uint32_t new_objects) {
 }
 
 void Planner::recorded(const LedgerEntry &entry) {
+  if (entry.extent)
+    note_latest(entry.name, *entry.extent);
   if (entry.unsent())
     return;
   std::uint32_t gone = 1;
@@ -358,8 +407,11 @@ Planner::load_day(ArchiveFs &fs, std::string_view thing, const Day &day,
     text.remove_prefix(end + 1);
     if (!entry)
       continue;
-    if (sink && entry->extent)
-      sink->extent(*entry->extent);
+    if (entry->extent) {
+      note_latest(entry->name, *entry->extent);
+      if (sink)
+        sink->extent(*entry->extent);
+    }
     const bool settles = !entry->taken() || entry->extent ||
                          !entry->name.ends_with(sync::kSidecarSuffix);
     if (settles && unread > 0) {

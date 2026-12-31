@@ -254,6 +254,10 @@ shared product would get. No such gateway exists.
 - The first walk after a reset (boot, card mount) is a census that fills
   page 11 `queued` and `taken`, then the upload walk starts at the oldest pending day.
   `changed()` lowers the cursor when a file is finalized or copied back.
+- The planner also keeps the name of the latest uploaded Item, from the census and
+  from each record with an extent. `latest_mobility()` reads the Item for each
+  document, so the Collection never says what the setting is now while its latest
+  file says something else. It needs no NVS key.
 - A day holds at most `kMaxDayFiles` files and `kDayNameBytes` of names, and
   its ledger file at most `kDayLedgerBytes`, one `kLedgerLineMax` line per
   admitted file (about 316 KiB of the planner's PSRAM block), so a 900 s

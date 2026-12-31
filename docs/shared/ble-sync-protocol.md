@@ -1090,6 +1090,14 @@ object lands, so a commit that changes only those keeps the ledger.
 - `up.forget` and a destination change never delete a ledger. Ledger folders
   of earlier destinations, and a `upload/ledger/thing=<uuid>/` folder an
   earlier build wrote, stay on the card unread.
+- The Thing Collection names the mobility of its latest uploaded file, taken from
+  the File Item of that file on the card, and not the present `thing.mobility`.
+  After the owner changes it, the Collection follows with the first file that has
+  the new value. The latest file is the one with the latest window start, then the
+  latest end, then the greater name. The census finds it in the ledger, so a restart
+  changes nothing. When that Item cannot be read, or the ledger on the card is new,
+  the Collection names the present setting until the next upload. Images up to
+  v0.1.0 always name the present setting.
 - After a firmware update the Thing Collection names the board template of
   the running firmware, which writes the latest file. The profile
   ([Writers](https://github.com/walkthru-earth/stac-opensensor/blob/770f0886eb8c72a7b3a3abd609f17c245ea10ec0/PROFILE.md#writers))

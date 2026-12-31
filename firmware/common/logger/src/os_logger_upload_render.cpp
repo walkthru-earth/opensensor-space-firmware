@@ -330,7 +330,8 @@ up::CensusSink *census(std::uint32_t ledger) {
 }
 
 std::expected<std::span<const char>, up::RenderError>
-render(up::ObjectKind kind, const up::CollectionContext &context) {
+render(up::ObjectKind kind, const up::CollectionContext &context,
+       std::optional<up::ItemMobility> mobility) {
   load();
   if (state == Stored::Unread)
     return std::unexpected(up::RenderError::Unavailable);
@@ -405,12 +406,12 @@ render(up::ObjectKind kind, const up::CollectionContext &context) {
         .start_us = stored.start_us,
         .end_us = stored.end_us,
         .bbox = stored.bbox}}};
+  const bool moving = mobility ? *mobility == up::ItemMobility::Moving
+                               : ::config::location_settings().mobility ==
+                                     ::config::Mobility::Moving;
   const stac::CollectionInputs collection{
       .thing = inputs.thing ? inputs.thing : "",
-      .mobility =
-          ::config::location_settings().mobility == ::config::Mobility::Moving
-              ? stac::Mobility::Moving
-              : stac::Mobility::Fixed,
+      .mobility = moving ? stac::Mobility::Moving : stac::Mobility::Fixed,
       .template_json = {inputs.template_json ? inputs.template_json : "",
                         inputs.template_json ? inputs.template_bytes : 0},
       .template_href = inputs.template_href ? inputs.template_href : "",
