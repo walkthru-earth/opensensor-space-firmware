@@ -9,6 +9,36 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Managed component refresh (chore/component-pins-2026-12-31)
+
+**Needs a matched reflash of every board. The app needs no code change unless
+it pins `configuration_id`.** Firmware identities move to
+`idf-cores3-parquet-v6.50`, `idf-waveshare-parquet-v2.44`,
+`idf-crowpanel-parquet-v0.20` and `idf-epaper397-parquet-v0.20`. `proto` stays
+3. Columns, field ids, LIVE keys, decimals, the schema and dictionary strings,
+the `dict` and `desc` digests, the wire protocol and the Parquet layout do not
+change.
+
+**What changed.**
+
+- Every image builds with mDNS 1.16.1. The CoreS3 builds with M5Unified 0.3.2
+  and M5GFX 0.3.2. led_strip 3.1.1, embedded-h3-location v2.1.0,
+  embedded-sensor-codecs v1.2.0 and ESP-IDF 6.1.1 stay.
+- The CoreS3 footer `acquisition.config_id` moves from `cores3-acquisition-v8`
+  to `cores3-acquisition-v9`, and the `acquisition.config` JSON now records
+  `"m5unified":"0.3.2"`.
+- The mDNS `_ossync._tcp` service name, port, host name and TXT keys are
+  unchanged, and so is our cap of 32 queued replies.
+
+**Why.** Each component moves to its newest stable release that is at least 3
+days old. mDNS 1.16.1 fixes how a board leaves the multicast groups when its
+network goes down.
+
+**What the app must do.** Accept the new firmware strings. If the app pins
+`configuration_id`, accept `cores3-acquisition-v9`. Check that LAN discovery
+still finds each board over mDNS after the reflash, also after the router was
+off for a while.
+
 ## Version 0.2.0 of the spec (yharby/spec-0.2.0, stac-opensensor#47)
 
 **All four boards. The app must change with it.** Firmware moves to

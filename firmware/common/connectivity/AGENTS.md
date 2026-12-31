@@ -2,7 +2,7 @@
 
 These opt-in native ESP-IDF components implement the shared BLE/LAN transport
 contract. ESP-IDF 6.1.1 supplies NimBLE, Wi-Fi, events, netif and SNTP; managed
-`espressif/mdns` is pinned to 1.16.0. Its console CLI is off
+`espressif/mdns` is pinned to 1.16.1. Its console CLI is off
 (`CONFIG_MDNS_ENABLE_CONSOLE_CLI=n` in `tools/idf-sdkconfig.defaults`). Browse is
 off too (`CONFIG_MDNS_ENABLE_BROWSE=n`), because the boards only advertise and
 answer. Calling `mdns_browse_*` needs that switch back on. Deferred replies are
