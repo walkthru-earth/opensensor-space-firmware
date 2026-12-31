@@ -218,6 +218,9 @@ firmware 5.2, every CRC correct. `identify()` of codecs v1.2.0 returned no
 variant for it. With codecs commit `3dbcdd283ed504608a41ae10a28d8e2afb549d3d`
 it returned variant 2, the SEN63C. That fix is merged there but not released,
 and this firmware does not pin it yet.
+Added on 2026-12-31. The firmware now pins codecs version 1.3.0, commit
+`851453e2dc6074d3967994ba7bf4d6acc7461839`, which has the fix. No board calls
+`identify()`, and this record is not a test of the new pin.
 
 ### Free DMA memory fell since a662d1a
 

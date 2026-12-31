@@ -37,8 +37,10 @@ change.
   unchanged, and so is our cap of 32 queued replies.
 
 **Why.** Each component moves to its newest stable release that is at least 3
-days old. mDNS 1.16.1 fixes how a board leaves the multicast groups when its
-network goes down.
+days old, except embedded-sensor-codecs. Its version 1.3.0 is a commit of
+2026-12-31 with no release and no tag yet. It is our own library, and the boards
+are tested with it before both get their release. mDNS 1.16.1 fixes how a board
+leaves the multicast groups when its network goes down.
 
 **What the app must do.** Accept the new firmware strings. If the app pins
 `configuration_id`, accept `cores3-acquisition-v9`. Check that LAN discovery

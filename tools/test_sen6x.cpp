@@ -240,8 +240,9 @@ const std::initializer_list<std::uint16_t> kBareType{
 const std::initializer_list<std::uint16_t> kName{
     0x5345, 0x4E36, 0x3343, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
-// The calls of the boards. They take the name and never ask the type, so the
-// codecs know no variant, gate nothing and read the values.
+// The main calls of the boards in short, not each one. They take the name and
+// never ask the type, so the codecs know no variant, gate nothing and read the
+// values.
 void board_probe() {
   FakeBus bus;
   Sen6x sensor(bus.io());
@@ -281,7 +282,8 @@ void identify_without_prefix() {
   const auto found = sensor.identify();
   assert(found && found->variant == codecs::Sen6xVariant::Sen63c);
   assert(found->product_type && found->product_type->view() == "00085700");
-  // The footer takes its sensor model from the name, which is empty here.
+  // The footer of the e-paper boards takes its sensor model from the name,
+  // which is empty here.
   assert(!found->product_name);
   assert((bus.commands == std::vector<std::uint16_t>{0xD002, 0xD033, 0xD100}));
   bus.reply(kName);

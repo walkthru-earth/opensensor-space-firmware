@@ -33,13 +33,16 @@
 - No board calls `Sen6x::identify()`. On 2026-12-21 a real SEN63C, sensor
   firmware 5.2, answered Get Product Type (0xD002) with `00085700`. Codecs 1.2.0
   took only `0x00085700`, the pinned 1.3.0 take both. The boards read Get
-  Product Name (0xD014) instead, and that text is the sensor model in the footer.
-  `identify()` leaves `product_name` empty once the type names the variant, so a
-  board that moves to it must still call `product_name()`, or its footer lists no
-  sensor. No board calls `assume_variant()`, `activate_sht_heater()` or the scan
-  planner either, whose results also changed in 1.3.0. `sen6x-test` fails when a
-  board starts to call one of them. Evidence is in the ePaper-3.97 bench record
-  (#292).
+  Product Name (0xD014) instead. `identify()` leaves `product_name` empty once
+  the type names the variant, so a board that moves to it must still call
+  `product_name()`. On the CrowPanel and the ePaper-3.97 that text is the sensor
+  model in the footer, and without it the footer lists no sensor. The SIM7670G
+  only checks the name and writes the constant `kSen6xModel`.
+- No board calls the SHT heater or the scan planner either. With a sensor that
+  leaves out the `0x`, their results changed in 1.3.0 too. `assume_variant()` did
+  not change, but it sets a variant, and the driver then refuses commands that
+  the variant does not list. No board calls it. `sen6x-test` fails when a board
+  starts to call one of these. Evidence is in the ePaper-3.97 bench record (#292).
 - The firmware keeps a fake-bus host test per driver under `tools/`, built
   against the locked commit with ASan and UBSan through a Pixi task listed in
   `tools/AGENTS.md`. The library runs the same cases in its own CI.

@@ -33,9 +33,12 @@ TESTS = {
               "and conditioning window passed"),
 }
 
-# Calls whose result changed in codecs 1.3.0. No board makes one. Before a
-# board does, read "No board calls" in firmware/common/sensors/AGENTS.md, test
-# the new path and take the name out of this list.
+# Calls no board makes. The result of identify(), the heater calls and run_scan()
+# can differ since codecs 1.3.0. assume_variant() did not change, but it sets a
+# variant and so turns on the command gates. Before a board makes one, read "No
+# board calls" in firmware/common/sensors/AGENTS.md, test the new path and take
+# the name out of this list. This is a plain text search for `name(`. It does not
+# see a function pointer or a macro.
 UNUSED = re.compile(r"\b(identify|assume_variant|activate_sht_heater|sht_heater_measurements|run_scan)\s*\(")
 
 
