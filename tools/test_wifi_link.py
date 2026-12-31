@@ -38,7 +38,8 @@ def main() -> None:
         if args.sanitize:
             command += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
         subprocess.run(command, check=True)
-        # The board port is taken during the run, so a fixture that needs it fails here each time.
+        # The board port is taken during the run, so a fixture that needs it fails here.
+        # When something else has it already, that does the same as long as it stays.
         with socket.socket() as taken:
             try:
                 taken.bind(("127.0.0.1", LAN_PORT))
