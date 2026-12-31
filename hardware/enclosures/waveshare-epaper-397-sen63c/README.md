@@ -57,6 +57,17 @@ To make the print files, export each print pose model as STEP and 3MF with
 python3 -I slice.py
 ```
 
+On macOS this finds the app in `/Applications`. On Linux download the AppImage
+from the [Bambu Studio releases](https://github.com/bambulab/BambuStudio/releases),
+unpack it and name its `AppRun`. The script reads the profiles beside it, so
+the packed AppImage does not work.
+
+```sh
+chmod +x <file>.AppImage
+./<file>.AppImage --appimage-extract
+BAMBU_STUDIO="$PWD/squashfs-root/AppRun" python3 -I <path to>/slice.py
+```
+
 Exports (STEP, 3MF and snapshots) go to the git ignored folder
 `artifacts/enclosures/waveshare-epaper-397-sen63c/`.
 

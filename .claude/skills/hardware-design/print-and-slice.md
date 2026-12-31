@@ -19,6 +19,11 @@ The method uses the Bambu Studio CLI and its system profiles. Check what the
 machine has before you start. On a Mac the CLI is
 `/Applications/BambuStudio.app/Contents/MacOS/BambuStudio` and the system
 profiles are in `/Applications/BambuStudio.app/Contents/Resources/profiles/BBL`.
+On Linux unpack the AppImage from the
+[Bambu Studio releases](https://github.com/bambulab/BambuStudio/releases) with
+`./<file>.AppImage --appimage-extract`. The CLI is `squashfs-root/AppRun` and
+the profiles are in `squashfs-root/resources/profiles/BBL`. The commands below
+use the macOS paths and the name `BambuStudio`, so put your paths there.
 
 On the owner's Mac on 2026-12-08, Bambu Studio 02.09.02.62 was installed and
 OrcaSlicer was not (`/Applications/Orca.app` there is an unrelated app). That
@@ -120,7 +125,8 @@ BambuStudio --slice 0 --outputdir "$PWD/out" --export-3mf name.gcode.3mf "$PWD/n
 
 1. Copy `<name>_project.3mf` and `<name>.gcode.3mf` to the git-ignored
    `artifacts/enclosures/<name>/print-<material>-a1/`.
-2. Open the project with `open -a BambuStudio <file>`.
+2. Open the project with `open -a BambuStudio <file>` on macOS or
+   `squashfs-root/AppRun <file>` on Linux.
 3. Tell the owner to check the plate type, the spool mapping and a clean
    plate before starting.
 
