@@ -9,6 +9,20 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Auto rotation right in landscape (fix/epaper-397-rotation)
+
+**ePaper-3.97 only.** Firmware `idf-epaper397-parquet-v0.21`, which is not released yet.
+No column, LIVE key, digest or Parquet layout changes.
+
+**What changed.** With Rotation on Auto the picture is no longer upside down in
+landscape. In the log line `OS IMU ... quarter=`, 0 and 2 have changed places, and the
+value no longer jumps when the device leans at a limit. `OS PANEL rotation=` and the
+fixed settings 0, 90, 180 and 270 keep their meaning.
+
+**Why.** One sign of the axis table was wrong.
+
+**What the app must do.** Nothing.
+
 ## No battery percent without a battery voltage (fix/cores3-battery-percent, #351)
 
 **CoreS3 only.** Firmware `idf-cores3-parquet-v6.51`, which is not released yet. No

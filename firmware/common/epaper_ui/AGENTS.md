@@ -56,6 +56,10 @@ names. A new size class is a new layout source plus host profile in
 - Auto exists only when `OrientationSource::present`. The board reads its
   accelerometer and feeds `OrientationTracker::update()` one `Gravity` per
   poll from the display task. `SensorAxes` maps sensor axes to the panel.
+  It names three axes, because two cannot show a mirror image. Take `front`
+  from a reading with the panel face up. `validate()` refuses a table that no
+  mounting can give, and a board profile also holds a
+  `static_assert(ui::is_mounting(...))`, so a wrong one does not build.
   A turn needs about 2 s of stability past a 15 degree hysteresis, and a
   flat device or no reading keeps the rotation. Auto ignores the mount.
 

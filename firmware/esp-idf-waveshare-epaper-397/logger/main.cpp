@@ -1377,7 +1377,7 @@ void poll_orientation(std::int64_t now) {
         .logged = false, .turn = std::nullopt, .next_us = now + kImuLogUs};
     return;
   }
-  const auto turn = board::quarter_turn(**read);
+  const auto turn = board::hold_turn(**read, imu_log.turn);
   if (imu_log.logged && turn == imu_log.turn && now < imu_log.next_us)
     return;
   log_turn(**read, turn);

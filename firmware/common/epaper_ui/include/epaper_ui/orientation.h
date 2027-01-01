@@ -33,12 +33,35 @@ enum class Axis : std::uint8_t { PosX, NegX, PosY, NegY, PosZ, NegZ };
 
 // How the board mounts its motion sensor. `right` is the sensor axis that
 // points to the panel's right edge, `down` the one that points to its bottom
-// edge, both with the panel at R0. The third axis is not needed, the shared
-// code only uses it through the length of the whole vector.
+// edge, both with the panel at R0. `front` is the one that points out of the
+// glass to the viewer, the axis that reads +1 g with the panel face up. The
+// tracker does not use it. It is there so is_mounting() can refuse a mirror
+// image.
 struct SensorAxes {
   Axis right = Axis::PosX;
   Axis down = Axis::PosY;
+  Axis front = Axis::NegZ;
 };
+
+// True when a sensor can really sit on the board like this. Sensor axes are
+// right handed, and no mounting turns a right handed set into its mirror
+// image. Panel right, panel down and into the panel are right handed too, so
+// right x down has to be the opposite of front. A table with one wrong sign
+// turns the picture the right way in two poses and upside down in the other
+// two, which is easy to miss on the bench.
+[[nodiscard]] constexpr bool is_mounting(SensorAxes axes) {
+  const auto line = [](Axis a) { return std::to_underlying(a) / 2; };
+  const auto sign = [](Axis a) {
+    return std::to_underlying(a) % 2 == 0 ? 1 : -1;
+  };
+  const int right = line(axes.right);
+  const int down = line(axes.down);
+  const int front = line(axes.front);
+  if (right == down || down == front || front == right)
+    return false;
+  const int cross = (down - right + 3) % 3 == 1 ? 1 : -1;
+  return cross * sign(axes.right) * sign(axes.down) == -sign(axes.front);
+}
 
 // What a board offers to turn the screen by itself. `present` false, the
 // default, means no motion sensor, then the Rotation setting has no Auto.

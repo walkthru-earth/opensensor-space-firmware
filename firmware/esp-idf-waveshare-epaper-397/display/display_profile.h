@@ -45,10 +45,13 @@ static_assert(axis_of({.axis = 2, .sign = 1}) == ui::Axis::PosZ);
 inline constexpr ui::SensorAxes kSensorAxes{
     .right = axis_of(board::kImuToPanel.x),
     .down = axis_of(board::kImuToPanel.y),
+    .front = axis_of(board::kImuToPanel.front),
 };
-// IMU x against panel x since 2026-11-21, IMU y along panel y.
 static_assert(kSensorAxes.right == ui::Axis::NegX);
-static_assert(kSensorAxes.down == ui::Axis::PosY);
+static_assert(kSensorAxes.down == ui::Axis::NegY);
+static_assert(kSensorAxes.front == ui::Axis::NegZ);
+// The table from 2026-11-21 to 2027-01-02 was a mirror image.
+static_assert(ui::is_mounting(kSensorAxes));
 
 inline constexpr ui::DisplayProfile kDisplayProfile{
     .width = 800,

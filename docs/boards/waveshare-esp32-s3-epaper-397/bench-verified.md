@@ -646,3 +646,29 @@ fault is older than this firmware.
 
 Not tested. A new pairing with the PIN, sync in the background, export and changes of the
 upload settings.
+
+## 2027-01-02, Auto rotation upside down in landscape
+
+**Scope.** What a second board of this model showed with Rotation on Auto, before the
+fix. Firmware `idf-epaper397-parquet-v0.2` at `ca8edc3`, and then the published v0.2.0
+(v0.20). Both have the axis table of 2026-11-21, right = -x and down = +y.
+
+| Position | Raw `ax`, `ay`, `az` | Log of the old table | Picture, seen by the owner |
+| --- | --- | --- | --- |
+| Landscape, USB-C socket on the right | -384, 13126, -9654 | `quarter=2` | upside down |
+| Portrait, USB-C socket on top | -12227, 782, -8749 | `quarter=3`, `OS PANEL rotation=90 source=auto` | right |
+
+- **The owner reported** that the picture is reversed in landscape and right in portrait.
+  The two positions in the table are the ones with a log. The side of the socket was not
+  written down. It comes from the values and the position of the chip.
+- **The sensor** answers at 0x6b with ID 0x05 and revision 0x7c, as on the first board. At
+  one of four starts the revision read 0x05. The cause is not known and the values were
+  fine.
+- **The log.** On v0.2.0, on its side and leaning back by 45 degrees, the board read about
+  -10620, 720, -10630 and wrote an `OS IMU` line about twice a second, because `quarter`
+  jumped between 3 and null. The picture stood still.
+- **The first board** has Rotation fixed at 180 now, so the fault does not show there.
+
+**The fix is not on a board yet.** The new table, right = -x and down = -y, gives rotation 0
+for the first position and 90 for the second. Built and host tested only. The owner test in
+the [board README](README.md#orientation) is still open.
