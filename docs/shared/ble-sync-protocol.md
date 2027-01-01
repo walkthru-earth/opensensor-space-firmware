@@ -1340,10 +1340,11 @@ exactly, for a Parquet or a File Item. The device never reads `Message`.
 - The rules of a store can change, and the device does not learn of it. With
   `up.retry` a person asks for one more offer. The device then counts anew, so
   `refused` goes to 0 and the files join `queued`, and offers each of them once,
-  oldest first. One that is refused again counts in `refused` again. One that is
-  taken leaves the count, and its Item follows. A reset of the board, a new mount
-  of the card or a change of the target ends the offer, so what had no turn yet
-  stays refused.
+  oldest first. Only a file whose last answer was lost goes before them, and once
+  more in its turn if it is refused. One that is refused again counts in
+  `refused` again. One that is taken leaves the count, and its Item follows. A
+  reset of the board, a new mount of the card or a change of the target ends the
+  offer, so what had no turn yet stays refused.
 - The Item of a refused Parquet is not uploaded. Its ledger line has the etag
   `unsent` and no extent. When only the Item is refused, its Parquet stays in the
   store without one.

@@ -36,6 +36,12 @@ errors were mended.
   (`collection.json`), the board tried again every 30 seconds for as long as that
   lasted. Now it waits longer each time, up to one hour. New data files do not
   wait for that, they still go up at once.
+- When the answer of the store to a file was lost and an older file came back to the
+  card before the next try, the board took the first file for another one. It then never
+  sent the description of that file (`data_HHMM.json`). Now it sends the file without
+  an answer first. This does not repair files that are in this state already. Their
+  rows are safe in the store and on the card, but the description is still missing in
+  the store.
 
 ## Not tested
 

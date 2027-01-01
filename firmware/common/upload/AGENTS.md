@@ -254,7 +254,9 @@ shared product would get. No such gateway exists.
   `up.retry` does, once per file (`offer_refused` in `Planner::plan()`). A second
   refusal adds no line, so the day ledger does not grow with each request. When the
   store takes the file, a second line follows the `refused` one and wins, and the
-  Item that was `unsent` is planned again.
+  Item that was `unsent` is planned again. The remembered PUT may go before its
+  turn. When it is refused there, `offered_` must not move, or the refused files
+  before it get no offer. It is offered once more in its turn and counts then.
 - `SentPut` (`os_upload_sent.*`) is the one PUT whose object may be in the store
   without a ledger line. It is set after the whole body was sent
   (`TransportFailure::body_sent`) and no answer came, after a 5xx that is not
@@ -262,7 +264,11 @@ shared product would get. No such gateway exists.
   before the end of the body or for a 3xx or 4xx, that would hide a lost file
   as `exists`. NVS `osup/put` keeps it over a restart, in 24 bytes, because a
   larger entry costs more of the little NVS a CoreS3 has free. It is cleared when the
-  ledger line of its name is written and when the ledger id changes.
+  ledger line of its name is written and when the ledger id changes. There is
+  one place only, so `Planner::plan()` offers that name (`first`) before every
+  older file once the census is over. Never let another PUT go before it, and never
+  remember a file that has its ledger line, or the first file reads as `taken` and its
+  Item is never sent.
 - The engine copies the target into its own `StoredTarget` when
   `generation()` or `reloads()` changes and wipes secrets on change, forget
   and destruction. `reloads()` moves each time the config side checks the

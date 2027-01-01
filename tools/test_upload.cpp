@@ -2768,14 +2768,15 @@ struct FakeStorage final : StoragePort {
 
   std::expected<PlanReply, StorageError>
   plan(std::string_view own_thing, std::uint32_t ledger_id, std::int64_t utc_s,
-       bool offer_refused = false, std::uint32_t wait_from = kNoWait) override {
+       bool offer_refused = false, std::uint32_t wait_from = kNoWait,
+       std::string_view first = {}) override {
     if (!ready)
       return std::unexpected(StorageError::NotReady);
     fs.ledger = ledger_id;
     plans_for.push_back(ledger_id);
     summary.ledger = ledger_id;
     return planner.plan(fs, own_thing, ledger_id, utc_s, &summary,
-                        offer_refused, wait_from);
+                        offer_refused, wait_from, first);
   }
   std::expected<std::size_t, StorageError>
   read(const PlannedObject &object, std::uint64_t offset,
@@ -2881,8 +2882,9 @@ struct ChangingStorage final : StoragePort {
 
   std::expected<PlanReply, StorageError>
   plan(std::string_view thing, std::uint32_t ledger, std::int64_t utc_s,
-       bool offer_refused, std::uint32_t wait_from) override {
-    return inner.plan(thing, ledger, utc_s, offer_refused, wait_from);
+       bool offer_refused, std::uint32_t wait_from,
+       std::string_view first) override {
+    return inner.plan(thing, ledger, utc_s, offer_refused, wait_from, first);
   }
   std::expected<std::size_t, StorageError>
   read(const PlannedObject &object, std::uint64_t offset,
@@ -4507,15 +4509,16 @@ void test_engine_remembered_replaced() {
   Engine e(kRootConfig, target, hash, cloud, storage);
   cloud.fail_next = {TransportError::Timeout, true};
   CHECK(put_step(e, running()).state == State::Backoff);
-  // An older file comes back to the card and goes first.
+  // An older file comes back to the card, but the first one has no answer yet,
+  // so that one goes first.
   fs.card[p0] = std::string(50, 'z');
   storage.planner.changed(p0, 1);
-  // Its own answer is lost as well, so it takes the place of the first.
+  CHECK(put_step(e, running(kHour)).verdict == Verdict::Exists);
+  CHECK(!fs.sent_put);
   cloud.fail_next = {TransportError::Timeout, true};
-  CHECK(put_step(e, running(kHour)).state == State::Backoff);
-  CHECK(put_step(e, running(2 * kHour)).verdict == Verdict::Exists);
-  CHECK(put_step(e, running(3 * kHour)).verdict == Verdict::Taken);
-  CHECK(e.status().done == 1 && e.status().taken == 1 && !fs.sent_put);
+  CHECK(put_step(e, running(2 * kHour)).state == State::Backoff);
+  CHECK(put_step(e, running(3 * kHour)).verdict == Verdict::Exists);
+  CHECK(e.status().done == 2 && e.status().taken == 0 && !fs.sent_put);
 
   // The same name and size, one byte apart.
   MemFs other;
@@ -4527,6 +4530,124 @@ void test_engine_remembered_replaced() {
   CHECK(put_step(f, running()).state == State::Backoff);
   other.card[p1].back() = 'b';
   CHECK(put_step(f, running(kHour)).verdict == Verdict::Taken);
+}
+
+// A stored file whose answer was lost goes again before every older file, also
+// after a restart and when those lose their answers too. So each Parquet and
+// each Item is complete in the end and none is `taken`.
+void test_engine_lost_answer_first() {
+  RefSha256 hash;
+  const std::string p1 = dated(26, 2300);
+  const std::string s1 = sidecar_of(p1);
+  const std::string same_day = dated(26, 1000);
+  const std::string day_before = dated(25, 1000);
+  const auto item = item_json("2026-10-26T23:00:00Z", "2026-10-26T23:14:50Z");
+  enum class Loss { Answer, Ledger };
+  const auto stored = [](const RecordingCloud &store, const std::string &name) {
+    return std::ranges::any_of(store.objects, [&](const auto &object) {
+      return object.first.ends_with(encoded(name));
+    });
+  };
+  for (const Loss loss : {Loss::Answer, Loss::Ledger})
+    for (const std::string &lost : {p1, s1})
+      for (const std::string &older : {same_day, day_before})
+        for (const bool restart : {false, true})
+          for (const Source root : {Source::Card, Source::Flash}) {
+            MemFs fs;
+            auto &files = root == Source::Card ? fs.card : fs.flash;
+            files[p1] = std::string(100, 'a');
+            files[s1] = item;
+            RecordingCloud cloud;
+            FakeTarget target = static_target(kAwsTarget);
+            std::optional<FakeStorage> storage(std::in_place, fs);
+            std::optional<Engine> e(std::in_place, kRootConfig, target, hash,
+                                    cloud, *storage);
+            std::uint64_t at = kHour;
+            if (lost == s1)
+              CHECK(put_step(*e, running(at)).verdict == Verdict::Created);
+            const auto lose = [&] {
+              if (loss == Loss::Answer)
+                cloud.fail_next =
+                    TransportFailure{TransportError::Timeout, true};
+              storage->fail_record = loss == Loss::Ledger;
+              const auto r = put_step(*e, running(at += 2 * kHour));
+              storage->fail_record = false;
+              CHECK(r.state == State::Backoff && fs.sent_put);
+              return r;
+            };
+            CHECK(lose().kind ==
+                  (lost == p1 ? ObjectKind::Parquet : ObjectKind::Sidecar));
+            fs.card[older] = std::string(50, 'z');
+            fs.card[sidecar_of(older)] = item;
+            storage->planner.changed(older, 2);
+            if (restart) {
+              e.reset();
+              storage.emplace(fs);
+              e.emplace(kRootConfig, target, hash, cloud, *storage);
+            }
+            auto r = put_step(*e, running(at += 2 * kHour));
+            CHECK(r.verdict == Verdict::Exists &&
+                  r.kind ==
+                      (lost == p1 ? ObjectKind::Parquet : ObjectKind::Sidecar));
+            // The files are counted before any of them goes.
+            CHECK(!fs.sent_put && e->status().queued != kQueuedUnknown);
+            // Then the older ones, each with a lost answer as well.
+            for (const ObjectKind kind :
+                 {ObjectKind::Parquet, ObjectKind::Sidecar}) {
+              CHECK(lose().kind == kind);
+              r = put_step(*e, running(at += 2 * kHour));
+              CHECK(r.verdict == Verdict::Exists && r.kind == kind);
+            }
+            for (int i = 0; i < 20 && r.state != State::Idle; ++i)
+              r = put_step(*e, running(at += 2 * kHour));
+            CHECK(e->status().state == State::Idle && e->status().queued == 0 &&
+                  e->status().taken == 0);
+            for (const std::string &name : {p1, s1, older, sidecar_of(older)}) {
+              CHECK(stored(cloud, name));
+              CHECK(!fs.ledger_of(name).contains(" taken ") &&
+                    !fs.ledger_of(name).contains(" unsent "));
+            }
+          }
+  // The file left the card, so the older one goes. When it comes back it is
+  // still the remembered one.
+  MemFs fs;
+  fs.card[p1] = std::string(100, 'a');
+  fs.card[same_day] = std::string(50, 'z');
+  RecordingCloud cloud;
+  FakeTarget target = static_target(kAwsTarget);
+  FakeStorage storage(fs);
+  Engine e(kRootConfig, target, hash, cloud, storage);
+  CHECK(put_step(e, running(kHour)).verdict == Verdict::Created);
+  cloud.fail_next = TransportFailure{TransportError::Timeout, true};
+  CHECK(put_step(e, running(2 * kHour)).state == State::Backoff);
+  fs.card.erase(p1);
+  fs.card[day_before] = std::string(50, 'y');
+  storage.planner.changed(day_before, 1);
+  CHECK(put_step(e, running(3 * kHour)).verdict == Verdict::Created);
+  CHECK(stored(cloud, day_before) && fs.sent_put);
+  fs.card[p1] = std::string(100, 'a');
+  storage.planner.changed(p1, 1);
+  CHECK(put_step(e, running(4 * kHour)).verdict == Verdict::Exists);
+  CHECK(!fs.sent_put && e.status().taken == 0);
+  // An entry that NVS could not erase names a file the ledger has. It does not
+  // go again, and it holds nothing up.
+  const std::string last = dated(27, 800);
+  fs.card[last] = std::string(70, 'x');
+  storage.planner.changed(last, 1);
+  cloud.fail_next = TransportFailure{TransportError::Timeout, true};
+  CHECK(put_step(e, running(5 * kHour)).state == State::Backoff);
+  storage.fail_save = true;
+  CHECK(put_step(e, running(6 * kHour)).verdict == Verdict::Exists);
+  CHECK(fs.sent_put.has_value());
+  const auto sent = cloud.objects.size();
+  const std::string next = dated(27, 815);
+  fs.card[next] = std::string(60, 'w');
+  FakeStorage fresh(fs);
+  fresh.render_error = RenderError::NoFile;
+  Engine f(kRootConfig, target, hash, cloud, fresh);
+  CHECK(put_step(f, running(7 * kHour)).verdict == Verdict::Created);
+  CHECK(put_step(f, running(8 * kHour)).state == State::Idle);
+  CHECK(cloud.objects.size() == sent + 1 && f.status().queued == 0);
 }
 
 // The Item goes after a Parquet that is sent or exists, never after a taken
@@ -5987,6 +6108,37 @@ void test_engine_collection_holds_no_file() {
   CHECK(m.puts_of(kOwnCollection) == 8 && e.status().retry_s == 30);
 }
 
+// A PUT without an answer whose second try comes too early waits like the rest.
+// Older files go meanwhile, and it goes again at its time.
+void test_engine_early_after_lost_answer() {
+  Moved m;
+  m.cloud.objects.clear();
+  FakeStorage storage(m.fs);
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  // Everything before the day of p3.
+  while (m.puts_of(sidecar_of(m.p2)) == 0)
+    (void)put_step(e, running());
+  m.cloud.fail_next = TransportFailure{TransportError::Timeout, true};
+  CHECK(put_step(e, running()).err == ErrClass::Timeout &&
+        m.puts_of(m.p3) == 1);
+  // The store did not keep it.
+  m.cloud.objects.erase(Moved::object(m.p3));
+  too_early(m, m.p3);
+  too_early(m, m.p4);
+  CHECK(put_step(e, running(40000)).verdict == Verdict::Early);
+  (void)settle(e, running(40001));
+  CHECK(m.puts_of(m.p3) == 2 && e.status().queued == 4 && m.fs.sent_put);
+  const std::string p0 = dated(26, 2200);
+  m.fs.card[p0] = std::string(90, 'z');
+  storage.planner.changed(p0, 1);
+  (void)settle(e, running(40002));
+  CHECK(m.puts_of(p0) == 1 && m.puts_of(m.p3) == 2);
+  m.cloud.answers.clear();
+  (void)settle(e, running(kDayAfterMs + 3600000, kDayAfterS + 3600));
+  CHECK(e.status().queued == 0 && e.status().taken == 0 && !m.fs.sent_put);
+  CHECK(m.cloud.objects.contains(Moved::object(sidecar_of(m.p3))));
+}
+
 // A reply that is longer than the buffer is cut, so a second code in it is not
 // seen. It is a 429 like any other.
 void test_engine_early_cut_reply() {
@@ -6002,6 +6154,160 @@ void test_engine_early_cut_reply() {
     CHECK(m.puts_of(m.p1) == 1);
     CHECK((r.verdict == Verdict::Early) == !cut);
     CHECK((r.err == ErrClass::Throttled) == cut);
+  }
+}
+
+// Another card where the Parquet of a remembered Item was `taken`, `refused`
+// or not sent yet. The Item there may be about other bytes, so it does not go
+// before its Parquet, and never after one that stays here.
+void test_engine_lost_item_other_card() {
+  for (const std::string_view line :
+       {kEtagTaken, kEtagRefused, std::string_view{}}) {
+    Moved m;
+    m.cloud.objects.clear();
+    FakeStorage before(m.fs);
+    before.render_error = RenderError::NoFile;
+    Engine g(kRootConfig, m.target, m.hash, m.cloud, before);
+    const std::string item_name = sidecar_of(m.p1);
+    while (m.puts_of(m.p1) == 0)
+      (void)put_step(g, running(kHour));
+    m.cloud.fail_next = TransportFailure{TransportError::Timeout, true};
+    CHECK(put_step(g, running(2 * kHour)).err == ErrClass::Timeout);
+    CHECK(m.puts_of(item_name) == 1 && m.fs.sent_put);
+    m.cloud.objects.erase(Moved::object(item_name));
+    m.fs.ledgers.clear();
+    if (!line.empty())
+      m.old_line(m.p1, line);
+    before.planner.reset();
+    const auto from = m.cloud.sent.size();
+    for (int i = 0; i < 300 && g.status().state != State::Idle; ++i)
+      (void)g.step(running(4 * kHour));
+    CHECK(g.status().state == State::Idle);
+    if (!line.empty())
+      CHECK(m.puts_of(item_name) == 1);
+    else
+      CHECK(m.cloud.sent[from].path.ends_with(encoded(m.p1)));
+  }
+}
+
+// A refused file goes up after up.retry, but its answer is lost. It still has
+// its old `refused` line, and it goes before an older file all the same.
+void test_engine_lost_answer_of_retry() {
+  Moved m;
+  m.cloud.objects.clear();
+  refuse(m, m.p3);
+  FakeStorage storage(m.fs);
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  (void)m.finish(e);
+  CHECK(e.status().refused == 1 && e.status().queued == 0);
+  m.cloud.answers.clear();
+  e.request_retry();
+  m.cloud.fail_next = TransportFailure{TransportError::Timeout, true};
+  CHECK(put_step(e, running(m.now_ms++)).err == ErrClass::Timeout);
+  CHECK(m.puts_of(m.p3) == 2 && m.fs.sent_put &&
+        m.cloud.objects.contains(Moved::object(m.p3)));
+  const std::string p0 = dated(25, 1000);
+  m.fs.card[p0] = std::string(90, 'z');
+  storage.planner.changed(p0, 1);
+  m.now_ms += kHour;
+  CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Exists);
+  CHECK(m.puts_of(m.p3) == 3 && m.puts_of(p0) == 0);
+  (void)m.finish(e);
+  CHECK(e.status().queued == 0 && e.status().taken == 0 &&
+        e.status().refused == 0 && !m.fs.sent_put);
+  CHECK(m.puts_of(p0) == 1 &&
+        m.cloud.objects.contains(Moved::object(sidecar_of(m.p3))));
+}
+
+// The file without an answer goes first after up.retry and is refused. The
+// older refused files still get their offer, and every count is right.
+void test_engine_retry_refuses_lost_answer() {
+  for (const bool had_line : {false, true}) {
+    Moved m;
+    m.cloud.objects.clear();
+    refuse(m, m.p1);
+    refuse(m, m.p2);
+    FakeStorage storage(m.fs);
+    Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+    if (had_line) {
+      refuse(m, m.p3);
+      (void)m.finish(e);
+      CHECK(e.status().refused == 3);
+      e.request_retry();
+    }
+    for (int i = 0; i < 2; ++i)
+      CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Refused);
+    m.cloud.answers.erase(Moved::object(m.p3));
+    m.cloud.fail_next = TransportFailure{TransportError::Timeout, true};
+    CHECK(put_step(e, running(m.now_ms++)).err == ErrClass::Timeout);
+    const std::size_t before = had_line ? 2 : 1;
+    CHECK(m.puts_of(m.p3) == before && m.fs.sent_put);
+
+    // Now the store takes all but the one without an answer.
+    m.cloud.objects.clear();
+    m.cloud.answers.clear();
+    refuse(m, m.p3);
+    e.request_retry();
+    count_all(e, m, &Status::refused, 2);
+    const auto counts = [&](std::uint32_t queued, std::uint32_t refused) {
+      return storage.planner.queued() == queued &&
+             storage.planner.refused() == refused;
+    };
+    // The Item of a file with a `refused` line is not in `queued`. The newest
+    // pair waits behind all of them unless it went up before.
+    const std::uint32_t rest = had_line ? 0 : 2;
+    const std::uint32_t own = had_line ? 1 : 2;
+    CHECK(counts(2 + own + rest, 0));
+    CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Refused);
+    CHECK(m.puts_of(m.p3) == before + 1 && counts(2 + own + rest, 0) &&
+          !m.fs.sent_put);
+    for (const std::uint32_t queued : {2, 1, 1, 0}) {
+      CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Created);
+      CHECK(counts(queued + own + rest, 0));
+    }
+    CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Refused);
+    CHECK(m.puts_of(m.p3) == before + 2 && counts(rest, 1));
+    (void)m.finish(e);
+    CHECK(m.puts_of(m.p3) == before + 2 && lines_of(m.fs, m.p3) == 1);
+    CHECK(e.status().refused == 1 && e.status().queued == 0);
+    for (const auto &p : {m.p1, m.p2})
+      CHECK(m.cloud.objects.contains(Moved::object(p)) &&
+            m.cloud.objects.contains(Moved::object(sidecar_of(p))));
+  }
+}
+
+// A refused file without an answer that has no turn to come counts at once.
+// Without up.retry no file has one, and with it only those after the last
+// one that was offered.
+void test_engine_lost_answer_refused_once() {
+  for (const bool retry : {false, true}) {
+    Moved m;
+    m.cloud.objects.clear();
+    // With the retry a file before the last one offered, else one after it.
+    const std::string lost = retry ? m.p1 : m.p4;
+    const auto parquet = m.fs.card.extract(lost);
+    const auto item = m.fs.card.extract(sidecar_of(lost));
+    refuse(m, m.p2);
+    FakeStorage storage(m.fs);
+    Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+    (void)m.finish(e);
+    if (retry) {
+      e.request_retry();
+      (void)m.finish(e);
+    }
+    CHECK(e.status().refused == 1 && e.status().queued == 0);
+    m.fs.card[lost] = parquet.mapped();
+    m.fs.card[sidecar_of(lost)] = item.mapped();
+    storage.planner.changed(lost, 2);
+    m.cloud.fail_next = TransportFailure{TransportError::Timeout, true};
+    CHECK(put_step(e, running(m.now_ms++)).err == ErrClass::Timeout);
+    m.cloud.objects.erase(Moved::object(lost));
+    refuse(m, lost);
+    m.now_ms += kHour;
+    CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Refused);
+    CHECK(storage.planner.refused() == 2 && storage.planner.queued() == 0);
+    (void)m.finish(e);
+    CHECK(m.puts_of(lost) == 2 && e.status().refused == 2);
   }
 }
 
@@ -6711,8 +7017,9 @@ void test_engine_flash_source() {
         : inner(s), name(std::move(n)) {}
     std::expected<PlanReply, StorageError>
     plan(std::string_view t, std::uint32_t l, std::int64_t utc,
-         bool offer_refused, std::uint32_t wait_from) override {
-      return inner.plan(t, l, utc, offer_refused, wait_from);
+         bool offer_refused, std::uint32_t wait_from,
+         std::string_view first) override {
+      return inner.plan(t, l, utc, offer_refused, wait_from, first);
     }
     std::expected<bool, StorageError> load_put(std::string_view own_thing,
                                                SentPut &out) override {
@@ -10159,6 +10466,7 @@ int main(int argc, char **argv) {
   test_engine_remembered_put();
   test_engine_not_remembered();
   test_engine_remembered_replaced();
+  test_engine_lost_answer_first();
   test_engine_collection_mobility();
   test_latest_item_ties();
   test_engine_taken_item();
@@ -10184,7 +10492,12 @@ int main(int argc, char **argv) {
   test_engine_collection_backoff();
   test_engine_collection_holds_no_file();
   test_engine_early_other_card();
+  test_engine_lost_item_other_card();
+  test_engine_lost_answer_of_retry();
+  test_engine_retry_refuses_lost_answer();
+  test_engine_lost_answer_refused_once();
   test_engine_early_cut_reply();
+  test_engine_early_after_lost_answer();
   test_engine_early_once();
   test_engine_early_older();
   test_planner_wait_changes();

@@ -240,10 +240,10 @@ bool Planner::has_refused_line(std::string_view name) const {
   return ledger.refused(name);
 }
 
-void Planner::changed(std::string_view name, std::uint32_t new_objects) {
+std::optional<Planner::Day> Planner::day_of(std::string_view name) {
   const auto kind = admit_object(name, {});
   if (!kind || (*kind != ObjectKind::Parquet && *kind != ObjectKind::Sidecar))
-    return;
+    return std::nullopt;
   // "thing=<id>/year=YYYY/month=MM/day=DD/<file>".
   const std::string_view rest = name.substr(name.find('/') + 1);
   const int year = folder_value(rest.substr(0, 9), "year", 4, kFirstYear,
@@ -251,8 +251,15 @@ void Planner::changed(std::string_view name, std::uint32_t new_objects) {
   const int month = folder_value(rest.substr(10, 8), "month", 2, 1, 12);
   const int day = folder_value(rest.substr(19, 6), "day", 2, 1, 31);
   if (year < 0 || month < 0 || day < 0)
+    return std::nullopt;
+  return Day{.year = year, .month = month, .day = day};
+}
+
+void Planner::changed(std::string_view name, std::uint32_t new_objects) {
+  const auto day = day_of(name);
+  if (!day)
     return;
-  const Day d{.year = year, .month = month, .day = day};
+  const Day d = *day;
   rest_from_ = kNoWait;
   if (d.order() < cursor_) {
     // The walk goes back and passes days with waiting files again. It starts at
@@ -273,6 +280,13 @@ void Planner::recorded(const LedgerEntry &entry) {
   if (entry.extent)
     note_latest(entry.name, *entry.extent);
   if (entry.unsent())
+    return;
+  const std::string_view stem = stem_of(entry.name);
+  const bool later = entry.refused() &&
+                     stem > std::string_view(offered_.data(), offered_size_);
+  // The file without an answer went before its turn. The refused files before
+  // it still wait for theirs, so this one is offered again and counted then.
+  if (later && ahead_ && offering_)
     return;
   const bool stays = entry.taken() || entry.refused();
   if (stays) {
@@ -300,9 +314,7 @@ void Planner::recorded(const LedgerEntry &entry) {
         gone = 0;
     }
   }
-  const std::string_view stem = stem_of(entry.name);
-  if (entry.refused() &&
-      stem > std::string_view(offered_.data(), offered_size_)) {
+  if (later) {
     std::ranges::copy(stem, offered_.begin());
     offered_size_ = stem.size();
   }
@@ -508,7 +520,8 @@ Planner::load_day(ArchiveFs &fs, std::string_view thing, const Day &day,
 std::expected<PlanReply, StorageError>
 Planner::plan(ArchiveFs &fs, std::string_view own_thing,
               std::uint32_t destination, std::int64_t utc_s, CensusSink *sink,
-              bool offer_refused, std::uint32_t wait_from) {
+              bool offer_refused, std::uint32_t wait_from,
+              std::string_view first) {
   if (!ledger_known_ || destination != ledger_) {
     // Another destination, so another ledger. Its files are counted and
     // walked from the start (decision 0006, one active target).
@@ -531,11 +544,58 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing,
   if (rest_from_ != kNoWait && rest_from_ == wait_from)
     return PlanReply{.queued = queued_, .taken = taken_, .refused = refused_};
   rest_from_ = kNoWait;
+  ahead_ = false;
   const bool census = census_;
   if (census && !census_begun_) {
     census_begun_ = true;
     if (sink)
       sink->begin();
+  }
+  const auto offer =
+      [&](const NextObject &next) -> std::expected<PlanReply, StorageError> {
+    PlannedObject object;
+    if (!object.set(next.name))
+      return std::unexpected(StorageError::Io);
+    object.bytes = next.bytes;
+    object.kind = next.kind;
+    object.read_only = next.read_only;
+    object.refused = next.refused;
+    for (std::size_t i = 0; i < day_files_; ++i)
+      if (buffers_.candidates[i].name.data() == next.name.data())
+        object.source = buffers_.sources[i];
+    return PlanReply{.next = object,
+                     .queued = queued_,
+                     .taken = taken_,
+                     .refused = refused_};
+  };
+  // The ledger of the day just loaded. During up.retry the refused files that
+  // were not asked yet count as ones with no line.
+  const auto lines_of = [&](const Loaded &loaded) {
+    return DayLedger(buffers_.recorded.first(loaded.recorded),
+                     buffers_.taken.first(loaded.recorded),
+                     offering_ ? std::optional(std::string_view(offered_.data(),
+                                                                offered_size_))
+                               : std::nullopt);
+  };
+  if (const auto day = census ? std::nullopt : day_of(first)) {
+    const auto loaded = load_day(fs, own_thing, *day, nullptr);
+    if (!loaded)
+      return std::unexpected(loaded.error());
+    const auto files = buffers_.candidates.first(loaded->files);
+    const auto at = std::ranges::find(files, first, &Candidate::name);
+    if (at != files.end()) {
+      // The rules of every other file, so an Item goes only after its Parquet
+      // and the store can want both later. The slot in use does not count, the
+      // file went out before.
+      const auto next = plan_next(
+          lines_of(*loaded),
+          files.subspan(static_cast<std::size_t>(at - files.begin()), 1),
+          {.own_thing = own_thing, .wait_from = wait_from});
+      if (next && !next->read_only) {
+        ahead_ = true;
+        return offer(*next);
+      }
+    }
   }
   const std::uint32_t from = census ? census_from_ : cursor_;
   const auto day = next_day(fs, own_thing, from);
@@ -571,11 +631,7 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing,
   const auto loaded = load_day(fs, own_thing, d, census ? sink : nullptr);
   if (!loaded)
     return std::unexpected(loaded.error());
-  const DayLedger ledger(buffers_.recorded.first(loaded->recorded),
-                         buffers_.taken.first(loaded->recorded),
-                         offering_ ? std::optional(std::string_view(
-                                         offered_.data(), offered_size_))
-                                   : std::nullopt);
+  const DayLedger ledger = lines_of(*loaded);
   const auto candidates =
       std::span<const Candidate>(buffers_.candidates.data(), loaded->files);
   const PlanInputs in{.own_thing = own_thing,
@@ -618,18 +674,7 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing,
         .queued = queued_, .taken = taken_, .refused = refused_, .more = true};
   }
   cursor_ = d.order();
-  PlannedObject object;
-  if (!object.set(next->name))
-    return std::unexpected(StorageError::Io);
-  object.bytes = next->bytes;
-  object.kind = next->kind;
-  object.read_only = next->read_only;
-  object.refused = next->refused;
-  for (std::size_t i = 0; i < loaded->files; ++i)
-    if (buffers_.candidates[i].name.data() == next->name.data())
-      object.source = buffers_.sources[i];
-  return PlanReply{
-      .next = object, .queued = queued_, .taken = taken_, .refused = refused_};
+  return offer(*next);
 }
 
 } // namespace opensensor::upload
