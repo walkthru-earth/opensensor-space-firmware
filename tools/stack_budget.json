@@ -4767,7 +4767,7 @@
         ".iram0.text": 128347,
         ".dram0.data": 34677,
         ".dram0.bss": 61640,
-        ".flash.text": 1619942,
+        ".flash.text": 1619902,
         ".flash.rodata": 500104,
         ".noinit": 3
       },
@@ -4915,7 +4915,7 @@
         ".iram0.text": 123904,
         ".dram0.data": 36352,
         ".dram0.bss": 60160,
-        ".flash.text": 1520640,
+        ".flash.text": 1520384,
         ".flash.rodata": 491264,
         ".noinit": 0
       },
@@ -4923,7 +4923,7 @@
         ".iram0.text": 121275,
         ".dram0.data": 35396,
         ".dram0.bss": 58952,
-        ".flash.text": 1490578,
+        ".flash.text": 1490538,
         ".flash.rodata": 481544,
         ".noinit": 0
       },
@@ -5590,7 +5590,7 @@
         ".iram0.text": 126459,
         ".dram0.data": 34817,
         ".dram0.bss": 58904,
-        ".flash.text": 1520350,
+        ".flash.text": 1520306,
         ".flash.rodata": 481248,
         ".noinit": 3
       },
@@ -5744,7 +5744,7 @@
         ".iram0.text": 126359,
         ".dram0.data": 34400,
         ".dram0.bss": 58960,
-        ".flash.text": 1501322,
+        ".flash.text": 1501282,
         ".flash.rodata": 503116,
         ".noinit": 0
       },
