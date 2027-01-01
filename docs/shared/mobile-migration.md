@@ -9,6 +9,22 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## No battery percent without a battery voltage (fix/cores3-battery-percent, #351)
+
+**CoreS3 only.** Firmware `idf-cores3-parquet-v6.51`, which is not released yet. No
+column, LIVE key, digest or Parquet layout changes.
+
+**What changed.** LIVE `pct` and the column `battery_percent` are null whenever `bat`
+and `battery_mv` are. A battery that is empty keeps its 0. The screen of the board
+shows `--`.
+
+**Why.** The gauge reads 0 with no battery, so a board on USB looked like one with an
+empty battery. A missing reading is null, never 0.
+
+**What the app must do.** Nothing new. It shows a null `pct` as not available. Files
+that are written already keep the 0, so a `battery_percent` of 0 in a row with no
+`battery_mv` means no battery there.
+
 ## Files that a store takes only later (feat/upload-wait-too-early)
 
 **All boards. An app that does not know the new key keeps working.** Firmware

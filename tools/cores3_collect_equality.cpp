@@ -232,6 +232,8 @@ constexpr std::array kPowerCases{
               true, 0xFF},
     PowerCase{"battery low edge", true, 0x00, false, 0, true, 2500, true, 0,
               true, 0x00},
+    PowerCase{"battery read failed", true, 0x20, true, 5008, false, 0, true, 0,
+              true, 0x00},
 };
 
 constexpr std::array kChargeStates{
@@ -391,6 +393,28 @@ Golden golden_valid() {
   return golden;
 }
 
+// A board on USB with no battery. The gauge says 0, and both battery columns
+// are null (#351). An empty battery keeps its 0.
+Golden golden_battery(bool fitted) {
+  constexpr std::int64_t now = 90000000;
+  fake_latest = frame(84000000, 0);
+  apply(ImuCase{"golden off", false, m5::IMU_Class::sensor_mask_none, false,
+                0.5F});
+  fake_light = FakeLight{};
+  apply(kPowerCases[fitted ? 7 : 5], m5::charge_state_t::not_initialized);
+  Golden golden{fitted ? "empty battery" : "no battery", now, {}};
+  auto &row = golden.row;
+  row.integer(sensor_status, 2);
+  row.integer(light_status, 0);
+  row.integer(vbus_mv, fitted ? 0 : 4980);
+  row.integer(charging_status, 2);
+  if (fitted) {
+    row.integer(battery_mv, 2500);
+    row.number(battery_percent, 0.0F);
+  }
+  return golden;
+}
+
 // The module inits (#17). init_all runs the PMSA003 frame wait and then the
 // LTR-553 start, the bring-up order of board_begin before modules. A PMS
 // UART the board could not install skips the wait. The probe result passes
@@ -463,6 +487,8 @@ int cores3_collect_equality() {
   expect_module_inits();
   expect_golden(golden_stale());
   expect_golden(golden_valid());
+  expect_golden(golden_battery(false));
+  expect_golden(golden_battery(true));
   const auto pms = pms_cases();
   const auto imu = imu_cases();
   const auto light = light_cases();
