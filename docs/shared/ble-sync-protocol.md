@@ -173,7 +173,7 @@ Base UUID `255f595e-XXXX-47ed-8e0d-59994199b680`; the 16-bit field selects the a
 ### `info` (read)
 
 ```json
-{"proto":3,"fw":"idf-cores3-parquet-v6.50","schema":"cores3-telemetry-v7","cols":38,
+{"proto":3,"fw":"idf-cores3-parquet-v6.51","schema":"cores3-telemetry-v7","cols":38,
  "dict":"<64 hex, SHA-256 of telemetry_fields.inc>","desc":"<first 16 hex of desc>",
  "thing":"<uuid>","dev":"<12 hex device_id>","boot":"<32 hex boot id>","max_read":16384}
 ```
@@ -181,7 +181,7 @@ Base UUID `255f595e-XXXX-47ed-8e0d-59994199b680`; the 16-bit field selects the a
 `schema`, `cols`, `dict` and `fw` describe the consuming board image. The example
 is CoreS3, while Waveshare advertises its own 50-column schema
 `waveshare-sim7670g-telemetry-v8`, dictionary `waveshare-sim7670g-telemetry-v11`
-and firmware `idf-waveshare-parquet-v2.44`. Clients use that identity to interpret shortened LIVE keys. `thing`, `dev`
+and firmware `idf-waveshare-parquet-v2.45`. Clients use that identity to interpret shortened LIVE keys. `thing`, `dev`
 and `boot` match the archive identities. `dev` is the salted `device_id`
 (#172), the first six bytes of SHA-256 over `opensensor-device-id-v1`, the
 device salt in NVS `parquet/devsalt` and the Wi-Fi MAC, never the MAC itself. `max_read` is the largest `length` the
@@ -747,7 +747,7 @@ change only the open [draft](#drafts-and-commit) until `up.commit`. Kinds are
 | `up.discard` | all | *action*, drops the caller's draft and wipes its secrets. No draft is no error | | no | |
 | `up.forget` | all | *action*. Turns upload off, drops any draft and erases the stored target, its secrets and its CA. The ledger and the archive stay | | no | |
 | `up.test` | all | *action*, starts the [test target](#test-target) probe on the committed target | | no | |
-| `up.retry` | all | *action*, clears a stop and the backoff so the next step runs now, and offers the [refused files](#refused-files) once more, see [status](#upload-status-page-11) | | no | |
+| `up.retry` | all | *action*, clears a stop, the backoff and the wait of [files that come too early](#files-that-come-too-early) so the next step runs now, and offers the [refused files](#refused-files) once more, see [status](#upload-status-page-11) | | no | |
 
 `up.` joins the runtime prefixes a [board key](#board-keys-page-7) may not
 start with.
@@ -1272,7 +1272,8 @@ Page 8 for each kind, with example values.
 | `code` | the provider error code of that error, at most 40 bytes of `[A-Za-z0-9.]`, such as `AccessDenied` or `InvalidIdentityToken`, empty when none |
 | `http` | the HTTP status of the last response, null before any |
 | `retry_s` | whole seconds to the next attempt while `state` is `backoff`, at most 3600, else null |
-| `queued` | Parquet files and File Items still to upload, files of the slot in use included and the Items of `taken` and `refused` files not, counted by the last complete archive walk, null before the first walk of the boot. A u32 that saturates |
+| `queued` | Parquet files and File Items still to upload, files of the slot in use and [files that come too early](#files-that-come-too-early) included and the Items of `taken` and `refused` files not, counted by the last complete archive walk, null before the first walk of the boot. A u32 that saturates |
+| `wait_until` | Unix seconds at which the device goes on with files that the store takes only later, see [Too early](#files-that-come-too-early). The key is there only while such a file waits, `state` is `uploading` or `idle` and `err` is null. Images up to v0.2.0 never send it |
 | `done` | objects put since boot, or found there from our own lost retry, a u32 that saturates |
 | `taken` | files on the card whose name the store had before, so they were not uploaded. The device does not compare the bytes, so they can be the same or others. Counted by the last complete archive walk like `queued`, so it is still there after a restart. Null before the first walk of the boot, a u32 that saturates |
 | `refused` | files on the card that the rules of the store do not take, see [Refused](#refused-files). Counted like `taken`, so it is still there after a restart. Null before the first walk of the boot, a u32 that saturates. Images up to v0.1.0 do not send it |
@@ -1281,7 +1282,9 @@ Page 8 for each kind, with example values.
 | `test` | the last [test target](#test-target) result since boot |
 
 Error classes. *Stop* means the uploader waits for a new commit (a changed
-`gen`) or `up.retry`. *Backoff* retries from 30 s, doubling up to 1 h.
+`gen`) or `up.retry`. *Backoff* retries from 30 s, doubling up to 1 h. README.md, AGENTS.md and the
+Collection are one try, so the wait also grows when only the last of them fails.
+Images up to v0.2.0 try again every 30 s then.
 
 | `err` | When | Then |
 | --- | --- | --- |
@@ -1294,7 +1297,7 @@ Error classes. *Stop* means the uploader waits for a new commit (a changed
 | `http_refused` | an `http://` endpoint that is no longer a private IPv4 literal, or `up.s3.http_lan` is 0 | stop |
 | `skew` | `RequestTimeTooSkewed` | backoff |
 | `conflict` | 409 `ConditionalRequestConflict` | backoff |
-| `throttled` | 429, `SlowDown`, `Throttling` or Azure `ServerBusy` | backoff |
+| `throttled` | 429, `SlowDown`, `Throttling` or Azure `ServerBusy`, but not a file that comes [too early](#files-that-come-too-early) | backoff |
 | `server` | any other 5xx | backoff |
 | `sts` | the source.coop STS exchange failed without an auth answer | backoff |
 | `dns`, `connect`, `tls`, `timeout` | name lookup, TCP, TLS handshake or verification, or a 30 s request timeout failed | backoff |
@@ -1351,6 +1354,39 @@ When `refused` is above 0 the app tells the owner until a person confirms it, an
 again when the number grows. An image without this rule,
 such as v0.1.0, reads the etag `refused` as that of an uploaded file. It does not
 offer the file again and leaves its lines as they are.
+
+#### Files that come too early
+
+A store can take the files of a day only later. The contract is in
+[Hosting](https://github.com/walkthru-earth/opensensor-registry/blob/main/docs/hosting.md)
+of the registry. The answer is HTTP 429 with this body, for a Parquet or a File
+Item.
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<Error><Code>ObjectTooEarly</Code><NotBefore>2027-01-05T00:00:00Z</NotBefore><Message>This file may come later</Message></Error>
+```
+
+- The device leaves out this file and every one whose 15 minutes start at the
+  same time or later. Older files still go, one request is enough for all that
+  wait, and they stay in `queued`.
+- It is no error. `err` stays null, `last_err` does not change, nothing backs
+  off, and nothing goes to the ledger or to NVS. `http` is 429 until the next
+  answer. The log says `UPLOAD reason=too-early wait_s=<n>`.
+- When nothing else is left, `state` is `idle` and the Collection goes up with its
+  README.md and AGENTS.md, if it is due. It names only files that are up.
+- The device goes on at `NotBefore` and a random time of up to 30 minutes more.
+  `wait_until` and `wait_s` have both in them. The wait runs on the monotonic
+  clock, so a clock that is set meanwhile does not change it.
+- The wait is in memory only. After a restart, a new target or `up.retry` the
+  device tries one file and hears it again.
+- `NotBefore` has to be there once, be exactly `YYYY-MM-DDTHH:MM:SSZ`, be later
+  than now and at most 3 days away. If not, or when the body has a second `Code`,
+  the answer is `throttled` like any other 429. So is this answer for the
+  Collection, README.md, AGENTS.md or a probe.
+
+Images up to v0.2.0 read this answer as `throttled`. They lose no file, but while
+the oldest file waits they send nothing else, the Collection included.
 
 Source.coop
 `ExpiredToken` refreshes the credentials and is not an error either.

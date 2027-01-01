@@ -226,7 +226,8 @@ void Planner::reset() {
   taken_ = kQueuedUnknown;
   refused_ = kQueuedUnknown;
   held_day_ = UINT32_MAX;
-  held_ = 0;
+  held_ = held_by_store_ = 0;
+  rest_from_ = kNoWait;
   offering_ = false;
   offered_size_ = 0;
   // The card may be another one, with other lines.
@@ -252,12 +253,13 @@ void Planner::changed(std::string_view name, std::uint32_t new_objects) {
   if (year < 0 || month < 0 || day < 0)
     return;
   const Day d{.year = year, .month = month, .day = day};
+  rest_from_ = kNoWait;
   if (d.order() < cursor_) {
     // The walk goes back and passes days with waiting files again. It starts at
     // the first of them, so it counts each of them once.
     cursor_ = std::min(d.order(), held_day_);
     held_day_ = UINT32_MAX;
-    held_ = 0;
+    held_ = held_by_store_ = 0;
   }
   // A census still walking may have passed this day already.
   if (census_)
@@ -311,7 +313,7 @@ void Planner::recorded(const LedgerEntry &entry) {
 std::uint32_t Planner::count_pending(const LedgerView &ledger,
                                      std::span<const Candidate> candidates,
                                      std::string_view thing,
-                                     std::optional<std::int64_t> utc_s) {
+                                     std::optional<Hold> hold) {
   std::array<char, kMaxArchiveName> stem{};
   std::uint32_t pending = 0;
   for (const Candidate &c : candidates) {
@@ -336,9 +338,9 @@ std::uint32_t Planner::count_pending(const LedgerView &ledger,
         continue;
     } else if (*kind != ObjectKind::Parquet)
       continue;
-    if (utc_s) {
+    if (hold) {
       const auto time = finalized_dated(parquet);
-      if (!time || !slot_in_use(*time, *utc_s))
+      if (!time || !file_waits(*time, hold->utc_s, hold->wait_from))
         continue;
     }
     ++pending;
@@ -506,7 +508,7 @@ Planner::load_day(ArchiveFs &fs, std::string_view thing, const Day &day,
 std::expected<PlanReply, StorageError>
 Planner::plan(ArchiveFs &fs, std::string_view own_thing,
               std::uint32_t destination, std::int64_t utc_s, CensusSink *sink,
-              bool offer_refused) {
+              bool offer_refused, std::uint32_t wait_from) {
   if (!ledger_known_ || destination != ledger_) {
     // Another destination, so another ledger. Its files are counted and
     // walked from the start (decision 0006, one active target).
@@ -518,6 +520,9 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing,
     reset();
     offering_ = true;
   }
+  if (rest_from_ != kNoWait && rest_from_ == wait_from)
+    return PlanReply{.queued = queued_, .taken = taken_, .refused = refused_};
+  rest_from_ = kNoWait;
   const bool census = census_;
   if (census && !census_begun_) {
     census_begun_ = true;
@@ -544,12 +549,14 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing,
                        .refused = refused_,
                        .more = true};
     }
-    // Every day is done, but for the files of the slot in use, whose day the
-    // next walk starts at. Files the rules never upload no longer count.
+    // Every day is done, but for the files that wait, whose day the next walk
+    // starts at. Files the rules never upload no longer count.
     cursor_ = held_day_;
     queued_ = held_;
+    if (held_ > 0 && held_ == held_by_store_)
+      rest_from_ = wait_from;
     held_day_ = UINT32_MAX;
-    held_ = 0;
+    held_ = held_by_store_ = 0;
     return PlanReply{.queued = queued_, .taken = taken_, .refused = refused_};
   }
   const Day d = **day;
@@ -563,8 +570,10 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing,
                                    : std::nullopt);
   const auto candidates =
       std::span<const Candidate>(buffers_.candidates.data(), loaded->files);
-  const PlanInputs in{
-      .own_thing = own_thing, .collection_due = false, .utc_s = utc_s};
+  const PlanInputs in{.own_thing = own_thing,
+                      .collection_due = false,
+                      .utc_s = utc_s,
+                      .wait_from = wait_from};
 
   if (census) {
     // Count by planning as if each object were put. A Parquet counts, and
@@ -586,10 +595,15 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing,
 
   const auto next = plan_next(ledger, candidates, in);
   if (!next) {
-    if (const auto held = count_pending(ledger, candidates, own_thing, utc_s);
-        held > 0) {
+    const auto held =
+        count_pending(ledger, candidates, own_thing,
+                      Hold{.utc_s = utc_s, .wait_from = wait_from});
+    if (held > 0) {
       held_day_ = std::min(held_day_, d.order());
       held_ += held;
+      if (wait_from != kNoWait)
+        held_by_store_ += count_pending(ledger, candidates, own_thing,
+                                        Hold{.wait_from = wait_from});
     }
     cursor_ = d.order() + 1;
     return PlanReply{

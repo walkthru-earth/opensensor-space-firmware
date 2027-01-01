@@ -1149,7 +1149,8 @@ Run these from the repository root, with `v1.2.0` standing for the new tag.
    ```
 
 6. Put the text for people above the table of the draft. It is in
-   [release-notes.md](release-notes.md). Do this **once**, on the day the page goes
+   [release-notes.md](release-notes.md), written from what
+   [next-release.md](next-release.md) collected. Do this **once**, on the day the page goes
    out, from an up to date `main`, after the last open place is filled in there. A
    second run would put the whole text in twice. For a later correction edit
    `notes.md` and run only the last command again.

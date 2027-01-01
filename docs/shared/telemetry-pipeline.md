@@ -239,6 +239,8 @@ rules in `firmware/common/upload/AGENTS.md`.
 
 - It sends finalized `data_HHMM` files of the board's own Thing, oldest
   first and by number in a slot, one at a time, never one of the slot in use, and only after UTC comes from a phone or the network.
+  A store can say that it takes a file only later. Then this file and every newer one wait,
+  see [files that come too early](ble-sync-protocol.md#files-that-come-too-early).
 - Each Parquet goes first, then its `<file>.json` File Item when the logger
   wrote one. A Parquet without an Item still uploads. The Thing
   Collection, its `README.md` and its `AGENTS.md` go last and are rewritten as

@@ -166,7 +166,8 @@ hides a lost file. The build tells two cases apart. Azure 409
   like `queued`, null before the first walk, so it is still there after a
   restart. Page 11 grows to at most 467 of 470 bytes, `proto` stays 3.
   Since [#340](https://github.com/walkthru-earth/opensensor-space-firmware/issues/340)
-  it also has `refused`, at most 477 of 480 bytes.
+  it also has `refused`, at most 477 of 480 bytes. `wait_until` is there only when
+  the page has no `err`, so it does not make the longest one longer.
 - **App.** Above 0, the cloud upload card warns, in both languages, that the
   store already holds these names and the files are still on the card.
 - A false `taken` is possible and loses no rows. A restart can give one, and a
