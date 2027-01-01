@@ -5966,6 +5966,40 @@ void test_engine_early_older() {
   CHECK(e.status().queued == 4 && e.status().wait_until == kDayAfterS);
 }
 
+// The wait ends while the walk is past the day that waited, and the next day
+// comes too early. The walk goes back, so the first day does not wait with it.
+void test_planner_wait_changes() {
+  MemFs fs;
+  const std::string a = dated(26, 1000);
+  const std::string b = dated(27, 800);
+  fs.card[a] = "a";
+  fs.card[b] = "b";
+  FakeStorage storage(fs);
+  const auto plan = [&](std::uint32_t wait_from) {
+    const auto r = storage.plan(kThingId, kLedger, kNow, false, wait_from);
+    CHECK(r.has_value());
+    return *r;
+  };
+  while (plan(kNoWait).queued == kQueuedUnknown) {
+  }
+  auto r = plan(*file_order(a)); // passes the day of a
+  CHECK(!r.next && r.more);
+  r = plan(kNoWait);
+  CHECK(r.next && r.next->view() == a);
+  // The same with an answer for b, without a look at a between them.
+  FakeStorage other(fs);
+  while (other.plan(kThingId, kLedger, kNow)->queued == kQueuedUnknown) {
+  }
+  (void)other.plan(kThingId, kLedger, kNow, false, *file_order(a));
+  const auto next = other.plan(kThingId, kLedger, kNow, false, *file_order(b));
+  CHECK(next && next->next && next->next->view() == a);
+  // Each file counts once after such a walk.
+  do
+    r = plan(*file_order(a));
+  while (r.more);
+  CHECK(!r.next && r.queued == 2);
+}
+
 // A file of the slot in use is older than those that wait for the store. It
 // goes when its slot is over, and Items that are only read never wait.
 void test_engine_early_and_others() {
@@ -6046,7 +6080,8 @@ void test_engine_early_exactly() {
         "2026-10-29T00:00:00", "2026-10-29T00:00:00z", "2026-10-29 00:00:00Z",
         "2026-10-29T00:00:00.5Z", "2026-10-29T00:00:00+00:00",
         "2026-10-29T24:00:00Z", "2026-02-30T00:00:00Z", "2026-10-29T00:00Z",
-        " 2026-10-29T00:00:00Z", "1793232000"})
+        " 2026-10-29T00:00:00Z", "2026-10-29T00:00:00Z ",
+        "2026-10-29T00:00:00ZZ", "1793232000"})
     bad.push_back(early_body(time));
   for (const std::string &body : bad) {
     const bool two_codes = body.find("<Code>") != body.rfind("<Code>");
@@ -10020,6 +10055,7 @@ int main(int argc, char **argv) {
   test_engine_collection_backoff();
   test_engine_early_once();
   test_engine_early_older();
+  test_planner_wait_changes();
   test_engine_early_and_others();
   test_engine_early_exactly();
   test_engine_taken_item_faults();

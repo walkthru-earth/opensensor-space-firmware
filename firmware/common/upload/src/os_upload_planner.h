@@ -229,6 +229,8 @@ private:
   std::uint32_t held_day_ = UINT32_MAX;
   std::uint32_t held_ = 0;
   std::uint32_t held_by_store_ = 0;
+  // `wait_from` of the last plan().
+  std::uint32_t wait_from_ = kNoWait;
   // A walk ended and only the store holds files, from this order() on. Nothing
   // is pending until the store takes them or a file changes, so plan() opens no
   // folder. kNoWait when that is not so.

@@ -520,6 +520,14 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing,
     reset();
     offering_ = true;
   }
+  if (wait_from != wait_from_) {
+    // The walk may have passed days whose files waited for another time. It
+    // goes back to them, so its counts are all of one time.
+    wait_from_ = wait_from;
+    cursor_ = std::min(cursor_, held_day_);
+    held_day_ = UINT32_MAX;
+    held_ = held_by_store_ = 0;
+  }
   if (rest_from_ != kNoWait && rest_from_ == wait_from)
     return PlanReply{.queued = queued_, .taken = taken_, .refused = refused_};
   rest_from_ = kNoWait;
