@@ -4657,8 +4657,8 @@
         },
         "os-upload": {
           "stack_bytes": 12288,
-          "measured": 9056,
-          "budget": 9984
+          "measured": 9104,
+          "budget": 10048
         },
         "board": {
           "task_name": "cores3-board",
@@ -4759,15 +4759,15 @@
         ".iram0.text": 131072,
         ".dram0.data": 35584,
         ".dram0.bss": 62976,
-        ".flash.text": 1651968,
+        ".flash.text": 1652480,
         ".flash.rodata": 510208,
         ".noinit": 256
       },
       "sections_measured": {
         ".iram0.text": 128347,
-        ".dram0.data": 34661,
+        ".dram0.data": 34677,
         ".dram0.bss": 61640,
-        ".flash.text": 1619338,
+        ".flash.text": 1619942,
         ".flash.rodata": 500104,
         ".noinit": 3
       },
@@ -4808,8 +4808,8 @@
         },
         "os-upload": {
           "stack_bytes": 12288,
-          "measured": 9056,
-          "budget": 9984
+          "measured": 9104,
+          "budget": 10048
         },
         "os-gnss": {
           "stack_bytes": 4096,
@@ -4915,7 +4915,7 @@
         ".iram0.text": 123904,
         ".dram0.data": 36352,
         ".dram0.bss": 60160,
-        ".flash.text": 1519872,
+        ".flash.text": 1520640,
         ".flash.rodata": 491264,
         ".noinit": 0
       },
@@ -4923,7 +4923,7 @@
         ".iram0.text": 121275,
         ".dram0.data": 35396,
         ".dram0.bss": 58952,
-        ".flash.text": 1489966,
+        ".flash.text": 1490578,
         ".flash.rodata": 481544,
         ".noinit": 0
       },
@@ -5515,8 +5515,8 @@
         },
         "os-upload": {
           "stack_bytes": 12288,
-          "measured": 9056,
-          "budget": 9984
+          "measured": 9104,
+          "budget": 10048
         },
         "board": {
           "task_name": "os-board",
@@ -5582,15 +5582,15 @@
         ".iram0.text": 129024,
         ".dram0.data": 35584,
         ".dram0.bss": 60160,
-        ".flash.text": 1550336,
+        ".flash.text": 1550848,
         ".flash.rodata": 491008,
         ".noinit": 256
       },
       "sections_measured": {
         ".iram0.text": 126459,
-        ".dram0.data": 34801,
+        ".dram0.data": 34817,
         ".dram0.bss": 58904,
-        ".flash.text": 1519722,
+        ".flash.text": 1520350,
         ".flash.rodata": 481248,
         ".noinit": 3
       },
@@ -5669,8 +5669,8 @@
         },
         "os-upload": {
           "stack_bytes": 12288,
-          "measured": 9056,
-          "budget": 9984
+          "measured": 9104,
+          "budget": 10048
         },
         "board": {
           "task_name": "os-board",
@@ -5736,7 +5736,7 @@
         ".iram0.text": 129024,
         ".dram0.data": 35328,
         ".dram0.bss": 60160,
-        ".flash.text": 1530880,
+        ".flash.text": 1531392,
         ".flash.rodata": 513280,
         ".noinit": 0
       },
@@ -5744,7 +5744,7 @@
         ".iram0.text": 126359,
         ".dram0.data": 34400,
         ".dram0.bss": 58960,
-        ".flash.text": 1500714,
+        ".flash.text": 1501322,
         ".flash.rodata": 503116,
         ".noinit": 0
       },
