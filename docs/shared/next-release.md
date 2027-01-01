@@ -29,6 +29,9 @@ errors were mended.
 
 ## Mended
 
+- **A CoreS3 without a battery no longer reports a battery at 0 percent.**
+  `battery_percent` is now empty when there is no battery voltage, like
+  `battery_mv`. Files that are written already keep the 0.
 - When a store took everything but the description of the sensor
   (`collection.json`), the board tried again every 30 seconds for as long as that
   lasted. Now it waits longer each time, up to one hour. New data files do not

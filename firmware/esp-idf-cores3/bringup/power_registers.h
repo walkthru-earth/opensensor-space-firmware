@@ -103,9 +103,12 @@ battery_mv_of(const Word14 &battery) {
   return raw;
 }
 
+// The fuel gauge reads 0 with no cell fitted, so a level counts only beside a
+// battery voltage (#351). An empty cell keeps its 0.
 [[nodiscard]] constexpr std::optional<std::int32_t>
-battery_percent_of(const Byte &level) {
-  if (!level.ok)
+battery_percent_of(const Byte &level,
+                   const std::optional<std::int32_t> &battery_mv) {
+  if (!level.ok || !battery_mv)
     return std::nullopt;
   const auto percent = static_cast<std::int32_t>(level.value);
   if (percent > 100)
@@ -121,10 +124,11 @@ battery_percent_of(const Byte &level) {
 }
 
 [[nodiscard]] constexpr Reading decode(const Registers &registers) {
+  const auto battery = battery_mv_of(registers.battery);
   return {
       .vbus_mv = vbus_mv_of(registers.status, registers.vbus),
-      .battery_mv = battery_mv_of(registers.battery),
-      .battery_percent = battery_percent_of(registers.level),
+      .battery_mv = battery,
+      .battery_percent = battery_percent_of(registers.level, battery),
       .external_5v = port_bit(registers.port0, kExternal5vBit),
       .usb_output = port_bit(registers.port0, kUsbOutputBit),
       .vbus_good = port_bit(registers.status, kVbusGood),

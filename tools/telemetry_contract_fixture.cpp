@@ -102,8 +102,26 @@ static_assert(!battery_mv_of(ok14(0)) &&
               battery_mv_of(ok14(kBatteryMinMv)) == kBatteryMinMv &&
               battery_mv_of(ok14(kBatteryMaxMv)) == kBatteryMaxMv);
 // The fuel gauge byte above 100 (a negative int8) is null.
-static_assert(battery_percent_of(ok(100)) == 100 &&
-              !battery_percent_of(ok(101)) && !battery_percent_of(ok(0xFF)));
+static_assert(battery_percent_of(ok(100), 4200) == 100 &&
+              !battery_percent_of(ok(101), 4200) &&
+              !battery_percent_of(ok(0xFF), 4200));
+// Without a battery voltage there is no percent, whatever the gauge says, as
+// it says 0 with no cell fitted (#351). That holds for a voltage outside the
+// range and for a failed read. An empty cell keeps its 0.
+constexpr Reading battery_row(const Word14 &battery, std::uint8_t level) {
+  return decode({.status = ok(kVbusGood),
+                 .vbus = ok14(5008),
+                 .battery = battery,
+                 .level = ok(level),
+                 .port0 = ok(0)});
+}
+static_assert(!battery_row(ok14(kAdcFullScale), 0).battery_percent &&
+              !battery_row(ok14(9), 0).battery_percent &&
+              !battery_row(ok14(kBatteryMinMv - 1), 0).battery_percent &&
+              !battery_row(ok14(kBatteryMaxMv + 1), 100).battery_percent &&
+              !battery_row({}, 0).battery_percent);
+static_assert(battery_row(ok14(kBatteryMinMv), 0).battery_percent == 0 &&
+              battery_row(ok14(3050), 3).battery_percent == 3);
 // Only the 14 ADC bits count.
 static_assert(raw14({.ok = true, .high = 0xFF, .low = 0xFF}) == kAdcFullScale);
 // The battery gate is the plausible range telemetry_semantics.inc declares.

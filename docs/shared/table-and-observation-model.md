@@ -184,7 +184,7 @@ The clock anchor in the footer supports auditing the UTC mapping of a file. The 
 | `imu_temperature_read_finite` | Enabled IMU, successful temperature read and finite value; die, not ambient temperature |
 | `light_valid`, `proximity_valid` | LTR driver validity booleans after fresh read and channel checks; status also reports shared I/O errors |
 | `api_report_unqualified` | M5 API report; not independent proof of battery presence, power flow or accuracy |
-| `battery_range_0_100` | API result within 0–100; battery presence remains unqualified |
+| `battery_range_0_100` | API result within 0–100 and a `battery_mv` in the same row. Images up to v0.2.0 wrote 0 with no battery. Battery presence remains unqualified |
 | `battery_installed` | Waveshare v5. The image declares an installed battery. `battery_health_state` is then always written, with code 0 when no valid cell voltage has been classified yet |
 | `battery_installed_vcell_read_ok` | Waveshare. Battery declared and the MAX17048 VCELL word read and passed its range check, for `battery_mv`. A good VCELL is published even when SOC failed, with `gauge_status=1` and a null percent |
 | `battery_installed_soc_read_ok_uncapped` | Waveshare. Battery declared and the MAX17048 SOC read passed its range check, independent of VCELL. The raw percentage is not capped and can exceed 100 on external power |
