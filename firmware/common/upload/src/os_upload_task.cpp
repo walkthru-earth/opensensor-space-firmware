@@ -12,6 +12,7 @@
 
 #if defined(ESP_PLATFORM)
 #include <esp_heap_caps.h>
+#include <esp_random.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -93,6 +94,7 @@ Environment environment(Context &c) {
   env.network_up = p.network_up(p.context);
   env.clock = p.clock(env.utc_s, p.context);
   env.mono_ms = mono_ms();
+  env.random = esp_random();
   env.storage_ready = p.storage_ready(p.context);
   if (p.owner) {
     std::size_t provider = 0, url = 0;
@@ -147,6 +149,17 @@ void log_change(Context &c, const Status &before, const Status &after) {
   p.log(line.data(), p.context);
 }
 
+// The store takes this file only later. `wait_s` has the random part in it.
+void log_wait(Context &c, const StepResult &step) {
+  const Probes &p = c.config.probes;
+  if (!p.log || !step.attempted || step.verdict != Verdict::Early)
+    return;
+  std::array<char, 64> line{};
+  std::snprintf(line.data(), line.size(), "UPLOAD reason=too-early wait_s=%lu",
+                static_cast<unsigned long>(step.wait_s));
+  p.log(line.data(), p.context);
+}
+
 // Ends only between two steps, when the lifecycle says so. The storage
 // worker then deletes it, which frees the stack at once. A task that deletes
 // itself leaves that to the idle task.
@@ -171,6 +184,7 @@ void upload_task(void *) {
     Locked()->publish(now);
     stack_free.store(static_cast<long>(uxTaskGetStackHighWaterMark(nullptr)));
     log_change(c, last, now);
+    log_wait(c, step);
     last = now;
     // Without a reason to stay the next turn ends the task, so no sleep.
     const bool stay = Locked()->wanted();

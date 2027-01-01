@@ -20,8 +20,9 @@
 // in no count. Then the upload walk starts at the oldest day with something
 // pending and moves on only when that day is done. A file finalized or copied
 // back lowers the cursor to its day again. Files of the slot in use wait
-// (0007). The walk passes them, keeps them in `queued` and comes back to their
-// day after its end.
+// (0007), and so do the files a store takes only later. The walk passes them,
+// keeps them in `queued` and comes back to their day after its end. When only
+// the store holds them it comes back after a change, and not on each call.
 
 #include "os_upload_engine.h"
 #include "os_upload_extent.h"
@@ -124,11 +125,12 @@ public:
   // (#340). Without a refused file it does nothing. Else it starts a new census
   // that counts these files as pending, so `refused` starts at 0 and grows with
   // each one the store refuses again. Each file has it once, a reset ends
-  // it, and it never starts by itself.
+  // it, and it never starts by itself. Files from the order() `wait_from` on
+  // wait too, until a call has another one.
   [[nodiscard]] std::expected<PlanReply, StorageError>
   plan(ArchiveFs &fs, std::string_view own_thing, std::uint32_t destination,
        std::int64_t utc_s, CensusSink *sink = nullptr,
-       bool offer_refused = false);
+       bool offer_refused = false, std::uint32_t wait_from = kNoWait);
 
   // A new card mount or a boot. Starts a new census.
   void reset();
@@ -182,11 +184,16 @@ private:
   load_day(ArchiveFs &fs, std::string_view thing, const Day &day,
            CensusSink *sink);
 
-  // The objects of the loaded day the ledger leaves to upload. With `utc_s`
-  // only those of the slot in use.
+  // What holds files back, for file_waits().
+  struct Hold {
+    std::int64_t utc_s = 0;
+    std::uint32_t wait_from = kNoWait;
+  };
+  // The objects of the loaded day the ledger leaves to upload. With `hold` only
+  // those that wait for it.
   [[nodiscard]] static std::uint32_t
   count_pending(const LedgerView &ledger, std::span<const Candidate> candidates,
-                std::string_view thing, std::optional<std::int64_t> utc_s);
+                std::string_view thing, std::optional<Hold> hold);
 
   // One Item with an extent is in the ledger.
   void note_latest(std::string_view item, const ItemExtent &extent);
@@ -217,10 +224,17 @@ private:
   bool offering_ = false;
   std::array<char, kMaxArchiveName> offered_{};
   std::size_t offered_size_ = 0;
-  // The first day this walk passed with files of the slot in use, and how
-  // many objects those are.
+  // The first day this walk passed with files that wait, how many objects
+  // those are and how many of them the store holds.
   std::uint32_t held_day_ = UINT32_MAX;
   std::uint32_t held_ = 0;
+  std::uint32_t held_by_store_ = 0;
+  // `wait_from` of the last plan().
+  std::uint32_t wait_from_ = kNoWait;
+  // A walk ended and only the store holds files, from this order() on. Nothing
+  // is pending until the store takes them or a file changes, so plan() opens no
+  // folder. kNoWait when that is not so.
+  std::uint32_t rest_from_ = kNoWait;
   // latest_item() and what it is compared by.
   std::array<char, kMaxArchiveName> latest_{};
   std::size_t latest_size_ = 0;

@@ -2575,6 +2575,7 @@ struct RecordingCloud final : Transport {
     const auto reply = [&](int status, std::string_view text) {
       resp.status = status;
       resp.body_bytes = std::min(text.size(), out.size());
+      resp.truncated = text.size() > out.size();
       std::memcpy(out.data(), text.data(), resp.body_bytes);
       return resp;
     };
@@ -2619,6 +2620,8 @@ struct MemFs final : ArchiveFs {
   std::map<std::string, std::string> ledgers;
   bool fail_list = false;
   bool fail_read = false;
+  // Folders opened.
+  int lists = 0;
   // The ledger id of the last plan, which ledger_of reads.
   std::uint32_t ledger = kLedger;
   // NVS osup/put.
@@ -2634,6 +2637,7 @@ struct MemFs final : ArchiveFs {
 
   std::expected<void, StorageError>
   list(Source source, std::string_view relative, EntrySink &sink) override {
+    ++lists;
     if (fail_list)
       return std::unexpected(StorageError::Io);
     const auto &files = source == Source::Card ? card : flash;
@@ -2764,14 +2768,14 @@ struct FakeStorage final : StoragePort {
 
   std::expected<PlanReply, StorageError>
   plan(std::string_view own_thing, std::uint32_t ledger_id, std::int64_t utc_s,
-       bool offer_refused = false) override {
+       bool offer_refused = false, std::uint32_t wait_from = kNoWait) override {
     if (!ready)
       return std::unexpected(StorageError::NotReady);
     fs.ledger = ledger_id;
     plans_for.push_back(ledger_id);
     summary.ledger = ledger_id;
     return planner.plan(fs, own_thing, ledger_id, utc_s, &summary,
-                        offer_refused);
+                        offer_refused, wait_from);
   }
   std::expected<std::size_t, StorageError>
   read(const PlannedObject &object, std::uint64_t offset,
@@ -2875,11 +2879,10 @@ struct ChangingStorage final : StoragePort {
   std::vector<LedgerEntry> &entries;
   int change_from_read = 0;
 
-  std::expected<PlanReply, StorageError> plan(std::string_view thing,
-                                              std::uint32_t ledger,
-                                              std::int64_t utc_s,
-                                              bool offer_refused) override {
-    return inner.plan(thing, ledger, utc_s, offer_refused);
+  std::expected<PlanReply, StorageError>
+  plan(std::string_view thing, std::uint32_t ledger, std::int64_t utc_s,
+       bool offer_refused, std::uint32_t wait_from) override {
+    return inner.plan(thing, ledger, utc_s, offer_refused, wait_from);
   }
   std::expected<std::size_t, StorageError>
   read(const PlannedObject &object, std::uint64_t offset,
@@ -5679,6 +5682,602 @@ void test_refused_line_in_v0_1_0() {
   CHECK(!plan_next(Old(ledger), files, in) && !plan_next(ledger, files, in));
 }
 
+// ---- A store that takes files only later ----------------------------------
+
+constexpr std::string_view kDayAfter = "2026-10-29T00:00:00Z";
+constexpr std::int64_t kDayAfterS = 1793232000;
+constexpr std::uint64_t kDayAfterMs =
+    static_cast<std::uint64_t>(kDayAfterS - kNow) * 1000;
+
+// The answer of the gateway, byte for byte.
+std::string early_body(std::string_view not_before) {
+  return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+         "<Error><Code>ObjectTooEarly</Code><NotBefore>" +
+         std::string(not_before) +
+         "</NotBefore><Message>This file may come later</Message></Error>";
+}
+
+const std::string kOwnCollection =
+    "thing=" + std::string(kThingId) + "/collection.json";
+const std::string kOwnReadme = "thing=" + std::string(kThingId) + "/README.md";
+
+// The store takes `name`, and the Item of a Parquet, only from `not_before` on.
+void too_early(Moved &m, const std::string &name,
+               std::string_view not_before = kDayAfter) {
+  m.cloud.answers[Moved::object(name)] = {429, early_body(not_before)};
+  if (name.ends_with(".parquet"))
+    m.cloud.answers[Moved::object(sidecar_of(name))] = {429,
+                                                        early_body(not_before)};
+}
+
+// Steps until the engine is idle, at one monotonic time and UTC.
+std::size_t settle(Engine &e, const Environment &env) {
+  std::size_t sent = 0;
+  for (int i = 0; i < 300; ++i) {
+    const auto r = e.step(env);
+    sent += r.attempted ? 1 : 0;
+    if (r.state != State::Uploading)
+      break;
+  }
+  CHECK(e.status().state == State::Idle);
+  return sent;
+}
+
+std::string page_of(const Engine &e) {
+  std::array<char, kStatusJsonMax> out{};
+  const auto n = format_status_json(e.status(), out);
+  CHECK(n.has_value());
+  return {out.data(), n ? *n : 0};
+}
+
+// The files of one day come too early. Those of the day before still go, the
+// Collection follows them, and nothing of it is an error.
+void test_engine_early_files() {
+  Moved m;
+  m.cloud.objects.clear();
+  too_early(m, m.p3);
+  too_early(m, m.p4);
+  const auto card = m.fs.card;
+  FakeStorage storage(m.fs);
+  storage.with_summary = true;
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  const auto steps = m.finish(e);
+  CHECK(steps.size() == 6);
+  for (std::size_t i = 0; i < 4; ++i)
+    CHECK(steps[i].verdict == Verdict::Created);
+  CHECK(steps[4].verdict == Verdict::Early && steps[4].err == ErrClass::None &&
+        steps[4].state == State::Uploading && steps[4].http == 429 &&
+        steps[4].wait_s == kDayAfterMs / 1000);
+  CHECK(steps[5].kind == ObjectKind::Collection &&
+        steps[5].verdict == Verdict::Created);
+  // One request for the whole day, and none for its later files or an Item.
+  CHECK(m.puts_of(m.p3) == 1 && m.puts_of(sidecar_of(m.p3)) == 0 &&
+        m.puts_of(m.p4) == 0 && m.puts_of(sidecar_of(m.p4)) == 0);
+  CHECK(e.status().queued == 4 && e.status().done == 7 &&
+        e.status().refused == 0 && e.status().taken == 0);
+  CHECK(e.status().err == ErrClass::None && e.status().code.view().empty() &&
+        e.status().last_err == 0 && e.status().last_ok == kNow);
+  CHECK(e.status().wait_until == kDayAfterS);
+  CHECK(page_of(e).contains("\"state\":\"idle\",\"collection\":\"ok\","
+                            "\"err\":null,\"code\":\"\",\"http\":200,"
+                            "\"retry_s\":null,\"queued\":4,"
+                            "\"wait_until\":1793232000,"));
+  // Nothing is written down, on the card or in NVS.
+  CHECK(m.fs.card == card && !m.fs.sent_put);
+  CHECK(lines_of(m.fs, m.p3) == 0 && lines_of(m.fs, m.p4) == 0);
+
+  // While it waits it opens no folder and sends nothing.
+  const int lists = m.fs.lists;
+  for (int i = 0; i < 20; ++i)
+    CHECK(m.finish(e).empty());
+  CHECK(m.fs.lists == lists && e.status().queued == 4);
+
+  // A file of the day before goes, and the Collection after it.
+  const std::string p0 = dated(26, 2200);
+  m.fs.card[p0] = std::string(90, 'z');
+  m.fs.card[sidecar_of(p0)] =
+      item_json("2026-10-26T22:00:00Z", "2026-10-26T22:14:50Z");
+  storage.planner.changed(p0, 2);
+  CHECK(m.finish(e).size() == 3 && m.puts_of(p0) == 1 &&
+        m.puts_of(sidecar_of(p0)) == 1 && m.puts_of(kOwnCollection) == 2);
+  CHECK(e.status().queued == 4 && e.status().wait_until == kDayAfterS);
+
+  // A second file of the same 15 minutes and a later one wait too.
+  for (const std::string &name : {dated(27, 830, 2), dated(27, 915)}) {
+    m.fs.card[name] = std::string(80, 'n');
+    storage.planner.changed(name, 1);
+    CHECK(m.finish(e).empty() && m.puts_of(name) == 0);
+  }
+  CHECK(e.status().queued == 6);
+
+  // The clock can step while files wait. Only the time that passed counts.
+  CHECK(settle(e, running(m.now_ms, kDayAfterS + 86400)) == 0);
+  CHECK(settle(e, running(m.now_ms, kNow - 86400)) == 0);
+
+  // The day has come. Everything goes, oldest first, and each file once.
+  m.cloud.answers.clear();
+  const auto before = m.cloud.sent.size();
+  CHECK(settle(e, running(kDayAfterMs, kDayAfterS)) == 0);
+  CHECK(settle(e, running(kDayAfterMs + 2000, kDayAfterS + 2)) == 7);
+  CHECK(m.cloud.sent[before].path.ends_with("data_0830.parquet"));
+  CHECK(e.status().queued == 0 && e.status().wait_until == 0);
+  CHECK(!page_of(e).contains("wait_until"));
+  for (const auto &[name, bytes] : m.fs.card)
+    CHECK(m.cloud.objects.at(Moved::object(name)) == bytes);
+}
+
+// The wait ends at the named time and up to 30 minutes more, never before.
+void test_engine_early_random() {
+  struct Case {
+    std::uint32_t random;
+    std::uint64_t more_ms;
+  };
+  for (const Case c : {Case{0, 0}, Case{1, 1}, Case{1800000, 1800000},
+                       Case{1800001, 0}, Case{UINT32_MAX, 164909}}) {
+    CHECK(early_wait_ms(kDayAfterS, kNow, c.random) == kDayAfterMs + c.more_ms);
+    for (const std::string &name :
+         {dated(27, 830), sidecar_of(dated(27, 830))}) {
+      Moved m;
+      m.cloud.objects.clear();
+      too_early(m, name);
+      FakeStorage storage(m.fs);
+      Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+      Environment env = running(5000);
+      env.random = c.random;
+      (void)settle(e, env);
+      CHECK(m.puts_of(name) == 1);
+      env.random = 7;
+      env.mono_ms = 5000 + kDayAfterMs + c.more_ms - 1;
+      CHECK(settle(e, env) == 0);
+      // It comes too early once more, so it waits again.
+      env.utc_s = kDayAfterS - 60;
+      ++env.mono_ms;
+      (void)settle(e, env);
+      CHECK(m.puts_of(name) == 2 && e.status().err == ErrClass::None);
+      env.mono_ms += 60000 + 6;
+      CHECK(settle(e, env) == 0);
+      m.cloud.answers.clear();
+      ++env.mono_ms;
+      (void)settle(e, env);
+      CHECK(m.puts_of(name) == 3);
+    }
+  }
+}
+
+// An Item comes too early after its Parquet went up, such as at the yes of the
+// place. It waits, and its Parquet is not sent again.
+void test_engine_early_item() {
+  Moved m;
+  m.cloud.objects.clear();
+  too_early(m, sidecar_of(m.p1));
+  FakeStorage storage(m.fs);
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  const auto steps = m.finish(e);
+  CHECK(steps.size() == 3 && steps[1].verdict == Verdict::Early &&
+        steps[1].kind == ObjectKind::Sidecar &&
+        steps[2].kind == ObjectKind::Collection);
+  CHECK(e.status().queued == 7 && m.puts_of(m.p2) == 0);
+  m.cloud.answers.clear();
+  (void)settle(e, running(kDayAfterMs + 9000, kDayAfterS + 9));
+  CHECK(m.puts_of(m.p1) == 1 && m.puts_of(sidecar_of(m.p1)) == 2);
+  CHECK(e.status().queued == 0 && e.status().taken == 0);
+}
+
+// The store is busy for the Collection alone. Its two documents went up just
+// before, and the waits still grow. A new file ends them.
+void test_engine_collection_backoff() {
+  Moved m;
+  m.cloud.objects.clear();
+  m.cloud.answers[Moved::object(kOwnCollection)] = {429, ""};
+  FakeStorage storage(m.fs);
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  std::uint64_t at = 1000;
+  std::size_t tries = 0;
+  for (const std::uint32_t wait :
+       {30U, 60U, 120U, 240U, 480U, 960U, 1920U, 3600U, 3600U}) {
+    StepResult r;
+    do
+      r = put_step(e, running(at));
+    while (r.verdict == Verdict::Created);
+    CHECK(r.kind == ObjectKind::Collection && r.state == State::Backoff &&
+          r.err == ErrClass::Throttled);
+    CHECK(e.status().retry_s == wait && m.puts_of(kOwnCollection) == ++tries &&
+          m.puts_of(kOwnReadme) == tries);
+    at += std::uint64_t{wait} * 1000;
+    CHECK(e.step(running(at - 1)).state == State::Backoff);
+  }
+  m.cloud.answers.clear();
+  CHECK(settle(e, running(at)) == 1);
+  CHECK(e.status().err == ErrClass::None);
+  CHECK(settle(e, running(at + 1)) == 0);
+  // The next error starts at 30 s again.
+  const std::string p5 = dated(27, 800);
+  m.fs.card[p5] = std::string(80, 'n');
+  storage.planner.changed(p5, 1);
+  m.cloud.answers[Moved::object(kOwnCollection)] = {503, ""};
+  CHECK(put_step(e, running(at + 2)).verdict == Verdict::Created);
+  CHECK(put_step(e, running(at + 3)).err == ErrClass::Server);
+  CHECK(e.status().retry_s == 30);
+}
+
+// A store that fails only the Collection holds no data file up, and a file
+// that goes up does not ask for the Collection sooner.
+void test_engine_collection_holds_no_file() {
+  Moved m;
+  m.cloud.objects.clear();
+  m.cloud.answers[Moved::object(kOwnCollection)] = {
+      503, "<Error><Code>InternalError</Code></Error>"};
+  FakeStorage storage(m.fs);
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  const auto until_rest = [&](std::uint64_t at) {
+    StepResult r;
+    for (int i = 0; i < 300; ++i) {
+      r = e.step(running(at));
+      if (r.state != State::Uploading)
+        break;
+    }
+    return r;
+  };
+  std::uint64_t at = 1000;
+  for (const std::uint32_t wait : {30U, 60U, 120U, 240U}) {
+    CHECK(until_rest(at).err == ErrClass::Server);
+    CHECK(e.status().retry_s == wait);
+    at += std::uint64_t{wait} * 1000;
+  }
+  const std::uint64_t tried = at - 240000;
+  CHECK(m.puts_of(kOwnCollection) == 4);
+  // One second later a new file is there, and it goes at once.
+  const std::string p5 = dated(27, 800);
+  m.fs.card[p5] = std::string(80, 'n');
+  storage.planner.changed(p5, 1);
+  CHECK(put_step(e, running(tried + 1000)).verdict == Verdict::Created);
+  CHECK(m.puts_of(p5) == 1 && e.status().err == ErrClass::None);
+  // Then page 11 shows the backoff of the Collection again, with its error.
+  auto r = until_rest(tried + 2000);
+  CHECK(r.state == State::Backoff && r.err == ErrClass::Server && !r.attempted);
+  CHECK(page_of(e).contains("\"state\":\"backoff\",\"collection\":\"ok\","
+                            "\"err\":\"server\",\"code\":\"InternalError\""));
+  CHECK(e.status().retry_s == 238 && e.status().queued == 0);
+  // A walk in the backoff does not flicker on page 11.
+  const std::string p6 = dated(27, 815);
+  m.fs.card[p6] = std::string(80, 'o');
+  storage.planner.reset();
+  for (int i = 0; i < 300 && m.puts_of(p6) == 0; ++i) {
+    CHECK(e.status().state == State::Backoff);
+    (void)e.step(running(tried + 3000));
+  }
+  CHECK(m.puts_of(p6) == 1);
+  // A file that fails has its own backoff from 30 s on, and its own error.
+  const std::string p7 = dated(27, 745);
+  m.fs.card[p7] = std::string(80, 'p');
+  storage.planner.changed(p7, 1);
+  m.cloud.answers[Moved::object(p7)] = {429, ""};
+  CHECK(put_step(e, running(tried + 4000)).err == ErrClass::Throttled);
+  CHECK(e.status().retry_s == 30);
+  CHECK(e.step(running(tried + 33999)).state == State::Backoff);
+  CHECK(e.status().err == ErrClass::Throttled && m.puts_of(p7) == 1);
+  m.cloud.answers.erase(Moved::object(p7));
+  CHECK(put_step(e, running(tried + 34000)).verdict == Verdict::Created);
+  CHECK(until_rest(tried + 34000).err == ErrClass::Server);
+  CHECK(m.puts_of(kOwnCollection) == 4);
+  // The Collection goes at its own time, not before.
+  CHECK(until_rest(at - 1).state == State::Backoff);
+  CHECK(m.puts_of(kOwnCollection) == 4);
+  CHECK(until_rest(at).err == ErrClass::Server);
+  CHECK(m.puts_of(kOwnCollection) == 5 && e.status().retry_s == 480);
+  // up.retry and a new target ask at once, from 30 s on again.
+  e.request_retry();
+  CHECK(until_rest(at + 1).err == ErrClass::Server);
+  CHECK(m.puts_of(kOwnCollection) == 6 && e.status().retry_s == 30);
+  ++m.target.gen;
+  CHECK(until_rest(at + 2).err == ErrClass::Server);
+  CHECK(m.puts_of(kOwnCollection) == 7 && e.status().retry_s == 30);
+  // park() is no reason to ask again.
+  e.park();
+  CHECK(until_rest(at + 3).state == State::Backoff);
+  CHECK(m.puts_of(kOwnCollection) == 7);
+  // A Collection that there is nothing to write for ends its backoff.
+  storage.render_error = RenderError::NoFile;
+  CHECK(until_rest(at + 30002).state == State::Idle);
+  storage.render_error.reset();
+  const std::string p8 = dated(27, 730);
+  m.fs.card[p8] = std::string(80, 'q');
+  storage.planner.changed(p8, 1);
+  CHECK(until_rest(at + 30003).err == ErrClass::Server);
+  CHECK(m.puts_of(kOwnCollection) == 8 && e.status().retry_s == 30);
+}
+
+// A reply that is longer than the buffer is cut, so a second code in it is not
+// seen. It is a 429 like any other.
+void test_engine_early_cut_reply() {
+  for (const bool cut : {false, true}) {
+    Moved m;
+    m.cloud.objects.clear();
+    const std::string body =
+        early_body(kDayAfter) + std::string(cut ? 8192 : 0, ' ');
+    m.cloud.answers[Moved::object(m.p1)] = {429, body};
+    FakeStorage storage(m.fs);
+    Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+    const auto r = put_step(e, running());
+    CHECK(m.puts_of(m.p1) == 1);
+    CHECK((r.verdict == Verdict::Early) == !cut);
+    CHECK((r.err == ErrClass::Throttled) == cut);
+  }
+}
+
+// Another card has none of the files that wait, so page 11 names no time.
+void test_engine_early_other_card() {
+  Moved m;
+  m.cloud.objects.clear();
+  too_early(m, m.p3);
+  too_early(m, m.p4);
+  FakeStorage storage(m.fs);
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  (void)m.finish(e);
+  CHECK(e.status().queued == 4 && page_of(e).contains("wait_until"));
+  m.fs.card.clear();
+  m.fs.ledgers.clear();
+  storage.planner.reset();
+  (void)m.finish(e);
+  CHECK(e.status().queued == 0 && !page_of(e).contains("wait_until"));
+}
+
+// A restart, a new target and up.retry ask the store once and hear it again.
+// A task that ends and starts again does not.
+void test_engine_early_once() {
+  Moved m;
+  m.cloud.objects.clear();
+  too_early(m, m.p3);
+  too_early(m, m.p4);
+  FakeStorage storage(m.fs);
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  std::size_t asked = 0;
+  const auto once = [&](Engine &engine) {
+    ++asked;
+    (void)m.finish(engine);
+    (void)m.finish(engine);
+    CHECK(m.puts_of(m.p3) == asked && m.puts_of(m.p4) == 0);
+    CHECK(engine.status().err == ErrClass::None &&
+          engine.status().queued == 4 &&
+          engine.status().wait_until == kDayAfterS);
+  };
+  once(e);
+  e.request_retry();
+  once(e);
+  ++m.target.reload_count;
+  once(e);
+  ++m.target.gen;
+  once(e);
+  e.park();
+  CHECK(m.finish(e).empty());
+  FakeStorage fresh(m.fs);
+  Engine next(kRootConfig, m.target, m.hash, m.cloud, fresh);
+  once(next);
+  // Another store has other rules, so nothing waits there.
+  m.target.t.prefix = "elsewhere";
+  ++m.target.gen;
+  (void)m.finish(next);
+  CHECK(next.status().queued == 0 && next.status().wait_until == 0);
+  CHECK(m.puts_of(m.p3) == asked);
+}
+
+// An older file can come too early as well, with its own time. From then on
+// everything from that file on waits for it.
+void test_engine_early_older() {
+  Moved m;
+  m.cloud.objects.clear();
+  too_early(m, m.p3);
+  too_early(m, m.p4);
+  FakeStorage storage(m.fs);
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  (void)m.finish(e);
+  const std::string p0 = dated(26, 2200);
+  const std::string p00 = dated(26, 2145);
+  for (const auto &name : {p0, p00}) {
+    m.fs.card[name] = std::string(70, 'o');
+    storage.planner.changed(name, 1);
+  }
+  constexpr std::int64_t kNight = kDayAfterS - 86400;
+  too_early(m, p0, "2026-10-28T00:00:00Z");
+  CHECK(m.finish(e).size() == 3);
+  CHECK(m.puts_of(p00) == 1 && m.puts_of(p0) == 1 && m.puts_of(m.p3) == 1);
+  CHECK(e.status().queued == 5 && e.status().wait_until == kNight);
+  m.cloud.answers.erase(Moved::object(p0));
+  const std::uint64_t then = static_cast<std::uint64_t>(kNight - kNow) * 1000;
+  (void)settle(e, running(then + 9000, kNight + 9));
+  CHECK(m.puts_of(p0) == 2 && m.puts_of(m.p3) == 2 && m.puts_of(m.p4) == 0);
+  CHECK(e.status().queued == 4 && e.status().wait_until == kDayAfterS);
+}
+
+// The wait ends while the walk is past the day that waited, and the next day
+// comes too early. The walk goes back, so the first day does not wait with it.
+void test_planner_wait_changes() {
+  MemFs fs;
+  const std::string a = dated(26, 1000);
+  const std::string b = dated(27, 800);
+  fs.card[a] = "a";
+  fs.card[b] = "b";
+  FakeStorage storage(fs);
+  const auto plan = [&](std::uint32_t wait_from) {
+    const auto r = storage.plan(kThingId, kLedger, kNow, false, wait_from);
+    CHECK(r.has_value());
+    return *r;
+  };
+  while (plan(kNoWait).queued == kQueuedUnknown) {
+  }
+  auto r = plan(*file_order(a)); // passes the day of a
+  CHECK(!r.next && r.more);
+  r = plan(kNoWait);
+  CHECK(r.next && r.next->view() == a);
+  // The same with an answer for b, without a look at a between them.
+  FakeStorage other(fs);
+  while (other.plan(kThingId, kLedger, kNow)->queued == kQueuedUnknown) {
+  }
+  (void)other.plan(kThingId, kLedger, kNow, false, *file_order(a));
+  const auto next = other.plan(kThingId, kLedger, kNow, false, *file_order(b));
+  CHECK(next && next->next && next->next->view() == a);
+  // Each file counts once after such a walk.
+  do
+    r = plan(*file_order(a));
+  while (r.more);
+  CHECK(!r.next && r.queued == 2);
+}
+
+// A file of the slot in use is older than those that wait for the store. It
+// goes when its slot is over, and Items that are only read never wait.
+void test_engine_early_and_others() {
+  {
+    Moved m;
+    m.cloud.objects.clear();
+    const std::string now = dated(27, 900);
+    const std::string ahead = dated(28, 1200);
+    m.fs.card[now] = "now";
+    m.fs.card[ahead] = "ahead";
+    too_early(m, ahead);
+    FakeStorage storage(m.fs);
+    Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+    (void)m.finish(e);
+    CHECK(m.puts_of(now) == 0 && m.puts_of(ahead) == 1 &&
+          e.status().queued == 2);
+    (void)settle(e, running(m.now_ms, kNow + 900));
+    CHECK(m.puts_of(now) == 1 && m.puts_of(ahead) == 1 &&
+          e.status().queued == 1);
+  }
+  Moved m;
+  m.cloud.objects.clear();
+  m.cloud.objects[Moved::object(m.p1)] = "other bytes";
+  refuse(m, m.p2);
+  too_early(m, m.p3);
+  m.old_line(m.p4, kEtagTaken);
+  FakeStorage storage(m.fs);
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  (void)m.finish(e);
+  CHECK(e.status().taken == 2 && e.status().refused == 1 &&
+        e.status().queued == 2);
+  CHECK(m.puts_of(m.p3) == 1 && m.puts_of(m.p4) == 0);
+  for (const auto &p : {m.p1, m.p2, m.p4})
+    CHECK(m.puts_of(sidecar_of(p)) == 0 && lines_of(m.fs, sidecar_of(p)) == 1);
+  // up.retry offers the refused one once more, and the day is heard again.
+  e.request_retry();
+  (void)m.finish(e);
+  CHECK(m.puts_of(m.p2) == 2 && m.puts_of(m.p3) == 2 &&
+        e.status().refused == 1 && e.status().queued == 2);
+}
+
+// Only the exact answer makes a file wait. Everything else is a 429 like any
+// other, which backs off.
+void test_engine_early_exactly() {
+  using enum ObjectKind;
+  CHECK(kObjectTooEarly == "ObjectTooEarly");
+  const auto read = [](std::string_view body, int status = 429,
+                       ObjectKind kind = Parquet) {
+    return file_too_early(kind, status, error_code(body), body, kNow);
+  };
+  const std::string good = early_body(kDayAfter);
+  CHECK(read(good) == kDayAfterS);
+  for (const ObjectKind kind : {Parquet, Sidecar, Collection, Readme, Agents,
+                                CreateProbe, OverwriteProbe})
+    CHECK(read(good, 429, kind).has_value() ==
+          (kind == Parquet || kind == Sidecar));
+  for (const int status : {200, 400, 403, 404, 412, 428, 430, 503})
+    CHECK(!read(good, status));
+  // 2026-10-27T09:05:07Z is now. The first second after it and exactly three
+  // days are the limits.
+  CHECK(read(early_body("2026-10-27T09:05:08Z")) == kNow + 1);
+  CHECK(read(early_body("2026-10-30T09:05:07Z")) == kNow + 3 * 86400);
+  std::vector<std::string> bad = {
+      replace(good, "<NotBefore>2026-10-29T00:00:00Z</NotBefore>", ""),
+      replace(good, "</NotBefore>",
+              "</NotBefore><NotBefore>" + std::string(kDayAfter) +
+                  "</NotBefore>"),
+      replace(good, "</NotBefore>", ""),
+      replace(good, "ObjectTooEarly", "objecttooearly"),
+      replace(good, "ObjectTooEarly", "ObjectTooEarly2"),
+      replace(good, "ObjectTooEarly", "SlowDown"),
+      replace(good, "<Message>", "<Message><Code>SlowDown</Code>"),
+      "",
+  };
+  for (const std::string_view time :
+       {"2026-10-27T09:05:07Z", "2026-10-27T09:05:06Z", "2026-10-26T00:00:00Z",
+        "2026-10-30T09:05:08Z", "2027-10-29T00:00:00Z", "", "soon",
+        "2026-10-29T00:00:00", "2026-10-29T00:00:00z", "2026-10-29 00:00:00Z",
+        "2026-10-29T00:00:00.5Z", "2026-10-29T00:00:00+00:00",
+        "2026-10-29T24:00:00Z", "2026-02-30T00:00:00Z", "2026-10-29T00:00Z",
+        " 2026-10-29T00:00:00Z", "2026-10-29T00:00:00Z ",
+        "2026-10-29T00:00:00ZZ", "1793232000"})
+    bad.push_back(early_body(time));
+  for (const std::string &body : bad) {
+    const bool two_codes = body.find("<Code>") != body.rfind("<Code>");
+    CHECK(two_codes || !read(body));
+    for (const bool collection : {false, true}) {
+      Moved m;
+      m.cloud.objects.clear();
+      m.cloud.answers[Moved::object(collection ? kOwnCollection : m.p1)] = {
+          429, body};
+      FakeStorage storage(m.fs);
+      Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+      std::uint64_t at = 1000;
+      for (const std::uint32_t wait : {30U, 60U, 120U, 240U}) {
+        StepResult r;
+        do
+          r = put_step(e, running(at));
+        while (r.verdict == Verdict::Created);
+        CHECK(r.verdict == Verdict::Failed && r.state == State::Backoff &&
+              r.err == ErrClass::Throttled);
+        CHECK(e.status().retry_s == wait && e.status().wait_until == 0);
+        at += std::uint64_t{wait} * 1000;
+      }
+      CHECK(e.status().err == ErrClass::Throttled &&
+            e.status().last_err == kNow);
+      // It ends with the next success, and a new error starts at 30 s.
+      m.cloud.answers.clear();
+      (void)settle(e, running(at));
+      CHECK(e.status().err == ErrClass::None && e.status().queued == 0);
+    }
+  }
+  // The three documents and the probes never wait for a day.
+  for (const std::string_view file :
+       {"README.md", "AGENTS.md", "collection.json"}) {
+    Moved m;
+    m.cloud.objects.clear();
+    too_early(m, "thing=" + std::string(kThingId) + "/" + std::string(file));
+    FakeStorage storage(m.fs);
+    Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+    StepResult r;
+    do
+      r = put_step(e, running(m.now_ms++));
+    while (r.verdict == Verdict::Created);
+    CHECK(r.state == State::Backoff && r.err == ErrClass::Throttled &&
+          e.status().code.view() == "ObjectTooEarly");
+  }
+  {
+    Moved m;
+    m.cloud.put_status = 429;
+    m.cloud.put_body = good;
+    FakeStorage storage(m.fs);
+    Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+    CHECK(e.request_test());
+    CHECK(e.step(running()).tested);
+    CHECK(e.status().test.result == TestResult::Failed &&
+          e.status().test.err == ErrClass::Throttled);
+  }
+  // An answer about a day ends the backoff of an error before it.
+  Moved m;
+  m.cloud.objects.clear();
+  m.cloud.answers[Moved::object(m.p1)] = {503, ""};
+  FakeStorage storage(m.fs);
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  CHECK(put_step(e, running()).err == ErrClass::Server);
+  too_early(m, m.p1);
+  CHECK(put_step(e, running(31000)).verdict == Verdict::Early);
+  CHECK(e.status().err == ErrClass::None && e.status().code.view().empty());
+
+  CHECK(file_order(m.p1) == file_order(sidecar_of(m.p1)));
+  CHECK(*file_order(m.p1) < *file_order(m.p2));
+  CHECK(file_order(dated(27, 830)) == file_order(dated(27, 830, 2)));
+  CHECK(!file_order(kOwnCollection) && !file_order("data_0830.parquet"));
+}
+
 // While the Item of a taken file cannot be read or recorded, no document goes
 // out. An Item that is no valid Item counts as read and holds nothing up.
 void test_engine_taken_item_faults() {
@@ -6110,11 +6709,10 @@ void test_engine_flash_source() {
     std::string name;
     explicit Mover(FakeStorage &s, std::string n)
         : inner(s), name(std::move(n)) {}
-    std::expected<PlanReply, StorageError> plan(std::string_view t,
-                                                std::uint32_t l,
-                                                std::int64_t utc,
-                                                bool offer_refused) override {
-      return inner.plan(t, l, utc, offer_refused);
+    std::expected<PlanReply, StorageError>
+    plan(std::string_view t, std::uint32_t l, std::int64_t utc,
+         bool offer_refused, std::uint32_t wait_from) override {
+      return inner.plan(t, l, utc, offer_refused, wait_from);
     }
     std::expected<bool, StorageError> load_put(std::string_view own_thing,
                                                SentPut &out) override {
@@ -6879,6 +7477,7 @@ void test_status() {
   w.kib = UINT32_MAX;
   w.last_ok = 4102444799;
   w.last_err = 4102444799;
+  w.wait_until = 4102444799;
   std::size_t longest = 0;
   const auto measure = [&] {
     const auto size = format_status_json(w, out);
@@ -6907,6 +7506,33 @@ void test_status() {
           measure();
         }
   CHECK(longest == 477);
+  // Files that wait for the store show until when, and only where no error and
+  // no other state needs the room.
+  for (int st = 0; st <= static_cast<int>(State::Idle); ++st)
+    for (const ErrClass err : {ErrClass::None, ErrClass::Io})
+      for (const std::int64_t until :
+           {std::int64_t{0}, std::int64_t{1793232000}}) {
+        Status x;
+        x.state = static_cast<State>(st);
+        x.err = err;
+        x.queued = 4;
+        x.wait_until = until;
+        const auto size = format_status_json(x, out);
+        CHECK(size.has_value());
+        const std::string_view page(out.data(), *size);
+        const bool shown =
+            until != 0 && err == ErrClass::None &&
+            (x.state == State::Uploading || x.state == State::Idle);
+        CHECK(page.contains(
+                  "\"queued\":4,\"wait_until\":1793232000,\"done\"") == shown);
+        CHECK(page.contains("wait_until") == shown);
+        for (const std::uint32_t none : {0U, kQueuedUnknown}) {
+          x.queued = none;
+          const auto n = format_status_json(x, out);
+          CHECK(n.has_value());
+          CHECK(!std::string_view(out.data(), *n).contains("wait_until"));
+        }
+      }
   // A code outside [A-Za-z0-9.] or over 40 bytes is dropped.
   ErrCode c;
   c.set("Access\"Denied");
@@ -9552,6 +10178,18 @@ int main(int argc, char **argv) {
   test_engine_refused_new_target();
   test_engine_refused_mobility();
   test_refused_line_in_v0_1_0();
+  test_engine_early_files();
+  test_engine_early_random();
+  test_engine_early_item();
+  test_engine_collection_backoff();
+  test_engine_collection_holds_no_file();
+  test_engine_early_other_card();
+  test_engine_early_cut_reply();
+  test_engine_early_once();
+  test_engine_early_older();
+  test_planner_wait_changes();
+  test_engine_early_and_others();
+  test_engine_early_exactly();
   test_engine_taken_item_faults();
   test_engine_taken_item_does_not_wait();
   test_engine_slot_in_use();

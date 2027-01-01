@@ -9,6 +9,45 @@ lives in [ble-sync-protocol.md](ble-sync-protocol.md). Files already on a phone
 or SD card are never rewritten by the firmware. After a matched reflash the
 owner wipes them and starts again.
 
+## Files that a store takes only later (feat/upload-wait-too-early)
+
+**All boards. An app that does not know the new key keeps working.** Firmware
+identities are now `idf-cores3-parquet-v6.51`, `idf-waveshare-parquet-v2.45`,
+`idf-crowpanel-parquet-v0.21` and `idf-epaper397-parquet-v0.21`, which are not
+released yet. `proto` stays 3. No column, LIVE key, digest or Parquet layout
+changes.
+
+**What changed.**
+
+- **Upload page 11** can have a new key `wait_until` after `queued`, Unix seconds.
+  It is there only while files wait that the store takes later, `state` is
+  `uploading` or `idle` and `err` is null. The longest page 11 stays 477 of 480
+  bytes.
+- A store can answer a Parquet or a File Item with HTTP 429, the code
+  `ObjectTooEarly` and a time. The device then leaves out this file and every later
+  one until that time and up to 30 minutes more. Older files and the
+  Collection still go. Before, it backed off like for any 429, and the
+  Collection fell behind. See
+  [Files that come too early](ble-sync-protocol.md#files-that-come-too-early).
+- While only such files are left, page 11 has `state` `idle`, `err` null and
+  `queued` above 0.
+- `up.retry` also ends this wait, so the device asks the store once.
+- When only the Collection fails, its backoff now grows up to 1 hour as for a
+  file. Before, it stayed at 30 s, and README.md and AGENTS.md went up each time.
+  New data files do not wait for it. They go up at once, and page 11 then goes
+  back to `backoff` with the `err` of the Collection.
+- The log has `UPLOAD reason=too-early wait_s=<n>`.
+
+**Why.** The place of Walkthru.Earth will take the files of a moving sensor one
+day late. Without this change the Collection of such a sensor never goes up
+again.
+
+**What the app must do.** Read `wait_until` as an optional whole number. While it is
+there, say that the files wait until that time and that nothing is wrong,
+and not "Up to date". Never warn of it. Read page 11 again after that time. Show
+it in the time zone of the phone. Without the change the app shows `idle` as up
+to date and the number of files that wait beside it, and no error.
+
 ## The upload steps over a file a store refuses (feat/upload-step-over-refused, #340)
 
 **All boards. An app that does not know the new key keeps working.** Firmware

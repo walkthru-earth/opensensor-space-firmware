@@ -271,6 +271,8 @@ and the worker never waits on the network.
    The Item of such a file is only read, and its line has the etag `unsent`.
    A file the rules of the store do not take gets the etag `refused`, see
    [Refused files](../ble-sync-protocol.md#refused-files).
+   One that comes [too early](../ble-sync-protocol.md#files-that-come-too-early)
+   gets no line, as it goes later.
 4. **Render.** For the Collection, README.md and AGENTS.md the worker renders
    the bytes into a bounded PSRAM buffer and hands its ownership to the
    upload task, which hashes and puts it and then frees it.
