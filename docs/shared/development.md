@@ -56,9 +56,9 @@ through `tools/h3_library.py`, which clones it once per locked commit into
 and fails when the board locks disagree. It reads the locks of every app in
 the board registry. The sensors component pins
 [embedded-sensor-codecs](https://github.com/walkthru-earth/embedded-sensor-codecs)
-at commit `851453e2dc6074d3967994ba7bf4d6acc7461839`, version 1.3.0 before its
-tag, the same way. Before a release the manifest may name a full commit in place
-of a tag. It holds the SEN6x, SPS30, LTR-553 and MAX17048 drivers, the Plantower
+at tag **v1.3.0**, commit `851453e2dc6074d3967994ba7bf4d6acc7461839`, the
+same way. Before a release the manifest may name a full commit in place of a
+tag. It holds the SEN6x, SPS30, LTR-553 and MAX17048 drivers, the Plantower
 parser and warm-up rule and the sensor module contract with board renames,
 plus an I2C scan planner and drivers no board uses yet. `tools/sensor_codecs_library.py`
 clones it once per locked commit into

@@ -49,6 +49,6 @@ direct_dependencies:
 - idf
 - walkthru-earth/embedded-h3-location
 - walkthru-earth/embedded-sensor-codecs
-manifest_hash: 08a40a4a106a73f2b6338c4e7b846e68a8796bcf0711e34ccdd96cefb80a4db9
+manifest_hash: 8bf045805e142c6eb127a4197ebce46a3c10e934f54ebf6c2690e17b244896ff
 target: esp32s3
 version: 3.0.0

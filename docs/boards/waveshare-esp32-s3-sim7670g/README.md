@@ -6,13 +6,11 @@ The logger retains UART1 PMS5003T, one-bit SDMMC, OPI PSRAM, UART0 console,
 MAX17048 and the 50-column v8 schema with dictionary v11, including battery
 health state, gauge diagnostics, the location columns and an optional SEN63C
 and SPS30 on the gauge bus (#292, no bench evidence yet).
-The newest dated native readback is the
-[2026-12-23 start of v2.41](bench-verified.md#new-names-and-lean-columns-329-2026-12-23),
-one clean start of 75 s. The board is not set up, so it has stored no row since the full erase. The newest file readback is the
-[2026-10-26 reflash of main 689bb61](bench-verified.md#main-689bb61-usb-reflash-thing-id-and-first-geo-footer-2026-10-26),
-with the Thing id, a null `geometry` column and the `geo` footer key on the
-first file. **Phone sync, GNSS fix, endurance and power-cut durability remain
-unqualified.** Use the [native build/flash workflow](../../../firmware/esp-idf-waveshare-sim7670g/README.md#current-build-and-flash-workflow)
+The newest bench run is
+[v2.44 on 2027-01-01](bench-verified.md#release-code-of-v020-2027-01-01), with LAN
+OTA from v0.1.0, two full quarter hours of rows, uploads to a local test store and
+one short try with a real GNSS position. **Phone sync, a longer trip, endurance and
+power-cut durability remain unqualified.** Use the [native build/flash workflow](../../../firmware/esp-idf-waveshare-sim7670g/README.md#current-build-and-flash-workflow)
 and [shared development guide](../../shared/development.md).
 
 The following hardware observations describe historical Arduino images.

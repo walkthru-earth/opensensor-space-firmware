@@ -548,3 +548,80 @@ clean start of the image and nothing about stored data.
 Not tested. Stored rows, file names, upload, BLE and LAN sync, GNSS, the modem, a battery
 run, the SEN63C, the SPS30 and a power cut. Logs are in ignored
 `firmware/esp-idf-waveshare-sim7670g/artifacts/2026-12-23-switch/`.
+
+## Release code of v0.2.0, 2027-01-01
+
+A SIM7670G-4G V2 with a PMS5003T and an 18650 cell ran `main` at
+`38d946aacdde41478a5d0b5fb4eef7ff047ba283`. It was our own clean build with ESP-IDF
+6.1.1, version text `v0.1.0-12-g38d946a`, firmware `idf-waveshare-parquet-v2.44`,
+2,127,136 bytes, image SHA-256
+`d1406776e672d6f23750e97e2ec8b2a4f7bb5e68d29d603dd9a7050a75fe24c6`. Its code is equal
+to the CI build of that commit. Only the version text, the build time and the hashes
+differ. The same day the board ran v0.1.0 before the update.
+
+**First LAN OTA of a real board from a published release.** The command was
+`ble-sync --lan ... ota ... --reboot`.
+
+| Check | Result |
+| --- | --- |
+| Transfer | 209 s, then one restart. `OTA READY ... sha256=match version_rule=on`. The waiting rows were saved first |
+| App slot read back over USB | Equal to the built file. v0.1.0 is still in the other slot |
+| Bootloader | Still that of v0.1.0. LAN OTA does not write it |
+| Settings | Thing id, PIN, two pairings and Wi-Fi kept. 50 of 53 NVS entries byte for byte the same. The other three are the record of used file names and the radio calibration |
+| Card | All 18 files the same by SHA-256, `formatted=0` |
+| Starts | `SELFTEST result=healthy` after the update, after a reset over USB and after a restart by command during an upload |
+
+| At 62 s, upload off | v0.1.0 | `38d946a` |
+| --- | --- | --- |
+| `internal_free` / `internal_min` | 51,511 / 39,828 | 51,387 / 39,828 |
+| `dma_free` / `dma_min` | 43,723 / 32,040 | 43,599 / 32,040 |
+| `psram_free` / `psram_min` | 7,829,208 / 5,647,528 | 7,829,344 / 5,645,132 |
+
+**Refused files and the Collection (#362, #363).** The board uploaded to a small test
+store on a computer in the same network, over plain HTTP with made up keys.
+
+- The store answered 3 of 24 files with HTTP 400 and `ObjectNotAccepted`. The board
+  stepped over them and the other 21 went up. Page 11 had `refused` 3, `err` null and
+  state `idle`.
+- HTTP 400 with another code stopped the upload with `err` `rejected` until `up.retry`.
+- `up.retry` offered the three files once more. Two were taken and one was refused and
+  counted again.
+- After a restart in the middle the board went on with the next file. Over both parts no
+  file was sent twice and none was left out.
+- When only a File Item was refused, its Parquet stayed in the store, and the Item went
+  up after `up.retry`.
+- The Collection said `fixed` as its latest File Item, while the board was already set to
+  Moving.
+- With uploads `internal_min` was 35,100 and `dma_min` 27,312. The upload task had 5,600 of
+  12,288 stack bytes left.
+
+**First real GNSS position on a board of this project.** It was one short try outdoors on
+battery.
+
+- The first row with a position came in less than a minute. The modem had been on without a
+  position for hours before.
+- From then on 69 of 69 rows had `location_source` 2, until the board was indoors again.
+  The rows before and after are null. The stored point is the centre of a resolution 8 cell,
+  and the footer and the File Item say `moving`.
+- `parquet_device.py inspect` passes for the files. The form of the `AT+CGNSSINFO` answer
+  is one that the firmware reads, 18 fields with decimal degrees.
+- The cable was taken out and put back without a restart.
+
+**Two full quarter hours and five restarts.**
+
+- A serial log of 41 minutes has no crash line, no restart and no `ERROR` line. Its 248 rows
+  are 9.997 to 10.003 s apart, with `dropped=0`.
+- Both files have 90 of 90 rows, with sensor status 4 in all of them.
+- Five restarts by the reset line were all healthy, with one start each.
+
+**Seen once.** After the capture a status command had no answer, and four of seven transfers
+in a row ended with `transfer data before BEGIN`. With 3 s between them all went well. Nobody
+has looked for the cause.
+
+**Open.** The PMS5003T kept measuring on battery, with status 4 and values that changed.
+[The wiring page](i2c-sensors.md#power-on-battery-and-solar) says that the 5 V pin has no
+supply without USB. The pin was not measured, so do not trust dust values from battery time.
+
+**Not tested.** HTTPS and a real store, a cold start or a loss of power, a router that goes
+off, a battery that runs empty, the way back to v0.1.0 and a refused file that has a position.
+No board ran the files of the release page.
