@@ -823,13 +823,13 @@ GLUE_NAMES = (
         r"p->plan\(archive, start_config\.thing, j\.ledger, j\.utc_s,"),
      "the plan must know the clock, or a file of the slot in use goes up"),
     ("firmware/common/logger/src/os_logger_upload.cpp", re.compile(
-        r"bool offer_refused\) override \{\s*(?://[^\n]*\n\s*)*"
+        r"bool offer_refused, std::string_view first\) override \{\s*(?://[^\n]*\n\s*)*"
         r"Job j\{\.kind = Kind::Plan,\s*\.ledger = ledger,\s*\.utc_s = utc_s,\s*"
-        r"\.offer_refused = offer_refused\};"),
-     "up.retry must reach the worker, or refused files are never offered again"),
+        r"\.offer_refused = offer_refused,\s*\.first = first\};"),
+     "up.retry and the remembered PUT must reach the worker, or refused files are never offered again"),
     ("firmware/common/logger/src/os_logger_upload.cpp", re.compile(
-        r"j\.utc_s,\s*render::census\(j\.ledger\), j\.offer_refused\);"),
-     "up.retry must reach the planner, or refused files are never offered again"),
+        r"j\.utc_s,\s*render::census\(j\.ledger\), j\.offer_refused,\s*j\.first\);"),
+     "up.retry and the remembered PUT must reach the planner, or refused files are never offered again"),
 )
 # A seek that can grow a FatFs file, in any C or C++ file under
 # firmware/common or a board tree firmware/esp-idf-*. vfs_fat_lseek adds the
@@ -1268,9 +1268,13 @@ GLUE_MUTATIONS = (
     ("the mobility of the latest file is dropped",
      "os_logger_upload_render.cpp", "mobility ? *mobility == up::ItemMobility::Moving", "false ? *mobility == up::ItemMobility::Moving"),
     ("up.retry is lost on the way to the worker",
-     "os_logger_upload.cpp", ".utc_s = utc_s,\n          .offer_refused = offer_refused};", ".utc_s = utc_s};"),
+     "os_logger_upload.cpp", "          .offer_refused = offer_refused,\n", ""),
+    ("the worker never hears of the remembered PUT",
+     "os_logger_upload.cpp", ".offer_refused = offer_refused,\n          .first = first};", ".offer_refused = offer_refused};"),
     ("up.retry is lost on the way to the planner",
-     "os_logger_upload.cpp", "render::census(j.ledger), j.offer_refused);", "render::census(j.ledger));"),
+     "os_logger_upload.cpp", "j.offer_refused, j.first);", "false, j.first);"),
+    ("the planner never hears of the remembered PUT",
+     "os_logger_upload.cpp", "j.offer_refused, j.first);", "j.offer_refused);"),
     ("the worker plans without the clock",
      "os_logger_upload.cpp", "j.ledger, j.utc_s,", "j.ledger, 0,"),
     # Leaves the append() size pattern intact, so only the seek scan sees it.
