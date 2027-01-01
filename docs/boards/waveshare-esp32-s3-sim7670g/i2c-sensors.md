@@ -81,9 +81,16 @@ board has no boost converter from the battery to 5 V.
 | Solar only | Powered through VBAT | **Not powered** |
 
 A field Thing with an SPS30 or a PMS5003T needs its own boost converter from
-VBAT to 5 V. Firmware cannot fix this. On battery the rows say so. `sensor_status`
-turns stale (or missing after a boot on battery), `sps30_status` reads
-missing, and their values are null.
+VBAT to 5 V. Firmware cannot fix this. A sensor that sends nothing shows in the
+rows. `sensor_status` turns stale (or missing after a boot on battery),
+`sps30_status` reads missing, and their values are null.
+
+**Do not rely on the status to find rows from battery time.** On 2027-01-01 the
+PMS5003T of our board kept sending on battery, with `sensor_status` 4 (valid) and
+values that changed, see the
+[bench record](bench-verified.md#release-code-of-v020-2027-01-01). That does not fit
+the table above. Nobody has measured the 5 V pin on battery yet, so do not trust
+these dust values.
 
 An SPS30 with no supply still hangs on the shared bus. The datasheet does not
 say what its data pins then do. If they pull the lines low, the gauge and the

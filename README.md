@@ -43,7 +43,7 @@ pixi run gate                         # host gate, the same one CI runs
 
 A board with its factory firmware starts with the
 [first flash page](docs/shared/first-flash.md). It needs no source build. The
-files are in [release v0.1.0](https://github.com/walkthru-earth/opensensor-space-firmware/releases/tag/v0.1.0).
+files are in [release v0.2.0](https://github.com/walkthru-earth/opensensor-space-firmware/releases/tag/v0.2.0).
 No board is bench proven for that path yet.
 
 Before any physical flash write, follow the

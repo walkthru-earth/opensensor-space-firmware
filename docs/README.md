@@ -37,7 +37,7 @@ To add a board or a new sensor set, start with
 | Host tooling and shared modules | [Development workflow](shared/development.md), [shared component map](../firmware/common/README.md) |
 | Write the root, year and month Catalogs of a store | [Catalog documents of a store](shared/development.md#catalog-documents-of-a-store) |
 | First flash of a factory board, one file and one command per board | [First flash](shared/first-flash.md) |
-| What release v0.2.0 says to people, not published yet, and the release before it | [Text of the notes of v0.2.0](shared/release-notes.md), [Release v0.1.0](https://github.com/walkthru-earth/opensensor-space-firmware/releases/tag/v0.1.0), [Cutting a release](shared/development.md#cutting-a-release) |
+| What release v0.2.0 says to people | [Release v0.2.0](https://github.com/walkthru-earth/opensensor-space-firmware/releases/tag/v0.2.0), [text of its notes](shared/release-notes.md), [Cutting a release](shared/development.md#cutting-a-release) |
 | New ESP32-S3 board hooks, shared logger worker, board measurement/RTC hooks and immutable archives | [Board porting](shared/board-porting.md), [OSLogger adapter contract](../firmware/common/logger/README.md) |
 | Sampling, nulls, Parquet, Hive partitions, and offline archives | [Telemetry pipeline](shared/telemetry-pipeline.md) |
 | Plugin contract (Pilot), versioned module and board manifests gate the board dictionary | [Sensor plugins](shared/plugins/README.md) |

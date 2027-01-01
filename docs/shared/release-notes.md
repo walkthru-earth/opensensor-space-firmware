@@ -1,8 +1,8 @@
 # Release notes of v0.2.0
 
-> This is the text for the page of release v0.2.0. The page has everything below this
-> note, and under it a table of the files that the release workflow wrote, see
-> [Cutting a release](development.md#cutting-a-release). The text of the release before is on
+> This is the text of [release v0.2.0](https://github.com/walkthru-earth/opensensor-space-firmware/releases/tag/v0.2.0).
+> The release page has everything below this note, and under it a table of the files
+> that the release workflow wrote, see [Cutting a release](development.md#cutting-a-release). The text of the release before is on
 > [its own page](https://github.com/walkthru-earth/opensensor-space-firmware/releases/tag/v0.1.0).
 >
 > The links are full addresses, and each paragraph and list item is one long line,
@@ -50,7 +50,7 @@ The versions of all boards are in the [status table](https://github.com/walkthru
 
 - **This was tried only once.** A SIM7670G got its first position less than a minute after it was outside. From then on 69 of 69 readings had one, until the board was inside again. There was no long trip, and no file of a moving sensor was ever uploaded to a real store.
 - The SIM7670G is the only one of the four boards with a GPS receiver. Leave the other three set to fixed.
-- **A sensor is fixed until you set it to moving in the app, and it uploads nothing until you turn that on.** If you want to publish a moving sensor at the place of Walkthru.Earth, ask first and wait for the answer before you set it to moving. Files from before the yes are refused there for good. The order is in [Hosting](https://github.com/walkthru-earth/opensensor-registry/blob/main/docs/hosting.md).
+- **A sensor is fixed until you set it to moving in the app. The upload is a setting of its own, and it is off until you turn it on.** If you want to publish a moving sensor at the place of Walkthru.Earth, ask first and wait for the answer before you set it to moving. Files from before the yes are refused there for good. The order is in [Hosting](https://github.com/walkthru-earth/opensensor-registry/blob/main/docs/hosting.md).
 - **The files show where the sensor was and when.** Each reading has its time and an area of about 0.7 square kilometres, never the exact place. Many of them together can show where somebody lives and when nobody is at home. This release does not hide any area, also not the one around your home.
 - What you publish at the place of Walkthru.Earth is under CC BY 4.0. Everyone may use it for any purpose, also a commercial one, and nobody can call copies back.
 
@@ -87,7 +87,7 @@ An older CoreS3 or SIM7670G gets a new identity, so read its own steps below bef
 2. Open Files of this sensor in the app and choose **Save zip to…** in the menu. You can also do this after the updates, but always before the next step.
 3. After the update of the board, tap **Forget sensor** and add the board again as a new sensor. If the pairing fails, remove the board in the Bluetooth settings of your phone too and try again.
 
-**The way back to v0.1.0** is over USB only, since a board refuses an older version over the network. Get the source code of [release v0.1.0](https://github.com/walkthru-earth/opensensor-space-firmware/releases/tag/v0.1.0), build it and write it with the same steps as an update over USB. Never use the first flash file for it. By tests of the code on a computer, your settings and the identity stay, and files that are uploaded already are not sent again. There is one exception, a small description file can go up a second time when the board went back right after a store refused its data file. Nobody has tried the way back on a real board yet.
+**The way back to v0.1.0** is over USB only, since a board refuses an older version over the network. Get the source code of [release v0.1.0](https://github.com/walkthru-earth/opensensor-space-firmware/releases/tag/v0.1.0), build it and write it with the same steps as an update over USB. Never use the first flash file for it. By tests of the code on a computer, your settings and the identity stay, and files that are uploaded already are not sent again. There is one exception, a small description file can go up a second time when the board went back right after a store refused its data file. A file that a store refused stays on the card, but v0.1.0 does not offer it to that store again. After a new update to v0.2.0 you can ask for another try. Nobody has tried the way back on a real board yet.
 
 ## The phone app
 
