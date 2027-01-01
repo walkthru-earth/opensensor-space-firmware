@@ -6157,6 +6157,39 @@ void test_engine_early_cut_reply() {
   }
 }
 
+// Another card where the Parquet of a remembered Item was `taken`, `refused`
+// or not sent yet. The Item there may be about other bytes, so it does not go
+// before its Parquet, and never after one that stays here.
+void test_engine_lost_item_other_card() {
+  for (const std::string_view line :
+       {kEtagTaken, kEtagRefused, std::string_view{}}) {
+    Moved m;
+    m.cloud.objects.clear();
+    FakeStorage before(m.fs);
+    before.render_error = RenderError::NoFile;
+    Engine g(kRootConfig, m.target, m.hash, m.cloud, before);
+    const std::string item_name = sidecar_of(m.p1);
+    while (m.puts_of(m.p1) == 0)
+      (void)put_step(g, running(kHour));
+    m.cloud.fail_next = TransportFailure{TransportError::Timeout, true};
+    CHECK(put_step(g, running(2 * kHour)).err == ErrClass::Timeout);
+    CHECK(m.puts_of(item_name) == 1 && m.fs.sent_put);
+    m.cloud.objects.erase(Moved::object(item_name));
+    m.fs.ledgers.clear();
+    if (!line.empty())
+      m.old_line(m.p1, line);
+    before.planner.reset();
+    const auto from = m.cloud.sent.size();
+    for (int i = 0; i < 300 && g.status().state != State::Idle; ++i)
+      (void)g.step(running(4 * kHour));
+    CHECK(g.status().state == State::Idle);
+    if (!line.empty())
+      CHECK(m.puts_of(item_name) == 1);
+    else
+      CHECK(m.cloud.sent[from].path.ends_with(encoded(m.p1)));
+  }
+}
+
 // Another card has none of the files that wait, so page 11 names no time.
 void test_engine_early_other_card() {
   Moved m;
@@ -10338,6 +10371,7 @@ int main(int argc, char **argv) {
   test_engine_collection_backoff();
   test_engine_collection_holds_no_file();
   test_engine_early_other_card();
+  test_engine_lost_item_other_card();
   test_engine_early_cut_reply();
   test_engine_early_after_lost_answer();
   test_engine_early_once();

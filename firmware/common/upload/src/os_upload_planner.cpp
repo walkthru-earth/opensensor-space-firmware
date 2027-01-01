@@ -545,29 +545,42 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing,
     if (sink)
       sink->begin();
   }
-  // Not while the store wants this file later.
-  const bool first_goes = !census && file_order(first).value_or(0) < wait_from;
-  if (const auto day = first_goes ? day_of(first) : std::nullopt) {
+  const auto offer =
+      [&](const NextObject &next) -> std::expected<PlanReply, StorageError> {
+    PlannedObject object;
+    if (!object.set(next.name))
+      return std::unexpected(StorageError::Io);
+    object.bytes = next.bytes;
+    object.kind = next.kind;
+    object.read_only = next.read_only;
+    object.refused = next.refused;
+    for (std::size_t i = 0; i < day_files_; ++i)
+      if (buffers_.candidates[i].name.data() == next.name.data())
+        object.source = buffers_.sources[i];
+    return PlanReply{.next = object,
+                     .queued = queued_,
+                     .taken = taken_,
+                     .refused = refused_};
+  };
+  if (const auto day = census ? std::nullopt : day_of(first)) {
     const auto loaded = load_day(fs, own_thing, *day, nullptr);
     if (!loaded)
       return std::unexpected(loaded.error());
     const auto files = buffers_.candidates.first(loaded->files);
     const auto at = std::ranges::find(files, first, &Candidate::name);
-    // A file with a `refused` line stays in the order of the second offers.
-    PlannedObject object;
-    if (at != files.end() && at->bytes > 0 &&
-        !std::ranges::contains(buffers_.recorded.first(loaded->recorded),
-                               first) &&
-        object.set(first)) {
-      object.bytes = at->bytes;
-      object.kind = first.ends_with(sync::kParquetSuffix) ? ObjectKind::Parquet
-                                                          : ObjectKind::Sidecar;
-      object.source =
-          buffers_.sources[static_cast<std::size_t>(at - files.begin())];
-      return PlanReply{.next = object,
-                       .queued = queued_,
-                       .taken = taken_,
-                       .refused = refused_};
+    if (at != files.end()) {
+      // The rules of every other file, so an Item goes only after its Parquet
+      // and the store can want both later. The slot in use does not count, the
+      // file went out before. One with a `refused` line stays in the order of
+      // the second offers.
+      const DayLedger lines(buffers_.recorded.first(loaded->recorded),
+                            buffers_.taken.first(loaded->recorded),
+                            std::nullopt);
+      const auto next = plan_next(
+          lines, files.subspan(static_cast<std::size_t>(at - files.begin()), 1),
+          {.own_thing = own_thing, .wait_from = wait_from});
+      if (next && !next->read_only)
+        return offer(*next);
     }
   }
   const std::uint32_t from = census ? census_from_ : cursor_;
@@ -651,18 +664,7 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing,
         .queued = queued_, .taken = taken_, .refused = refused_, .more = true};
   }
   cursor_ = d.order();
-  PlannedObject object;
-  if (!object.set(next->name))
-    return std::unexpected(StorageError::Io);
-  object.bytes = next->bytes;
-  object.kind = next->kind;
-  object.read_only = next->read_only;
-  object.refused = next->refused;
-  for (std::size_t i = 0; i < loaded->files; ++i)
-    if (buffers_.candidates[i].name.data() == next->name.data())
-      object.source = buffers_.sources[i];
-  return PlanReply{
-      .next = object, .queued = queued_, .taken = taken_, .refused = refused_};
+  return offer(*next);
 }
 
 } // namespace opensensor::upload
