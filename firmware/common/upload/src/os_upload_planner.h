@@ -125,10 +125,11 @@ public:
   // (#340). Without a refused file it does nothing. Else it starts a new census
   // that counts these files as pending, so `refused` starts at 0 and grows with
   // each one the store refuses again. Each file has it once, a reset ends
-  // it, and it never starts by itself. Files from the order() `wait_from` on
-  // wait too, until a call has another one. `first` is the remembered PUT,
-  // empty for none. Once the census is over it goes before every older file, so
-  // the engine never has to remember a second one.
+  // it, and it never starts by itself. Only a remembered PUT that is refused
+  // before its turn is offered again in its turn, and counts then. Files from
+  // the order() `wait_from` on wait too, until a call has another one. `first`
+  // is the remembered PUT, empty for none. Once the census is over it goes
+  // before every older file, so the engine never has to remember a second one.
   [[nodiscard]] std::expected<PlanReply, StorageError>
   plan(ArchiveFs &fs, std::string_view own_thing, std::uint32_t destination,
        std::int64_t utc_s, CensusSink *sink = nullptr,
@@ -229,6 +230,8 @@ private:
   bool offering_ = false;
   std::array<char, kMaxArchiveName> offered_{};
   std::size_t offered_size_ = 0;
+  // The last plan() gave the remembered PUT, maybe before its turn.
+  bool ahead_ = false;
   // The first day this walk passed with files that wait, how many objects
   // those are and how many of them the store holds.
   std::uint32_t held_day_ = UINT32_MAX;

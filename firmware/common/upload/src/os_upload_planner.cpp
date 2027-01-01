@@ -282,7 +282,13 @@ void Planner::recorded(const LedgerEntry &entry) {
   if (entry.unsent())
     return;
   const bool stays = entry.taken() || entry.refused();
-  if (stays) {
+  const std::string_view stem = stem_of(entry.name);
+  const bool later = entry.refused() &&
+                     stem > std::string_view(offered_.data(), offered_size_);
+  // The file without an answer went before its turn. The refused files before
+  // it still wait for theirs, so this one is offered again and counted then.
+  const bool again = later && ahead_ && offering_;
+  if (stays && !again) {
     std::uint32_t &count = entry.taken() ? taken_ : refused_;
     if (count < kQueuedUnknown - 1)
       ++count;
@@ -307,9 +313,9 @@ void Planner::recorded(const LedgerEntry &entry) {
         gone = 0;
     }
   }
-  const std::string_view stem = stem_of(entry.name);
-  if (entry.refused() &&
-      stem > std::string_view(offered_.data(), offered_size_)) {
+  if (again)
+    --gone;
+  else if (later) {
     std::ranges::copy(stem, offered_.begin());
     offered_size_ = stem.size();
   }
@@ -539,6 +545,7 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing,
   if (rest_from_ != kNoWait && rest_from_ == wait_from)
     return PlanReply{.queued = queued_, .taken = taken_, .refused = refused_};
   rest_from_ = kNoWait;
+  ahead_ = false;
   const bool census = census_;
   if (census && !census_begun_) {
     census_begun_ = true;
@@ -585,8 +592,10 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing,
           lines_of(*loaded),
           files.subspan(static_cast<std::size_t>(at - files.begin()), 1),
           {.own_thing = own_thing, .wait_from = wait_from});
-      if (next && !next->read_only)
+      if (next && !next->read_only) {
+        ahead_ = true;
         return offer(*next);
+      }
     }
   }
   const std::uint32_t from = census ? census_from_ : cursor_;

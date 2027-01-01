@@ -254,7 +254,9 @@ shared product would get. No such gateway exists.
   `up.retry` does, once per file (`offer_refused` in `Planner::plan()`). A second
   refusal adds no line, so the day ledger does not grow with each request. When the
   store takes the file, a second line follows the `refused` one and wins, and the
-  Item that was `unsent` is planned again.
+  Item that was `unsent` is planned again. The remembered PUT may go before its
+  turn. When it is refused there, `offered_` must not move, or the refused files
+  before it get no offer. It is offered once more in its turn and counts then.
 - `SentPut` (`os_upload_sent.*`) is the one PUT whose object may be in the store
   without a ledger line. It is set after the whole body was sent
   (`TransportFailure::body_sent`) and no answer came, after a 5xx that is not

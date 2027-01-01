@@ -6219,6 +6219,96 @@ void test_engine_lost_answer_of_retry() {
         m.cloud.objects.contains(Moved::object(sidecar_of(m.p3))));
 }
 
+// The file without an answer goes first after up.retry and is refused. The
+// older refused files still get their offer, and every count is right.
+void test_engine_retry_refuses_lost_answer() {
+  for (const bool had_line : {false, true}) {
+    Moved m;
+    m.cloud.objects.clear();
+    m.fs.card.erase(m.p4);
+    m.fs.card.erase(sidecar_of(m.p4));
+    refuse(m, m.p1);
+    refuse(m, m.p2);
+    FakeStorage storage(m.fs);
+    Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+    if (had_line) {
+      refuse(m, m.p3);
+      (void)m.finish(e);
+      CHECK(e.status().refused == 3);
+      e.request_retry();
+    }
+    for (int i = 0; i < 2; ++i)
+      CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Refused);
+    m.cloud.answers.erase(Moved::object(m.p3));
+    m.cloud.fail_next = TransportFailure{TransportError::Timeout, true};
+    CHECK(put_step(e, running(m.now_ms++)).err == ErrClass::Timeout);
+    const std::size_t before = had_line ? 2 : 1;
+    CHECK(m.puts_of(m.p3) == before && m.fs.sent_put);
+
+    // Now the store takes all but the one without an answer.
+    m.cloud.objects.clear();
+    m.cloud.answers.clear();
+    refuse(m, m.p3);
+    e.request_retry();
+    count_all(e, m, &Status::refused, 2);
+    const auto counts = [&](std::uint32_t queued, std::uint32_t refused) {
+      return storage.planner.queued() == queued &&
+             storage.planner.refused() == refused;
+    };
+    // The Item of a file with a `refused` line is not in `queued`.
+    CHECK(counts(had_line ? 3 : 4, 0));
+    CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Refused);
+    CHECK(m.puts_of(m.p3) == before + 1 && counts(3, 0) && !m.fs.sent_put);
+    for (const std::uint32_t queued : {3, 2, 2, 1}) {
+      CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Created);
+      CHECK(counts(queued, 0));
+    }
+    CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Refused);
+    CHECK(m.puts_of(m.p3) == before + 2 && counts(0, 1));
+    (void)m.finish(e);
+    CHECK(m.puts_of(m.p3) == before + 2 && lines_of(m.fs, m.p3) == 1);
+    CHECK(e.status().refused == 1 && e.status().queued == 0);
+    for (const auto &p : {m.p1, m.p2})
+      CHECK(m.cloud.objects.contains(Moved::object(p)) &&
+            m.cloud.objects.contains(Moved::object(sidecar_of(p))));
+  }
+}
+
+// A refused file without an answer that has no turn to come counts at once.
+// Without up.retry no file has one, and with it only those after the last
+// one that was offered.
+void test_engine_lost_answer_refused_once() {
+  for (const bool retry : {false, true}) {
+    Moved m;
+    m.cloud.objects.clear();
+    // With the retry a file before the last one offered, else one after it.
+    const std::string lost = retry ? m.p1 : m.p4;
+    const auto parquet = m.fs.card.extract(lost);
+    const auto item = m.fs.card.extract(sidecar_of(lost));
+    refuse(m, m.p2);
+    FakeStorage storage(m.fs);
+    Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+    (void)m.finish(e);
+    if (retry) {
+      e.request_retry();
+      (void)m.finish(e);
+    }
+    CHECK(e.status().refused == 1 && e.status().queued == 0);
+    m.fs.card[lost] = parquet.mapped();
+    m.fs.card[sidecar_of(lost)] = item.mapped();
+    storage.planner.changed(lost, 2);
+    m.cloud.fail_next = TransportFailure{TransportError::Timeout, true};
+    CHECK(put_step(e, running(m.now_ms++)).err == ErrClass::Timeout);
+    m.cloud.objects.erase(Moved::object(lost));
+    refuse(m, lost);
+    m.now_ms += kHour;
+    CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Refused);
+    CHECK(storage.planner.refused() == 2 && storage.planner.queued() == 0);
+    (void)m.finish(e);
+    CHECK(m.puts_of(lost) == 2 && e.status().refused == 2);
+  }
+}
+
 // Another card has none of the files that wait, so page 11 names no time.
 void test_engine_early_other_card() {
   Moved m;
@@ -10402,6 +10492,8 @@ int main(int argc, char **argv) {
   test_engine_early_other_card();
   test_engine_lost_item_other_card();
   test_engine_lost_answer_of_retry();
+  test_engine_retry_refuses_lost_answer();
+  test_engine_lost_answer_refused_once();
   test_engine_early_cut_reply();
   test_engine_early_after_lost_answer();
   test_engine_early_once();
