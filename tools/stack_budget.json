@@ -4638,11 +4638,11 @@
       "tasks": {
         "parquet-sd": {
           "stack_bytes": 24576,
-          "measured": 11552,
-          "budget": 12736
+          "measured": 11264,
+          "budget": 12416
         },
         "nimble_host": {
-          "measured": 6944,
+          "measured": 7280,
           "budget": 7584
         },
         "os_ble_error": {
@@ -4657,8 +4657,8 @@
         },
         "os-upload": {
           "stack_bytes": 12288,
-          "measured": 8880,
-          "budget": 9792
+          "measured": 9104,
+          "budget": 10048
         },
         "board": {
           "task_name": "cores3-board",
@@ -4757,18 +4757,18 @@
       },
       "sections": {
         ".iram0.text": 131072,
-        ".dram0.data": 36352,
+        ".dram0.data": 35584,
         ".dram0.bss": 62976,
-        ".flash.text": 1622784,
-        ".flash.rodata": 535296,
+        ".flash.text": 1652480,
+        ".flash.rodata": 510208,
         ".noinit": 256
       },
       "sections_measured": {
         ".iram0.text": 128347,
-        ".dram0.data": 35445,
-        ".dram0.bss": 61736,
-        ".flash.text": 1590914,
-        ".flash.rodata": 524632,
+        ".dram0.data": 34677,
+        ".dram0.bss": 61640,
+        ".flash.text": 1619902,
+        ".flash.rodata": 500104,
         ".noinit": 3
       },
       "unmatched": [
@@ -4789,11 +4789,11 @@
       "tasks": {
         "parquet-sd": {
           "stack_bytes": 24576,
-          "measured": 11616,
-          "budget": 12800
+          "measured": 11472,
+          "budget": 12672
         },
         "nimble_host": {
-          "measured": 6944,
+          "measured": 7280,
           "budget": 7584
         },
         "os_ble_error": {
@@ -4808,8 +4808,8 @@
         },
         "os-upload": {
           "stack_bytes": 12288,
-          "measured": 8880,
-          "budget": 9792
+          "measured": 9104,
+          "budget": 10048
         },
         "os-gnss": {
           "stack_bytes": 4096,
@@ -4913,18 +4913,18 @@
       },
       "sections": {
         ".iram0.text": 123904,
-        ".dram0.data": 36864,
-        ".dram0.bss": 60416,
-        ".flash.text": 1495040,
-        ".flash.rodata": 514560,
+        ".dram0.data": 36352,
+        ".dram0.bss": 60160,
+        ".flash.text": 1520384,
+        ".flash.rodata": 491264,
         ".noinit": 0
       },
       "sections_measured": {
         ".iram0.text": 121275,
-        ".dram0.data": 36036,
-        ".dram0.bss": 59048,
-        ".flash.text": 1465530,
-        ".flash.rodata": 504280,
+        ".dram0.data": 35396,
+        ".dram0.bss": 58952,
+        ".flash.text": 1490538,
+        ".flash.rodata": 481544,
         ".noinit": 0
       },
       "unmatched": [
@@ -5496,11 +5496,11 @@
       "tasks": {
         "parquet-sd": {
           "stack_bytes": 24576,
-          "measured": 11152,
-          "budget": 12288
+          "measured": 11072,
+          "budget": 12224
         },
         "nimble_host": {
-          "measured": 6944,
+          "measured": 7280,
           "budget": 7584
         },
         "os_ble_error": {
@@ -5515,8 +5515,8 @@
         },
         "os-upload": {
           "stack_bytes": 12288,
-          "measured": 8880,
-          "budget": 9792
+          "measured": 9104,
+          "budget": 10048
         },
         "board": {
           "task_name": "os-board",
@@ -5580,18 +5580,18 @@
       },
       "sections": {
         ".iram0.text": 129024,
-        ".dram0.data": 36096,
+        ".dram0.data": 35584,
         ".dram0.bss": 60160,
-        ".flash.text": 1527296,
-        ".flash.rodata": 502016,
+        ".flash.text": 1550848,
+        ".flash.rodata": 491008,
         ".noinit": 256
       },
       "sections_measured": {
         ".iram0.text": 126459,
-        ".dram0.data": 35313,
-        ".dram0.bss": 58968,
-        ".flash.text": 1497294,
-        ".flash.rodata": 491952,
+        ".dram0.data": 34817,
+        ".dram0.bss": 58904,
+        ".flash.text": 1520306,
+        ".flash.rodata": 481248,
         ".noinit": 3
       },
       "unmatched": [
@@ -5650,11 +5650,11 @@
       "tasks": {
         "parquet-sd": {
           "stack_bytes": 24576,
-          "measured": 11184,
-          "budget": 12352
+          "measured": 11104,
+          "budget": 12224
         },
         "nimble_host": {
-          "measured": 6944,
+          "measured": 7280,
           "budget": 7584
         },
         "os_ble_error": {
@@ -5669,8 +5669,8 @@
         },
         "os-upload": {
           "stack_bytes": 12288,
-          "measured": 8880,
-          "budget": 9792
+          "measured": 9104,
+          "budget": 10048
         },
         "board": {
           "task_name": "os-board",
@@ -5734,18 +5734,18 @@
       },
       "sections": {
         ".iram0.text": 129024,
-        ".dram0.data": 35840,
-        ".dram0.bss": 60416,
-        ".flash.text": 1503744,
-        ".flash.rodata": 524288,
+        ".dram0.data": 35328,
+        ".dram0.bss": 60160,
+        ".flash.text": 1531392,
+        ".flash.rodata": 513280,
         ".noinit": 0
       },
       "sections_measured": {
         ".iram0.text": 126359,
-        ".dram0.data": 34912,
-        ".dram0.bss": 59040,
-        ".flash.text": 1474254,
-        ".flash.rodata": 513804,
+        ".dram0.data": 34400,
+        ".dram0.bss": 58960,
+        ".flash.text": 1501282,
+        ".flash.rodata": 503116,
         ".noinit": 0
       },
       "unmatched": [
