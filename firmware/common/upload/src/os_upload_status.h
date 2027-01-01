@@ -120,7 +120,8 @@ struct TestStatus {
   std::int64_t at = 0;
 };
 
-// queued and taken are null before the first complete walk of the boot.
+// queued, taken and refused are null before the first complete walk of the
+// boot.
 inline constexpr std::uint32_t kQueuedUnknown = UINT32_MAX;
 
 struct Status {
@@ -136,6 +137,8 @@ struct Status {
   // Names the store already had (0007), counted like queued. Nobody compared
   // the bytes.
   std::uint32_t taken = kQueuedUnknown;
+  // Files the store never accepts for their content (#340), counted like taken.
+  std::uint32_t refused = kQueuedUnknown;
   std::uint32_t done = 0;
   std::uint32_t kib = 0;
   // Unix seconds, 0 is null.
@@ -144,9 +147,10 @@ struct Status {
   TestStatus test{};
 };
 
-// The longest page 11 document format_status_json writes. Under the 480 byte
-// GET_CONFIG page cap.
-inline constexpr std::size_t kStatusJsonMax = 470;
+// The GET_CONFIG page cap (ble::kMaxJson). The longest page 11 the uploader can
+// reach has 477 bytes. Only `err` classes with an answer of the store have a
+// `code`, and only a test that is done has more than its first values.
+inline constexpr std::size_t kStatusJsonMax = 480;
 
 enum class [[nodiscard]] StatusJsonError : std::uint8_t { Overflow };
 
@@ -165,6 +169,9 @@ enum class Verdict : std::uint8_t {
   // The store had the name before, with the same bytes or others. Only the
   // engine says so.
   Taken,
+  // file_refused(), the store never accepts this Parquet or File Item. Not an
+  // error, the upload goes on with the next file.
+  Refused,
   // source.coop ExpiredToken. New STS credentials, then the same PUT. Not an
   // error.
   Refresh,

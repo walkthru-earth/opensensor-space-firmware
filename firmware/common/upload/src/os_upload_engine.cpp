@@ -231,8 +231,9 @@ void Engine::reload() {
     collection_due_ = true;
     status_.err = ErrClass::None;
     status_.code.clear();
-    // Another destination has its own count, the next plan brings it.
+    // Another destination has its own counts, the next plan brings them.
     status_.taken = kQueuedUnknown;
+    status_.refused = kQueuedUnknown;
   }
   const auto loaded = source_.load(stored_);
   load_error_ = loaded ? std::nullopt : std::optional(loaded.error());
@@ -289,6 +290,7 @@ StepResult Engine::step(const Environment &env) {
   reply_code_.clear();
   if (retry_pending_) {
     retry_pending_ = false;
+    offer_refused_ = true;
     policy_ = PolicyState{};
     stop_err_ = ErrClass::None;
   }
@@ -504,8 +506,12 @@ Engine::PutResult Engine::put_once(ObjectKind kind, std::string_view key,
   const std::string_view reply(response_.data(), response->body_bytes);
   const std::string_view code = error_code(reply);
   const bool header = precondition_for(resolved_, kind) != Precondition::None;
+  // A body with a second code is damaged, so it does not refuse a file.
+  const bool one_code = reply.find("<Code>") == reply.rfind("<Code>");
   const Reply verdict =
-      classify_reply(target_.kind, response->status, code, header);
+      one_code && file_refused(kind, response->status, code)
+          ? Reply{.verdict = Verdict::Refused}
+          : classify_reply(target_.kind, response->status, code, header);
   result.verdict = verdict.verdict;
   result.err = verdict.err;
   result.answered = true;
@@ -600,6 +606,12 @@ void Engine::fail(ErrClass err, std::uint64_t mono_ms, std::int64_t utc_s) {
 
 std::expected<void, StorageError>
 Engine::record_unsent(const PlannedObject &object) {
+  if (object.refused)
+    // Nothing in such an Item is used, so it is not read. A read error of it
+    // would hold up every newer file.
+    return storage_.record(
+        {.name = object.view(), .bytes = object.bytes, .etag = kEtagUnsent},
+        ledger_);
   FileBody body(storage_, object);
   ExtentScan scan;
   std::uint64_t offset = 0;
@@ -648,13 +660,17 @@ std::optional<StepResult> Engine::run(const Environment &env) {
   };
   if (const auto restored = restore_put(); !restored)
     return storage_failed(restored.error());
-  const auto plan = storage_.plan(config_.thing, ledger_, env.utc_s);
+  const auto plan =
+      storage_.plan(config_.thing, ledger_, env.utc_s, offer_refused_);
   if (!plan)
     return storage_failed(plan.error());
+  offer_refused_ = false;
   if (plan->queued != kQueuedUnknown)
     status_.queued = plan->queued;
   if (plan->taken != kQueuedUnknown)
     status_.taken = plan->taken;
+  if (plan->refused != kQueuedUnknown)
+    status_.refused = plan->refused;
   if (!plan->next) {
     if (plan->more) {
       // The walk is still going through days, the census among them. A walk
@@ -669,13 +685,14 @@ std::optional<StepResult> Engine::run(const Environment &env) {
   const PlannedObject &object = *plan->next;
   if (object.read_only) {
     // The store has the Parquet, so the summary covers it. The bytes there may
-    // be others, so the Item stays here (0007).
+    // be others, so the Item stays here (0007). A refused Parquet is not in the
+    // store, so its Item stays here too and changes no summary (#340).
     const auto recorded = record_unsent(object);
     if (!recorded && recorded.error() != StorageError::Gone)
       return storage_failed(recorded.error());
     if (recorded) {
       clear_backoff();
-      collection_due_ = true;
+      collection_due_ = collection_due_ || !object.refused;
     }
     status_.state = State::Uploading;
     return out;
@@ -722,9 +739,10 @@ std::optional<StepResult> Engine::run(const Environment &env) {
   }
   // The store checked the signed body hash (S3) or Content-MD5 (Azure), so a
   // 2xx means it holds the bytes the first pass read. A stream that did not
-  // match goes again.
+  // match goes again, and a refusal of one says nothing about the file.
   const bool created = put_result.verdict == Verdict::Created;
-  if (created && !as_hashed)
+  const bool refused = put_result.verdict == Verdict::Refused;
+  if ((created || refused) && !as_hashed)
     return stop_or_back_off(ErrClass::Io);
   if (created)
     remember(object, put_result.crc, false);
@@ -733,10 +751,11 @@ std::optional<StepResult> Engine::run(const Environment &env) {
       .name = object.view(),
       .bytes = object.bytes,
       .crc32 = put_result.crc,
-      .etag = put_result.etag,
+      .etag = refused ? kEtagRefused : put_result.etag,
       // Also of a taken Item. Its Parquet is in the store, so the summary
-      // covers it.
-      .extent = put_result.extent,
+      // covers it. Not of a refused one, whose content the store does not
+      // accept.
+      .extent = refused ? std::nullopt : put_result.extent,
   };
   if (!storage_.record(entry, ledger_)) {
     // The object is up. The next run gets a 412 for the remembered PUT and
@@ -751,12 +770,13 @@ std::optional<StepResult> Engine::run(const Environment &env) {
   if (status_.queued != kQueuedUnknown && status_.queued > 0)
     --status_.queued;
   status_.state = State::Uploading;
-  if (taken) {
+  if (taken || refused) {
     // Never in `done`. The file stays on the card and the next one goes on.
     clear_backoff();
     status_.last_err = env.utc_s;
-    if (status_.taken < kQueuedUnknown - 1)
-      ++status_.taken;
+    std::uint32_t &count = taken ? status_.taken : status_.refused;
+    if (count < kQueuedUnknown - 1)
+      ++count;
     return out;
   }
   // kib counts bytes put, so an object that was already there adds none

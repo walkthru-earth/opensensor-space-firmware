@@ -112,8 +112,8 @@ std::string_view sanitize_etag(std::string_view raw) {
 
 std::string_view reply_etag(std::string_view raw) {
   const std::string_view etag = sanitize_etag(raw);
-  const bool ours =
-      etag == kEtagExists || etag == kEtagTaken || etag == kEtagUnsent;
+  const bool ours = etag == kEtagExists || etag == kEtagTaken ||
+                    etag == kEtagUnsent || etag == kEtagRefused;
   return ours ? std::string_view("-") : etag;
 }
 

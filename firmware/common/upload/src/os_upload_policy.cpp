@@ -361,8 +361,11 @@ std::optional<NextObject> plan_next(const LedgerView &ledger,
       continue;
     if (kind == ObjectKind::Sidecar && !ledger.contains(stem_parquet))
       continue;
-    const bool read_only = kind == ObjectKind::Sidecar &&
-                           (ledger.taken(stem_parquet) || ledger.taken(c.name));
+    const bool refused =
+        kind == ObjectKind::Sidecar && ledger.refused(stem_parquet);
+    const bool read_only =
+        refused || (kind == ObjectKind::Sidecar &&
+                    (ledger.taken(stem_parquet) || ledger.taken(c.name)));
     if (!read_only && slot_in_use(a->time, in.utc_s))
       continue;
     best = NextObject{.name = c.name,
@@ -370,7 +373,8 @@ std::optional<NextObject> plan_next(const LedgerView &ledger,
                       .kind = kind,
                       .if_none_match = create_only(kind),
                       .content_type = content_type_of(kind),
-                      .read_only = read_only};
+                      .read_only = read_only,
+                      .refused = refused};
     key.order = order;
     std::ranges::copy(stem_parquet, key.parquet.begin());
     key.size = stem_parquet.size();

@@ -66,6 +66,8 @@ struct Job {
   std::uint32_t ledger = 0;
   // The clock, for Plan. Files of its slot wait.
   std::int64_t utc_s = 0;
+  // Plan offers the refused files once more.
+  bool offer_refused = false;
   // The remembered PUT, for LoadPut and SavePut. SavePut without one erases.
   up::SentPut *load = nullptr;
   const up::SentPut *save = nullptr;
@@ -359,7 +361,7 @@ void run(Job &j, bool storage_ready) {
   case Kind::Plan:
     if (auto *p = planner())
       j.plan = p->plan(archive, start_config.thing, j.ledger, j.utc_s,
-                       render::census(j.ledger));
+                       render::census(j.ledger), j.offer_refused);
     else
       j.plan = std::unexpected(up::StorageError::Io);
     return;
@@ -377,13 +379,18 @@ void run(Job &j, bool storage_ready) {
         return;
       }
     }
-    j.record = append(*j.entry, j.ledger);
+    // A file that is refused once more has its line.
+    j.record = j.entry->refused() && planner_memory &&
+                       planner_memory->planner.has_refused_line(j.entry->name)
+                   ? std::expected<void, up::StorageError>{}
+                   : append(*j.entry, j.ledger);
     if (!j.record)
       return;
     if (planner_memory)
       planner_memory->planner.recorded(*j.entry);
-    if (j.entry->taken())
-      oslog.printf("PARQUET ERROR operation=upload reason=taken file=%.*s\n",
+    if (j.entry->taken() || j.entry->refused())
+      oslog.printf("PARQUET ERROR operation=upload reason=%s file=%.*s\n",
+                   j.entry->taken() ? "taken" : "refused",
                    static_cast<int>(j.entry->name.size()),
                    j.entry->name.data());
     return;
@@ -432,9 +439,13 @@ bool call(Job &j) {
 class WorkerPort final : public up::StoragePort {
 public:
   std::expected<up::PlanReply, up::StorageError>
-  plan(std::string_view, std::uint32_t ledger, std::int64_t utc_s) override {
+  plan(std::string_view, std::uint32_t ledger, std::int64_t utc_s,
+       bool offer_refused) override {
     // The worker plans for the logger's own Thing, the same id.
-    Job j{.kind = Kind::Plan, .ledger = ledger, .utc_s = utc_s};
+    Job j{.kind = Kind::Plan,
+          .ledger = ledger,
+          .utc_s = utc_s,
+          .offer_refused = offer_refused};
     if (!call(j))
       return std::unexpected(up::StorageError::NotReady);
     return j.plan;

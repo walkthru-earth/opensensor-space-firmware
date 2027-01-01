@@ -15,12 +15,13 @@
 // After a reset (boot, card mount) the first walk is a census. It counts the
 // Parquet files and File Items still pending, day by day, and returns no
 // object, so page 11 `queued` has a value once the walk ends. It also counts
-// the names the ledger holds as `taken` (0007). The File Item of such a name is
-// offered to be read and not to be put, and it is in neither count. Then the
-// upload walk starts at the oldest day with something pending and moves on only
-// when that day is done. A file finalized or copied back lowers the cursor
-// to its day again. Files of the slot in use wait (0007). The walk passes
-// them, keeps them in `queued` and comes back to their day after its end.
+// the names the ledger holds as `taken` (0007) and as `refused` (#340). The
+// File Item of such a name is offered to be read and not to be put, and it is
+// in no count. Then the upload walk starts at the oldest day with something
+// pending and moves on only when that day is done. A file finalized or copied
+// back lowers the cursor to its day again. Files of the slot in use wait
+// (0007). The walk passes them, keeps them in `queued` and comes back to their
+// day after its end.
 
 #include "os_upload_engine.h"
 #include "os_upload_extent.h"
@@ -42,7 +43,9 @@ inline constexpr std::size_t kMaxDayFiles = 512;
 // Full archive names of one day, one after another.
 inline constexpr std::size_t kDayNameBytes = 64 * 1024;
 // One day's ledger file. A line per recorded file of the day, each at most
-// kLedgerLineMax, so the largest day the planner admits always reads (#281).
+// kLedgerLineMax, so the largest day the planner admits always reads (#281). A
+// refused file that went up later and its Item have more than one (#340). These
+// fit too, as real names are far shorter than the 384 bytes a line allows for.
 inline constexpr std::size_t kDayLedgerBytes = kMaxDayFiles * kLedgerLineMax;
 // The years a walk can see, 2000 to 2127.
 inline constexpr int kFirstYear = 2000;
@@ -105,8 +108,8 @@ struct PlannerBuffers {
   std::span<char> names;
   std::span<char> ledger;
   std::span<std::string_view> recorded;
-  // Flags beside each `recorded` name, if its line says `taken` and if its Item
-  // is still to be read.
+  // Flags beside each `recorded` name, if its line says `taken` or `refused`
+  // and if its Item is still to be read.
   std::span<std::uint8_t> taken;
 };
 
@@ -116,10 +119,16 @@ public:
 
   // `destination` is the target's ledger_id(). A new one starts a new census
   // against its own ledger files. Files of the slot of `utc_s` wait. `sink`
-  // may be null.
+  // may be null. With `offer_refused` a person asked (up.retry) to offer every
+  // refused file once more, oldest first, for a store whose rules changed
+  // (#340). Without a refused file it does nothing. Else it starts a new census
+  // that counts these files as pending, so `refused` starts at 0 and grows with
+  // each one the store refuses again. Each file has it once, a reset ends
+  // it, and it never starts by itself.
   [[nodiscard]] std::expected<PlanReply, StorageError>
   plan(ArchiveFs &fs, std::string_view own_thing, std::uint32_t destination,
-       std::int64_t utc_s, CensusSink *sink = nullptr);
+       std::int64_t utc_s, CensusSink *sink = nullptr,
+       bool offer_refused = false);
 
   // A new card mount or a boot. Starts a new census.
   void reset();
@@ -127,12 +136,16 @@ public:
   // `new_objects` adds to `queued` once it is known, 2 for a Parquet with
   // its File Item, 0 for a copy back.
   void changed(std::string_view name, std::uint32_t new_objects);
-  // One more line is in the ledger. A `taken` Parquet takes its File Item out
-  // of `queued` with it, so an `unsent` Item changes no count.
+  // The ledger of the day that was planned last has a `refused` line for `name`
+  // that no later line replaced. A second refusal then needs no line.
+  [[nodiscard]] bool has_refused_line(std::string_view name) const;
+  // One more line is in the ledger. A `taken` or `refused` Parquet takes its
+  // File Item out of `queued` with it, so an `unsent` Item changes no count.
   void recorded(const LedgerEntry &entry);
 
   [[nodiscard]] std::uint32_t queued() const { return queued_; }
   [[nodiscard]] std::uint32_t taken() const { return taken_; }
+  [[nodiscard]] std::uint32_t refused() const { return refused_; }
 
   // The File Item of the latest uploaded file of this destination, by the
   // PROFILE.md rule, the latest window start, then the latest end, then the
@@ -188,12 +201,22 @@ private:
   std::uint32_t cursor_ = 0;
   std::uint32_t queued_ = kQueuedUnknown;
   std::uint32_t census_taken_ = 0;
-  // The first day whose `taken` names this census has not counted. A day it
-  // goes back to counts them once.
+  std::uint32_t census_refused_ = 0;
+  // The first day whose `taken` and `refused` names this census has not
+  // counted. A day it goes back to counts them once.
   std::uint32_t census_taken_from_ = 0;
   std::uint32_t taken_ = kQueuedUnknown;
-  // The files of the last day load_day read, still in the buffers.
+  std::uint32_t refused_ = kQueuedUnknown;
+  // The files and ledger names of the last day load_day read, still in the
+  // buffers.
   std::size_t day_files_ = 0;
+  std::size_t day_lines_ = 0;
+  // A person asked for one more offer, and every refused file up to this name
+  // had it. The name is without its suffix, since an Item shares the place of
+  // its Parquet.
+  bool offering_ = false;
+  std::array<char, kMaxArchiveName> offered_{};
+  std::size_t offered_size_ = 0;
   // The first day this walk passed with files of the slot in use, and how
   // many objects those are.
   std::uint32_t held_day_ = UINT32_MAX;

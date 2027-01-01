@@ -228,6 +228,8 @@ public:
   [[nodiscard]] virtual bool contains(std::string_view name) const = 0;
   // The store had this name before (0007). Nobody compared the bytes.
   [[nodiscard]] virtual bool taken(std::string_view name) const = 0;
+  // The store never accepts this file for its content (#340).
+  [[nodiscard]] virtual bool refused(std::string_view name) const = 0;
 
 protected:
   ~LedgerView() = default;
@@ -279,8 +281,11 @@ struct NextObject {
   bool if_none_match = true;
   std::string_view content_type;
   // A File Item to read for its extent and never to put, because the store had
-  // its Parquet or the Item itself already.
+  // its Parquet or the Item itself already, or refused its Parquet.
   bool read_only = false;
+  // A `read_only` Item whose Parquet the store refused. The store does not have
+  // that file, so the summary leaves the extent out.
+  bool refused = false;
 };
 
 // The next object to put from one archive listing, or nullopt when nothing
@@ -290,6 +295,7 @@ struct NextObject {
 // sidecar never goes before its Parquet, a torn ledger tail included. The
 // sidecar of a `taken` Parquet may describe other bytes than the store has, so
 // it is `read_only`. It is never put, and its extent keeps the summary whole.
+// The sidecar of a refused Parquet is `read_only` and `refused`.
 // Files of the slot in use are skipped, they are not pending yet, but a
 // `read_only` one goes nowhere and does not wait. The
 // Collection is returned only when `collection_due` is set and no Parquet or
@@ -384,6 +390,16 @@ enum class PutClass : std::uint8_t {
 // the signed hash. A malformed value (InvalidDigest, Azure InvalidMd5) is
 // not one, it would fail again.
 [[nodiscard]] bool digest_mismatch(std::string_view error_code);
+// The one answer that means a store never accepts this file for its content
+// (#340), exactly HTTP 400 with this code for a Parquet or a File Item. The
+// upload steps over that file. For every other object, status or code it is an
+// error like any other, so a refused key or a wrong setting is never hidden.
+inline constexpr std::string_view kObjectNotAccepted = "ObjectNotAccepted";
+[[nodiscard]] constexpr bool file_refused(ObjectKind kind, int status,
+                                          std::string_view error_code) {
+  return (kind == ObjectKind::Parquet || kind == ObjectKind::Sidecar) &&
+         status == 400 && error_code == kObjectNotAccepted;
+}
 // True for the error codes that mean slow down and try again later.
 [[nodiscard]] bool throttling_code(std::string_view error_code);
 // A failed STS exchange. InvalidIdentityToken (a bad or revoked key) stops
