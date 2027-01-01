@@ -6190,6 +6190,35 @@ void test_engine_lost_item_other_card() {
   }
 }
 
+// A refused file goes up after up.retry, but its answer is lost. It still has
+// its old `refused` line, and it goes before an older file all the same.
+void test_engine_lost_answer_of_retry() {
+  Moved m;
+  m.cloud.objects.clear();
+  refuse(m, m.p3);
+  FakeStorage storage(m.fs);
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  (void)m.finish(e);
+  CHECK(e.status().refused == 1 && e.status().queued == 0);
+  m.cloud.answers.clear();
+  e.request_retry();
+  m.cloud.fail_next = TransportFailure{TransportError::Timeout, true};
+  CHECK(put_step(e, running(m.now_ms++)).err == ErrClass::Timeout);
+  CHECK(m.puts_of(m.p3) == 2 && m.fs.sent_put &&
+        m.cloud.objects.contains(Moved::object(m.p3)));
+  const std::string p0 = dated(25, 1000);
+  m.fs.card[p0] = std::string(90, 'z');
+  storage.planner.changed(p0, 1);
+  m.now_ms += kHour;
+  CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Exists);
+  CHECK(m.puts_of(m.p3) == 3 && m.puts_of(p0) == 0);
+  (void)m.finish(e);
+  CHECK(e.status().queued == 0 && e.status().taken == 0 &&
+        e.status().refused == 0 && !m.fs.sent_put);
+  CHECK(m.puts_of(p0) == 1 &&
+        m.cloud.objects.contains(Moved::object(sidecar_of(m.p3))));
+}
+
 // Another card has none of the files that wait, so page 11 names no time.
 void test_engine_early_other_card() {
   Moved m;
@@ -10372,6 +10401,7 @@ int main(int argc, char **argv) {
   test_engine_collection_holds_no_file();
   test_engine_early_other_card();
   test_engine_lost_item_other_card();
+  test_engine_lost_answer_of_retry();
   test_engine_early_cut_reply();
   test_engine_early_after_lost_answer();
   test_engine_early_once();

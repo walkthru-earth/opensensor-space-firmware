@@ -562,6 +562,15 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing,
                      .taken = taken_,
                      .refused = refused_};
   };
+  // The ledger of the day just loaded. During up.retry the refused files that
+  // were not asked yet count as ones with no line.
+  const auto lines_of = [&](const Loaded &loaded) {
+    return DayLedger(buffers_.recorded.first(loaded.recorded),
+                     buffers_.taken.first(loaded.recorded),
+                     offering_ ? std::optional(std::string_view(offered_.data(),
+                                                                offered_size_))
+                               : std::nullopt);
+  };
   if (const auto day = census ? std::nullopt : day_of(first)) {
     const auto loaded = load_day(fs, own_thing, *day, nullptr);
     if (!loaded)
@@ -571,13 +580,10 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing,
     if (at != files.end()) {
       // The rules of every other file, so an Item goes only after its Parquet
       // and the store can want both later. The slot in use does not count, the
-      // file went out before. One with a `refused` line stays in the order of
-      // the second offers.
-      const DayLedger lines(buffers_.recorded.first(loaded->recorded),
-                            buffers_.taken.first(loaded->recorded),
-                            std::nullopt);
+      // file went out before.
       const auto next = plan_next(
-          lines, files.subspan(static_cast<std::size_t>(at - files.begin()), 1),
+          lines_of(*loaded),
+          files.subspan(static_cast<std::size_t>(at - files.begin()), 1),
           {.own_thing = own_thing, .wait_from = wait_from});
       if (next && !next->read_only)
         return offer(*next);
@@ -617,11 +623,7 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing,
   const auto loaded = load_day(fs, own_thing, d, census ? sink : nullptr);
   if (!loaded)
     return std::unexpected(loaded.error());
-  const DayLedger ledger(buffers_.recorded.first(loaded->recorded),
-                         buffers_.taken.first(loaded->recorded),
-                         offering_ ? std::optional(std::string_view(
-                                         offered_.data(), offered_size_))
-                                   : std::nullopt);
+  const DayLedger ledger = lines_of(*loaded);
   const auto candidates =
       std::span<const Candidate>(buffers_.candidates.data(), loaded->files);
   const PlanInputs in{.own_thing = own_thing,
