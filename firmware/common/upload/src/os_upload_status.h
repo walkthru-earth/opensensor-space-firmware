@@ -139,6 +139,9 @@ struct Status {
   std::uint32_t taken = kQueuedUnknown;
   // Files the store never accepts for their content (#340), counted like taken.
   std::uint32_t refused = kQueuedUnknown;
+  // Unix seconds at which the files go on that the store takes only later, 0
+  // when none waits for that.
+  std::int64_t wait_until = 0;
   std::uint32_t done = 0;
   std::uint32_t kib = 0;
   // Unix seconds, 0 is null.
@@ -155,6 +158,9 @@ inline constexpr std::size_t kStatusJsonMax = 480;
 enum class [[nodiscard]] StatusJsonError : std::uint8_t { Overflow };
 
 // Writes {"up":{...}} as page 11 shows it, keys in the contract order.
+// `wait_until` is there only while files wait, so never with a `queued` of 0 or
+// null, the state is uploading or idle and there is no `err`. A page with an
+// error has no room for it.
 [[nodiscard]] std::expected<std::size_t, StatusJsonError>
 format_status_json(const Status &status, std::span<char> out);
 
@@ -172,6 +178,9 @@ enum class Verdict : std::uint8_t {
   // file_refused(), the store never accepts this Parquet or File Item. Not an
   // error, the upload goes on with the next file.
   Refused,
+  // file_too_early(), the store takes this file only later. Not an error,
+  // it and every later file wait and older ones go on.
+  Early,
   // source.coop ExpiredToken. New STS credentials, then the same PUT. Not an
   // error.
   Refresh,

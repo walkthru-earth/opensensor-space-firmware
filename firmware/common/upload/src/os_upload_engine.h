@@ -135,12 +135,13 @@ public:
   // fallback root. Parquet before its sidecar, never the Collection. The
   // sidecar of a name the store had before or refused is `read_only`.
   // `ledger` is the destination's ledger_id, whose ledger files say what is
-  // already up. Files of the slot `utc_s` falls in wait. `offer_refused` starts
-  // one more offer of the refused files and `first` is the remembered PUT,
-  // which goes before every other, see Planner::plan().
+  // already up. Files of the slot `utc_s` falls in wait, and so does every file
+  // from the order() `wait_from` on. `offer_refused` starts one more offer of
+  // the refused files and `first` is the remembered PUT, which goes before
+  // every other, see Planner::plan().
   [[nodiscard]] virtual std::expected<PlanReply, StorageError>
   plan(std::string_view own_thing, std::uint32_t ledger, std::int64_t utc_s,
-       bool offer_refused, std::string_view first) = 0;
+       bool offer_refused, std::uint32_t wait_from, std::string_view first) = 0;
   // Up to `out.size()` bytes of a planned file from `offset`.
   [[nodiscard]] virtual std::expected<std::size_t, StorageError>
   read(const PlannedObject &object, std::uint64_t offset,
@@ -276,6 +277,8 @@ struct Environment {
   ClockSource clock = ClockSource::None;
   std::int64_t utc_s = 0;
   std::uint64_t mono_ms = 0;
+  // 32 random bits, new for each step.
+  std::uint32_t random = 0;
   // The card is mounted and the ledger can be appended.
   bool storage_ready = false;
   // owner.provider and owner.url, for page 11 `collection`.
@@ -290,8 +293,10 @@ struct StepResult {
   bool attempted = false;
   ObjectKind kind = ObjectKind::Parquet;
   std::uint64_t bytes = 0;
-  // Created, Exists, Taken, Refused or Failed for the object above.
+  // Created, Exists, Taken, Refused, Early or Failed for the object above.
   Verdict verdict = Verdict::Failed;
+  // Of an Early object, how long it waits.
+  std::uint32_t wait_s = 0;
   ErrClass err = ErrClass::None;
   int http = 0;
   // The step ran the test probe.
@@ -311,8 +316,9 @@ public:
   // At most one object per call, or the whole test probe.
   StepResult step(const Environment &env);
 
-  // up.retry, a person asks. Clears a stop and the backoff, so the next step
-  // runs now, and offers the refused files once more (#340).
+  // up.retry, a person asks. Clears a stop, the backoff and the wait for a
+  // store that takes files later, so the next step runs now, and offers the
+  // refused files once more (#340).
   void request_retry() { retry_pending_ = true; }
   // up.test. False while a test is pending or running. Page 11 reads
   // test.state running from the call on.
@@ -321,8 +327,8 @@ public:
   // the stored target, the STS session and every request buffer, so no
   // buffer of ours holds a secret while upload is off. Copies that
   // esp_http_client freed are not wiped, see decision 0006. The counters since
-  // boot, the probe number and a stop or backoff stay, the next step loads the
-  // target again and drops them only for a new commit.
+  // boot, the probe number, a stop or backoff and a wait for the store stay,
+  // the next step loads the target again and drops them only for a new commit.
   void park();
 
   [[nodiscard]] const Status &status() const { return status_; }
@@ -338,6 +344,8 @@ private:
     // The store itself answered this PUT. False when the key was refused
     // before it, or when no reply came.
     bool answered = false;
+    // Of an Early object, the time the store named.
+    std::int64_t not_before = 0;
     std::string_view etag{};
     std::optional<ItemExtent> extent{};
   };
@@ -368,9 +376,14 @@ private:
   [[nodiscard]] std::expected<void, StorageError> restore_put();
   void remember(const PlannedObject &object, std::uint32_t crc, bool save);
   void forget_put();
+  void end_file_wait();
   void clear_backoff();
   void succeed(std::uint64_t bytes, std::int64_t utc_s);
-  void fail(ErrClass err, std::uint64_t mono_ms, std::int64_t utc_s);
+  // The backoff goes to `policy`, a stop always to policy_.
+  void fail(PolicyState &policy, ErrClass err, const Environment &env);
+  // True during the backoff of `policy`. Sets retry_s.
+  [[nodiscard]] bool backing_off(const PolicyState &policy,
+                                 std::uint64_t mono_ms);
 
   const EngineConfig &config_;
   TargetSource &source_;
@@ -394,8 +407,17 @@ private:
   std::uint32_t ledger_ = 0;
 
   PolicyState policy_{};
+  // README.md, AGENTS.md and the Collection have a backoff of their own, so a
+  // store that fails only them holds no data file up.
+  PolicyState collection_policy_{};
+  ErrClass collection_err_ = ErrClass::None;
+  ErrCode collection_code_{};
   ErrClass stop_err_ = ErrClass::None;
   bool collection_due_ = true;
+  // Files from this order() on wait until the monotonic time. RAM only, so a
+  // restart asks the store once and hears it again.
+  std::uint32_t wait_from_ = kNoWait;
+  std::uint64_t files_until_ms_ = 0;
   bool retry_pending_ = false;
   // The next plan starts one more offer of the refused files.
   bool offer_refused_ = false;

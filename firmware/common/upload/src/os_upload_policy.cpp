@@ -1,5 +1,6 @@
 #include "os_upload_policy.h"
 
+#include "os_upload_sts.h"
 #include "os_upload_target.h"
 #include "os_upload_text.h"
 
@@ -234,6 +235,19 @@ bool slot_in_use(const FileTime &file, std::int64_t utc_s) {
          file.day == today.day && file.hour * 60 + file.minute == slot;
 }
 
+bool file_waits(const FileTime &file, std::int64_t utc_s,
+                std::uint32_t wait_from) {
+  return file.order() >= wait_from || slot_in_use(file, utc_s);
+}
+
+std::optional<std::uint32_t> file_order(std::string_view name) {
+  std::array<char, kMaxArchiveName> parquet{};
+  if (const auto size = sidecar_parquet(name, parquet))
+    name = std::string_view(parquet.data(), *size);
+  const auto time = finalized_dated(name);
+  return time ? std::optional(time->order()) : std::nullopt;
+}
+
 std::expected<std::size_t, NameError> sidecar_parquet(std::string_view sidecar,
                                                       std::span<char> out) {
   const auto s = sidecar_stem(sidecar, out);
@@ -366,7 +380,7 @@ std::optional<NextObject> plan_next(const LedgerView &ledger,
     const bool read_only =
         refused || (kind == ObjectKind::Sidecar &&
                     (ledger.taken(stem_parquet) || ledger.taken(c.name)));
-    if (!read_only && slot_in_use(a->time, in.utc_s))
+    if (!read_only && file_waits(a->time, in.utc_s, in.wait_from))
       continue;
     best = NextObject{.name = c.name,
                       .bytes = c.bytes,
@@ -453,6 +467,30 @@ void apply(PolicyState &state, Outcome outcome, const Inputs &in) {
     state.stopped_key_generation = in.key_generation;
     return;
   }
+}
+
+std::optional<std::int64_t> file_too_early(ObjectKind kind, int status,
+                                           std::string_view code,
+                                           std::string_view reply,
+                                           std::int64_t utc_s) {
+  constexpr std::string_view kOpen = "<NotBefore>";
+  constexpr std::string_view kClose = "</NotBefore>";
+  constexpr std::size_t kTime = 20;
+  if (kind != ObjectKind::Parquet && kind != ObjectKind::Sidecar)
+    return std::nullopt;
+  if (status != 429 || code != kObjectTooEarly)
+    return std::nullopt;
+  const std::size_t open = reply.find(kOpen);
+  if (open == std::string_view::npos || open != reply.rfind(kOpen))
+    return std::nullopt;
+  const std::string_view rest = reply.substr(open + kOpen.size());
+  if (rest.find(kClose) != kTime)
+    return std::nullopt;
+  // Of 20 characters only the form with a 'Z' and no fraction parses.
+  const auto time = parse_iso8601(rest.substr(0, kTime));
+  if (!time || *time <= utc_s || *time - utc_s > kEarlyMaxSeconds)
+    return std::nullopt;
+  return *time;
 }
 
 bool throttling_code(std::string_view code) {

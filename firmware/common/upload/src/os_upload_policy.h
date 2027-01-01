@@ -220,6 +220,19 @@ struct FileTime {
 // reached yet, from a clock that was ahead, is not in use.
 [[nodiscard]] bool slot_in_use(const FileTime &file, std::int64_t utc_s);
 
+// A store that takes files only later names one file and a time. This is the
+// FileTime::order() of that file, and it and every later one wait. kNoWait
+// waits for none, no order() is that high.
+inline constexpr std::uint32_t kNoWait = UINT32_MAX;
+
+// True while `file` is not offered, for its slot or for the store.
+[[nodiscard]] bool file_waits(const FileTime &file, std::int64_t utc_s,
+                              std::uint32_t wait_from);
+
+// The FileTime::order() of a Parquet or its File Item, nullopt for any other
+// name.
+[[nodiscard]] std::optional<std::uint32_t> file_order(std::string_view name);
+
 class LedgerView {
 public:
   // The object needs no PUT and no read any more, whatever the store answered.
@@ -271,6 +284,8 @@ struct PlanInputs {
   bool collection_due = false;
   // The clock. Files of the slot it is in wait.
   std::int64_t utc_s = 0;
+  // Files from this order() on wait for the store.
+  std::uint32_t wait_from = kNoWait;
 };
 
 struct NextObject {
@@ -296,8 +311,8 @@ struct NextObject {
 // sidecar of a `taken` Parquet may describe other bytes than the store has, so
 // it is `read_only`. It is never put, and its extent keeps the summary whole.
 // The sidecar of a refused Parquet is `read_only` and `refused`.
-// Files of the slot in use are skipped, they are not pending yet, but a
-// `read_only` one goes nowhere and does not wait. The
+// Files of the slot in use and from `wait_from` on are skipped, they are not
+// pending yet, but a `read_only` one goes nowhere and does not wait. The
 // Collection is returned only when `collection_due` is set and no Parquet or
 // sidecar in the list is pending. Names admit_object refuses, empty files,
 // README.md and AGENTS.md (they go with the Collection) and every file of
@@ -399,6 +414,26 @@ inline constexpr std::string_view kObjectNotAccepted = "ObjectNotAccepted";
                                           std::string_view error_code) {
   return (kind == ObjectKind::Parquet || kind == ObjectKind::Sidecar) &&
          status == 400 && error_code == kObjectNotAccepted;
+}
+// The answer of a store that takes this file, but only later
+// (ble-sync-protocol.md "Files that come too early"). Exactly HTTP 429 with
+// this code for a Parquet or a File Item, and one <NotBefore>
+// of exactly YYYY-MM-DDTHH:MM:SSZ that is after `utc_s` and at most
+// kEarlyMaxSeconds away. Returns that time as Unix seconds. nullopt is a reply
+// like any other, so a 429 without a good time backs off as before.
+inline constexpr std::string_view kObjectTooEarly = "ObjectTooEarly";
+inline constexpr std::int64_t kEarlyMaxSeconds = 3 * 86400;
+[[nodiscard]] std::optional<std::int64_t>
+file_too_early(ObjectKind kind, int status, std::string_view code,
+               std::string_view reply, std::int64_t utc_s);
+// How long to wait for `not_before`, with up to 30 minutes more, so not every
+// board comes at the same moment. `random` is any 32 random bits.
+inline constexpr std::uint32_t kEarlySpreadMs = 30 * 60 * 1000;
+[[nodiscard]] constexpr std::uint64_t early_wait_ms(std::int64_t not_before,
+                                                    std::int64_t utc_s,
+                                                    std::uint32_t random) {
+  return static_cast<std::uint64_t>(not_before - utc_s) * 1000 +
+         random % (kEarlySpreadMs + 1);
 }
 // True for the error codes that mean slow down and try again later.
 [[nodiscard]] bool throttling_code(std::string_view error_code);

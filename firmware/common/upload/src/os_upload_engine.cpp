@@ -226,9 +226,10 @@ void Engine::reload() {
     // backoff of the old target no longer holds. After park() alone it does.
     generation_ = generation;
     reloads_ = reloads;
-    policy_ = PolicyState{};
+    policy_ = collection_policy_ = PolicyState{};
     stop_err_ = ErrClass::None;
     collection_due_ = true;
+    end_file_wait();
     status_.err = ErrClass::None;
     status_.code.clear();
     // Another destination has its own counts, the next plan brings them.
@@ -276,13 +277,16 @@ State Engine::gate(const Environment &env) {
     return State::WaitClock;
   if (!env.storage_ready)
     return State::WaitStorage;
-  if (policy_.failures > 0 && env.mono_ms < policy_.retry_at_ms) {
-    const std::uint64_t left = policy_.retry_at_ms - env.mono_ms;
-    status_.retry_s = static_cast<std::uint32_t>(
-        std::min<std::uint64_t>((left + 999) / 1000, kBackoffMaxMs / 1000));
-    return State::Backoff;
-  }
-  return State::Uploading;
+  return backing_off(policy_, env.mono_ms) ? State::Backoff : State::Uploading;
+}
+
+bool Engine::backing_off(const PolicyState &policy, std::uint64_t mono_ms) {
+  if (policy.failures == 0 || mono_ms >= policy.retry_at_ms)
+    return false;
+  const std::uint64_t left = policy.retry_at_ms - mono_ms;
+  status_.retry_s = static_cast<std::uint32_t>(
+      std::min<std::uint64_t>((left + 999) / 1000, kBackoffMaxMs / 1000));
+  return true;
 }
 
 StepResult Engine::step(const Environment &env) {
@@ -291,9 +295,12 @@ StepResult Engine::step(const Environment &env) {
   if (retry_pending_) {
     retry_pending_ = false;
     offer_refused_ = true;
-    policy_ = PolicyState{};
+    policy_ = collection_policy_ = PolicyState{};
     stop_err_ = ErrClass::None;
+    end_file_wait();
   }
+  if (env.mono_ms >= files_until_ms_)
+    end_file_wait();
   status_.collection = collection_state(env);
   if (test_pending_) {
     test_pending_ = false;
@@ -506,12 +513,20 @@ Engine::PutResult Engine::put_once(ObjectKind kind, std::string_view key,
   const std::string_view reply(response_.data(), response->body_bytes);
   const std::string_view code = error_code(reply);
   const bool header = precondition_for(resolved_, kind) != Precondition::None;
-  // A body with a second code is damaged, so it does not refuse a file.
+  // A body with a second code is damaged, so it neither refuses a file nor
+  // makes it wait for its day. Nor does one that was cut wait, as the rest may
+  // hold a second code.
   const bool one_code = reply.find("<Code>") == reply.rfind("<Code>");
+  const auto not_before =
+      one_code && !response->truncated
+          ? file_too_early(kind, response->status, code, reply, utc_s)
+          : std::nullopt;
   const Reply verdict =
-      one_code && file_refused(kind, response->status, code)
+      not_before ? Reply{.verdict = Verdict::Early}
+      : one_code && file_refused(kind, response->status, code)
           ? Reply{.verdict = Verdict::Refused}
           : classify_reply(target_.kind, response->status, code, header);
+  result.not_before = not_before.value_or(0);
   result.verdict = verdict.verdict;
   result.err = verdict.err;
   result.answered = true;
@@ -566,6 +581,12 @@ void Engine::forget_put() {
     sent_stored_ = false;
 }
 
+void Engine::end_file_wait() {
+  wait_from_ = kNoWait;
+  files_until_ms_ = 0;
+  status_.wait_until = 0;
+}
+
 void Engine::clear_backoff() {
   policy_.failures = 0;
   policy_.retry_at_ms = 0;
@@ -574,7 +595,6 @@ void Engine::clear_backoff() {
 }
 
 void Engine::succeed(std::uint64_t bytes, std::int64_t utc_s) {
-  clear_backoff();
   if (status_.done < UINT32_MAX)
     ++status_.done;
   bytes_put_ += bytes;
@@ -583,10 +603,10 @@ void Engine::succeed(std::uint64_t bytes, std::int64_t utc_s) {
   status_.last_ok = utc_s;
 }
 
-void Engine::fail(ErrClass err, std::uint64_t mono_ms, std::int64_t utc_s) {
+void Engine::fail(PolicyState &policy, ErrClass err, const Environment &env) {
   status_.err = err;
   status_.code = reply_code_;
-  status_.last_err = utc_s;
+  status_.last_err = env.utc_s;
   if (stops(err)) {
     policy_.stopped = true;
     policy_.stopped_key_generation = generation_;
@@ -596,10 +616,10 @@ void Engine::fail(ErrClass err, std::uint64_t mono_ms, std::int64_t utc_s) {
     creds_.wipe();
     return;
   }
-  if (policy_.failures < UINT32_MAX)
-    ++policy_.failures;
-  const std::uint32_t delay = backoff_ms(policy_.failures);
-  policy_.retry_at_ms = mono_ms + delay;
+  if (policy.failures < UINT32_MAX)
+    ++policy.failures;
+  const std::uint32_t delay = backoff_ms(policy.failures);
+  policy.retry_at_ms = env.mono_ms + delay;
   status_.retry_s = delay / 1000;
   status_.state = State::Backoff;
 }
@@ -640,7 +660,7 @@ Engine::record_unsent(const PlannedObject &object) {
 std::optional<StepResult> Engine::run(const Environment &env) {
   StepResult out{.state = State::Uploading};
   const auto stop_or_back_off = [&](ErrClass err) {
-    fail(err, env.mono_ms, env.utc_s);
+    fail(policy_, err, env);
     out.err = err;
     out.state = status_.state;
     return out;
@@ -660,9 +680,9 @@ std::optional<StepResult> Engine::run(const Environment &env) {
   };
   if (const auto restored = restore_put(); !restored)
     return storage_failed(restored.error());
-  const auto plan =
-      storage_.plan(config_.thing, ledger_, env.utc_s, offer_refused_,
-                    sent_known_ ? sent_.view() : std::string_view{});
+  const auto plan = storage_.plan(
+      config_.thing, ledger_, env.utc_s, offer_refused_, wait_from_,
+      sent_known_ ? sent_.view() : std::string_view{});
   if (!plan)
     return storage_failed(plan.error());
   offer_refused_ = false;
@@ -675,8 +695,10 @@ std::optional<StepResult> Engine::run(const Environment &env) {
   if (!plan->next) {
     if (plan->more) {
       // The walk is still going through days, the census among them. A walk
-      // that only looks again for files that wait stays idle on page 11.
-      if (status_.state != State::Idle)
+      // that only looks again for files that wait stays idle on page 11, and
+      // one while the Collection backs off stays there.
+      if (status_.state != State::Idle &&
+          (status_.state != State::Backoff || collection_policy_.failures == 0))
         status_.state = State::Uploading;
       return StepResult{.state = State::Uploading};
     }
@@ -724,6 +746,20 @@ std::optional<StepResult> Engine::run(const Environment &env) {
   }
   out.verdict = put_result.verdict;
   out.http = status_.http;
+  if (put_result.verdict == Verdict::Early) {
+    // This file and every later one wait, older ones go on. An answer that
+    // comes during a wait is about an older file, so the new one covers both.
+    // The store answered as it should, so no older error holds.
+    clear_backoff();
+    const std::uint64_t wait =
+        early_wait_ms(put_result.not_before, env.utc_s, env.random);
+    wait_from_ = file_order(object.view()).value_or(0);
+    files_until_ms_ = env.mono_ms + wait;
+    out.wait_s = static_cast<std::uint32_t>(wait / 1000);
+    status_.wait_until = env.utc_s + out.wait_s;
+    status_.state = State::Uploading;
+    return out;
+  }
   if (put_result.verdict == Verdict::Failed) {
     // A planned file that moved, such as a flash file copied to the card,
     // is planned again on the next step without a backoff.
@@ -780,17 +816,35 @@ std::optional<StepResult> Engine::run(const Environment &env) {
   }
   // kib counts bytes put, so an object that was already there adds none
   // (#281 nit 3).
+  clear_backoff();
   succeed(created ? object.bytes : 0, env.utc_s);
   collection_due_ = true;
   return out;
 }
 
 StepResult Engine::run_collection(const Environment &env) {
-  // `queued` stays what the plan said, the files of the slot in use.
+  // `queued` stays what the plan said, the files that wait.
   if (!collection_due_ || status_.collection != CollectionState::Ok) {
     status_.state = State::Idle;
     return {.state = State::Idle};
   }
+  if (backing_off(collection_policy_, env.mono_ms)) {
+    // A file that went up meanwhile cleared the error.
+    if (status_.err != collection_err_) {
+      clear_backoff();
+      status_.err = collection_err_;
+      status_.code = collection_code_;
+    }
+    status_.state = State::Backoff;
+    return {.state = State::Backoff, .err = collection_err_};
+  }
+  // One try for the three. The backoff ends after all of them, or a store that
+  // fails only the last one would be asked every 30 s for ever.
+  const auto failed = [&](ErrClass err) {
+    fail(collection_policy_, err, env);
+    collection_err_ = err;
+    collection_code_ = status_.code;
+  };
   StepResult out{.state = State::Uploading};
   const Destination dest{.tree = config_.tree,
                          .board = config_.board,
@@ -820,11 +874,12 @@ StepResult Engine::run_collection(const Environment &env) {
       if (rendered.error() == RenderError::Unavailable) {
         // Memory or the stored extent may come back, so the batch stays
         // due and the engine backs off.
-        fail(ErrClass::Io, env.mono_ms, env.utc_s);
+        failed(ErrClass::Io);
         return {.state = status_.state, .err = ErrClass::Io};
       }
       // Nothing to publish yet, or a builder refusal the worker logged.
       // Either way the next uploaded file tries again.
+      collection_policy_ = PolicyState{};
       collection_due_ = false;
       status_.state = State::Idle;
       return {.state = State::Idle};
@@ -836,12 +891,12 @@ StepResult Engine::run_collection(const Environment &env) {
     name.put('/');
     name.put(file);
     if (!name.ok()) {
-      fail(ErrClass::Config, env.mono_ms, env.utc_s);
+      failed(ErrClass::Config);
       return {.state = status_.state, .err = ErrClass::Config};
     }
     const auto key_size = object_key(dest, root, name.view(), key_);
     if (!key_size) {
-      fail(ErrClass::Config, env.mono_ms, env.utc_s);
+      failed(ErrClass::Config);
       return {.state = status_.state, .err = ErrClass::Config};
     }
     SpanBody body(*rendered);
@@ -856,13 +911,15 @@ StepResult Engine::run_collection(const Environment &env) {
       // These are plain overwrites, so only a 2xx counts.
       const ErrClass err =
           result.verdict == Verdict::Failed ? result.err : ErrClass::Rejected;
-      fail(err, env.mono_ms, env.utc_s);
+      failed(err);
       out.err = err;
       out.state = status_.state;
       return out;
     }
     succeed(rendered->size(), env.utc_s);
   }
+  clear_backoff();
+  collection_policy_ = PolicyState{};
   collection_due_ = false;
   status_.state = State::Idle;
   out.state = State::Idle;

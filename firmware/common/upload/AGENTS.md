@@ -236,6 +236,20 @@ shared product would get. No such gateway exists.
   the etag `unsent`, the CRC 0 and no extent, and is never read, so an Item with a
   read error holds nothing up. v0.1.0 does not send it either. The ledger
   words must stay valid etags for v0.1.0, which reads each of them as sent.
+- `file_too_early()` in `os_upload_policy.h` is the only answer that makes files
+  wait without an error, exactly HTTP 429 with one `ObjectTooEarly` and one good
+  `NotBefore`, for a Parquet or an Item. Never widen it, or a busy
+  store makes files wait for hours. Everything else with a 429 backs off.
+- The wait is `wait_from_`, the `FileTime::order()` of the file that heard it, until
+  `files_until_ms_`. One bound is enough, since only older files are offered
+  while it holds, so a new answer replaces it. It is monotonic and in RAM only.
+  A new generation, `reloads()` and `up.retry` clear it, `park()` does not. Never
+  write it to the ledger or NVS, one request hears it again.
+- README.md, AGENTS.md and the Collection are one try with a backoff of their own,
+  `collection_policy_`. It ends after all three, never after the first, or a
+  store that answers only the Collection with an error is asked every 30 s for
+  ever, as up to v0.2.0. Never count it in `policy_`, that one holds the data
+  files up. A stop always goes to `policy_`.
 - The board never offers a refused file to the same ledger again by itself. Only
   `up.retry` does, once per file (`offer_refused` in `Planner::plan()`). A second
   refusal adds no line, so the day ledger does not grow with each request. When the
@@ -273,6 +287,10 @@ shared product would get. No such gateway exists.
 - The first walk after a reset (boot, card mount) is a census that fills
   page 11 `queued`, `taken` and `refused`, then the upload walk starts at the oldest pending day.
   `changed()` lowers the cursor when a file is finalized or copied back.
+- Files that wait for the store (`wait_from`) are held like those of the slot in use
+  and stay in `queued`. When only the store holds files, `plan()` opens no folder
+  until `changed()` or another `wait_from`. Two days of files would else be listed
+  once a minute, for up to two days.
 - The planner also keeps the name of the latest uploaded Item, from the census and
   from each record with an extent. `latest_mobility()` reads the Item for each
   document, so the Collection never says what the setting is now while its latest
