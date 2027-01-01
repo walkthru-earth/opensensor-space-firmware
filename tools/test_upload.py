@@ -1512,27 +1512,31 @@ def mutation_proofs(root: Path, directory: Path, arguments: list[str], mutations
             print(f"upload mutation caught: {name} ({future.result()})")
 
 
+# The gate tasks upload-test, upload-mutations-test and upload-mutations-b-test.
+PARTS = 3
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sanitize", action="store_true")
     parser.add_argument("--skip-mutations", action="store_true")
-    parser.add_argument("--half", type=int, choices=(1, 2),
-                        help="only this half of the mutations, the gate runs both as two tasks. "
-                             "The checks without a mutant are in half 1")
+    parser.add_argument("--part", type=int, choices=range(1, PARTS + 1),
+                        help=f"only this one of {PARTS} parts of the mutations, the gate runs each as a task. "
+                             "The checks without a mutant are in part 1")
     args = parser.parse_args()
-    if args.half and args.skip_mutations:
-        parser.error("--half selects mutations, --skip-mutations runs none")
-    # Every second one, so both halves get their share of the slow headers.
-    mutations = tuple(MUTATIONS[args.half - 1::2] if args.half else MUTATIONS)
+    if args.part and args.skip_mutations:
+        parser.error("--part selects mutations, --skip-mutations runs none")
+    # One in PARTS, so each part gets its share of the slow headers.
+    mutations = tuple(MUTATIONS[args.part - 1::PARTS] if args.part else MUTATIONS)
     root = Path(__file__).resolve().parent.parent
     upload = root / "firmware/common/upload/src"
     slugs = footer_slugs(root)
-    if args.half == 2:
+    if args.part and args.part > 1:
         with tempfile.TemporaryDirectory(prefix="os-upload-") as directory:
             targets = Path(directory) / "targets.txt"
             targets.write_text(golden_lines(root), encoding="utf-8")
             mutation_proofs(root, Path(directory), [str(targets), *slugs], mutations)
-        print(f"upload mutations, half 2, {len(mutations)} of {len(MUTATIONS)} caught")
+        print(f"upload mutations, part {args.part} of {PARTS}, {len(mutations)} of {len(MUTATIONS)} caught")
         return
     check_header_guard(root)
     check_no_url(root)
