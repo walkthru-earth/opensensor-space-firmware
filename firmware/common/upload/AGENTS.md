@@ -185,8 +185,8 @@ port and GCS, all computed by a separate Python SigV4 that reproduces the
 first ones. `tools/test_upload.py` also breaks each guard in `MUTATIONS`
 (http refusal, fixed hosts, a token on s3, create only per kind, the SAS
 rules, the contract limits and others) and requires the tests to fail.
-The gate has two tasks for it, `upload-test` with half of the mutations and
-`upload-mutations-test` with the other half. Run both.
+The gate has three tasks for it, `upload-test`, `upload-mutations-test` and
+`upload-mutations-b-test`, with a third of the mutations each. Run all three.
 The logger glue is not built on the host, so `check_glue` reads its guards
 from the source and `GLUE_MUTATIONS` breaks each one and requires
 `check_glue` to fail.
