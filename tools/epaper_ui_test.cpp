@@ -1908,27 +1908,83 @@ void test_epaper397_profile() {
   // The tracker reads board::kImuToPanel, the table the board's own
   // quarter_turn() logs with. A device turned clockwise by q quarters shows
   // the picture turned back by q, so each pose the board logs as quarter q
-  // settles on R(4 - q). Since 2026-11-21 IMU x runs against panel x, so a
-  // quarter turn clockwise reads +1 g on IMU x.
+  // settles on R(4 - q).
   CHECK(board.orientation.axes.right == Axis::NegX);
-  CHECK(board.orientation.axes.down == Axis::PosY);
+  CHECK(board.orientation.axes.down == Axis::NegY);
+  CHECK(board.orientation.axes.front == Axis::NegZ);
+  // What the IMU reads in each pose, from where the chip sits on the board,
+  // and the rotation that is upright there. IMU x points away from the USB
+  // socket, IMU y to the edge with the BOOT and PWR keys.
   struct Pose {
-    std::int16_t x;
-    std::int16_t y;
+    board::Accel reads;
+    std::uint8_t quarter;
+    Rotation upright;
   };
-  constexpr std::array<Pose, 4> kPoses{
-      {{0, -16384}, {16384, 0}, {0, 16384}, {-16384, 0}}};
-  for (std::size_t q = 0; q < kPoses.size(); ++q) {
-    const board::Accel a{.x = kPoses[q].x, .y = kPoses[q].y, .z = 0};
-    CHECK(board::quarter_turn(a) == q);
-    OrientationTracker t{board.orientation.axes, board.mount};
+  constexpr std::array<Pose, 5> kPoses{{
+      {{.x = 0, .y = 16384, .z = 0}, 0, Rotation::R0},       // USB right
+      {{.x = 16384, .y = 0, .z = 0}, 1, Rotation::R270},     // USB below
+      {{.x = 0, .y = -16384, .z = 0}, 2, Rotation::R180},    // USB left
+      {{.x = -16384, .y = 0, .z = 0}, 3, Rotation::R90},     // USB on top
+      {{.x = -384, .y = 13126, .z = -9654}, 0, Rotation::R0} // Bench read of
+                                                             // 2027-01-02
+  }};
+  for (const Pose &pose : kPoses) {
+    const board::Accel &a = pose.reads;
+    CHECK(board::quarter_turn(a) == pose.quarter);
     const Gravity up{.x = static_cast<float>(a.x),
                      .y = static_cast<float>(a.y),
                      .z = static_cast<float>(a.z)};
-    for (std::uint32_t ms = 0; ms <= 2500; ms += 500)
-      static_cast<void>(t.update(up, ms));
-    CHECK(t.current() == static_cast<Rotation>((4 - q) % 4));
+    // From every picture that may be on the glass before.
+    for (const Rotation before :
+         {Rotation::R0, Rotation::R90, Rotation::R180, Rotation::R270}) {
+      OrientationTracker t{board.orientation.axes, before};
+      for (std::uint32_t ms = 0; ms <= 2500; ms += 500)
+        static_cast<void>(t.update(up, ms));
+      CHECK(t.current() == pose.upright);
+      // A fixed setting shows its own rotation, whatever the IMU reads.
+      Settings s{};
+      s.rotation = ScreenRotation::Auto;
+      CHECK(effective_rotation(s, board, t.current()) == pose.upright);
+      for (const auto [fixed, shown] :
+           {std::pair{ScreenRotation::R0, Rotation::R0},
+            std::pair{ScreenRotation::R90, Rotation::R90},
+            std::pair{ScreenRotation::R180, Rotation::R180},
+            std::pair{ScreenRotation::R270, Rotation::R270}}) {
+        s.rotation = fixed;
+        CHECK(effective_rotation(s, board, t.current()) == shown);
+      }
+    }
   }
+  // Leaning back at 45 degrees on a board on 2027-01-02, the noise of the
+  // sensor moved quarter_turn() between 3 and null at each read. The log
+  // keeps the 3.
+  {
+    constexpr board::Accel kIn{.x = -10640, .y = 720, .z = -10610};
+    constexpr board::Accel kOut{.x = -10600, .y = 720, .z = -10650};
+    CHECK(board::quarter_turn(kIn) == 3 && !board::quarter_turn(kOut));
+    std::optional<std::uint8_t> turn;
+    int lines = 0;
+    for (int i = 0; i < 20; ++i) {
+      const auto next = board::hold_turn(i % 2 == 0 ? kIn : kOut, turn);
+      lines += next != turn;
+      turn = next;
+    }
+    CHECK(turn == 3 && lines == 1);
+    // From flat the first choice still needs the full limit, and a flat
+    // device still lets go.
+    CHECK(!board::hold_turn(kOut, std::nullopt));
+    CHECK(!board::hold_turn({.x = -7000, .y = 0, .z = -14800}, turn));
+    CHECK(!board::hold_turn({.x = -1100, .y = -500, .z = -18800}, turn));
+  }
+  // The same between two quarters, and a real turn is taken at once.
+  for (const Pose &pose : kPoses) {
+    for (std::uint8_t last = 0; last < 4; ++last)
+      CHECK(board::hold_turn(pose.reads, last) == pose.quarter);
+  }
+  CHECK(board::hold_turn({.x = 11700, .y = 11500, .z = 0}, 0) == 0);
+  CHECK(board::hold_turn({.x = 11700, .y = 11500, .z = 0}, 1) == 1);
+  CHECK(board::hold_turn({.x = 11700, .y = 11500, .z = 0}, 2) == 1);
+  CHECK(board::hold_turn({.x = 13500, .y = 9300, .z = 0}, 0) == 1);
   // Lying flat keeps the picture where it is, face down or face up, where
   // the owner's board read az about -19000.
   for (const float z : {16384.0F, -19000.0F}) {
@@ -1980,6 +2036,14 @@ void test_profile() {
   p = kHost400x300;
   p.refresh.partials_per_full = 0;
   CHECK(refused(p, ProfileError::BadRefreshCaps));
+  // The table of the ePaper-3.97 from 2026-11-21 to 2027-01-02, one wrong
+  // sign. Without a sensor nobody reads the axes.
+  p = kHost800x480;
+  p.orientation.axes = {
+      .right = Axis::NegX, .down = Axis::PosY, .front = Axis::NegZ};
+  CHECK(refused(p, ProfileError::BadSensorAxes));
+  p.orientation.present = false;
+  CHECK(validate(p).has_value());
 
   // Every layout table matches the size and font scale it is named for.
   CHECK(kLayout400x300.width == 400 && kLayout400x300.height == 300);
@@ -2013,6 +2077,49 @@ void test_profile() {
   grey.depth = ColorDepth::Grey4;
   const auto bad = Canvas::create(frame, grey);
   CHECK(!bad && bad.error() == CanvasError::BadProfile);
+}
+
+// Every table a board can write. Only 24 are a turn of the sensor.
+void test_sensor_mounting() {
+  constexpr std::array<Axis, 6> kAll{Axis::PosX, Axis::NegX, Axis::PosY,
+                                     Axis::NegY, Axis::PosZ, Axis::NegZ};
+  const auto flip = [](Axis a) {
+    return static_cast<Axis>(std::to_underlying(a) ^ 1U);
+  };
+  // The plain cross product, as a second way to the answer.
+  const auto vec = [](Axis a) {
+    std::array<int, 3> v{};
+    v[std::to_underlying(a) / 2U] = std::to_underlying(a) % 2U == 0 ? 1 : -1;
+    return v;
+  };
+  int good = 0;
+  for (const Axis right : kAll)
+    for (const Axis down : kAll)
+      for (const Axis front : kAll) {
+        const auto r = vec(right);
+        const auto d = vec(down);
+        const auto f = vec(front);
+        const bool want = r[1] * d[2] - r[2] * d[1] == -f[0] &&
+                          r[2] * d[0] - r[0] * d[2] == -f[1] &&
+                          r[0] * d[1] - r[1] * d[0] == -f[2];
+        const SensorAxes axes{.right = right, .down = down, .front = front};
+        CHECK(is_mounting(axes) == want);
+        DisplayProfile p = kHost800x480;
+        p.orientation.axes = axes;
+        CHECK(validate(p).has_value() == want);
+        if (!want)
+          continue;
+        ++good;
+        // One wrong sign is always a mirror image.
+        CHECK(
+            !is_mounting({.right = flip(right), .down = down, .front = front}));
+        CHECK(
+            !is_mounting({.right = right, .down = flip(down), .front = front}));
+        CHECK(
+            !is_mounting({.right = right, .down = down, .front = flip(front)}));
+      }
+  CHECK(good == 24);
+  CHECK(is_mounting(SensorAxes{}));
 }
 
 // The policy never asks for a mode the caps lack, whatever the inputs.
@@ -2395,9 +2502,13 @@ void test_orientation() {
   // The mounting maps sensor axes to the panel. A sensor turned on the board
   // reads the same turn of the device the same way.
   for (const SensorAxes mounted :
-       {SensorAxes{.right = Axis::NegY, .down = Axis::PosX},
-        SensorAxes{.right = Axis::PosZ, .down = Axis::NegX},
-        SensorAxes{.right = Axis::NegX, .down = Axis::NegZ}}) {
+       {SensorAxes{
+            .right = Axis::NegY, .down = Axis::PosX, .front = Axis::NegZ},
+        SensorAxes{
+            .right = Axis::PosZ, .down = Axis::NegX, .front = Axis::PosY},
+        SensorAxes{
+            .right = Axis::NegX, .down = Axis::NegZ, .front = Axis::PosY}}) {
+    CHECK(is_mounting(mounted));
     for (const auto [deg, want] :
          {std::pair{90.0F, Rotation::R90}, std::pair{180.0F, Rotation::R180},
           std::pair{270.0F, Rotation::R270}}) {
@@ -3244,6 +3355,7 @@ int main() {
   test_phone_keys();
   test_restore_order();
   test_profile();
+  test_sensor_mounting();
   test_crowpanel_profile();
   test_epaper397_profile();
   test_policy_caps();

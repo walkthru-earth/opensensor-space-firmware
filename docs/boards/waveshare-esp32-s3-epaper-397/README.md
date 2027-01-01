@@ -141,44 +141,64 @@ the glass. Every change of the shown rotation logs one line.
 OS PANEL rotation=<0|90|180|270> source=<auto|setting>
 ```
 
-The schematic does not show how the IMU axes sit against the panel, and the
-Waveshare demo never maps them to a rotation. The first axis table
-`kImuToPanel` in `board_io.h` was a guess, IMU x along panel x and IMU y
-along panel y. On 2026-11-21 the owner reported that Auto turned the picture
-the wrong way round, and the board read `az` about -19000 lying face up. The
-x sign was flipped that day, so IMU x now runs against panel x and IMU y
-still runs along panel y. Only the sign of x changed, the picture for the
-upright and upside down poses is the same as before. The owner test below
-still has to confirm the new table. The display profile reads the same
-table, and `pixi run epaper-ui-test` checks that the tracker and the board's
-`quarter_turn()` agree on every pose. The board logs the raw axes on every
-change and every 30 s.
+### Which way up
+
+The mark is the USB-C socket, seen from the front. A picture is upright at each
+setting when the board stands like this.
+
+| Rotation | USB-C socket | BOOT and PWR keys | Rocker | Picture | IMU reads about |
+| --- | --- | --- | --- | --- | --- |
+| 0 | right | top | bottom | landscape | `ay` +16384, `quarter=0` |
+| 90 | top | left | right | portrait | `ax` -16384, `quarter=3` |
+| 180 | left | bottom | top | landscape | `ay` -16384, `quarter=2` |
+| 270 | bottom | right | left | portrait | `ax` +16384, `quarter=1` |
+
+Auto picks the row by itself. A fixed setting always shows its own row and does
+not ask the IMU.
+
+### Where the axis table comes from
+
+`kImuToPanel` in `board_io.h` says how the IMU sits against the panel. At
+rotation 0 panel right is IMU -x, panel down is IMU -y and the front of the glass
+is IMU -z. Three sources give it, and they agree.
+
+- **The data sheet and the vendor model.** The QMI8658A axes are right handed,
+  with x along the long side and pin 1 at the corner of -x and +y (data sheet
+  Rev A, figures 7 and 10). In the
+  [Waveshare STEP file](../../../hardware/parts/boards/waveshare-epaper-397.md#sources)
+  the chip (U2) is on the back, its long side along the long side of the board
+  and its pin 1 mark at the corner towards the USB socket and the keys. So IMU x
+  points away from the socket, IMU y to the edge with the keys and IMU z out of
+  the back.
+- **The panel.** At rotation 0 the socket is on the right. Another
+  [firmware for this board](https://github.com/werther41/inkpad) scans the panel
+  the same way, and its photos show it.
+- **The bench.** The owner saw the old table on 2027-01-02, see the
+  [bench record](bench-verified.md#2027-01-02-auto-rotation-upside-down-in-landscape).
+
+The first table (2026-11-20) was a guess, +x and +y, and it turned the picture the
+wrong way round. On 2026-11-21 only x was flipped. That was half of the fix. It gave
+a mirror image, which no mounting can give, so portrait was right and landscape was
+upside down. `ui::is_mounting()` now refuses such a table when the firmware is built,
+and `pixi run epaper-ui-test` checks all four positions.
+
+The board logs the raw axes on every change and every 30 s. A device that leans at
+a limit keeps its `quarter` in the log until it is about 8 degrees past it.
 
 ```text
 OS IMU ax=<x> ay=<y> az=<z> quarter=<0..3|null>
 ```
 
-**Owner test, opened 2026-11-20, about 10 minutes.** Set Rotation to Auto
-(Boot opens the popup, Down to the Rotation row, Press until it reads Auto,
-Boot closes it). With the board on USB and `pixi run capture` running (other serial
-programs can [restart the board](../../shared/development.md#opening-a-native-usb-port)), hold
-or stand the device still for 10 s in each of these poses and note the
-`OS IMU` and `OS PANEL rotation` lines and the picture.
-
-1. Landscape, held the way a fixed Rotation of 0 reads upright (check it
-   with Rotation 0 first if unsure).
-2. Turned a quarter clockwise, so the old bottom edge is on the left.
-3. Upside down.
-4. Turned a quarter counterclockwise from upright.
-5. Flat on the table, panel up.
-
-Expected with a correct table is `quarter=0`, `1`, `2`, `3` and `null` in that
-order, `OS PANEL rotation=0`, `270`, `180`, `90` for the first four with the
-picture upright each time, and no new rotation line in pose 5. If the order
-differs, the raw values show which IMU axis points down in each pose. Fix
-`kImuToPanel` and the static_asserts next to it, run `pixi run
-epaper-ui-test`, then record the result in the bench record. Until then the
-UI orientation is unverified.
+**Owner test, opened 2026-11-20, about 5 minutes.** The table of 2027-01-02 has not
+run on a board yet. Set Rotation to Auto (Boot opens the popup, Down to the Rotation
+row, Press until it reads Auto, Boot closes it). With the board on USB and
+`pixi run capture` running (other serial programs can
+[restart the board](../../shared/development.md#opening-a-native-usb-port)), let
+the device stand still for 10 s with the USB socket on the right, at the bottom,
+on the left and on top, and then lie flat with the panel up. The picture has to be
+upright each time, with `OS PANEL rotation=0`, `270`, `180` and `90` and
+`quarter=0`, `1`, `2` and `3`. Flat gives `quarter=null` and no new rotation line.
+Record the result in the bench record.
 
 ## Refresh time in the log
 

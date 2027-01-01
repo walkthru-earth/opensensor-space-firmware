@@ -93,6 +93,7 @@ enum class [[nodiscard]] ProfileError : std::uint8_t {
   LayoutMismatch,   // A layout is for another size or font scale.
   BadRefreshCaps,   // A partial window without partial refresh, or
                     // partial refresh with no partials_per_full bound.
+  BadSensorAxes,    // No sensor can sit like this, see is_mounting().
 };
 
 [[nodiscard]] std::expected<void, ProfileError>

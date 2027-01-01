@@ -62,7 +62,12 @@ On this frame USB-C and the TF slot are on the left edge (bx 0), the BOOT and PW
 keys on the bottom edge (by 0), the rocker on the top edge (by 60) and the
 module antenna at the right edge (bx 99.5). The desk stand uses this frame as
 it is, keys down and rocker up. Which edge Waveshare means as up is not in
-source, and the firmware turns the picture with its Auto rotation.
+source, and the firmware turns the picture with its Auto rotation. In this frame,
+keys down and USB-C on the left, the picture is upright at Rotation 180.
+
+The motion sensor U2 (QMI8658A) is on the back at bx 48.24 to 51.44, by 28.65 to
+31.30, bz -2.48 to -1.70. Its pin 1 mark is at bx 48.64, by 28.95, so its x points
+along +bx, its y along -by and its z along -bz.
 
 ## Envelope
 

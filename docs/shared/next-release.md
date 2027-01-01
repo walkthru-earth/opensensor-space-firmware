@@ -32,6 +32,12 @@ errors were mended.
 - **A CoreS3 without a battery no longer reports a battery at 0 percent.**
   `battery_percent` is now empty when there is no battery voltage, like
   `battery_mv`. Files that are written already keep the 0.
+- **Auto rotation of the ePaper-3.97 is right in landscape.** The picture was upside
+  down in both landscape positions, and right in both portrait ones. Every version
+  with Auto since 2026-11-21 has this fault, also v0.1.0 and v0.2.0. A fixed setting
+  of 0, 90, 180 or 270 stays as it is. If you chose one only because Auto was wrong,
+  you can go back to Auto. See
+  [Which way up](../boards/waveshare-esp32-s3-epaper-397/README.md#which-way-up).
 - When a store took everything but the description of the sensor
   (`collection.json`), the board tried again every 30 seconds for as long as that
   lasted. Now it waits longer each time, up to one hour. New data files do not

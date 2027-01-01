@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -159,12 +160,12 @@ struct Accel {
 // drawing back by the same number. In panel pixels, x to the right and y
 // down, gravity points to +y at 0, +x at 1, -y at 2 and -x at 3.
 //
-// How the IMU axes sit against the panel is not printed in the schematic and
-// the Waveshare demo never maps them to a rotation. The first guess, IMU x
-// along panel x and IMU y along panel y, turned the picture the wrong way
-// round on the owner's board, which read az about -19000 lying face up.
-// Since 2026-11-21 IMU x runs against panel x and IMU y along panel y. The
-// owner test in the board README still confirms it from the OS IMU lines.
+// The IMU sits on the back, so its z points into the panel, and a board that
+// lies face up reads az about -19000. Its pin 1 in the Waveshare STEP file
+// and the axes in the QMI8658A data sheet give the other two. IMU x points
+// away from the USB socket and IMU y to the edge with the BOOT and PWR keys.
+// At rotation 0 the socket is on the right and these keys are on top, so both
+// run against the panel axes. The board README has the whole derivation.
 struct ImuAxis {
   std::uint8_t axis = 0; // 0 x, 1 y, 2 z of the IMU
   std::int8_t sign = 1;
@@ -172,9 +173,11 @@ struct ImuAxis {
 struct ImuToPanel {
   ImuAxis x{};
   ImuAxis y{};
+  ImuAxis front{}; // Out of the glass to the viewer.
 };
 inline constexpr ImuToPanel kImuToPanel{.x = {.axis = 0, .sign = -1},
-                                        .y = {.axis = 1, .sign = 1}};
+                                        .y = {.axis = 1, .sign = -1},
+                                        .front = {.axis = 2, .sign = -1}};
 // Half a g in plane before a pose counts, so a nearly flat device reports
 // nothing rather than flicker between turns.
 inline constexpr std::int32_t kMinInPlane = 8192;
@@ -201,15 +204,41 @@ inline constexpr std::int32_t kMinInPlane = 8192;
     return static_cast<std::uint8_t>(gy > 0 ? 0 : 2);
   return static_cast<std::uint8_t>(gx > 0 ? 1 : 3);
 }
-static_assert(quarter_turn({.x = 0, .y = -16384, .z = 0}) == 0);
+// The USB socket on the right, below, on the left and on top.
+static_assert(quarter_turn({.x = 0, .y = 16384, .z = 0}) == 0);
 static_assert(quarter_turn({.x = 16384, .y = 0, .z = 0}) == 1);
-static_assert(quarter_turn({.x = 0, .y = 16384, .z = 0}) == 2);
+static_assert(quarter_turn({.x = 0, .y = -16384, .z = 0}) == 2);
 static_assert(quarter_turn({.x = -16384, .y = 0, .z = 0}) == 3);
+// Read on a board on 2027-01-02, when the old table drew it upside down.
+static_assert(quarter_turn({.x = -384, .y = 13126, .z = -9654}) == 0);
 // Face up the owner's board read az about -19000, flat, no turn.
+static_assert(imu_axis({.x = 0, .y = 0, .z = -19000}, kImuToPanel.front) > 0);
 static_assert(!quarter_turn({.x = 0, .y = 0, .z = -19000}));
 static_assert(!quarter_turn({.x = 0, .y = 0, .z = 16384}));
 static_assert(!quarter_turn({.x = 4000, .y = -4000, .z = 15000}));
 static_assert(!quarter_turn({.x = -32768, .y = -32768, .z = -32768}));
+
+// quarter_turn() for the log. A device that leans at a limit jumps between
+// two answers with the noise of the sensor, so the last one stays until its
+// pull falls below three quarters of the limit, about 37 degrees instead of
+// 45. The picture has its own rule in ui::OrientationTracker.
+[[nodiscard]] constexpr std::optional<std::uint8_t>
+hold_turn(Accel a, std::optional<std::uint8_t> last) {
+  if (last) {
+    const std::int32_t gx = -imu_axis(a, kImuToPanel.x);
+    const std::int32_t gy = -imu_axis(a, kImuToPanel.y);
+    const bool upright = *last % 2 == 0;
+    const std::int32_t along = upright ? gy : gx;
+    const std::int32_t pull = *last < 2 ? along : -along;
+    const std::int32_t side = upright ? gx : gy;
+    const std::int32_t z = a.z;
+    const std::int32_t limit =
+        std::max({kMinInPlane, side < 0 ? -side : side, z < 0 ? -z : z});
+    if (pull * 4 >= limit * 3)
+      return last;
+  }
+  return quarter_turn(a);
+}
 
 // Board task, called every loop. About every 500 ms it reads the
 // accelerometer and caches the quarter turn, and returns that read for

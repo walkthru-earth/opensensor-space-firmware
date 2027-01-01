@@ -23,6 +23,8 @@ std::expected<void, ProfileError> validate(const DisplayProfile &p) {
   if ((p.refresh.partial_window && !p.refresh.partial) ||
       (p.refresh.partial && p.refresh.partials_per_full == 0))
     return std::unexpected(ProfileError::BadRefreshCaps);
+  if (p.orientation.present && !is_mounting(p.orientation.axes))
+    return std::unexpected(ProfileError::BadSensorAxes);
   return {};
 }
 
@@ -38,6 +40,8 @@ const char *to_string(ProfileError e) {
     return "layout-mismatch";
   case ProfileError::BadRefreshCaps:
     return "bad-refresh-caps";
+  case ProfileError::BadSensorAxes:
+    return "bad-sensor-axes";
   }
   return "unknown";
 }

@@ -38,10 +38,11 @@ trial's settings or pins.
   (`board::read_orientation()`) and the raw counts (`board::last_accel()`)
   for any task. Under Rotation Auto the UI task feeds the cached counts to
   the shared tracker, which owns hysteresis and the 2 s stability window. The
-  UI task never reads the I2C bus. The axis table `kImuToPanel` had its x
-  sign flipped on 2026-11-21 after the owner report and stays unverified
-  until the owner test in the board README passes. The board must keep
-  logging when the IMU does not answer.
+  UI task never reads the I2C bus. The axis table `kImuToPanel` comes from
+  the data sheet and the Waveshare STEP file, the board README has the
+  derivation. Never change one sign of it alone, that is a mirror image and
+  `ui::is_mounting()` refuses it. The board must keep logging when the IMU
+  does not answer.
 - The board task polls the TG28 PMIC about every 30 s (`board::poll_power`)
   and caches the battery charge, `board::last_battery()` gives it to any
   task. The UI header draws it, and no battery or no percent draws no icon.

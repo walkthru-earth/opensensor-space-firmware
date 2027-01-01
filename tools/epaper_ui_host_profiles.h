@@ -45,7 +45,9 @@ inline constexpr DisplayProfile kHost800x480{
     .rotated_layout = &kLayout480x800,
     .mount = Rotation::R0,
     .orientation = {.present = true,
-                    .axes = {.right = Axis::PosX, .down = Axis::NegY}},
+                    .axes = {.right = Axis::PosX,
+                             .down = Axis::NegY,
+                             .front = Axis::PosZ}},
 };
 
 } // namespace opensensor::ui::host
