@@ -2764,14 +2764,14 @@ struct FakeStorage final : StoragePort {
 
   std::expected<PlanReply, StorageError>
   plan(std::string_view own_thing, std::uint32_t ledger_id, std::int64_t utc_s,
-       bool offer_refused = false) override {
+       bool offer_refused = false, std::string_view first = {}) override {
     if (!ready)
       return std::unexpected(StorageError::NotReady);
     fs.ledger = ledger_id;
     plans_for.push_back(ledger_id);
     summary.ledger = ledger_id;
     return planner.plan(fs, own_thing, ledger_id, utc_s, &summary,
-                        offer_refused);
+                        offer_refused, first);
   }
   std::expected<std::size_t, StorageError>
   read(const PlannedObject &object, std::uint64_t offset,
@@ -2875,11 +2875,10 @@ struct ChangingStorage final : StoragePort {
   std::vector<LedgerEntry> &entries;
   int change_from_read = 0;
 
-  std::expected<PlanReply, StorageError> plan(std::string_view thing,
-                                              std::uint32_t ledger,
-                                              std::int64_t utc_s,
-                                              bool offer_refused) override {
-    return inner.plan(thing, ledger, utc_s, offer_refused);
+  std::expected<PlanReply, StorageError>
+  plan(std::string_view thing, std::uint32_t ledger, std::int64_t utc_s,
+       bool offer_refused, std::string_view first) override {
+    return inner.plan(thing, ledger, utc_s, offer_refused, first);
   }
   std::expected<std::size_t, StorageError>
   read(const PlannedObject &object, std::uint64_t offset,
@@ -4504,15 +4503,16 @@ void test_engine_remembered_replaced() {
   Engine e(kRootConfig, target, hash, cloud, storage);
   cloud.fail_next = {TransportError::Timeout, true};
   CHECK(put_step(e, running()).state == State::Backoff);
-  // An older file comes back to the card and goes first.
+  // An older file comes back to the card, but the first one has no answer yet,
+  // so that one goes first.
   fs.card[p0] = std::string(50, 'z');
   storage.planner.changed(p0, 1);
-  // Its own answer is lost as well, so it takes the place of the first.
+  CHECK(put_step(e, running(kHour)).verdict == Verdict::Exists);
+  CHECK(!fs.sent_put);
   cloud.fail_next = {TransportError::Timeout, true};
-  CHECK(put_step(e, running(kHour)).state == State::Backoff);
-  CHECK(put_step(e, running(2 * kHour)).verdict == Verdict::Exists);
-  CHECK(put_step(e, running(3 * kHour)).verdict == Verdict::Taken);
-  CHECK(e.status().done == 1 && e.status().taken == 1 && !fs.sent_put);
+  CHECK(put_step(e, running(2 * kHour)).state == State::Backoff);
+  CHECK(put_step(e, running(3 * kHour)).verdict == Verdict::Exists);
+  CHECK(e.status().done == 2 && e.status().taken == 0 && !fs.sent_put);
 
   // The same name and size, one byte apart.
   MemFs other;
@@ -4524,6 +4524,124 @@ void test_engine_remembered_replaced() {
   CHECK(put_step(f, running()).state == State::Backoff);
   other.card[p1].back() = 'b';
   CHECK(put_step(f, running(kHour)).verdict == Verdict::Taken);
+}
+
+// A stored file whose answer was lost goes again before every older file, also
+// after a restart and when those lose their answers too. So each Parquet and
+// each Item is complete in the end and none is `taken`.
+void test_engine_lost_answer_first() {
+  RefSha256 hash;
+  const std::string p1 = dated(26, 2300);
+  const std::string s1 = sidecar_of(p1);
+  const std::string same_day = dated(26, 1000);
+  const std::string day_before = dated(25, 1000);
+  const auto item = item_json("2026-10-26T23:00:00Z", "2026-10-26T23:14:50Z");
+  enum class Loss { Answer, Ledger };
+  const auto stored = [](const RecordingCloud &store, const std::string &name) {
+    return std::ranges::any_of(store.objects, [&](const auto &object) {
+      return object.first.ends_with(encoded(name));
+    });
+  };
+  for (const Loss loss : {Loss::Answer, Loss::Ledger})
+    for (const std::string &lost : {p1, s1})
+      for (const std::string &older : {same_day, day_before})
+        for (const bool restart : {false, true})
+          for (const Source root : {Source::Card, Source::Flash}) {
+            MemFs fs;
+            auto &files = root == Source::Card ? fs.card : fs.flash;
+            files[p1] = std::string(100, 'a');
+            files[s1] = item;
+            RecordingCloud cloud;
+            FakeTarget target = static_target(kAwsTarget);
+            std::optional<FakeStorage> storage(std::in_place, fs);
+            std::optional<Engine> e(std::in_place, kRootConfig, target, hash,
+                                    cloud, *storage);
+            std::uint64_t at = kHour;
+            if (lost == s1)
+              CHECK(put_step(*e, running(at)).verdict == Verdict::Created);
+            const auto lose = [&] {
+              if (loss == Loss::Answer)
+                cloud.fail_next =
+                    TransportFailure{TransportError::Timeout, true};
+              storage->fail_record = loss == Loss::Ledger;
+              const auto r = put_step(*e, running(at += 2 * kHour));
+              storage->fail_record = false;
+              CHECK(r.state == State::Backoff && fs.sent_put);
+              return r;
+            };
+            CHECK(lose().kind ==
+                  (lost == p1 ? ObjectKind::Parquet : ObjectKind::Sidecar));
+            fs.card[older] = std::string(50, 'z');
+            fs.card[sidecar_of(older)] = item;
+            storage->planner.changed(older, 2);
+            if (restart) {
+              e.reset();
+              storage.emplace(fs);
+              e.emplace(kRootConfig, target, hash, cloud, *storage);
+            }
+            auto r = put_step(*e, running(at += 2 * kHour));
+            CHECK(r.verdict == Verdict::Exists &&
+                  r.kind ==
+                      (lost == p1 ? ObjectKind::Parquet : ObjectKind::Sidecar));
+            // The files are counted before any of them goes.
+            CHECK(!fs.sent_put && e->status().queued != kQueuedUnknown);
+            // Then the older ones, each with a lost answer as well.
+            for (const ObjectKind kind :
+                 {ObjectKind::Parquet, ObjectKind::Sidecar}) {
+              CHECK(lose().kind == kind);
+              r = put_step(*e, running(at += 2 * kHour));
+              CHECK(r.verdict == Verdict::Exists && r.kind == kind);
+            }
+            for (int i = 0; i < 20 && r.state != State::Idle; ++i)
+              r = put_step(*e, running(at += 2 * kHour));
+            CHECK(e->status().state == State::Idle && e->status().queued == 0 &&
+                  e->status().taken == 0);
+            for (const std::string &name : {p1, s1, older, sidecar_of(older)}) {
+              CHECK(stored(cloud, name));
+              CHECK(!fs.ledger_of(name).contains(" taken ") &&
+                    !fs.ledger_of(name).contains(" unsent "));
+            }
+          }
+  // The file left the card, so the older one goes. When it comes back it is
+  // still the remembered one.
+  MemFs fs;
+  fs.card[p1] = std::string(100, 'a');
+  fs.card[same_day] = std::string(50, 'z');
+  RecordingCloud cloud;
+  FakeTarget target = static_target(kAwsTarget);
+  FakeStorage storage(fs);
+  Engine e(kRootConfig, target, hash, cloud, storage);
+  CHECK(put_step(e, running(kHour)).verdict == Verdict::Created);
+  cloud.fail_next = TransportFailure{TransportError::Timeout, true};
+  CHECK(put_step(e, running(2 * kHour)).state == State::Backoff);
+  fs.card.erase(p1);
+  fs.card[day_before] = std::string(50, 'y');
+  storage.planner.changed(day_before, 1);
+  CHECK(put_step(e, running(3 * kHour)).verdict == Verdict::Created);
+  CHECK(stored(cloud, day_before) && fs.sent_put);
+  fs.card[p1] = std::string(100, 'a');
+  storage.planner.changed(p1, 1);
+  CHECK(put_step(e, running(4 * kHour)).verdict == Verdict::Exists);
+  CHECK(!fs.sent_put && e.status().taken == 0);
+  // An entry that NVS could not erase names a file the ledger has. It does not
+  // go again, and it holds nothing up.
+  const std::string last = dated(27, 800);
+  fs.card[last] = std::string(70, 'x');
+  storage.planner.changed(last, 1);
+  cloud.fail_next = TransportFailure{TransportError::Timeout, true};
+  CHECK(put_step(e, running(5 * kHour)).state == State::Backoff);
+  storage.fail_save = true;
+  CHECK(put_step(e, running(6 * kHour)).verdict == Verdict::Exists);
+  CHECK(fs.sent_put.has_value());
+  const auto sent = cloud.objects.size();
+  const std::string next = dated(27, 815);
+  fs.card[next] = std::string(60, 'w');
+  FakeStorage fresh(fs);
+  fresh.render_error = RenderError::NoFile;
+  Engine f(kRootConfig, target, hash, cloud, fresh);
+  CHECK(put_step(f, running(7 * kHour)).verdict == Verdict::Created);
+  CHECK(put_step(f, running(8 * kHour)).state == State::Idle);
+  CHECK(cloud.objects.size() == sent + 1 && f.status().queued == 0);
 }
 
 // The Item goes after a Parquet that is sent or exists, never after a taken
@@ -6110,11 +6228,10 @@ void test_engine_flash_source() {
     std::string name;
     explicit Mover(FakeStorage &s, std::string n)
         : inner(s), name(std::move(n)) {}
-    std::expected<PlanReply, StorageError> plan(std::string_view t,
-                                                std::uint32_t l,
-                                                std::int64_t utc,
-                                                bool offer_refused) override {
-      return inner.plan(t, l, utc, offer_refused);
+    std::expected<PlanReply, StorageError>
+    plan(std::string_view t, std::uint32_t l, std::int64_t utc,
+         bool offer_refused, std::string_view first) override {
+      return inner.plan(t, l, utc, offer_refused, first);
     }
     std::expected<bool, StorageError> load_put(std::string_view own_thing,
                                                SentPut &out) override {
@@ -9533,6 +9650,7 @@ int main(int argc, char **argv) {
   test_engine_remembered_put();
   test_engine_not_remembered();
   test_engine_remembered_replaced();
+  test_engine_lost_answer_first();
   test_engine_collection_mobility();
   test_latest_item_ties();
   test_engine_taken_item();

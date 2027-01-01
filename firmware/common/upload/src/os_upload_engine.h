@@ -136,10 +136,11 @@ public:
   // sidecar of a name the store had before or refused is `read_only`.
   // `ledger` is the destination's ledger_id, whose ledger files say what is
   // already up. Files of the slot `utc_s` falls in wait. `offer_refused` starts
-  // one more offer of the refused files, see Planner::plan().
+  // one more offer of the refused files and `first` is the remembered PUT,
+  // which goes before every other, see Planner::plan().
   [[nodiscard]] virtual std::expected<PlanReply, StorageError>
   plan(std::string_view own_thing, std::uint32_t ledger, std::int64_t utc_s,
-       bool offer_refused) = 0;
+       bool offer_refused, std::string_view first) = 0;
   // Up to `out.size()` bytes of a planned file from `offset`.
   [[nodiscard]] virtual std::expected<std::size_t, StorageError>
   read(const PlannedObject &object, std::uint64_t offset,

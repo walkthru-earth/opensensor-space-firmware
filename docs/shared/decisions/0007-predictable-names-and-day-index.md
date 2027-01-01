@@ -217,8 +217,14 @@ must match all four. In NVS the name is packed to 4 bytes and the entry to 24.
 - **Not remembered**, after a failed DNS, connect or TLS, a busy client, a body cut
   or a read error before its end, any 3xx or 4xx, 412 included, throttling such
   as 503 `SlowDown`, or a 2xx when the bytes sent are not the bytes hashed before.
-- Such a result changes nothing, so an earlier remembered PUT stays. A new one
-  replaces it, and the old file can then give one false `taken`.
+- Such a result changes nothing, so an earlier remembered PUT stays, and so it does
+  when another file goes up.
+- **The remembered file goes first**, before every older one. So no second answer
+  can be lost before the first one is known, and one place is enough. Images up to
+  v0.2.0 send an older file that comes back first. That replaced the remembered PUT, and
+  the file then gave a false `taken` and its Item was never sent. Only when the
+  file is gone from the board do others go before it. If one of those loses its
+  answer and the file comes back, it can still give one false `taken`.
 - **Cleared** when its ledger line is written, when the target changes and at a
   factory reset.
 - A lost answer, a 5xx and a failed ledger write also go to NVS `osup/put`, read

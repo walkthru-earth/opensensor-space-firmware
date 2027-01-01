@@ -124,11 +124,13 @@ public:
   // (#340). Without a refused file it does nothing. Else it starts a new census
   // that counts these files as pending, so `refused` starts at 0 and grows with
   // each one the store refuses again. Each file has it once, a reset ends
-  // it, and it never starts by itself.
+  // it, and it never starts by itself. `first` is the remembered PUT, empty for
+  // none. Once the census is over it goes before every older file, so the
+  // engine never has to remember a second one.
   [[nodiscard]] std::expected<PlanReply, StorageError>
   plan(ArchiveFs &fs, std::string_view own_thing, std::uint32_t destination,
        std::int64_t utc_s, CensusSink *sink = nullptr,
-       bool offer_refused = false);
+       bool offer_refused = false, std::string_view first = {});
 
   // A new card mount or a boot. Starts a new census.
   void reset();
@@ -176,6 +178,8 @@ private:
     std::size_t recorded = 0;
   };
 
+  // The day folder of a Parquet or Item name.
+  [[nodiscard]] static std::optional<Day> day_of(std::string_view name);
   [[nodiscard]] static std::expected<std::optional<Day>, StorageError>
   next_day(ArchiveFs &fs, std::string_view thing, std::uint32_t from);
   [[nodiscard]] std::expected<Loaded, StorageError>

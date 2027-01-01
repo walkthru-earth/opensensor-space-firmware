@@ -68,6 +68,8 @@ struct Job {
   std::int64_t utc_s = 0;
   // Plan offers the refused files once more.
   bool offer_refused = false;
+  // The remembered PUT, which Plan offers first. Empty for none.
+  std::string_view first{};
   // The remembered PUT, for LoadPut and SavePut. SavePut without one erases.
   up::SentPut *load = nullptr;
   const up::SentPut *save = nullptr;
@@ -361,7 +363,7 @@ void run(Job &j, bool storage_ready) {
   case Kind::Plan:
     if (auto *p = planner())
       j.plan = p->plan(archive, start_config.thing, j.ledger, j.utc_s,
-                       render::census(j.ledger), j.offer_refused);
+                       render::census(j.ledger), j.offer_refused, j.first);
     else
       j.plan = std::unexpected(up::StorageError::Io);
     return;
@@ -440,12 +442,13 @@ class WorkerPort final : public up::StoragePort {
 public:
   std::expected<up::PlanReply, up::StorageError>
   plan(std::string_view, std::uint32_t ledger, std::int64_t utc_s,
-       bool offer_refused) override {
+       bool offer_refused, std::string_view first) override {
     // The worker plans for the logger's own Thing, the same id.
     Job j{.kind = Kind::Plan,
           .ledger = ledger,
           .utc_s = utc_s,
-          .offer_refused = offer_refused};
+          .offer_refused = offer_refused,
+          .first = first};
     if (!call(j))
       return std::unexpected(up::StorageError::NotReady);
     return j.plan;

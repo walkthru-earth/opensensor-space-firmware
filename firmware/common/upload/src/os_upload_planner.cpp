@@ -239,10 +239,10 @@ bool Planner::has_refused_line(std::string_view name) const {
   return ledger.refused(name);
 }
 
-void Planner::changed(std::string_view name, std::uint32_t new_objects) {
+std::optional<Planner::Day> Planner::day_of(std::string_view name) {
   const auto kind = admit_object(name, {});
   if (!kind || (*kind != ObjectKind::Parquet && *kind != ObjectKind::Sidecar))
-    return;
+    return std::nullopt;
   // "thing=<id>/year=YYYY/month=MM/day=DD/<file>".
   const std::string_view rest = name.substr(name.find('/') + 1);
   const int year = folder_value(rest.substr(0, 9), "year", 4, kFirstYear,
@@ -250,8 +250,15 @@ void Planner::changed(std::string_view name, std::uint32_t new_objects) {
   const int month = folder_value(rest.substr(10, 8), "month", 2, 1, 12);
   const int day = folder_value(rest.substr(19, 6), "day", 2, 1, 31);
   if (year < 0 || month < 0 || day < 0)
+    return std::nullopt;
+  return Day{.year = year, .month = month, .day = day};
+}
+
+void Planner::changed(std::string_view name, std::uint32_t new_objects) {
+  const auto day = day_of(name);
+  if (!day)
     return;
-  const Day d{.year = year, .month = month, .day = day};
+  const Day d = *day;
   if (d.order() < cursor_) {
     // The walk goes back and passes days with waiting files again. It starts at
     // the first of them, so it counts each of them once.
@@ -506,7 +513,7 @@ Planner::load_day(ArchiveFs &fs, std::string_view thing, const Day &day,
 std::expected<PlanReply, StorageError>
 Planner::plan(ArchiveFs &fs, std::string_view own_thing,
               std::uint32_t destination, std::int64_t utc_s, CensusSink *sink,
-              bool offer_refused) {
+              bool offer_refused, std::string_view first) {
   if (!ledger_known_ || destination != ledger_) {
     // Another destination, so another ledger. Its files are counted and
     // walked from the start (decision 0006, one active target).
@@ -523,6 +530,29 @@ Planner::plan(ArchiveFs &fs, std::string_view own_thing,
     census_begun_ = true;
     if (sink)
       sink->begin();
+  }
+  if (const auto day = census ? std::nullopt : day_of(first)) {
+    const auto loaded = load_day(fs, own_thing, *day, nullptr);
+    if (!loaded)
+      return std::unexpected(loaded.error());
+    const auto files = buffers_.candidates.first(loaded->files);
+    const auto at = std::ranges::find(files, first, &Candidate::name);
+    // A file with a `refused` line stays in the order of the second offers.
+    PlannedObject object;
+    if (at != files.end() && at->bytes > 0 &&
+        !std::ranges::contains(buffers_.recorded.first(loaded->recorded),
+                               first) &&
+        object.set(first)) {
+      object.bytes = at->bytes;
+      object.kind = first.ends_with(sync::kParquetSuffix) ? ObjectKind::Parquet
+                                                          : ObjectKind::Sidecar;
+      object.source =
+          buffers_.sources[static_cast<std::size_t>(at - files.begin())];
+      return PlanReply{.next = object,
+                       .queued = queued_,
+                       .taken = taken_,
+                       .refused = refused_};
+    }
   }
   const std::uint32_t from = census ? census_from_ : cursor_;
   const auto day = next_day(fs, own_thing, from);

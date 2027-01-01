@@ -248,7 +248,11 @@ shared product would get. No such gateway exists.
   before the end of the body or for a 3xx or 4xx, that would hide a lost file
   as `exists`. NVS `osup/put` keeps it over a restart, in 24 bytes, because a
   larger entry costs more of the little NVS a CoreS3 has free. It is cleared when the
-  ledger line of its name is written and when the ledger id changes.
+  ledger line of its name is written and when the ledger id changes. There is
+  one place only, so `Planner::plan()` offers that name (`first`) before every
+  older file once the census is over. Never let another PUT go before it, and never
+  remember a file that has its ledger line, or the first file reads as `taken` and its
+  Item is never sent.
 - The engine copies the target into its own `StoredTarget` when
   `generation()` or `reloads()` changes and wipes secrets on change, forget
   and destruction. `reloads()` moves each time the config side checks the

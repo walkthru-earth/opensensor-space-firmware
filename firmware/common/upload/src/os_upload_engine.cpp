@@ -661,7 +661,8 @@ std::optional<StepResult> Engine::run(const Environment &env) {
   if (const auto restored = restore_put(); !restored)
     return storage_failed(restored.error());
   const auto plan =
-      storage_.plan(config_.thing, ledger_, env.utc_s, offer_refused_);
+      storage_.plan(config_.thing, ledger_, env.utc_s, offer_refused_,
+                    sent_known_ ? sent_.view() : std::string_view{});
   if (!plan)
     return storage_failed(plan.error());
   offer_refused_ = false;
@@ -744,8 +745,6 @@ std::optional<StepResult> Engine::run(const Environment &env) {
   const bool refused = put_result.verdict == Verdict::Refused;
   if ((created || refused) && !as_hashed)
     return stop_or_back_off(ErrClass::Io);
-  if (created)
-    remember(object, put_result.crc, false);
   const bool taken = put_result.verdict == Verdict::Taken;
   const LedgerEntry entry{
       .name = object.view(),
