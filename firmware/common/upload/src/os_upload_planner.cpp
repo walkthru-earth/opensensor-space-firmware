@@ -281,14 +281,15 @@ void Planner::recorded(const LedgerEntry &entry) {
     note_latest(entry.name, *entry.extent);
   if (entry.unsent())
     return;
-  const bool stays = entry.taken() || entry.refused();
   const std::string_view stem = stem_of(entry.name);
   const bool later = entry.refused() &&
                      stem > std::string_view(offered_.data(), offered_size_);
   // The file without an answer went before its turn. The refused files before
   // it still wait for theirs, so this one is offered again and counted then.
-  const bool again = later && ahead_ && offering_;
-  if (stays && !again) {
+  if (later && ahead_ && offering_)
+    return;
+  const bool stays = entry.taken() || entry.refused();
+  if (stays) {
     std::uint32_t &count = entry.taken() ? taken_ : refused_;
     if (count < kQueuedUnknown - 1)
       ++count;
@@ -313,9 +314,7 @@ void Planner::recorded(const LedgerEntry &entry) {
         gone = 0;
     }
   }
-  if (again)
-    --gone;
-  else if (later) {
+  if (later) {
     std::ranges::copy(stem, offered_.begin());
     offered_size_ = stem.size();
   }

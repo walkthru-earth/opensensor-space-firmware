@@ -6225,8 +6225,6 @@ void test_engine_retry_refuses_lost_answer() {
   for (const bool had_line : {false, true}) {
     Moved m;
     m.cloud.objects.clear();
-    m.fs.card.erase(m.p4);
-    m.fs.card.erase(sidecar_of(m.p4));
     refuse(m, m.p1);
     refuse(m, m.p2);
     FakeStorage storage(m.fs);
@@ -6255,16 +6253,20 @@ void test_engine_retry_refuses_lost_answer() {
       return storage.planner.queued() == queued &&
              storage.planner.refused() == refused;
     };
-    // The Item of a file with a `refused` line is not in `queued`.
-    CHECK(counts(had_line ? 3 : 4, 0));
+    // The Item of a file with a `refused` line is not in `queued`. The newest
+    // pair waits behind all of them unless it went up before.
+    const std::uint32_t rest = had_line ? 0 : 2;
+    const std::uint32_t own = had_line ? 1 : 2;
+    CHECK(counts(2 + own + rest, 0));
     CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Refused);
-    CHECK(m.puts_of(m.p3) == before + 1 && counts(3, 0) && !m.fs.sent_put);
-    for (const std::uint32_t queued : {3, 2, 2, 1}) {
+    CHECK(m.puts_of(m.p3) == before + 1 && counts(2 + own + rest, 0) &&
+          !m.fs.sent_put);
+    for (const std::uint32_t queued : {2, 1, 1, 0}) {
       CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Created);
-      CHECK(counts(queued, 0));
+      CHECK(counts(queued + own + rest, 0));
     }
     CHECK(put_step(e, running(m.now_ms++)).verdict == Verdict::Refused);
-    CHECK(m.puts_of(m.p3) == before + 2 && counts(0, 1));
+    CHECK(m.puts_of(m.p3) == before + 2 && counts(rest, 1));
     (void)m.finish(e);
     CHECK(m.puts_of(m.p3) == before + 2 && lines_of(m.fs, m.p3) == 1);
     CHECK(e.status().refused == 1 && e.status().queued == 0);
