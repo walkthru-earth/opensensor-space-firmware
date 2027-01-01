@@ -410,6 +410,7 @@ private:
   // store that fails only them holds no data file up.
   PolicyState collection_policy_{};
   ErrClass collection_err_ = ErrClass::None;
+  ErrCode collection_code_{};
   ErrClass stop_err_ = ErrClass::None;
   bool collection_due_ = true;
   // Files from this order() on wait until the monotonic time. RAM only, so a

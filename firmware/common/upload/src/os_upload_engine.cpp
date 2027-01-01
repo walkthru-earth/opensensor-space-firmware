@@ -514,11 +514,13 @@ Engine::PutResult Engine::put_once(ObjectKind kind, std::string_view key,
   const std::string_view code = error_code(reply);
   const bool header = precondition_for(resolved_, kind) != Precondition::None;
   // A body with a second code is damaged, so it neither refuses a file nor
-  // makes it wait for its day.
+  // makes it wait for its day. Nor does one that was cut wait, as the rest may
+  // hold a second code.
   const bool one_code = reply.find("<Code>") == reply.rfind("<Code>");
   const auto not_before =
-      one_code ? file_too_early(kind, response->status, code, reply, utc_s)
-               : std::nullopt;
+      one_code && !response->truncated
+          ? file_too_early(kind, response->status, code, reply, utc_s)
+          : std::nullopt;
   const Reply verdict =
       not_before ? Reply{.verdict = Verdict::Early}
       : one_code && file_refused(kind, response->status, code)
@@ -832,6 +834,7 @@ StepResult Engine::run_collection(const Environment &env) {
     if (status_.err != collection_err_) {
       clear_backoff();
       status_.err = collection_err_;
+      status_.code = collection_code_;
     }
     status_.state = State::Backoff;
     return {.state = State::Backoff, .err = collection_err_};
@@ -841,6 +844,7 @@ StepResult Engine::run_collection(const Environment &env) {
   const auto failed = [&](ErrClass err) {
     fail(collection_policy_, err, env);
     collection_err_ = err;
+    collection_code_ = status_.code;
   };
   StepResult out{.state = State::Uploading};
   const Destination dest{.tree = config_.tree,

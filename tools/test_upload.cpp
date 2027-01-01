@@ -2575,6 +2575,7 @@ struct RecordingCloud final : Transport {
     const auto reply = [&](int status, std::string_view text) {
       resp.status = status;
       resp.body_bytes = std::min(text.size(), out.size());
+      resp.truncated = text.size() > out.size();
       std::memcpy(out.data(), text.data(), resp.body_bytes);
       return resp;
     };
@@ -5904,7 +5905,8 @@ void test_engine_collection_backoff() {
 void test_engine_collection_holds_no_file() {
   Moved m;
   m.cloud.objects.clear();
-  m.cloud.answers[Moved::object(kOwnCollection)] = {503, ""};
+  m.cloud.answers[Moved::object(kOwnCollection)] = {
+      503, "<Error><Code>InternalError</Code></Error>"};
   FakeStorage storage(m.fs);
   Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
   const auto until_rest = [&](std::uint64_t at) {
@@ -5934,7 +5936,7 @@ void test_engine_collection_holds_no_file() {
   auto r = until_rest(tried + 2000);
   CHECK(r.state == State::Backoff && r.err == ErrClass::Server && !r.attempted);
   CHECK(page_of(e).contains("\"state\":\"backoff\",\"collection\":\"ok\","
-                            "\"err\":\"server\",\"code\":\"\""));
+                            "\"err\":\"server\",\"code\":\"InternalError\""));
   CHECK(e.status().retry_s == 238 && e.status().queued == 0);
   // A walk in the backoff does not flicker on page 11.
   const std::string p6 = dated(27, 815);
@@ -5983,6 +5985,24 @@ void test_engine_collection_holds_no_file() {
   storage.planner.changed(p8, 1);
   CHECK(until_rest(at + 30003).err == ErrClass::Server);
   CHECK(m.puts_of(kOwnCollection) == 8 && e.status().retry_s == 30);
+}
+
+// A reply that is longer than the buffer is cut, so a second code in it is not
+// seen. It is a 429 like any other.
+void test_engine_early_cut_reply() {
+  for (const bool cut : {false, true}) {
+    Moved m;
+    m.cloud.objects.clear();
+    const std::string body =
+        early_body(kDayAfter) + std::string(cut ? 8192 : 0, ' ');
+    m.cloud.answers[Moved::object(m.p1)] = {429, body};
+    FakeStorage storage(m.fs);
+    Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+    const auto r = put_step(e, running());
+    CHECK(m.puts_of(m.p1) == 1);
+    CHECK((r.verdict == Verdict::Early) == !cut);
+    CHECK((r.err == ErrClass::Throttled) == cut);
+  }
 }
 
 // Another card has none of the files that wait, so page 11 names no time.
@@ -10164,6 +10184,7 @@ int main(int argc, char **argv) {
   test_engine_collection_backoff();
   test_engine_collection_holds_no_file();
   test_engine_early_other_card();
+  test_engine_early_cut_reply();
   test_engine_early_once();
   test_engine_early_older();
   test_planner_wait_changes();

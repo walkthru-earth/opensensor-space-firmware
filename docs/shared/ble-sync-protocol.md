@@ -1383,8 +1383,8 @@ Item.
 - The wait is in memory only. After a restart, a new target or `up.retry` the
   device tries one file and hears it again.
 - `NotBefore` has to be there once, be exactly `YYYY-MM-DDTHH:MM:SSZ`, be later
-  than now and at most 3 days away. If not, or when the body has a second `Code`,
-  the answer is `throttled` like any other 429. So is this answer for the
+  than now and at most 3 days away. If not, or when the body has a second `Code`
+  or is over 4096 bytes, the answer is `throttled` like any other 429. So is this answer for the
   Collection, README.md, AGENTS.md or a probe.
 
 Images up to v0.2.0 read this answer as `throttled`. They lose no file, but while
