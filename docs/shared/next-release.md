@@ -31,7 +31,8 @@ errors were mended.
 
 - When a store took everything but the description of the sensor
   (`collection.json`), the board tried again every 30 seconds for as long as that
-  lasted. Now it waits longer each time, up to one hour.
+  lasted. Now it waits longer each time, up to one hour. New data files do not
+  wait for that, they still go up at once.
 
 ## Not tested
 

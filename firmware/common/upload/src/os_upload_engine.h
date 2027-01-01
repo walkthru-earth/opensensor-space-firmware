@@ -378,7 +378,11 @@ private:
   void end_file_wait();
   void clear_backoff();
   void succeed(std::uint64_t bytes, std::int64_t utc_s);
-  void fail(ErrClass err, std::uint64_t mono_ms, std::int64_t utc_s);
+  // The backoff goes to `policy`, a stop always to policy_.
+  void fail(PolicyState &policy, ErrClass err, const Environment &env);
+  // True during the backoff of `policy`. Sets retry_s.
+  [[nodiscard]] bool backing_off(const PolicyState &policy,
+                                 std::uint64_t mono_ms);
 
   const EngineConfig &config_;
   TargetSource &source_;
@@ -402,6 +406,10 @@ private:
   std::uint32_t ledger_ = 0;
 
   PolicyState policy_{};
+  // README.md, AGENTS.md and the Collection have a backoff of their own, so a
+  // store that fails only them holds no data file up.
+  PolicyState collection_policy_{};
+  ErrClass collection_err_ = ErrClass::None;
   ErrClass stop_err_ = ErrClass::None;
   bool collection_due_ = true;
   // Files from this order() on wait until the monotonic time. RAM only, so a

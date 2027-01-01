@@ -5899,6 +5899,109 @@ void test_engine_collection_backoff() {
   CHECK(e.status().retry_s == 30);
 }
 
+// A store that fails only the Collection holds no data file up, and a file
+// that goes up does not ask for the Collection sooner.
+void test_engine_collection_holds_no_file() {
+  Moved m;
+  m.cloud.objects.clear();
+  m.cloud.answers[Moved::object(kOwnCollection)] = {503, ""};
+  FakeStorage storage(m.fs);
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  const auto until_rest = [&](std::uint64_t at) {
+    StepResult r;
+    for (int i = 0; i < 300; ++i) {
+      r = e.step(running(at));
+      if (r.state != State::Uploading)
+        break;
+    }
+    return r;
+  };
+  std::uint64_t at = 1000;
+  for (const std::uint32_t wait : {30U, 60U, 120U, 240U}) {
+    CHECK(until_rest(at).err == ErrClass::Server);
+    CHECK(e.status().retry_s == wait);
+    at += std::uint64_t{wait} * 1000;
+  }
+  const std::uint64_t tried = at - 240000;
+  CHECK(m.puts_of(kOwnCollection) == 4);
+  // One second later a new file is there, and it goes at once.
+  const std::string p5 = dated(27, 800);
+  m.fs.card[p5] = std::string(80, 'n');
+  storage.planner.changed(p5, 1);
+  CHECK(put_step(e, running(tried + 1000)).verdict == Verdict::Created);
+  CHECK(m.puts_of(p5) == 1 && e.status().err == ErrClass::None);
+  // Then page 11 shows the backoff of the Collection again, with its error.
+  auto r = until_rest(tried + 2000);
+  CHECK(r.state == State::Backoff && r.err == ErrClass::Server && !r.attempted);
+  CHECK(page_of(e).contains("\"state\":\"backoff\",\"collection\":\"ok\","
+                            "\"err\":\"server\",\"code\":\"\""));
+  CHECK(e.status().retry_s == 238 && e.status().queued == 0);
+  // A walk in the backoff does not flicker on page 11.
+  const std::string p6 = dated(27, 815);
+  m.fs.card[p6] = std::string(80, 'o');
+  storage.planner.reset();
+  for (int i = 0; i < 300 && m.puts_of(p6) == 0; ++i) {
+    CHECK(e.status().state == State::Backoff);
+    (void)e.step(running(tried + 3000));
+  }
+  CHECK(m.puts_of(p6) == 1);
+  // A file that fails has its own backoff from 30 s on, and its own error.
+  const std::string p7 = dated(27, 745);
+  m.fs.card[p7] = std::string(80, 'p');
+  storage.planner.changed(p7, 1);
+  m.cloud.answers[Moved::object(p7)] = {429, ""};
+  CHECK(put_step(e, running(tried + 4000)).err == ErrClass::Throttled);
+  CHECK(e.status().retry_s == 30);
+  CHECK(e.step(running(tried + 33999)).state == State::Backoff);
+  CHECK(e.status().err == ErrClass::Throttled && m.puts_of(p7) == 1);
+  m.cloud.answers.erase(Moved::object(p7));
+  CHECK(put_step(e, running(tried + 34000)).verdict == Verdict::Created);
+  CHECK(until_rest(tried + 34000).err == ErrClass::Server);
+  CHECK(m.puts_of(kOwnCollection) == 4);
+  // The Collection goes at its own time, not before.
+  CHECK(until_rest(at - 1).state == State::Backoff);
+  CHECK(m.puts_of(kOwnCollection) == 4);
+  CHECK(until_rest(at).err == ErrClass::Server);
+  CHECK(m.puts_of(kOwnCollection) == 5 && e.status().retry_s == 480);
+  // up.retry and a new target ask at once, from 30 s on again.
+  e.request_retry();
+  CHECK(until_rest(at + 1).err == ErrClass::Server);
+  CHECK(m.puts_of(kOwnCollection) == 6 && e.status().retry_s == 30);
+  ++m.target.gen;
+  CHECK(until_rest(at + 2).err == ErrClass::Server);
+  CHECK(m.puts_of(kOwnCollection) == 7 && e.status().retry_s == 30);
+  // park() is no reason to ask again.
+  e.park();
+  CHECK(until_rest(at + 3).state == State::Backoff);
+  CHECK(m.puts_of(kOwnCollection) == 7);
+  // A Collection that there is nothing to write for ends its backoff.
+  storage.render_error = RenderError::NoFile;
+  CHECK(until_rest(at + 30002).state == State::Idle);
+  storage.render_error.reset();
+  const std::string p8 = dated(27, 730);
+  m.fs.card[p8] = std::string(80, 'q');
+  storage.planner.changed(p8, 1);
+  CHECK(until_rest(at + 30003).err == ErrClass::Server);
+  CHECK(m.puts_of(kOwnCollection) == 8 && e.status().retry_s == 30);
+}
+
+// Another card has none of the files that wait, so page 11 names no time.
+void test_engine_early_other_card() {
+  Moved m;
+  m.cloud.objects.clear();
+  too_early(m, m.p3);
+  too_early(m, m.p4);
+  FakeStorage storage(m.fs);
+  Engine e(kRootConfig, m.target, m.hash, m.cloud, storage);
+  (void)m.finish(e);
+  CHECK(e.status().queued == 4 && page_of(e).contains("wait_until"));
+  m.fs.card.clear();
+  m.fs.ledgers.clear();
+  storage.planner.reset();
+  (void)m.finish(e);
+  CHECK(e.status().queued == 0 && !page_of(e).contains("wait_until"));
+}
+
 // A restart, a new target and up.retry ask the store once and hear it again.
 // A task that ends and starts again does not.
 void test_engine_early_once() {
@@ -7403,6 +7506,12 @@ void test_status() {
         CHECK(page.contains(
                   "\"queued\":4,\"wait_until\":1793232000,\"done\"") == shown);
         CHECK(page.contains("wait_until") == shown);
+        for (const std::uint32_t none : {0U, kQueuedUnknown}) {
+          x.queued = none;
+          const auto n = format_status_json(x, out);
+          CHECK(n.has_value());
+          CHECK(!std::string_view(out.data(), *n).contains("wait_until"));
+        }
       }
   // A code outside [A-Za-z0-9.] or over 40 bytes is dropped.
   ErrCode c;
@@ -10053,6 +10162,8 @@ int main(int argc, char **argv) {
   test_engine_early_random();
   test_engine_early_item();
   test_engine_collection_backoff();
+  test_engine_collection_holds_no_file();
+  test_engine_early_other_card();
   test_engine_early_once();
   test_engine_early_older();
   test_planner_wait_changes();

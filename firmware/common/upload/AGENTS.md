@@ -245,9 +245,11 @@ shared product would get. No such gateway exists.
   while it holds, so a new answer replaces it. It is monotonic and in RAM only.
   A new generation, `reloads()` and `up.retry` clear it, `park()` does not. Never
   write it to the ledger or NVS, one request hears it again.
-- README.md, AGENTS.md and the Collection are one try. The backoff ends after
-  all three, never after the first, or a store that answers only the
-  Collection with an error is asked every 30 s for ever, as up to v0.2.0.
+- README.md, AGENTS.md and the Collection are one try with a backoff of their own,
+  `collection_policy_`. It ends after all three, never after the first, or a
+  store that answers only the Collection with an error is asked every 30 s for
+  ever, as up to v0.2.0. Never count it in `policy_`, that one holds the data
+  files up. A stop always goes to `policy_`.
 - The board never offers a refused file to the same ledger again by itself. Only
   `up.retry` does, once per file (`offer_refused` in `Planner::plan()`). A second
   refusal adds no line, so the day ledger does not grow with each request. When the

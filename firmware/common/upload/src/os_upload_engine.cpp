@@ -226,7 +226,7 @@ void Engine::reload() {
     // backoff of the old target no longer holds. After park() alone it does.
     generation_ = generation;
     reloads_ = reloads;
-    policy_ = PolicyState{};
+    policy_ = collection_policy_ = PolicyState{};
     stop_err_ = ErrClass::None;
     collection_due_ = true;
     end_file_wait();
@@ -277,13 +277,16 @@ State Engine::gate(const Environment &env) {
     return State::WaitClock;
   if (!env.storage_ready)
     return State::WaitStorage;
-  if (policy_.failures > 0 && env.mono_ms < policy_.retry_at_ms) {
-    const std::uint64_t left = policy_.retry_at_ms - env.mono_ms;
-    status_.retry_s = static_cast<std::uint32_t>(
-        std::min<std::uint64_t>((left + 999) / 1000, kBackoffMaxMs / 1000));
-    return State::Backoff;
-  }
-  return State::Uploading;
+  return backing_off(policy_, env.mono_ms) ? State::Backoff : State::Uploading;
+}
+
+bool Engine::backing_off(const PolicyState &policy, std::uint64_t mono_ms) {
+  if (policy.failures == 0 || mono_ms >= policy.retry_at_ms)
+    return false;
+  const std::uint64_t left = policy.retry_at_ms - mono_ms;
+  status_.retry_s = static_cast<std::uint32_t>(
+      std::min<std::uint64_t>((left + 999) / 1000, kBackoffMaxMs / 1000));
+  return true;
 }
 
 StepResult Engine::step(const Environment &env) {
@@ -292,7 +295,7 @@ StepResult Engine::step(const Environment &env) {
   if (retry_pending_) {
     retry_pending_ = false;
     offer_refused_ = true;
-    policy_ = PolicyState{};
+    policy_ = collection_policy_ = PolicyState{};
     stop_err_ = ErrClass::None;
     end_file_wait();
   }
@@ -598,10 +601,10 @@ void Engine::succeed(std::uint64_t bytes, std::int64_t utc_s) {
   status_.last_ok = utc_s;
 }
 
-void Engine::fail(ErrClass err, std::uint64_t mono_ms, std::int64_t utc_s) {
+void Engine::fail(PolicyState &policy, ErrClass err, const Environment &env) {
   status_.err = err;
   status_.code = reply_code_;
-  status_.last_err = utc_s;
+  status_.last_err = env.utc_s;
   if (stops(err)) {
     policy_.stopped = true;
     policy_.stopped_key_generation = generation_;
@@ -611,10 +614,10 @@ void Engine::fail(ErrClass err, std::uint64_t mono_ms, std::int64_t utc_s) {
     creds_.wipe();
     return;
   }
-  if (policy_.failures < UINT32_MAX)
-    ++policy_.failures;
-  const std::uint32_t delay = backoff_ms(policy_.failures);
-  policy_.retry_at_ms = mono_ms + delay;
+  if (policy.failures < UINT32_MAX)
+    ++policy.failures;
+  const std::uint32_t delay = backoff_ms(policy.failures);
+  policy.retry_at_ms = env.mono_ms + delay;
   status_.retry_s = delay / 1000;
   status_.state = State::Backoff;
 }
@@ -655,7 +658,7 @@ Engine::record_unsent(const PlannedObject &object) {
 std::optional<StepResult> Engine::run(const Environment &env) {
   StepResult out{.state = State::Uploading};
   const auto stop_or_back_off = [&](ErrClass err) {
-    fail(err, env.mono_ms, env.utc_s);
+    fail(policy_, err, env);
     out.err = err;
     out.state = status_.state;
     return out;
@@ -689,8 +692,10 @@ std::optional<StepResult> Engine::run(const Environment &env) {
   if (!plan->next) {
     if (plan->more) {
       // The walk is still going through days, the census among them. A walk
-      // that only looks again for files that wait stays idle on page 11.
-      if (status_.state != State::Idle)
+      // that only looks again for files that wait stays idle on page 11, and
+      // one while the Collection backs off stays there.
+      if (status_.state != State::Idle &&
+          (status_.state != State::Backoff || collection_policy_.failures == 0))
         status_.state = State::Uploading;
       return StepResult{.state = State::Uploading};
     }
@@ -822,6 +827,21 @@ StepResult Engine::run_collection(const Environment &env) {
     status_.state = State::Idle;
     return {.state = State::Idle};
   }
+  if (backing_off(collection_policy_, env.mono_ms)) {
+    // A file that went up meanwhile cleared the error.
+    if (status_.err != collection_err_) {
+      clear_backoff();
+      status_.err = collection_err_;
+    }
+    status_.state = State::Backoff;
+    return {.state = State::Backoff, .err = collection_err_};
+  }
+  // One try for the three. The backoff ends after all of them, or a store that
+  // fails only the last one would be asked every 30 s for ever.
+  const auto failed = [&](ErrClass err) {
+    fail(collection_policy_, err, env);
+    collection_err_ = err;
+  };
   StepResult out{.state = State::Uploading};
   const Destination dest{.tree = config_.tree,
                          .board = config_.board,
@@ -851,11 +871,12 @@ StepResult Engine::run_collection(const Environment &env) {
       if (rendered.error() == RenderError::Unavailable) {
         // Memory or the stored extent may come back, so the batch stays
         // due and the engine backs off.
-        fail(ErrClass::Io, env.mono_ms, env.utc_s);
+        failed(ErrClass::Io);
         return {.state = status_.state, .err = ErrClass::Io};
       }
       // Nothing to publish yet, or a builder refusal the worker logged.
       // Either way the next uploaded file tries again.
+      collection_policy_ = PolicyState{};
       collection_due_ = false;
       status_.state = State::Idle;
       return {.state = State::Idle};
@@ -867,12 +888,12 @@ StepResult Engine::run_collection(const Environment &env) {
     name.put('/');
     name.put(file);
     if (!name.ok()) {
-      fail(ErrClass::Config, env.mono_ms, env.utc_s);
+      failed(ErrClass::Config);
       return {.state = status_.state, .err = ErrClass::Config};
     }
     const auto key_size = object_key(dest, root, name.view(), key_);
     if (!key_size) {
-      fail(ErrClass::Config, env.mono_ms, env.utc_s);
+      failed(ErrClass::Config);
       return {.state = status_.state, .err = ErrClass::Config};
     }
     SpanBody body(*rendered);
@@ -887,16 +908,15 @@ StepResult Engine::run_collection(const Environment &env) {
       // These are plain overwrites, so only a 2xx counts.
       const ErrClass err =
           result.verdict == Verdict::Failed ? result.err : ErrClass::Rejected;
-      fail(err, env.mono_ms, env.utc_s);
+      failed(err);
       out.err = err;
       out.state = status_.state;
       return out;
     }
-    // The backoff ends with the whole batch. If README.md ended it, a store
-    // that refuses only the Collection would be asked every 30 s for ever.
     succeed(rendered->size(), env.utc_s);
   }
   clear_backoff();
+  collection_policy_ = PolicyState{};
   collection_due_ = false;
   status_.state = State::Idle;
   out.state = State::Idle;

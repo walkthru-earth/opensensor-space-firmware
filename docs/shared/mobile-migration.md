@@ -32,8 +32,10 @@ changes.
 - While only such files are left, page 11 has `state` `idle`, `err` null and
   `queued` above 0.
 - `up.retry` also ends this wait, so the device asks the store once.
-- When only the Collection fails, the backoff now grows up to 1 hour as for a
+- When only the Collection fails, its backoff now grows up to 1 hour as for a
   file. Before, it stayed at 30 s, and README.md and AGENTS.md went up each time.
+  New data files do not wait for it. They go up at once, and page 11 then goes
+  back to `backoff` with the `err` of the Collection.
 - The log has `UPLOAD reason=too-early wait_s=<n>`.
 
 **Why.** The place of Walkthru.Earth will take the files of a moving sensor one

@@ -158,8 +158,9 @@ inline constexpr std::size_t kStatusJsonMax = 480;
 enum class [[nodiscard]] StatusJsonError : std::uint8_t { Overflow };
 
 // Writes {"up":{...}} as page 11 shows it, keys in the contract order.
-// `wait_until` is there only while files wait, the state is uploading or idle
-// and there is no `err`. A page with an error has no room for it.
+// `wait_until` is there only while files wait, so never with a `queued` of 0 or
+// null, the state is uploading or idle and there is no `err`. A page with an
+// error has no room for it.
 [[nodiscard]] std::expected<std::size_t, StatusJsonError>
 format_status_json(const Status &status, std::span<char> out);
 

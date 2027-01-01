@@ -210,7 +210,8 @@ format_status_json(const Status &s, std::span<char> out) {
   w.put(',');
   put_number(w, "queued", s.queued, s.queued != kQueuedUnknown);
   w.put(',');
-  if (s.wait_until > 0 && s.err == ErrClass::None &&
+  if (s.wait_until > 0 && s.err == ErrClass::None && s.queued > 0 &&
+      s.queued != kQueuedUnknown &&
       (s.state == State::Uploading || s.state == State::Idle)) {
     put_number(w, "wait_until", static_cast<std::uint64_t>(s.wait_until), true);
     w.put(',');

@@ -1283,8 +1283,10 @@ Page 8 for each kind, with example values.
 
 Error classes. *Stop* means the uploader waits for a new commit (a changed
 `gen`) or `up.retry`. *Backoff* retries from 30 s, doubling up to 1 h. README.md, AGENTS.md and the
-Collection are one try, so the wait also grows when only the last of them fails.
-Images up to v0.2.0 try again every 30 s then.
+Collection are one try with a backoff of their own, so the wait also grows when only
+the last of them fails, and new data files go up meanwhile. Page 11 then has `state`
+`backoff` with that `err` between the files. A file that fails holds everything.
+Images up to v0.2.0 try the three again every 30 s.
 
 | `err` | When | Then |
 | --- | --- | --- |
