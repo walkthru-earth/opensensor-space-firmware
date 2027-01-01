@@ -650,8 +650,10 @@ upload settings.
 ## 2027-01-02, Auto rotation upside down in landscape
 
 **Scope.** What a second board of this model showed with Rotation on Auto, before the
-fix. Firmware `idf-epaper397-parquet-v0.2` at `ca8edc3`, and then the published v0.2.0
-(v0.20). Both have the axis table of 2026-11-21, right = -x and down = +y.
+fix. It came with `idf-epaper397-parquet-v0.2`, an own build of 2026-12-14 from commit
+`ca8edc3294d4d1d10ffb33811fb2ef7660e30a30`, and got v0.2.0 (v0.20) later that night. Both
+have the axis table of 2026-11-21, right = -x and down = +y. The table below is from the
+first one. Nobody looked at landscape on v0.2.0. The hash of neither image was written down.
 
 | Position | Raw `ax`, `ay`, `az` | Log of the old table | Picture, seen by the owner |
 | --- | --- | --- | --- |
